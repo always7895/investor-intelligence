@@ -1,0 +1,5 @@
+# Postimage SHA-256 values refer to exact bytes, also on Windows checkouts.
+/overlay/** -text
+/manifest.json text eol=lf
+/reconstruct.py text eol=lf
+/README.md text eol=lf

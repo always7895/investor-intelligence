@@ -1,0 +1,332 @@
+{
+  "base_commit": "ffa65d4eeb51849fb4126247516505ae97b99343",
+  "target_tree": "e3aa51c50e2583ed992f5b14c942a419cc6e3d15",
+  "file_count": 1427,
+  "files": [
+    {
+      "path": ".github/workflows/canonical-release-candidate-audit-v2.yml",
+      "sha256": "ac286af46a6bc1e539ea8f3f8c79a0addbb128f451d6721dc3e816395aad65c2",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/final-history-confirmation.yml",
+      "sha256": "1fe70ecb89cfb8797bfad07159e6f627158427cde8f672040c6b93f5aff1e502",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/final-release-candidate-v3-pre-rewrite-audit.yml",
+      "sha256": "7bbd2eb0d439bb4b480113a9d9d8b6c9163a56bf9bb1870d99a8c82072407430",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/formal-private-release.yml",
+      "sha256": "6b9a8d53579d3ec8c19d6e772ec6e5de236cf82e1d62d7a45afec1b59cddb7e7",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/full-history-clean-release-gate.yml",
+      "sha256": "427310095ec782a22958906807332d7b0233720c059660845df68fec8ab3ea63",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/full-history-privacy-inventory.yml",
+      "sha256": "e6733f8374a3b015eb3945623a5a4bd996828b1ec06814a4da30ece8172fcb7e",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/line-kv-isolation-audit.yml",
+      "sha256": "cee82d1793fb828a34f3ab0e9f0a63a4fe1f70074b3259b5f5e0facad242b271",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/phase-audit.yml",
+      "sha256": "babf98255caf0b528f1743d91dcf30cc094f3a8355416b05b13ffb7b320b2b79",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/phase4-public-briefing-audit.yml",
+      "sha256": "360dca12f5309f92d31f6fd0646119f279df25e63ecfa13299051a6249682ab7",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/phase5-line-bot-audit.yml",
+      "sha256": "faf67d72ce5b386f336960323ccb90569f04cc5a61bafe1161950fb9828d9fbe",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/phase7-schedule-recovery-audit.yml",
+      "sha256": "a6523607895bb29ac9205c27807529c51b3137342611108ba6b8e5ddc8476f9e",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/phase8-fault-injection-audit.yml",
+      "sha256": "31367d774183f7a999147c3b215ffe4ec10be253142f3c989ab834ab0c0f13c6",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/release-candidate-truth-audit.yml",
+      "sha256": "5f3147ad7a779551eb7c5f878e9d1bf33a586c359e1993dd2e916d7d11f3af92",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/security-audit.yml",
+      "sha256": "0c48f9eb0727ffc3fb2ec5efda1a22a311370d15bd2c8f60146504f11ff31e34",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/v21-final-distribution.yml",
+      "sha256": "20bdd232dac2460e709df2bd597d76207390c82b1a34f486212eb6717cb39fd1",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/v21-owner-line-delivery.yml",
+      "sha256": "f54f6e2dc308d43d3a46a6c6058556609ef22388fafca508700805cb6edb8cbc",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/v213-r75-release.yml",
+      "sha256": "9ce050664128304df78710007bb055845eaf1b12509116a0aa8cc08fe7afc9eb",
+      "change": "M"
+    },
+    {
+      "path": ".github/workflows/windows-local-validation.yml",
+      "sha256": "7058ba0feaccad2220e1674fd1cb594c7149c4ff9cc9cce9f6103b3dab4a5fec",
+      "change": "M"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "sha256": "d228631c0acaec21909b077a9b09820fa4ae0eed706bd4dc86b9af0db7e6d0b6",
+      "change": "M"
+    },
+    {
+      "path": "README.md",
+      "sha256": "8d9d8aa40c76547af1625e998a76889057aa58306bdd5f5e04075ccd1778ff65",
+      "change": "M"
+    },
+    {
+      "path": "README.zh-TW.md",
+      "sha256": "c6e172fb0e8391f6305ae935dd4230b77b06a0aece0a763678462345a8cb2119",
+      "change": "M"
+    },
+    {
+      "path": "docs/FORMAL_PRIVATE_RELEASE.md",
+      "sha256": "d76e32869de7ad69588ba5a253e6ae2d13497e91d7150317fe740ba00c5d21e9",
+      "change": "M"
+    },
+    {
+      "path": "docs/LINE_ALL_FRIENDS_ACCESS.md",
+      "sha256": "81b97babddca3ba76e71ef6b20c4e47537a9f96d9b7d5521693c62197f1b2c82",
+      "change": "M"
+    },
+    {
+      "path": "docs/OPERATOR_RUNBOOK.md",
+      "sha256": "3c0b975aa16f42260a739fe9c4df6ba022d7f1176a55c9e9838323cdf4e5bafa",
+      "change": "M"
+    },
+    {
+      "path": "docs/PUBLIC_EOD_OPTIONS_SCOPE_DECISION.md",
+      "sha256": "8f59c59e05f9c35c7be5319f45cb7971694fb65cb08cc6973d5fbaf92f42035c",
+      "change": "M"
+    },
+    {
+      "path": "docs/README.md",
+      "sha256": "c75aeae79d1ae61b9e009ce1df03dfd6a9e9ca5ec7cc285748d9b7f0b6f2810a",
+      "change": "M"
+    },
+    {
+      "path": "docs/SEALED_PUBLICATION_ADMISSION.md",
+      "sha256": "5c335dc69e3b5dbf9a2e40e290cab5ddef0cb3bc87fe0b0c0259ac7faf76ee57",
+      "change": "A"
+    },
+    {
+      "path": "docs/WORKSPACE_MAINTENANCE.md",
+      "sha256": "96b6c50a73178eb891e4507c33063c3ab5ec76707d5687d37e7587a87479b66f",
+      "change": "M"
+    },
+    {
+      "path": "docs/ZERO_COST_POLICY.md",
+      "sha256": "9b9a17b908228208a9762b5bab3705335b94186bb1a8bd04cb1f77d29d36bb57",
+      "change": "M"
+    },
+    {
+      "path": "scripts/ScheduledCollectorBootstrap.ps1",
+      "sha256": "89e7a60bfb92c6126615bf498771603f9224f76ef2504c46128a237629717719",
+      "change": "A"
+    },
+    {
+      "path": "scripts/publication_allowance.py",
+      "sha256": "52f8dbe7f45a131e6ca014d599c323834705b79a55ba26f960858b7efc95876f",
+      "change": "A"
+    },
+    {
+      "path": "scripts/recover_confirmed_sealed_snapshot.py",
+      "sha256": "5debc2a901686c28e79057266653f5ccfa65ff93a2a4f6f02e88ab8ece234260",
+      "change": "A"
+    },
+    {
+      "path": "scripts/rollback_sealed_snapshot.py",
+      "sha256": "5f5d691e5700883fe931a905bc924591db59001838bd75249e37bf6db6ce377d",
+      "change": "M"
+    },
+    {
+      "path": "scripts/rollout_schedule_evidence.py",
+      "sha256": "685ac1ac177497866c6e43ebc09421777373d3a189e0e4f8740b2d3802827042",
+      "change": "A"
+    },
+    {
+      "path": "scripts/run_production_sealed_refresh.ps1",
+      "sha256": "ba49855896d82537ed27a932932cbb6953efd2c9ea12e87ae1d273082a7b003c",
+      "change": "M"
+    },
+    {
+      "path": "scripts/sealed_freshness_task_transaction.ps1",
+      "sha256": "53fbd9eaf503a393fd0240d0dd8391b8055227d96ba0d8c35391e97be95c1783",
+      "change": "M"
+    },
+    {
+      "path": "scripts/sealed_sync_retry.py",
+      "sha256": "b084e25f82b31a3d82e223a75b6d94bf47b0fd295c396b683fce2670dbcbeff1",
+      "change": "M"
+    },
+    {
+      "path": "scripts/sync_sealed_snapshot_kv.py",
+      "sha256": "ae6113269d8ed42ca89ed25ed4521f9a06deb8a8b8e0d068e91732b6523cafb7",
+      "change": "M"
+    },
+    {
+      "path": "scripts/v213_runtime_install_coordinator.ps1",
+      "sha256": "a597dec9cf6634974933e548ac2423b2f98de607fa499d2e6877b67a87cb4616",
+      "change": "M"
+    },
+    {
+      "path": "scripts/v213_runtime_restore_previous.ps1",
+      "sha256": "d26194d0fbd2059df63bf2013eea9a955af5dc59ba75a63cde4d38017fabc869",
+      "change": "M"
+    },
+    {
+      "path": "scripts/v21_owner_line_delivery_gate.py",
+      "sha256": "51b5fa722a0ba426815396db2a77376c47b9edeae6b7ac2efc265c2416bbdf4f",
+      "change": "M"
+    },
+    {
+      "path": "scripts/workflow_supply_chain_gate.py",
+      "sha256": "09e3ac5240cc28f0eca7a49e556763c66e8e994fab09a391b8f58d792ed8bc33",
+      "change": "M"
+    },
+    {
+      "path": "state/STATUS.md",
+      "sha256": "dcae463a5b1b2d064662fd45d63fb31f7d76ad113f70a385c2a3b4bcc68bb904",
+      "change": "M"
+    },
+    {
+      "path": "tests/publication_admission_fixtures.py",
+      "sha256": "4ec75df14d0714b2dd2e70f629951730227874d4f06bf0012eae2cb3099b1655",
+      "change": "A"
+    },
+    {
+      "path": "tests/runtime_test_directory.py",
+      "sha256": "a9be68047cfe87ac587dab40023461f3a0ec514426b3ad51d70cf1c940d0abc6",
+      "change": "A"
+    },
+    {
+      "path": "tests/test_ci_python_bootstrap.py",
+      "sha256": "e7e5a52223139d1f1a723992280b5c2054d673d267a7cf64973557af83b0388b",
+      "change": "M"
+    },
+    {
+      "path": "tests/test_current_release_lane.py",
+      "sha256": "e49c49fbfc6d56afb138f822a0ab8b27bdf44f1d87eeca8b2a7030db99e2bee4",
+      "change": "M"
+    },
+    {
+      "path": "tests/test_finalization_acceptance_workflow.py",
+      "sha256": "36cc667c95660058dcd79bf6d42711a0cfa7e59757bb84e7ee069891cb321050",
+      "change": "M"
+    },
+    {
+      "path": "tests/test_installer_local_source.py",
+      "sha256": "be2fdbc8478a10e3d3ef323e013d03f063b44de2d89cb39259939eb7c4df4178",
+      "change": "M"
+    },
+    {
+      "path": "tests/test_operator_runbook_contract.py",
+      "sha256": "db83c66b2d33e08aebf202b864b981e72c4c6e1e09411242b5d6eaf42719dfa8",
+      "change": "M"
+    },
+    {
+      "path": "tests/test_publication_allowance.py",
+      "sha256": "8993a647f0995294d8fe538c11ef4b389e77a7f87396b43fc34e8680c89ee4ce",
+      "change": "A"
+    },
+    {
+      "path": "tests/test_publication_allowance_round5.py",
+      "sha256": "4dff4a2dbf68caf3431ce487e8f6ab438dc4a27382b58c4a27bcad5b3d32f918",
+      "change": "A"
+    },
+    {
+      "path": "tests/test_pull_request_workflow_dedup.py",
+      "sha256": "5e7686d76b2f182c41e0f9475339cb647abae30d14ecc4c2b58f781de281ae25",
+      "change": "M"
+    },
+    {
+      "path": "tests/test_recover_confirmed_sealed_snapshot.py",
+      "sha256": "198317800f78b8da41968c0b7a231ce6a7cd3aeb3c06be598f7d6e08a472aedc",
+      "change": "A"
+    },
+    {
+      "path": "tests/test_restore_previous_reverse_round5.py",
+      "sha256": "bfdaea4c00a5d7e0d7549dcd881c69594faec63b8f9ad869b04d928ae7df9b26",
+      "change": "A"
+    },
+    {
+      "path": "tests/test_restore_previous_reverse_round6.py",
+      "sha256": "a7a61d7282094b410e0640e53a09fb8530a121850e09bde8cd3144dc823dea68",
+      "change": "A"
+    },
+    {
+      "path": "tests/test_rollback_sealed_snapshot.py",
+      "sha256": "7c94473c94ca5a5a9f755df69663a0b61e497db64c04ce1ac88a40fac9027c1a",
+      "change": "M"
+    },
+    {
+      "path": "tests/test_rollout_approval_wiring.py",
+      "sha256": "930806f11113dcbfa1e3d7d8280405924644c9be800a783bccff1358b8a072ac",
+      "change": "A"
+    },
+    {
+      "path": "tests/test_rollout_schedule_evidence.py",
+      "sha256": "825ac55ee38b54aaa403e40af43831f5504c8380b7f3d1a18f860a6aa0d2a7ba",
+      "change": "A"
+    },
+    {
+      "path": "tests/test_runtime_test_directory_cleanup.py",
+      "sha256": "bf644a2b30be266f5b08ea1726b4e2e710fd0ac008049019a91c1abca8d877bb",
+      "change": "A"
+    },
+    {
+      "path": "tests/test_scheduled_collector_bootstrap.py",
+      "sha256": "6076a7381fb9b130c818172dd50d8fccf2b8187d55d0f79c9948903828158070",
+      "change": "A"
+    },
+    {
+      "path": "tests/test_sealed_sync_retry.py",
+      "sha256": "760596b57163b5902df6ab0c6979f49121368c0e14e8c4ef4f6bd99dc7f47bd7",
+      "change": "M"
+    },
+    {
+      "path": "tests/test_taifex_task_registration.py",
+      "sha256": "60fca19da94bed7b4b024662f366352909d6fe36deccddbaa5113d01601088af",
+      "change": "M"
+    },
+    {
+      "path": "tests/test_task_preimage_trigger_roundtrip.py",
+      "sha256": "77cd0c4573cb4b1c6d10b6bea566b06227372fadc314a509214580ce835a970a",
+      "change": "A"
+    },
+    {
+      "path": "tests/test_workflow_supply_chain_gate.py",
+      "sha256": "d36cfa34071b2cac337384abd1b8856fddcb7620175460c123cd7358cc2e48dd",
+      "change": "M"
+    }
+  ]
+}
