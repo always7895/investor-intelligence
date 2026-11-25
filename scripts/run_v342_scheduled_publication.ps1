@@ -1,12 +1,12 @@
 # v3.4.2 actual scheduled publication entrypoint (installed V213Runtime).
-# The trusted underlying wrapper emits the existing OS/task-bound launch proof;
-# Python then enforces B37 UTC cadence and calls original signed sync in-process.
+# Python enforces B37 UTC cadence, the installer-written enable file and the
+# durable UTC-day PUT ledger, then calls the unchanged sync in-process.
+# No signed allowance exists in v3.4.2; Recovery mode is refused by the cycle.
 [CmdletBinding()]
 param(
   [string]$RuntimeRoot = '',
   [switch]$PreflightOnly,
-  [ValidateSet('Scheduled','Recovery')][string]$Mode = 'Scheduled',
-  [string]$ApprovedAllowancePath = ''
+  [ValidateSet('Scheduled','Recovery')][string]$Mode = 'Scheduled'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -34,13 +34,12 @@ if ($PreflightOnly) {
 $env:PYTHONDONTWRITEBYTECODE='1'
 $env:B33_NO_MODEL='1'
 $cmd=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$trusted,
-       '-V342SecOnly','-RequireApprovedAllowance',
+       '-V342SecOnly',
        '-SnapshotRoot',(Join-Path $RuntimeRoot 'data\v342-snapshots'))
 if($Mode -ceq 'Recovery'){$cmd+='-V342Recovery'}
-if($ApprovedAllowancePath) {$cmd+=@('-ApprovedAllowancePath',$ApprovedAllowancePath)}
-# This branch actually performs SEC refresh, SHA seal, quota admission and
-# the original signed PUT/readback transaction when an approved record exists.
-# Missing or invalid evidence fails without a remote PUT.
+# This branch performs SEC refresh, SHA seal, cadence/PUT-ledger admission and
+# the PUT/readback transaction. A missing enable file or PUT ledger fails with
+# zero remote PUTs.
 & powershell.exe @cmd
 $code=$LASTEXITCODE
 if ($code -ne 0) {

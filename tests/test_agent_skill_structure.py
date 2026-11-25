@@ -100,7 +100,7 @@ class AgentSkillStructureTests(unittest.TestCase):
         self.assertTrue((ROOT / 'docs/WORKSPACE_MAINTENANCE.md').is_file())
         status = (ROOT / 'state/STATUS.md').read_text(encoding='utf-8')
         self.assertIn('git show 38860e7:state/STATUS.md', status)
-        self.assertIn('publication_eligible=false', status)
+        self.assertIn('v3.4.2', status)
 
     def test_standalone_repository_has_safety_and_evidence_instructions(self):
         text = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')

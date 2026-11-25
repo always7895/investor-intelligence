@@ -1,77 +1,131 @@
-"""B37 SEC installed cycle runtime gates: synthetic offline only, no remote APIs."""
+"""B37 SEC installed cycle runtime gates: synthetic offline only, no remote APIs.
+
+C2: scheduled publication has no signed allowance. Tests patch module functions
+(real_refresh/real_assemble/valid_plan/actual_sync); production has no injection
+parameters.
+"""
 from __future__ import annotations
 import sys,unittest
-from datetime import datetime,timezone
+from datetime import datetime,timedelta,timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 import v342_cycle as cycle
 import v342_cadence as cadence
+import v342_put_ledger as pl
 ROOT=Path(__file__).resolve().parents[1]
-class B37CycleRunnerTests(unittest.TestCase):
+class C2CycleRunnerTests(unittest.TestCase):
  def setUp(self):
-  root=ROOT/"data/v342-offline-tests"
-  root.mkdir(parents=True,exist_ok=True)
-  self.sandbox=TemporaryDirectory(dir=root)
+  self.sandbox=TemporaryDirectory()
   self.addCleanup(self.sandbox.cleanup)
-  self.root=Path(self.sandbox.name)
+  base=Path(self.sandbox.name)
+  self.root=base/"V213Runtime"
+  (self.root/"scripts").mkdir(parents=True)
+  (self.root/"scripts/v342_put_ledger.py").write_text("#",encoding="utf-8")
   self.stage=self.root/"stage"
   self.stage.mkdir()
   self.now=datetime(2026,11,23,1,1,tzinfo=timezone.utc)
-  self.test_approval=self.root/"synthetic-not-signed.json"
- def patches(self,valid_allowance=True,valid_plan=True):
-  stack=[]
-  for target,value in [
-   ("runtime_root",self.root),
-   ("config",{}),
-  ]:stack.append(patch.object(cycle,target,return_value=value))
-  if valid_allowance:stack.append(patch.object(cycle,"verified_allowance",return_value=object()))
-  if valid_plan:stack.append(patch.object(cycle,"valid_plan",return_value=({}, "synthetic",48)))
-  return stack
- def run_with(self,patches,**kwargs):
-  active=[]
-  try:
-   for p in patches:active.append(p.__enter__())
-   return cycle.cycle(root=self.root,mode="scheduled",now=self.now,
-      allowance=self.test_approval,**kwargs)
-  finally:
-   for p in reversed(patches):p.__exit__(None,None,None)
- def test_missing_signed_allowance_rejected_before_refresh_or_slot_write(self):
-  def forbidden(_):raise AssertionError("SOURCE_STARTED_WITHOUT_ALLOWANCE")
-  with self.assertRaises(cycle.CycleDenied):
-   self.run_with(self.patches(valid_allowance=False),
-                 refresh=forbidden,assemble=forbidden,syncer=lambda *_:None)
-  self.assertFalse((self.root/"data/v342-publication/cadence-state.json").exists())
+  self.cadence=self.root/"data/v342-publication/cadence-state.json"
+  self.calls=[]
+ def ready(self,enable=True,init=True):
+  if init:pl.init(pl.ledger_path(self.root),self.now)
+  if enable:pl.enable(self.root,self.now)
+ def run_cycle(self,mode="scheduled",sync=None,clock_values=None,plan=48):
+  def refresh(_):self.calls.append("refresh")
+  def assemble(_):self.calls.append("assemble");return self.stage
+  def fake_sync(root,run):
+   self.calls.append("sync")
+   return {"status":"PUBLISHED_READBACK_CONFIRMED","pointer_state":"READBACK_CONFIRMED","real_sync":True}
+  patches=[patch.object(cycle,"runtime_root",return_value=self.root),patch.object(cycle,"config",return_value={}),
+   patch.object(cycle,"real_refresh",refresh),patch.object(cycle,"real_assemble",assemble),
+   patch.object(cycle,"valid_plan",return_value=({},"synthetic",plan)),
+   patch.object(cycle,"actual_sync",sync or fake_sync)]
+  patches.append(patch.object(cycle.clock,"now",side_effect=clock_values) if clock_values is not None
+                 else patch.object(cycle.clock,"now",return_value=self.now))
+  for p in patches:p.start()
+  self.addCleanup(lambda:[p.stop() for p in patches])
+  return cycle.cycle(root=self.root,mode=mode,now=self.now)
+ def reserved(self):
+  return cadence.read_state(self.cadence,self.now)["reserved_tries"]
+ def test_normal_scheduled_publish_without_allowance(self):
+  self.ready()
+  response=self.run_cycle()
+  self.assertEqual(response["status"],"PUBLISHED_READBACK_CONFIRMED")
+  self.assertTrue(response["publication_attempted"])
+  self.assertEqual(self.calls,["refresh","assemble","sync"])
+  self.assertEqual(self.reserved(),48)
+ def test_missing_enable_file_means_zero_work_and_no_slot_spent(self):
+  self.ready(enable=False)
+  with self.assertRaisesRegex(cycle.CycleDenied,"V342_PUBLICATION_NOT_ENABLED"):self.run_cycle()
+  self.assertEqual(self.calls,[]);self.assertFalse(self.cadence.exists())
+ def test_enable_file_deleted_after_install_contains(self):
+  self.ready();pl.disable(self.root)
+  with self.assertRaisesRegex(cycle.CycleDenied,"V342_PUBLICATION_NOT_ENABLED"):self.run_cycle()
+  self.assertEqual(self.calls,[])
+ def test_missing_ledger_stops_before_any_work_and_is_never_created_by_a_run(self):
+  self.ready(enable=False,init=False)
+  pl.state_dir(self.root).mkdir(parents=True,exist_ok=True)
+  pl.enable_path(self.root).write_text(
+   '{"runtime_root_sha256":"'+pl._root_digest(self.root)+'","schema":"V342_PUBLICATION_ENABLE_V1"}',encoding="utf-8")
+  self.assertTrue(pl.enabled(self.root))
+  with self.assertRaisesRegex(cycle.CycleDenied,"V342_PUT_LEDGER_UNAVAILABLE"):self.run_cycle()
+  self.assertEqual(self.calls,[]);self.assertFalse(self.cadence.exists())
+  self.assertFalse(pl.ledger_path(self.root).exists())
+ def test_corrupt_ledger_stops_before_any_work(self):
+  self.ready();pl.ledger_path(self.root).write_text("{broken",encoding="utf-8")
+  with self.assertRaisesRegex(cycle.CycleDenied,"V342_PUT_LEDGER_UNAVAILABLE"):self.run_cycle()
+  self.assertEqual(self.calls,[]);self.assertFalse(self.cadence.exists())
+ def test_recovery_mode_refused_with_clear_code(self):
+  self.ready()
+  with self.assertRaisesRegex(cycle.CycleDenied,"V342_RECOVERY_DISABLED"):self.run_cycle(mode="recovery")
+  self.assertEqual(self.calls,[]);self.assertFalse(self.cadence.exists())
+ def test_cli_prints_the_fixed_code_for_a_refusal(self):
+  import io,contextlib
+  err=io.StringIO()
+  with patch.object(cycle,"runtime_root",return_value=self.root),patch.object(cycle,"verify_worker_binding"),\
+       patch.object(cycle,"config",return_value={}),patch.object(cycle.clock,"now",return_value=self.now),\
+       contextlib.redirect_stderr(err):
+   self.assertEqual(cycle.main(["--runtime-root",str(self.root),"--mode","recovery"]),1)
+  self.assertEqual(err.getvalue().strip(),"V342_SCHEDULED_CYCLE_FAILED code=V342_RECOVERY_DISABLED")
+ def test_outside_slot_window_is_a_skip_even_when_not_enabled(self):
+  self.now=datetime(2026,11,23,5,30,tzinfo=timezone.utc)
+  response=self.run_cycle()
+  self.assertEqual(response["status"],"OUTSIDE_PUBLICATION_WINDOW");self.assertEqual(response["kv_puts"],0)
  def test_source_crash_spends_slot_irrevocably(self):
-  def crash(_):raise RuntimeError("TEST_SYNTHETIC_SOURCE_CRASH")
-  with self.assertRaisesRegex(RuntimeError,"TEST_SYNTHETIC_SOURCE_CRASH"):
-   self.run_with(self.patches(),refresh=crash,
-                 assemble=lambda _:self.stage,syncer=lambda *_:None)
-  ledger=cadence.read_state(self.root/"data/v342-publication/cadence-state.json",self.now)
-  self.assertEqual(ledger["reserved_tries"],48)
-  response=self.run_with(self.patches(),
-   refresh=lambda _:(_ for _ in ()).throw(AssertionError("DUPLICATE_REFRESH")),
-   assemble=lambda _:self.stage,syncer=lambda *_:None)
-  self.assertEqual(response["status"],"DUPLICATE_SCHEDULED_SLOT")
+  self.ready()
+  with patch.object(cycle,"runtime_root",return_value=self.root),patch.object(cycle,"config",return_value={}),\
+       patch.object(cycle,"real_refresh",side_effect=RuntimeError("TEST_SYNTHETIC_SOURCE_CRASH")):
+   with self.assertRaisesRegex(RuntimeError,"TEST_SYNTHETIC_SOURCE_CRASH"):
+    cycle.cycle(root=self.root,now=self.now)
+  self.assertEqual(self.reserved(),48)
+  self.assertEqual(self.run_cycle()["status"],"DUPLICATE_SCHEDULED_SLOT")
+  self.assertEqual(self.calls,[])
  def test_unconfirmed_pointer_consumes_slot_and_refuses_success(self):
+  self.ready()
   with self.assertRaises(cycle.CycleDenied):
-   self.run_with(self.patches(),
-    refresh=lambda _:None,assemble=lambda _:self.stage,
-    syncer=lambda *_:{"status":"PUBLISHED_READBACK_CONFIRMED","pointer_state":"UNCONFIRMED"})
-  ledger=cadence.read_state(self.root/"data/v342-publication/cadence-state.json",self.now)
-  self.assertEqual(ledger["reserved_tries"],48)
+   self.run_cycle(sync=lambda *_:{"status":"PUBLISHED_READBACK_CONFIRMED","pointer_state":"UNCONFIRMED"})
+  self.assertEqual(self.reserved(),48)
  def test_retry_inclusive_plan_over_48_fail_closed(self):
-  with patch.object(cycle,"valid_plan",return_value=({},"synthetic",49)):
-   with self.assertRaises(cycle.CycleDenied):
-    self.run_with(self.patches(valid_plan=False),
-     refresh=lambda _:None,assemble=lambda _:self.stage,
-     syncer=lambda *_:(_ for _ in ()).throw(AssertionError("OVER_CAP_REMOTE")))
-  ledger=cadence.read_state(self.root/"data/v342-publication/cadence-state.json",self.now)
-  self.assertEqual(ledger["reserved_tries"],48)
+  self.ready()
+  def forbidden(*_):raise AssertionError("OVER_CAP_REMOTE")
+  with self.assertRaisesRegex(cycle.CycleDenied,"V342_PLAN_OVER_CADENCE_PER_CYCLE"):
+   self.run_cycle(plan=49,sync=forbidden)
+  self.assertEqual(self.reserved(),48)
+ def test_utc_rollover_between_slot_and_put_is_refused(self):
+  self.ready()
+  def forbidden(*_):raise AssertionError("PUT_AFTER_ROLLOVER")
+  later=self.now+timedelta(days=1)
+  with self.assertRaisesRegex(cycle.CycleDenied,"V342_SLOT_DAY_CHANGED"):
+   self.run_cycle(sync=forbidden,clock_values=[later])
  def test_runtime_root_must_be_exact_installed_location(self):
   with self.assertRaises(cycle.CycleDenied):
    cycle.runtime_root(self.root)
+ def test_no_production_injection_parameters_and_no_allowance_plumbing(self):
+  import inspect
+  self.assertEqual(list(inspect.signature(cycle.cycle).parameters),["root","mode","now"])
+  for name in ("verified_allowance","allowance_file","friend_reserve","actual_signed_sync"):
+   self.assertFalse(hasattr(cycle,name),name)
 class B51WorkerBindingTests(unittest.TestCase):
  """R01C-01: preserved live access mode and push flag are accepted; any other drift is denied."""
  def cfg(self,access="absent",push="absent",gate=True,**over):
@@ -104,7 +158,7 @@ class B51WorkerBindingTests(unittest.TestCase):
                self.cfg("all_friends","false",FREE_RELAY_ENABLED="true")):
    with self.assertRaises(cycle.CycleDenied):self.check(text)
 class B51FriendReserveTests(unittest.TestCase):
- """R01C-05: the publisher account cap leaves room for the Worker friend writes."""
+ """R01C-05: the legacy signed AccountPutCap still honours the friend reserve (module unchanged)."""
  def test_reserve_shrinks_signed_account_cap_and_stops_closed(self):
   from ranking_write_policy import AccountPutCap
   now=datetime(2026,11,24,1,0,tzinfo=timezone.utc)
@@ -124,29 +178,4 @@ class B51FriendReserveTests(unittest.TestCase):
   from ranking_write_policy import AccountPutCap
   for bad in (-1,951,True,1.5,"110"):
    with self.assertRaises(ValueError):AccountPutCap(Path("x"),reserve=bad)
- def test_friend_reserve_follows_deployed_worker_config(self):
-  for mode,expected in (("all_friends",110),("owner_only",0),("absent",0)):
-   with TemporaryDirectory() as d:
-    root=Path(d);(root/"cloud").mkdir()
-    text="[vars]"+chr(10)+("" if mode=="absent" else 'V213_LINE_ACCESS_MODE = "'+mode+'"'+chr(10))
-    (root/"cloud/wrangler.v342.production.toml").write_text(text,encoding="utf-8")
-    self.assertEqual(cycle.friend_reserve(root),expected)
-  with TemporaryDirectory() as d:
-   with self.assertRaises(cycle.CycleDenied):cycle.friend_reserve(Path(d))
- def test_actual_signed_sync_sets_reserve_before_original_sync(self):
-  with TemporaryDirectory() as d:
-   root=Path(d);(root/"cloud").mkdir()
-   (root/"cloud/wrangler.v342.production.toml").write_text('[vars]'+chr(10)+'V213_LINE_ACCESS_MODE = "all_friends"'+chr(10),encoding="utf-8")
-   seen={}
-   def fake_main():
-    seen["reserve"]=cycle.sync.ACTIVE_FRIEND_RESERVE
-    out=Path(cycle.sys.argv[cycle.sys.argv.index("--outcome-path")+1])
-    out.write_text('{"status":"SUCCEEDED","phase":"COMPLETE","pointer_state":"READBACK_CONFIRMED"}',encoding="utf-8")
-    return 0
-   old=cycle.sync.ACTIVE_FRIEND_RESERVE
-   try:
-    with patch.object(cycle.sync,"main",fake_main):
-     cycle.actual_signed_sync(root,root,root/"a.json")
-   finally:cycle.sync.ACTIVE_FRIEND_RESERVE=old
-   self.assertEqual(seen["reserve"],110)
 if __name__=="__main__":unittest.main()

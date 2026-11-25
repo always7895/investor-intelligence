@@ -1,102 +1,30 @@
-# Investor Intelligence 3.4.2 — B37 installed SEC-only runtime
+# Investor Intelligence 3.4.2: SEC-only runtime design
+
+Production design of the v3.4.2 SEC-core publisher and Worker. Live deployment state is recorded only in [STATUS](../state/STATUS.md); this document never proves a deployment. The go-live procedure is `RUNBOOK-V342.md` in the repository root.
 
 ## Product and evidence
-The 3.4.2 core is the original 13-layer Serenity/Leopold/bottleneck
-growth-screening method with SEC accession-bound annual revenue evidence.
-This build is a **release candidate**, not an observed production deployment.
-Annual filing dates, source acquisition dates and the seal publication clock
-are independent. NO_QUOTE (no approved market prices), Sweden PAUSED and
-guidance NOT_VERIFIED are explicit, not zeroes or predictive targets.
-Original frozen B8.2 options-card code/data remain byte-identical. Global
-options coverage expansion is separately tracked under later goal 9.
+The 3.4.2 core is the 13-layer Serenity/Leopold/bottleneck growth-screening method with SEC accession-bound annual revenue evidence, re-ranked unattended with no AI or local model. Annual filing dates, source acquisition dates and the seal publication clock are independent. NO_QUOTE (no approved market prices), Sweden PAUSED and guidance NOT_VERIFIED are explicit states, not zeroes or predictive targets. The frozen options-card code and data stay byte-identical; global options coverage is not part of this release.
 
 ## Installed runtime
-- Default root: %LOCALAPPDATA%/InvestorIntelligence/V213Runtime.
-- Trusted installed outer scheduler:
-  scripts/run_v342_scheduled_publication.ps1 (normal, NOT -PreflightOnly).
-- Original OS-bound protection and run identity:
-  scripts/run_production_sealed_refresh.ps1 -V342SecOnly -RequireApprovedAllowance.
-- Installed SEC-only controller:
-  scripts/v342_cycle.py (validates signed account allowance, runtime source,
-  durable cadence, original seal plan, source age, original signed sync/readback).
-- Original B8.2 12-step orchestration with strict public GET allowlist:
-  scripts/run_v342_sec_refresh.ps1.
-- Source-qualified Top20 and per-company original cohort states:
-  scripts/v342_sec_universe.py.
-- Original 13-core+macro SHA-256 seal/pointer:
-  scripts/v342_sec_seal.py.
-- Original signed sync: scripts/sync_sealed_snapshot_kv.py, invoked in-process
-  by v342_cycle.py to preserve original wrapper PID binding.
-- Read-only diagnostic: scripts/v342_offline_publish_plan.py.
-
-New input/output state lives under data/v342-sec-core and data/v342-snapshots.
-The installed bundle has no dependency on scratch-B35/B36/B37 directory names.
-Python processes use -B. The production wrapper refuses to run unless the
-original approved ROLLOUT allowance exists and matches the account-wide
-950/day cap plus exact Task Scheduler/OS launch proof.
+- Default root: `%LOCALAPPDATA%/InvestorIntelligence/V213Runtime`.
+- Scheduled entry: `scripts/run_v342_scheduled_publication.ps1` starts `scripts/run_production_sealed_refresh.ps1 -V342SecOnly`. There is no signed allowance or HMAC receipt in scheduled mode: the wrapper refuses `-RequireApprovedAllowance` and `-ApprovedAllowancePath` with `V342_SIGNED_ALLOWANCE_NOT_SUPPORTED`.
+- Controller: `scripts/v342_cycle.py` validates the runtime source, the installer-written enable file, the UTC-day PUT ledger, durable cadence, the seal plan and source age, then runs the unchanged sync with readback in-process. Recovery mode is disabled and refused with `V342_RECOVERY_DISABLED`; a missed slot waits for the next one.
+- Refresh and seal: `scripts/run_v342_sec_refresh.ps1` (12-step SEC orchestration, strict public GET allowlist), `scripts/v342_sec_universe.py` (source-qualified Top20 and per-company states), `scripts/v342_sec_seal.py` (13 core objects plus macro, SHA-256 seal, pointer last). Read-only diagnostic: `scripts/v342_offline_publish_plan.py`.
+- State: `<install base>/V342State` (outside the runtime root) holds `put-ledger.json` (reserved before every PUT launch, never refunded; missing or corrupt means zero PUTs) and `publication-enabled.json` (written last by the installer; delete it to contain). Reinstall, rollback and uninstall never reset the day's ledger. Data lives under `data/v342-sec-core` and `data/v342-snapshots`.
+- Python processes use `-B`. The only environment seam is the clock (`V342_CLOCK_UTC`).
 
 ## Scheduled publication and quota
-The **one** trusted Windows task name remains
-InvestorIntelligenceSealedFreshness, now with the 3.4.2 wrapper as its action.
-The required OS trigger is hourly, one MSFT_TaskTimeTrigger PT1H, no random
-delay, offset-aware StartBoundary. The installed Python controller permits a
-PUT publication ONLY once per UTC 01:00, 09:00, 17:00 window, plus no more
-than two separately approved nonrefundable recovery admissions/day. The
-hourly invocation outside those windows returns a safe SKIP. No stale or
-invalid file can reset the ledger, a crash consumes the admission, and a
-same-slot repeat cannot publish.
+One trusted Windows task, `InvestorIntelligenceSealedFreshness`, runs hourly (one MSFT_TaskTimeTrigger PT1H, no random delay). The controller publishes only in the UTC 01:00, 09:00 and 17:00 windows; other hourly runs skip safely. A crash consumes the admission and a same-slot repeat cannot publish.
 
-Original sealed writer: 13 core objects + one macro + one seal + final pointer
-= 16 objects; retry-inclusive <=3 attempts each = 48/write cycle.
-Three normal slots + two approved recovery slots = 5 cycles x 48 = 240
-ranking attempts/day; unchanged original other-products partition <=600,
-so combined conservative partition max <=840 and margin to 950 >=110.
-The original 400 ranking cap, 600 other partition, native signed allowance,
-daily AccountPutCap, O_EXCL reservation and readback gate are unchanged.
-The actual go-live-day U/R/B/N/A signed account evidence and Master release
-acceptance are separate mandatory prerequisites; this code does not create
-or simulate live signatures for deployment.
+Each cycle writes 16 objects (13 core, macro, seal, pointer) with up to 3 attempts each. Three slots give 48 objects a day; the retry-inclusive worst case is 144 attempts. The ledger cap is 240 (`scripts/v342_put_ledger.py`), the other-products partition is at most 600, and the Cloudflare account ceiling is 950 a day.
+
+**Lock busy.** If the operation lock is held, `-V342SecOnly` prints `V342_SCHEDULED_REFRESH_FAILED phase=LOCK code=V342_OPERATION_LOCK_BUSY pointer_state=NOT_ATTEMPTED` and exits 75 before any cadence or ledger work, so the slot is not spent. Legacy mode keeps `SEALED_REFRESH_SKIPPED` and exit 0. The outer `run_v342_scheduled_publication.ps1` maps any non-zero runner exit to `V342_SCHEDULED_PUBLICATION = FAILED` and exit 1.
 
 ## Worker, LINE and options
-Source entry: cloud/src/v213/v342-production-worker.ts.
-Cloudflare config: cloud/wrangler.v342.production.template.toml, which is
-NOT deployed by this executor. owner_only, general/freeform QA OFF, free relay
-OFF, no gateway calls. The actual B37 sealed SEC report has published=true,
-qualification=SEC_ACC_BOUND_SOURCE_QUALIFIED, records=ranks and is bound to
-the original v213 SHA-verified seal/pointer. No offline-preview flag is
-needed. The LINE owner broadcast checks published state, evidence age, owner
-pairing, existing LINE free policy and DO dedupe, and preserves the runtime
-V21_SCHEDULED_PUSH_ENABLED toggle. Its Cloudflare crons are UTC 02/10/18,
-one hour after the three publication windows. LINE Taipei-local quota date is
-used, not a naive UTC calendar date. A repeated run/same sealed version
-does not send twice; ambiguity stays uncertain, not silently retried.
-If an options source is missing, stale, unlicensed or unsealed, the original
-B8.2 options renderer stays behind a verified source/as-of refusal.
+- Worker: `cloud/src/v213/v342-production-worker.ts`; config template `cloud/wrangler.v342.production.template.toml`. Free-form Q&A, compact Q&A, free relay and activation commit are off.
+- LINE access mode is carried from the live configuration (owner and friends); the template does not set it. The Worker serves Top20 and company cards from sealed reports up to 14 hours old (`cloud/src/v213/v342-sec-growth.ts`).
+- Scheduled push exists in code (`cloud/src/v213/v342-broadcast.ts`, crons 02/10/18 UTC) but stays disabled by the carried `V21_SCHEDULED_PUSH_ENABLED="false"`. When enabled it checks published state, evidence age, owner pairing and the LINE free policy, dedupes by sealed version and uses the Taipei-local quota date.
+- If an options source is missing, stale, unlicensed or unsealed, the options renderer refuses with a verified source/as-of message.
 
-## Installer and accepted-source boundary
-install-v342-runtime.ps1 validates the exact SHA256 of every manifest entry.
-The real install requires a separately issued Master HMAC-approved package
-receipt tied to the exact manifest and ZIP, with an expiring approval window.
-A same-parent staged atomic directory promotion retains a previous version
-for rollback and preserves old mutable data; trusted task registration
-readback must succeed before declaring completion. In -ValidateOnly and
--StageOnly mode, no registered task or installed runtime is changed by the
-installer. E25 executor uses disposable B37 roots only.
-
-register-v342-refresh-tasks.ps1 creates the exact trusted hourly OS task
-definition and rolls back schedule registration on failure. Under
--ValidateOnly, it constructs and validates the definition without calling
-Register-ScheduledTask, Disable-ScheduledTask or any live operation.
-
-## Offline acceptance proof
-B37 receipts include the exact original 12-step SEC historical-replay success,
-two distinct original SEC ranking results, full v213 local SHA seal,
-signed-allowance/partition/account-cap execution through a local KV transport
-emulator and two pointer-last readback-confirmed versions. A separate local
-Worker test reads both resulting verified sealed snapshots, renders Top20 and
-a company, and exercises the original LINE free quota/owner/DO-dedupe gates
-through a mock sink: one send per new version, none on repeat, zero real LINE
-calls. Synthetic test OS proof and approved allowance are explicitly marked
-**test-only**, not credentials or proof of a live registered Windows task.
-Production go-live remains subject to independent review, Master acceptance,
-the exact signed account-day ledger and approved installation.
+## Installer
+`install-v342-runtime.ps1` validates the SHA-256 of every manifest entry and requires `-ExpectedSha256` equal to the package ZIP's hash (no receipt ceremony). It stops if the trusted task is running, promotes a staged directory atomically, keeps the previous version for rollback and preserves mutable data; task registration readback must succeed before completion. `-ValidateOnly` and `-StageOnly` change no registered task or installed runtime. `register-v342-refresh-tasks.ps1` creates the exact trusted hourly task and rolls back on failure.

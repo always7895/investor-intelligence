@@ -544,6 +544,11 @@ try { Enter-V213OperationLock -Owner 'SealedRefresh' -TimeoutSeconds 0 | Out-Nul
 catch {
     # No producer or CLI work without the owned operation lock.
     $busy = $_.Exception.Message -like 'V213_OPERATION_LOCK_BUSY;*'
+    # v3.4.2 scheduled mode: a busy lock is an unconfirmed refresh, never a silent success.
+    if ($busy -and $V342SecOnly) {
+        Write-Host 'V342_SCHEDULED_REFRESH_FAILED phase=LOCK code=V342_OPERATION_LOCK_BUSY pointer_state=NOT_ATTEMPTED'
+        exit 75
+    }
     Write-Host ('SEALED_REFRESH_SKIPPED phase=LOCK maintenance=NOT_ADMITTED busy=' + $busy)
     if ($busy) { exit 0 } else { exit 1 }
 }
@@ -563,23 +568,21 @@ $script:IndependentProducts=$null
 $maintenanceAdmitted = $true
 $py = if ($env:PROJECT_PYTHON) { $env:PROJECT_PYTHON } else { 'python' }
 if ($V342SecOnly) {
-    # This trusted wrapper supplies original Task Scheduler/OS PID proof. The
-    # Python child calls the ORIGINAL signed sync in-process, so the proof's
-    # parent PID, task identity, signed allowance/O_EXCL and 950 account gate
-    # remain intact. No model, legacy seven-field publication or fallback.
+    # v3.4.2 unsigned scheduled mode: the Python cycle enforces cadence, the
+    # installer-written enable file and the UTC-day PUT ledger and runs the
+    # unchanged sync in-process. No model, legacy seven-field publication or fallback.
     $cycleCode=1
     try {
-        if (-not $RequireApprovedAllowance) { throw 'V342_SIGNED_ALLOWANCE_MODE_REQUIRED' }
+        if ($RequireApprovedAllowance -or $ApprovedAllowancePath) { throw 'V342_SIGNED_ALLOWANCE_NOT_SUPPORTED' }
         $cyclePath = Join-Path $repo 'scripts\v342_cycle.py'
         if (-not (Test-Path -LiteralPath $cyclePath -PathType Leaf)) { throw 'V342_INSTALLED_CYCLE_MISSING' }
         $argsV342 = @('-B', $cyclePath, '--runtime-root', $repo, '--mode', $(if($V342Recovery){'recovery'}else{'scheduled'}))
-        if ($ApprovedAllowancePath) { $argsV342+=@('--allowance',$ApprovedAllowancePath) }
         $cycleLines = @(& $py @argsV342 2>&1 | ForEach-Object { [string]$_ })
         $cycleCode = $LASTEXITCODE
         # The runner prints only bounded status categories; avoid raw upstream logs.
         foreach($line in $cycleLines) {
             if ($line -match '^\{"(?:kv_plan_max|publication_attempted|pointer_state|real_sync|source|status)' -or
-                $line -match '^V342_SCHEDULED_CYCLE_FAILED$') { Write-Host $line }
+                $line -match '^V342_SCHEDULED_CYCLE_FAILED( code=V342_[A-Z0-9_]{1,60})?$') { Write-Host $line }
         }
         if ($cycleCode -ne 0) { throw 'V342_CYCLE_NOT_CONFIRMED' }
     } catch {

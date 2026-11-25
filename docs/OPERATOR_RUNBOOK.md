@@ -1,3 +1,5 @@
+Superseded for v3.4.2 by RUNBOOK-V342.md (repository root).
+
 # Operator runbook — v3.4.1 candidate
 
 ## 1. Authority and observed-state boundaries

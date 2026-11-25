@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Installed V342 SEC-only cycle. Actual signed scheduled execution, not a preflight stub.
+"""Installed V342 SEC-only cycle. Actual scheduled execution, not a preflight stub.
 
 The trusted Windows schedule launches run_production_sealed_refresh.ps1 with
--V342SecOnly -RequireApprovedAllowance. That wrapper establishes the original
-OS/task-bound launch proof and remains the Python process's direct parent.
-This process runs the real B8.2 12-step SEC adapter, the new SEC growth report
-and original v213 seal, commits the B37 nonrefundable cadence BEFORE any PUT,
-then invokes the unmodified original signed sync implementation in-process.
+-V342SecOnly. This process runs the real B8.2 12-step SEC adapter, the SEC
+growth report and the original v213 seal, commits the B37 nonrefundable cadence
+BEFORE any PUT, then runs the unchanged sync implementation in-process.
+There is no signed allowance: safety is the cadence ledger, a durable UTC-day
+PUT ledger reserved before every PUT launch, and an installer-written enable
+file (scripts/v342_put_ledger.py). Recovery mode is disabled in v3.4.2.
 No generic model, free relay, broker or LINE call exists in this publisher.
 
-Offline dependency injection is via Python API only and cannot be enabled by a
-production CLI flag. Test drivers use a disposable installed runtime and local
-KV/LINE simulators. Never display raw CLI/error streams, credentials or IDs.
+There are no production-reachable injection points: tests patch module functions
+and the only environment seam is the clock (v342_clock). Never display raw
+CLI/error streams, credentials or IDs.
 """
 from __future__ import annotations
 import argparse
@@ -26,13 +27,13 @@ import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
 
-import publication_allowance as signed
 import ranking_write_policy as write_policy
 import sealed_product_policy as products
 import top20_carry_forward as carry
 import v342_cadence as cadence
+import v342_clock as clock
+import v342_put_ledger as put_ledger
 import sync_sealed_snapshot_kv as sync
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -110,44 +111,6 @@ def verify_worker_binding(root:Path)->None:
     except (OSError,ValueError,KeyError,TypeError):
         raise CycleDenied("V342_DEPLOYED_WORKER_CONFIG_INVALID") from None
 
-def friend_reserve(root:Path)->int:
-    """KV PUTs reserved for the Worker's uncoordinated all_friends writes.
-
-    Read from the deployed Worker config (the single source of the access
-    mode): all_friends reserves AccountPutCap.FRIEND_RESERVE_PUTS (110 per UTC
-    day), every other state reserves 0. Fail closed on an unreadable config.
-    """
-    try:
-        with (root/"cloud/wrangler.v342.production.toml").open("rb") as stream:
-            mode=tomllib.load(stream)["vars"].get("V213_LINE_ACCESS_MODE")
-    except (OSError,ValueError,KeyError,TypeError):
-        raise CycleDenied("V342_DEPLOYED_WORKER_CONFIG_INVALID") from None
-    return write_policy.AccountPutCap.FRIEND_RESERVE_PUTS if mode=="all_friends" else 0
-
-def allowance_file(root:Path, now:datetime, mode:str)->Path:
-    # Master-owned approved record, never constructed/signed by this runner.
-    # The filename contains no personal ID and is tied to the UTC nominal slot.
-    day=now.strftime("%Y-%m-%d")
-    hour=now.strftime("%H")
-    prefix="recovery" if mode=="recovery" else "scheduled"
-    return root/"data/v342-approved-allowances"/day/(prefix+"-"+hour+".json")
-
-def verified_allowance(path:Path|None,now:datetime)->signed.ApprovedAllowance:
-    if path is None:raise CycleDenied("V342_SIGNED_DAY_ALLOWANCE_REQUIRED")
-    try:
-        approved=signed.ApprovedAllowance.load(path,now,purpose="ROLLOUT")
-        doc=approved.document
-        cap=doc.get("put_cap")
-        # Original sync additionally validates native launch, master evidence,
-        # O_EXCL claims, partition reservation and account cap on each PUT.
-        if not isinstance(cap,dict) or cap.get("schema")!="G2_DAILY_PUT_CAP_V1" or cap.get("ceiling")!=950:
-            raise CycleDenied("V342_SIGNED_950_CAP_MISSING")
-        if doc.get("approved_r",0)<18 or doc.get("account_allowance",0)<18:
-            raise CycleDenied("V342_SIGNED_BUDGET_INSUFFICIENT")
-        return approved
-    except (signed.AllowanceRejected,OSError,ValueError):
-        raise CycleDenied("V342_SIGNED_ALLOWANCE_REFUSED") from None
-
 def invoke_step(cmd:list[str],cwd:Path,*,seconds:int)->None:
     # No raw stderr, stdout, system/user path or source data is exposed.
     result=subprocess.run(cmd,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
@@ -205,23 +168,22 @@ def valid_plan(run:Path)->tuple[dict,str,int]:
     except (ValueError,KeyError,TypeError,OSError,OverflowError):
         raise CycleDenied("V342_SNAPSHOT_PLAN_INVALID") from None
 
-def actual_signed_sync(root:Path,run:Path,allowance:Path)->dict:
-    # IN-PROCESS original sync keeps the direct parent Windows wrapper identity.
+def actual_sync(root:Path,run:Path)->dict:
+    # IN-PROCESS unchanged sync; its PUT launches are gated by the enable file and
+    # the durable UTC-day PUT ledger (no signed allowance exists in v3.4.2).
     outcome=root/"data/v342-publication/outcomes"/(uuid.uuid4().hex+".json")
     outcome.parent.mkdir(parents=True,exist_ok=True)
-    args=["sync_sealed_snapshot_kv.py","--run-dir",str(run),
-          "--outcome-path",str(outcome),"--require-approved-allowance",
-          "--approved-allowance",str(allowance)]
+    args=["sync_sealed_snapshot_kv.py","--run-dir",str(run),"--outcome-path",str(outcome)]
     original=sys.argv
     out=io.StringIO();err=io.StringIO()
-    # The signed 950 cap must leave room for the Worker's friend writes.
-    sync.ACTIVE_FRIEND_RESERVE=friend_reserve(root)
+    sync.ACTIVE_PUT_GATE=put_ledger.PutGate(root)
     try:
         sys.argv=args
         with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):
             code=sync.main()
     finally:
         sys.argv=original
+        sync.ACTIVE_PUT_GATE=None
     try:
         receipt=json.loads(outcome.read_text(encoding="utf-8"))
     except (OSError,ValueError,TypeError):
@@ -233,52 +195,51 @@ def actual_signed_sync(root:Path,run:Path,allowance:Path)->dict:
             "objects_verified":receipt.get("objects_verified",0),
             "pointer_state":"READBACK_CONFIRMED","real_sync":True}
 
-def cycle(root:Path|None=None,*,mode:str="scheduled",now:datetime|None=None,
-          allowance:Path|None=None,refresh:Callable[[Path],None]|None=None,
-          assemble:Callable[[Path],Path]|None=None,
-          syncer:Callable[[Path,Path,Path],dict]|None=None)->dict:
+def cycle(root:Path|None=None,*,mode:str="scheduled",now:datetime|None=None)->dict:
     root=runtime_root(root)
     config(root)
-    now=now or datetime.now(timezone.utc)
-    now=cadence.utc(now)
-    if mode not in ("scheduled","recovery"):raise CycleDenied("V342_MODE_INVALID")
+    now=cadence.utc(now or clock.now())
+    if mode=="recovery":raise CycleDenied("V342_RECOVERY_DISABLED")
+    if mode!="scheduled":raise CycleDenied("V342_MODE_INVALID")
     ledger=root/"data/v342-publication/cadence-state.json"
     # Read-only check first. A missed scheduled hour is an observed skip, no SEC/
-    # KV/credential action. Scheduler runs hourly for original OS launch proof.
+    # KV/credential action. Scheduler runs hourly.
     try:
         state=cadence.read_state(ledger,now)
-        preliminary,_=cadence.evaluate(state,now,mode,signed_allowance=(mode=="recovery"))
+        preliminary,_=cadence.evaluate(state,now,"scheduled")
     except (cadence.CadenceDenied,OSError,ValueError):
         raise CycleDenied("V342_CADENCE_PREFLIGHT_REJECTED") from None
     if preliminary!="ADMITTED_RESERVED":
         return {"status":preliminary,"publication_attempted":False,"kv_puts":0}
-    allowance=allowance or allowance_file(root,now,mode)
-    verified_allowance(allowance,now)
+    # Containment and ledger health BEFORE the slot is spent or any source/KV
+    # work starts: not enabled, or a missing/corrupt PUT ledger = zero PUTs.
+    if not put_ledger.enabled(root):raise CycleDenied("V342_PUBLICATION_NOT_ENABLED")
+    try:
+        put_ledger.read(put_ledger.ledger_path(root),now)
+    except (put_ledger.LedgerDenied,OSError,ValueError):
+        raise CycleDenied("V342_PUT_LEDGER_UNAVAILABLE") from None
     # Reserve the UTC slot DURABLY before any lengthy acquisition. A stalled
     # refresh, crash, power loss or source failure still consumes this slot:
-    # no delayed retry can bypass the daily 3+2 ceiling.
+    # no delayed retry can bypass the daily ceiling.
     try:
-        decision,_=cadence.admit(ledger,now,mode,signed_allowance=True,commit=True)
+        decision,_=cadence.admit(ledger,now,"scheduled",commit=True)
     except (cadence.CadenceDenied,OSError,ValueError):
         raise CycleDenied("V342_CADENCE_ADMISSION_REFUSED") from None
     if decision!="ADMITTED_RESERVED":
         raise CycleDenied("V342_CADENCE_ALREADY_SPENT")
-    (refresh or real_refresh)(root)
-    run=(assemble or real_assemble)(root)
+    real_refresh(root)
+    run=real_assemble(root)
     if not run.is_dir() or root not in run.resolve().parents:
         raise CycleDenied("V342_STAGED_RUN_OUT_OF_ROOT")
     _,_,attempts=valid_plan(run)
-    # Re-validate approval and current slot AFTER source acquisition; never cross
-    # UTC-day boundaries with a valid old proof.
-    clock=datetime.now(timezone.utc) if refresh is None else now
-    if cadence.utc(clock).date()!=now.date():
+    # Never cross a UTC-day boundary between slot reservation and PUTs.
+    if cadence.utc(clock.now()).date()!=now.date():
         raise CycleDenied("V342_SLOT_DAY_CHANGED")
-    verified_allowance(allowance,clock)
     if attempts>cadence.PUTS_PER_CYCLE:
         raise CycleDenied("V342_PLAN_OVER_CADENCE_PER_CYCLE")
-    # Slot is already durably reserved. The unchanged original signed sync
-    # checks native launch proof, account cap and partition budget per PUT.
-    response=(syncer or actual_signed_sync)(root,run,allowance)
+    # Slot is already durably reserved. Every PUT launch re-checks the enable
+    # file and reserves the UTC-day PUT ledger; partition budgets are unchanged.
+    response=actual_sync(root,run)
     if response.get("status")!="PUBLISHED_READBACK_CONFIRMED" or response.get("pointer_state")!="READBACK_CONFIRMED":
         raise CycleDenied("V342_POINTER_UNCONFIRMED")
     return {"status":"PUBLISHED_READBACK_CONFIRMED","publication_attempted":True,
@@ -289,7 +250,6 @@ def main(argv=None)->int:
     parser=argparse.ArgumentParser()
     parser.add_argument("--runtime-root",type=Path,default=ROOT)
     parser.add_argument("--mode",choices=["scheduled","recovery"],default="scheduled")
-    parser.add_argument("--allowance",type=Path)
     parser.add_argument("--preflight-only",action="store_true")
     args=parser.parse_args(argv)
     try:
@@ -299,11 +259,15 @@ def main(argv=None)->int:
             value={"status":"V342_INSTALLED_PREFLIGHT_OK","executed":False,"kv_puts":0}
         else:
             verify_worker_binding(root)
-            value=cycle(root,mode=args.mode,allowance=args.allowance)
+            value=cycle(root,mode=args.mode)
         # Only safe fixed status codes and counters on stdout; never user data.
         print(json.dumps(value,sort_keys=True,separators=(",",":")))
         return 0
-    except (CycleDenied,subprocess.TimeoutExpired,OSError):
+    except CycleDenied as error:
+        code=str(error)
+        print("V342_SCHEDULED_CYCLE_FAILED"+(" code="+code if re.fullmatch(r"V342_[A-Z0-9_]{1,60}",code) else ""),file=sys.stderr)
+        return 1
+    except (subprocess.TimeoutExpired,OSError,ValueError):
         print("V342_SCHEDULED_CYCLE_FAILED",file=sys.stderr)
         return 1
 if __name__=="__main__":sys.exit(main())

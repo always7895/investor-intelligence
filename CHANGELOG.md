@@ -2,35 +2,17 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
-## v3.4.1 — Unreleased (G1 source candidate; 2026-11-11)
+## v3.4.2 — SEC-core, AI-free (cutover planned 2026-11-26; result in STATUS)
 
-- Port the explicit-Python scheduled collector bootstrap; `SnapshotRoot` is mandatory and child interpreter selection is verified without running a task.
-- Re-pin only the reviewed LINE display-localization source hash; no Worker source, dependency lock, deployment configuration or wire-contract version change.
-- Isolate Windows native test fixtures from protected checkout ancestor names without weakening runtime path refusal. Three existing TAIFEX daily-trigger preimage defects remain open; a smaller failure count is not acceptance.
-- Retire all runner-dependent workflows in source: manual dispatch only, with unconditional job-level refusal. Local source-bound receipts replace runner execution evidence; actual runner/service removal is a separate authorized operation.
-- Add explicit rollout allowance admission for the whole retry-inclusive write plan, durable one-use consumption, account and ranking/market ceilings, UTC day/window checks and per-PUT rechecks. Legacy watchdog retries cannot silently downgrade rollout mode.
-- Add a separate approved recovery-only entry for an exact previously confirmed seal, pinned remote preimage and fresh quiescence. All objects are verified before the one-attempt pointer-last promotion and verified again afterward; timestamps and historical confirmation evidence are preserved.
-- Update release/download verification and operator/workspace procedures. The installed root retains its historical v2.1.3 package identity; source v3.4.1 is not proof of installation, publication or availability of a release asset.
+- Top20 is the SEC accession-bound 13-layer Serenity/Leopold/bottleneck screen, re-ranked unattended with no AI or local model. NO_QUOTE (no approved prices), Sweden PAUSED and guidance NOT_VERIFIED are explicit states, not zeroes.
+- Publication at UTC 01/09/17 only: 16 objects per cycle (13 core, macro, seal, pointer last, readback; up to 3 attempts each), a UTC-day PUT ledger (cap 240) and an enable file; the hourly task `InvestorIntelligenceSealedFreshness` skips safely outside the slots; a busy operation lock exits 75 with one `V342_SCHEDULED_REFRESH_FAILED` line and spends no slot. A busy operation lock in scheduled mode exits 75 with one `V342_SCHEDULED_REFRESH_FAILED` line and spends no slot. KV account ceiling 950/day.
+- LINE: Top20 and company cards for the owner and friends; free-form Q&A removed; scheduled push stays disabled. The Worker serves reports up to 14 h old.
+- Go-live kit: `tools/golive/v342.ps1` (Quiesce, Install, Verify, Rollback, Uninstall, Contain), `RUNBOOK-V342.md`, `kv_snapshot.py`, `render_worker_config.py`, harness `tests/golive`.
+- Package sha256: see its manifest and SHA256SUMS. Deferred to v3.5: global options cards, TAIFEX EOD options, 13F and LITE/MRVL tracking, local-model enrichment.
 
-The G1 report binds the final commit/tree and every gate receipt. **Packaging is blocked while any mandatory gate is unresolved.** Independent review, master bundle equivalence and fresh operator authorization remain outstanding. `release_qualified=false` for a local-source export.
+## v3.4.1 and v3.4.0 — folded into v3.4.2
 
-## v3.4.0 — Unreleased (Stage 2 integrated source candidate)
-
-- **Public options:** non-US/SIVE eligible covered calls (CC), cash-secured puts (CSP) and collars with model-based price limits on wide quotes, exact cent ticks and dated quote/HV bounds; unavailable legs remain refused rather than repriced.
-- **Monthly choice:** nearest standard monthly expiry without a minimum DTE; no annualized-yield floor suppresses an otherwise qualified CC/CSP recommendation.
-- **Ranking and free KV:** publish ranking on confirmed change or a six-hour heartbeat; preserve retry-inclusive independent 400-ranking/600-other-product ledgers, with quotes/options/coverage on the unchanged two-hour market cadence and verified last-good always served.
-- **Failure independence:** healthy market/price/identity products continue publishing when the guidance machine fails, without resetting ranking clocks or changing source observation times.
-- **Corporate actions:** validate chronology and calculate point-in-time eligibility; historical runs omit future-source-dated evidence, and unauthorized entitlements or prices are still withheld.
-- **Documents:** research and operational guidance rewritten and indexed, with status/acceptance boundaries separated from current deployment.
-
-This entry describes offline source integration only: **NOT released, installed, deployed, pushed or Production-approved**. Final integrated review, manifest/catalog alignment, release assets, and current-session operator authorization remain outstanding.
-
-### Documentation changes included in v3.4.0
-
-- Current agent routing, independent review and safety boundaries clarified in source instructions and separately proposed installed control-plane files.
-- Owner decisions since November 8 audited; Stage 1D, R2B ranking cadence/freshness, screener calibration and remaining release work made explicit.
-- Existing safety and research contracts linked to immutable evidence; workspace minimization is a post-release plan, not a deletion.
-- This documentation subset makes no Worker, KV, broker, scheduled task, installed application, release asset or Production mutation.
+- v3.4.1 (G1 candidate) and v3.4.0 (Stage 2 integrated candidate) were never released on their own; their changes shipped in v3.4.2. See Git history for details.
 
 ## v3.3.0 — historical source release
 

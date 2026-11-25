@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """B37 installed runtime R2: deterministic UTC-day admission throttle for SEC sealed publication.
 This adds a NON-REFUNDABLE scheduling ceiling; original ranking 400/market 600
-partitions and signed account allowance remain separate mandatory gates.
+partitions and the UTC-day PUT ledger (v342_put_ledger) remain separate mandatory gates.
 """
 from __future__ import annotations
 import argparse,hashlib,json,os,sys,tempfile
@@ -119,9 +119,9 @@ def proof()->dict:
   "unchanged_other_products_partition_limit":OTHER_PARTITIONS_WORST,
   "deterministic_partition_worst_case_daily":ACCOUNT_WORST,
   "account_target":ACCOUNT_CEILING,"headroom_margin":MARGIN,
-  "signed_account_ledger_evidence":"MASTER_GO_LIVE_DAY_NOT_A_PACKAGE_ARTIFACT",
-  "owner_signed_allowance":"MANDATORY_UNCHANGED",
-  "cadence_state_nonrefundable":True,"additional_external_writes":"REQUIRE_SIGNED_ACCOUNT_DAY_EVIDENCE",
+  "put_ledger":"V342_UTC_DAY_PUT_LEDGER_V1_RESERVED_BEFORE_EVERY_PUT","put_ledger_cap":RANKING_WORST,
+  "signed_allowance":"NOT_USED_V342_UNSIGNED_SCHEDULED_MODE","recovery_mode":"DISABLED",
+  "cadence_state_nonrefundable":True,
   "real_cloudflare_kv_puts":0}
 if __name__=="__main__":
  ap=argparse.ArgumentParser()

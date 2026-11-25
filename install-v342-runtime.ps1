@@ -1,15 +1,18 @@
 # Investor Intelligence 3.4.2 source-package installer (transactional, unattended).
 # E25 executor only runs -ValidateOnly / -StageOnly on its disposable B37 copy.
-# Real install requires an independently issued, HMAC authenticated Master
-# package acceptance, the exact manifest/ZIP hashes and a stopped old task.
+# Real install requires -ExpectedSha256 equal to the ZIP's SHA-256 (the HMAC approval
+# ceremony is retired), the manifest-verified payload and a stopped old task.
 [CmdletBinding()]
 param(
   [string]$SourceRoot='',
   [string]$RuntimeRoot='',
   [string]$ManifestPath='',
   [string]$ArchivePath='',
-  [string]$AcceptancePath='',
+  [string]$ExpectedSha256='',
   [string]$StageRoot='',
+  [string]$TaskName='InvestorIntelligenceSealedFreshness',
+  [string[]]$LegacyTaskNames=@('InvestorIntelligence-v21-MorningRefresh','InvestorIntelligence-v21-EveningRefresh'),
+  [ValidateSet('S4U','Interactive')][string]$LogonType='S4U',
   [switch]$ValidateOnly,
   [switch]$StageOnly
 )
@@ -90,63 +93,6 @@ function Verify-Package {
   }
   return $m
 }
-function Assert-MasterAcceptance([string]$Path){
-  if(!$Path){throw 'V342_MASTER_SIGNED_ACCEPTANCE_REQUIRED'}
-  $Path=[IO.Path]::GetFullPath($Path)
-  Assert-NoReparse $Path
-  if(!(Test-Path -LiteralPath $Path -PathType Leaf) -or
-     (Get-Item -LiteralPath $Path).Length -gt 4096){
-    throw 'V342_MASTER_ACCEPTANCE_NOT_AVAILABLE'
-  }
-  $approval=Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
-  $fields=@($approval.PSObject.Properties.Name)
-  $required=@('schema','archive_sha256','manifest_sha256','approved_utc','expires_utc','signature')
-  $missing=@($required | Where-Object { $fields -cnotcontains $_ })
-  if($fields.Count -ne 6 -or $missing.Count -ne 0){
-    throw 'V342_MASTER_ACCEPTANCE_SCHEMA_INVALID'
-  }
-  if($approval.schema -cne 'V342_MASTER_ACCEPTED_PACKAGE_HMAC_V1' -or
-     $approval.archive_sha256 -cne (Sha $ArchivePath) -or
-     $approval.manifest_sha256 -cne (Sha $ManifestPath)){
-    throw 'V342_MASTER_ACCEPTANCE_TARGET_MISMATCH'
-  }
-  $now=[DateTimeOffset]::UtcNow
-  try{
-    if(([string]$approval.approved_utc) -cnotmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$' -or
-       ([string]$approval.expires_utc) -cnotmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$'){
-      throw 'V342_MASTER_ACCEPTANCE_CLOCK_INVALID'
-    }
-    $issued=[DateTimeOffset]::Parse([string]$approval.approved_utc,
-             [Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AssumeUniversal)
-    $expiry=[DateTimeOffset]::Parse([string]$approval.expires_utc,
-             [Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AssumeUniversal)
-  }catch{throw 'V342_MASTER_ACCEPTANCE_CLOCK_INVALID'}
-  if($issued -gt $now -or $expiry -le $now -or ($expiry-$issued).TotalHours -gt 24){
-    throw 'V342_MASTER_ACCEPTANCE_EXPIRED'
-  }
-  $rawKey=[string]$env:V342_INSTALL_APPROVAL_HMAC_KEY_BASE64
-  if(!$rawKey){throw 'V342_MASTER_SIGNING_KEY_MISSING'}
-  try{$key=[Convert]::FromBase64String($rawKey)}
-  catch{throw 'V342_MASTER_SIGNING_KEY_INVALID'}
-  if($key.Length -lt 32){throw 'V342_MASTER_SIGNING_KEY_INVALID'}
-  $material=@([string]$approval.schema,[string]$approval.archive_sha256,
-    [string]$approval.manifest_sha256,[string]$approval.approved_utc,
-    [string]$approval.expires_utc) -join '|'
-  $hmac=[Security.Cryptography.HMACSHA256]::new($key)
-  try{$computed=$hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes($material))}
-  finally{$hmac.Dispose();[Array]::Clear($key,0,$key.Length)}
-  if([string]$approval.signature -cnotmatch '^[0-9a-f]{64}$'){
-    throw 'V342_MASTER_ACCEPTANCE_SIGNATURE_INVALID'
-  }
-  $expected=New-Object byte[] 32
-  for($i=0;$i -lt 32;$i++){$expected[$i]=[Convert]::ToByte(([string]$approval.signature).Substring(2*$i,2),16)}
-  if($expected.Length -ne $computed.Length){throw 'V342_MASTER_ACCEPTANCE_SIGNATURE_INVALID'}
-  $diff=0
-  for($i=0;$i -lt $expected.Length;$i++){
-    $diff=$diff -bor ($expected[$i] -bxor $computed[$i])
-  }
-  if($diff -ne 0){throw 'V342_MASTER_ACCEPTANCE_SIGNATURE_INVALID'}
-}
 function Copy-VerifiedPayload([string]$Destination,[object]$M){
   Assert-NoReparse $Destination
   if(Test-Path -LiteralPath $Destination){throw 'V342_STAGE_COLLISION'}
@@ -181,12 +127,28 @@ if($StageOnly){
   Write-Output 'V342_INSTALL_STAGED_ONLY = PASS; mutation_limited_to_supplied_staging_root=true; scheduled_tasks_unchanged=true'
   exit 0
 }
-Assert-MasterAcceptance $AcceptancePath
+if($ExpectedSha256 -cnotmatch '^[0-9a-f]{64}$'){throw 'V342_EXPECTED_SHA256_REQUIRED'}
+if((Sha $ArchivePath) -cne $ExpectedSha256){throw 'V342_ARCHIVE_SHA256_MISMATCH'}
 $parent=Split-Path -Parent $RuntimeRoot
 Assert-NoReparse $parent
-$task=Get-ScheduledTask -TaskName 'InvestorIntelligenceSealedFreshness' -ErrorAction SilentlyContinue
+$task=Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 if($task -and [string]$task.State -ceq 'Running'){
   throw 'V342_INSTALL_TRUSTED_TASK_RUNNING'
+}
+# v3.4.2 unsigned scheduled publication is safe only while the installer-written
+# enable file exists. Contain first: remove it before any runtime swap; it is
+# rewritten only as the very last step of a fully successful install. The PUT
+# ledger lives in V342State beside the runtime root (never inside it), so a
+# swap, rollback or reinstall cannot reset the current UTC-day ledger.
+$stateDir=Join-Path $parent 'V342State'
+Assert-NoReparse $stateDir
+$enableFile=Join-Path $stateDir 'publication-enabled.json'
+if(Test-Path -LiteralPath $enableFile -PathType Leaf){Remove-Item -LiteralPath $enableFile -Force -ErrorAction Stop}
+function Invoke-V342Ledger([string]$Command){
+  $python=if($env:PROJECT_PYTHON){$env:PROJECT_PYTHON}else{(Get-Command python -ErrorAction Stop).Source}
+  $script=Join-Path $RuntimeRoot 'scripts\v342_put_ledger.py'
+  & $python -B $script $Command --runtime-root $RuntimeRoot | Out-Null
+  if($LASTEXITCODE -ne 0){throw ('V342_PUT_LEDGER_'+$Command.ToUpperInvariant()+'_FAILED')}
 }
 $tag=[Guid]::NewGuid().ToString('N')
 $stageRoot=Join-Path $parent ('V342.stage.'+$tag)
@@ -209,12 +171,16 @@ try{
   }
   Move-Item -LiteralPath $stageRoot -Destination $RuntimeRoot -ErrorAction Stop
   $swapped=$true
+  # Explicit install-day PUT ledger: created only when absent (seeded with the
+  # cadence tries already reserved today); an existing ledger is validated, never reset.
+  Invoke-V342Ledger 'init'
   $register=Join-Path $RuntimeRoot 'register-v342-refresh-tasks.ps1'
   if(!(Test-Path -LiteralPath $register -PathType Leaf)){throw 'V342_REGISTER_MISSING'}
-  & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $register -RuntimeRoot $RuntimeRoot -ValidateOnly | Out-Null
+  & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $register -RuntimeRoot $RuntimeRoot -TaskName $TaskName -LegacyTaskNames ($LegacyTaskNames -join ',') -LogonType $LogonType -ValidateOnly | Out-Null
   if($LASTEXITCODE -ne 0){throw 'V342_REGISTER_PREFLIGHT_FAILED'}
-  & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $register -RuntimeRoot $RuntimeRoot | Out-Null
+  & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $register -RuntimeRoot $RuntimeRoot -TaskName $TaskName -LegacyTaskNames ($LegacyTaskNames -join ',') -LogonType $LogonType | Out-Null
   if($LASTEXITCODE -ne 0){throw 'V342_REGISTER_COMMIT_FAILED'}
+  Invoke-V342Ledger 'enable'
 }catch{
   # Roll back only paths involved in this exact install; retained old runtime
   # remains under the same parent. No broad cleanup or service restart.
@@ -229,4 +195,4 @@ try{
   }
   throw 'V342_INSTALL_FAILED_WITH_ROLLBACK_ATTEMPT'
 }
-Write-Output 'V342_INSTALLED_AND_REGISTERED = PASS; runtime_rollback_retained=true; signed_account_launch_required=true'
+Write-Output 'V342_INSTALLED_AND_REGISTERED = PASS; runtime_rollback_retained=true; unsigned_utc_day_put_ledger=true; publication_enable_file_written=true'

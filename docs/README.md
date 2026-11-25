@@ -7,6 +7,7 @@ Current source, last recorded deployment observation and open work: [STATUS](../
 ## Start here / 入口
 
 - [README](../README.md)
+- [Official guides and application](OFFICIAL_GUIDES.md)
 - [Changelog](../CHANGELOG.md) — source history, not a download attestation
 - [CONTRIBUTING](../CONTRIBUTING.md)
 - [SECURITY policy](../SECURITY.md)
@@ -40,6 +41,7 @@ Current source, last recorded deployment observation and open work: [STATUS](../
 - [DETAILED_REPORT_CONTRACT](DETAILED_REPORT_CONTRACT.md)
 - [MODEL_RUNTIME_MIGRATION](MODEL_RUNTIME_MIGRATION.md)
 - [LOCAL_RUNTIME_INDEPENDENCE](LOCAL_RUNTIME_INDEPENDENCE.md) — local gateway contract only; no live model qualification; acceptance is STATUS-authoritative
+- [PUBLIC_SOURCE_COVERAGE](PUBLIC_SOURCE_COVERAGE.md)
 - [PUBLIC_UNIVERSE_DISCOVERY](PUBLIC_UNIVERSE_DISCOVERY.md) — 公開市場掛牌識別線索發現與覆蓋邊界（零錄取）
 - [COMPANY_CLAIM_ADMISSION_BRIDGE](COMPANY_CLAIM_ADMISSION_BRIDGE.md) — 類型化公司主張准入橋接規範
 - [PHRASE_ZH_QUALIFIED_PRESENTATION_CONTRACT](PHRASE_ZH_QUALIFIED_PRESENTATION_CONTRACT.md) — design only; no model activation
@@ -56,9 +58,9 @@ Current source, last recorded deployment observation and open work: [STATUS](../
 - [MANUAL_OPTION_CALCULATOR](MANUAL_OPTION_CALCULATOR.md)
 - [GLOBAL_IDENTITY_RESOLVER_V1](GLOBAL_IDENTITY_RESOLVER_V1.md) — 全球證券身分解析器 v1
 - [GLOBAL_EQUITY_LOOKUP](GLOBAL_EQUITY_LOOKUP.md) — 全球個股快查與代號歧義處理
-- [LINE_BOT_QA_SPEC](LINE_BOT_QA_SPEC.md)
-- [LINE_BOT_QA_IMPLEMENTATION](LINE_BOT_QA_IMPLEMENTATION.md)
-- [QA_CAPACITY_CONTRACT](QA_CAPACITY_CONTRACT.md) — development-only; not R75 release acceptance
+- [LINE_BOT_QA_SPEC](LINE_BOT_QA_SPEC.md) — historical: free-form Q&A removed in v3.4.2
+- [LINE_BOT_QA_IMPLEMENTATION](LINE_BOT_QA_IMPLEMENTATION.md) — historical: free-form Q&A removed in v3.4.2
+- [QA_CAPACITY_CONTRACT](QA_CAPACITY_CONTRACT.md) — historical: free-form Q&A removed in v3.4.2; development-only, not R75 release acceptance
 - [FORWARD_COMPARISON_PREMISES_V1](FORWARD_COMPARISON_PREMISES_V1.md) — design only
 - [TOP20_UPSIDE_BRIDGE_V1](TOP20_UPSIDE_BRIDGE_V1.md) — upside ranking and order-realization bridge plan
 - [SOURCE_ACTIVATION_PLAN_V1](SOURCE_ACTIVATION_PLAN_V1.md) — source activation wave plan
@@ -72,6 +74,7 @@ Current source, last recorded deployment observation and open work: [STATUS](../
 - [SOURCE_COVERAGE_MATRIX](SOURCE_COVERAGE_MATRIX.md)
 - [KV_DEPLOYMENT_PREFLIGHT](KV_DEPLOYMENT_PREFLIGHT.md)
 - [METHODOLOGY_ATTRIBUTION](METHODOLOGY_ATTRIBUTION.md)
+- [GIT_HISTORY_PRIVACY_GATES](GIT_HISTORY_PRIVACY_GATES.md)
 - [FINAL_CLEANUP_POLICY](FINAL_CLEANUP_POLICY.md)
 
 ## On-demand methodology / 按需研究方法
@@ -95,7 +98,7 @@ Older deployment/PASS/coverage claims here are scoped to their recorded revision
 - [PHASE5_VALIDATION](PHASE5_VALIDATION.md)
 - [PUBLIC_SOURCE_RIGHTS_REVIEW_20260909](PUBLIC_SOURCE_RIGHTS_REVIEW_20260909.md)
 - [STATUTORY_AUTHORITY_RESOLUTION_V1](STATUTORY_AUTHORITY_RESOLUTION_V1.md) — statutory authority and external citation typing (GOV/CCR provenance)
-- [LINE_ALL_FRIENDS_ACCESS](LINE_ALL_FRIENDS_ACCESS.md) — `V213_LINE_ACCESS_MODE` switch (source-template default `all_friends`; absent/invalid runtime value defaults to `owner_only`), friend-lane limits, privacy invariants, rollout steps
+- [LINE_ALL_FRIENDS_ACCESS](LINE_ALL_FRIENDS_ACCESS.md) — `V213_LINE_ACCESS_MODE` switch (v3.4.2 carries the live value, owner and friends; the v3.4.2 template does not set it, and an absent or invalid runtime value defaults to `owner_only`), friend-lane limits, privacy invariants, rollout steps
 - [OPERATOR_RUNBOOK](OPERATOR_RUNBOOK.md) — fail-closed operator procedures: health, rollbacks, task recreation, incidents, secret rotation, rollouts
 - [V213_NAMED_TUNNEL_DEPLOYMENT_HOTFIX](V213_NAMED_TUNNEL_DEPLOYMENT_HOTFIX.md)
 - [V213_SERENITY_PUBLIC_LOGIC_SOURCE_DIVERSITY.en](V213_SERENITY_PUBLIC_LOGIC_SOURCE_DIVERSITY.en.md)
@@ -116,6 +119,11 @@ Older deployment/PASS/coverage claims here are scoped to their recorded revision
 
 Documentation gate checks links, index and markers, not runtime truth or authorization. Consult [STATUS](../state/STATUS.md) and the independent fixed-source gates before any release or Production action.
 
-## v3.4.1 admission and recovery
+## Sealed publication admission
 
-- [Sealed publication admission and recovery-only contract](SEALED_PUBLICATION_ADMISSION.md)
+- [Sealed publication admission contract](SEALED_PUBLICATION_ADMISSION.md) — legacy signed-allowance and recovery admission design; v3.4.2 scheduled mode has no signed allowance and recovery is disabled (`V342_RECOVERY_DISABLED`)
+- [V342-SEC-ONLY-OFFLINE-CANDIDATE](V342-SEC-ONLY-OFFLINE-CANDIDATE.md) — v3.4.2 SEC-only runtime design: cadence, ledger, lock-busy exit, Worker and LINE behavior
+
+## v3.4.2 go-live
+
+- [RUNBOOK-V342](../RUNBOOK-V342.md) — go-live runbook: cutover, abort rule, readback, contain, rollback, soak (wrapper tools/golive/v342.ps1)

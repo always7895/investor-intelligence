@@ -41,6 +41,10 @@ ACTIVE_ACCOUNT_PUT_CAP = None
 # Worker mode. Set by the V342 cycle from the deployed Worker config; never
 # reset by main() so the reserve survives the per-run state reset.
 ACTIVE_FRIEND_RESERVE = 0
+# v3.4.2 unsigned scheduled publication: an in-process PutGate (enable file +
+# UTC-day PUT ledger, scripts/v342_put_ledger.py) set only by v342_cycle. It is
+# never reachable from the CLI and is reset by the caller, not by main().
+ACTIVE_PUT_GATE = None
 LAST_ADMISSION_REASON = None
 BLOB_PREFIX = "blob:v1:"
 RUN_KEY_TTL_SECONDS = 14 * 86400
@@ -99,25 +103,35 @@ def _run_cli(args: list[str]) -> subprocess.CompletedProcess:
     if args[:3] == ["kv", "key", "put"]:
         # Covers forward objects, retries, and the recovery ONE-SHOT pointer,
         # which calls _run_cli directly. An unsigned/normal path cannot PUT.
-        if ACTIVE_APPROVED_ALLOWANCE is None or ACTIVE_WRITE_RESERVATION is None:
-            raise WriteBudgetUnavailable("G2_950_SIGNED_COUNTER_REQUIRED")
-        now = datetime.now(timezone.utc)
-        ACTIVE_APPROVED_ALLOWANCE.check_launch(now, ACTIVE_WRITE_RESERVATION.selected)
-        cap = ACTIVE_APPROVED_ALLOWANCE.document.get("put_cap")
-        if (not isinstance(cap, dict) or cap.get("schema") != "G2_DAILY_PUT_CAP_V1"
-                or cap.get("utc_day") != now.date().isoformat() or cap.get("ceiling") != 950):
-            raise WriteBudgetUnavailable("G2_950_SIGNED_COUNTER_REQUIRED")
-        if not ACTIVE_WRITE_RESERVATION.launch(now):
-            raise WriteBudgetUnavailable("G2_950_PARTITION_RESERVATION_EXHAUSTED")
-        global ACTIVE_ACCOUNT_PUT_CAP
-        if ACTIVE_ACCOUNT_PUT_CAP is None:
-            ACTIVE_ACCOUNT_PUT_CAP = write_policy.AccountPutCap(
-                LEDGER.with_name("account-kv-put-cap.json"), reserve=ACTIVE_FRIEND_RESERVE)
-        if not ACTIVE_ACCOUNT_PUT_CAP.claim(cap.get("baseline_u"), now):
-            if ACTIVE_WRITE_BUDGET is not None:
-                ACTIVE_WRITE_BUDGET.stop_until_reset(now)
-            raise WriteBudgetUnavailable("G2_950_DAILY_PUT_STOP_CONTAIN")
-        ACTIVE_APPROVED_ALLOWANCE.record_launch(ACTIVE_WRITE_RESERVATION.selected)
+        if ACTIVE_PUT_GATE is not None and ACTIVE_APPROVED_ALLOWANCE is None:
+            # v3.4.2 unsigned mode: enable file + durable UTC-day PUT reservation
+            # BEFORE this launch, then the unchanged partition reservation.
+            if ACTIVE_WRITE_RESERVATION is None:
+                raise WriteBudgetUnavailable("V342_PARTITION_RESERVATION_REQUIRED")
+            if not ACTIVE_PUT_GATE.permit():
+                raise WriteBudgetUnavailable("V342_PUT_GATE_STOP")
+            if not ACTIVE_WRITE_RESERVATION.launch(ACTIVE_PUT_GATE.now()):
+                raise WriteBudgetUnavailable("V342_PARTITION_RESERVATION_EXHAUSTED")
+        else:
+            if ACTIVE_APPROVED_ALLOWANCE is None or ACTIVE_WRITE_RESERVATION is None:
+                raise WriteBudgetUnavailable("G2_950_SIGNED_COUNTER_REQUIRED")
+            now = datetime.now(timezone.utc)
+            ACTIVE_APPROVED_ALLOWANCE.check_launch(now, ACTIVE_WRITE_RESERVATION.selected)
+            cap = ACTIVE_APPROVED_ALLOWANCE.document.get("put_cap")
+            if (not isinstance(cap, dict) or cap.get("schema") != "G2_DAILY_PUT_CAP_V1"
+                    or cap.get("utc_day") != now.date().isoformat() or cap.get("ceiling") != 950):
+                raise WriteBudgetUnavailable("G2_950_SIGNED_COUNTER_REQUIRED")
+            if not ACTIVE_WRITE_RESERVATION.launch(now):
+                raise WriteBudgetUnavailable("G2_950_PARTITION_RESERVATION_EXHAUSTED")
+            global ACTIVE_ACCOUNT_PUT_CAP
+            if ACTIVE_ACCOUNT_PUT_CAP is None:
+                ACTIVE_ACCOUNT_PUT_CAP = write_policy.AccountPutCap(
+                    LEDGER.with_name("account-kv-put-cap.json"), reserve=ACTIVE_FRIEND_RESERVE)
+            if not ACTIVE_ACCOUNT_PUT_CAP.claim(cap.get("baseline_u"), now):
+                if ACTIVE_WRITE_BUDGET is not None:
+                    ACTIVE_WRITE_BUDGET.stop_until_reset(now)
+                raise WriteBudgetUnavailable("G2_950_DAILY_PUT_STOP_CONTAIN")
+            ACTIVE_APPROVED_ALLOWANCE.record_launch(ACTIVE_WRITE_RESERVATION.selected)
     return subprocess.run(
         [*command, *args], cwd=str(CLOUD_DIR), capture_output=True,
         text=True, encoding="utf-8", errors="replace", timeout=300,
