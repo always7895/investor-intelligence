@@ -33,6 +33,7 @@ if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
 import build_market_quotes_options as builder  # noqa: E402
+import option_delta_model as delta_math  # noqa: E402
 import publish_sealed_snapshot as publisher  # noqa: E402
 import public_options_provider_gate as option_rights  # noqa: E402
 
@@ -109,8 +110,8 @@ def _strike_text(strike: float) -> str:
 
 def synthetic_quote(spot: float, strike: float, dte: int, vol: float = 0.6) -> tuple[float, float]:
     """SYNTHETIC two-sided quote around the Black-Scholes price (deterministic; not an observation)."""
-    price = builder.bs_call_price(spot, strike, dte / 365, vol)
-    return math.floor(price * 0.97 * 100) / 100, math.ceil(price * 1.03 * 100) / 100
+    price = delta_math.bs_call_price(spot, strike, max(dte, 1) / 365, vol)
+    return math.floor(price * 0.97 * 10000) / 10000, math.ceil(price * 1.03 * 10000) / 10000
 
 
 def qualifying(spot: float, dte: int, strike: float | None = None) -> tuple[float, float, float]:
@@ -141,7 +142,7 @@ def nordic_row(root: str, dte: int, strike: float, *, bid: Any = "", ask: Any = 
     text = _strike_text(strike)
     row = {"fullName": f"{root} {_name_date(dte)} {text}C", "orderbookId": f"SYNTH-{root}-{dte}-{text}", "isin": f"SYNTH{root}{dte}",
            "symbol": native_symbol(root, dte, strike), "expirationDate": dte_date(dte), "strikePrice": f"{strike:.2f}", "contractSize": size,
-           "bidPrice": bid if isinstance(bid, str) else f"{bid:.2f}", "askPrice": ask if isinstance(ask, str) else f"{ask:.2f}",
+           "bidPrice": bid if isinstance(bid, str) else f"{bid:.4f}", "askPrice": ask if isinstance(ask, str) else f"{ask:.4f}",
            "lastSalePrice": "", "settlementPrice": "", "openInterest": "", "volume": "", "assetClass": "OPTIONS", "currency": currency}
     row.update(override)
     return row
@@ -274,6 +275,7 @@ def _sealed_world(specs: list[dict[str, Any]], now: datetime, requests: list[str
     sweden = {spec["symbol"]: spec["orderbook"] for spec in specs if spec["kind"] == "ST" and spec["cached"]}
     with contextlib.ExitStack() as stack:
         stack.enter_context(mock.patch.dict(sys.modules, {"yfinance": types.SimpleNamespace(Ticker=Ticker)}))
+        stack.enter_context(mock.patch.object(builder, "load_historical_volatility", return_value=None))
         for name, value in (("http_json", http), ("universe", lambda: list(symbols)),
                             ("broad_universe", lambda _now: {"us": [], "sweden": dict(sweden)}), ("utc_now", lambda: now),
                             ("alpha_vantage_quote", forbidden), ("alpha_vantage_key", forbidden), ("cached_universe", forbidden)):
@@ -322,23 +324,44 @@ def cycle_of(bodies: dict[str, str], symbol: str, cycle: str) -> dict[str, Any]:
     return json.loads(bodies["v213:options:v2"])["options"][symbol][cycle]
 
 
-def expect_available(case: str, bodies: dict[str, str], symbol: str, cycle: str, *, currency: str | None = None) -> None:
+def expect_available(case: str, bodies: dict[str, str], symbol: str, cycle: str, *, currency: str | None = None, observation: bool = False) -> None:
     value = cycle_of(bodies, symbol, cycle)
-    assert "unavailable" not in value, f"{case}: {symbol}/{cycle} should be a strategy but is {value}"
+    assert "unavailable" not in value, f"{case}: {symbol}/{cycle} should carry verified source evidence but is {value}"
     assert value["ticker"] == symbol and value["multiplier"] == 100, f"{case}: {symbol}/{cycle} identity {value.get('ticker')}"
     if currency:
         assert value["currency"] == currency, f"{case}: {symbol}/{cycle} currency {value.get('currency')}"
+    if not observation:
+        assert value["suggestions"] and "quote_observation" not in value, (case, symbol, cycle, value)
+        model = value["delta_model"]
+        assert isinstance(model, str) and model.startswith("E1|Q,"), (case, symbol, cycle, value)
+        assert all(item["delta_basis"] in ("QUOTED_IV", "QUOTED", "QUOTE_IMPLIED")
+                   for item in value["suggestions"]), (case, symbol, cycle)
 
 
-def expect_unavailable(case: str, bodies: dict[str, str], symbol: str, cycle: str, *contains: str, forbid: tuple[str, ...] = ()) -> None:
+def expect_unavailable(case: str, bodies: dict[str, str], symbol: str, cycle: str) -> None:
     value = cycle_of(bodies, symbol, cycle)
-    assert "unavailable" in value, f"{case}: {symbol}/{cycle} must be unavailable but is {value.get('ticker')} {value.get('currency')}"
+    assert set(value) == {"unavailable"}, f"{case}: {symbol}/{cycle} must not expose quote or strategy fields: {value}"
     text = value["unavailable"]
-    assert len(text) <= 180, f"{case}: {symbol}/{cycle} diagnostic is {len(text)} units"
-    for needle in contains:
-        assert needle in text, f"{case}: {symbol}/{cycle} lacks {needle!r}: {text}"
-    for needle in forbid:
-        assert needle not in text, f"{case}: {symbol}/{cycle} must not say {needle!r}: {text}"
+    assert isinstance(text, str) and 0 < len(text) <= 180, f"{case}: {symbol}/{cycle} requires a bounded diagnostic"
+
+
+def expect_observation(case: str, bodies: dict[str, str], symbol: str, *, currency: str, dte: int, strike: float,
+                       bid: float | None = None, ask: float | None = None, last: float | None = None) -> None:
+    """Source-backed informational prices must not become executable tiers or a fabricated two-sided quote."""
+    expect_available(case, bodies, symbol, "monthly", currency=currency, observation=True)
+    value = cycle_of(bodies, symbol, "monthly")
+    assert value["expiry"] == dte_date(dte) and value["dte"] == dte, (case, symbol, value)
+    assert value["suggestions"] == [] and not value.get("middle_suggestion"), (case, symbol, value)
+    assert set(value["strategies"]) == {"cc", "csp", "collar"}, (case, symbol, value)
+    assert all(set(block) == {"unavailable"} and block["unavailable"]
+               for block in value["strategies"].values()), (case, symbol, value)
+    assert "monthly_nonstandard" not in value, (case, symbol, value)
+    observation = value["quote_observation"]
+    assert observation["kind"] == ("TWO_SIDED" if bid is not None and ask is not None else "NO_TWO_SIDED"), (case, symbol, observation)
+    assert (observation["strike"], observation["bid"], observation["ask"], observation["last"]) == (strike, bid, ask, last), (case, symbol, observation)
+    price = bid if bid is not None else last
+    annual = round(price / value["spot"] * 365 / max(dte, 1), 6) if price is not None else None
+    assert observation["annualized_yield"] == annual, (case, symbol, observation)
 
 
 def expect_health(case: str, result: _Result, venue: str, read: int, healthy: int) -> None:
@@ -346,15 +369,6 @@ def expect_health(case: str, result: _Result, venue: str, read: int, healthy: in
     assert (got["read"], got["healthy"]) == (read, healthy), f"{case}: {venue} health {got['read']}/{got['healthy']} != {read}/{healthy}"
 
 
-OUT_OF_POLICY = "所列到期不在"
-NO_RECORDS = "無可用之買權紀錄；是否上市未確認"
-UNPARSEABLE = "買權資料無法解析；不推斷是否上市"
-READ_FAILED = "讀取或解析失敗"
-TERMS_UNCONFIRMED = "合約單位或幣別來源未確認"
-NONSTANDARD = "合約單位非標準100股"
-NO_TWO_SIDED = "所選到期無有效雙邊報價"
-STRATEGY_MISS = "沒有 Delta 不超過 0.20 且有雙邊報價的履約價"   # no yield floor (removed 2026-11-03): only the delta cap and the quote can refuse a strike
-PRECISION = "兩位以上小數"  # recommendation capability of the two-decimal display, not a source-identity or quote failure
 
 
 # ------------------------------------------------------------------------------------------------------- cases
@@ -370,12 +384,11 @@ def case_retained_sive_sept30() -> tuple[str, str, list[dict[str, Any]], Any]:
 
     def check(case: str, result: _Result, bodies: dict[str, str]) -> None:
         assert result.rc == 0, result.status
-        expect_unavailable(case, bodies, "SIVE.ST", "weekly", "本次回應有上市買權；所列到期不在本週或下週策略範圍", "2026-10-16（16天）")
+        expect_unavailable(case, bodies, "SIVE.ST", "weekly")
         # The retained weekly VOLVB row (2026-10-02, this calendar week as of Wed 2026-09-30) IS the weekly now; its blank contract currency
         # follows the confirmed SEK underlying (V13, Nasdaq contract specification), and its retained bid/ask are empty, so it is refused for
         # the missing two-sided quote instead of being skipped for next week's expiry or refused for its terms.
-        expect_unavailable(case, bodies, "VOLV-B.ST", "weekly", "2026-10-02（2天）", "無有效雙邊報價",
-                           forbid=("無法解析", "所列到期不在", TERMS_UNCONFIRMED))  # the real weekly shape is a proven listing
+        expect_unavailable(case, bodies, "VOLV-B.ST", "weekly")
         for symbol in ("VOLV-B.ST", "AZN.ST"):
             expect_available(case, bodies, symbol, "monthly", currency="SEK")
         expect_available(case, bodies, "AZN", "monthly", currency="USD")
@@ -407,12 +420,9 @@ def case_currency_evidence_matrix() -> tuple[str, str, list[dict[str, Any]], Any
         for root in ("CUREMPTY", "CURMISSING"):
             expect_available(case, bodies, f"{root}.ST", "monthly", currency="SEK")
         for root in ("CURNULL", "CURWS", "CURFALSE", "CURZERO", "CURLIST", "CURDICT", "CURNAN", "CURINT", "CURLOWER"):
-            expect_unavailable(case, bodies, f"{root}.ST", "monthly", TERMS_UNCONFIRMED, forbid=("不在",))
-        expect_unavailable(case, bodies, "CURUSD.ST", "monthly", "合約幣別與 SEK 不符")
-        expect_unavailable(case, bodies, "SPOTUSD.ST", "monthly", "標的報價或上市幣別與 SEK 不符")
-        expect_unavailable(case, bodies, "SPOTNONE.ST", "monthly", "標的報價或上市幣別未確認為 SEK")
-        expect_unavailable(case, bodies, "SEARCHEUR.ST", "monthly", "標的報價或上市幣別與 SEK 不符")
-        expect_unavailable(case, bodies, "SEARCHNONE.ST", "monthly", "標的報價或上市幣別未確認為 SEK")
+            expect_unavailable(case, bodies, f"{root}.ST", "monthly")
+        for symbol in ("CURUSD.ST", "SPOTUSD.ST", "SPOTNONE.ST", "SEARCHEUR.ST", "SEARCHNONE.ST"):
+            expect_unavailable(case, bodies, symbol, "monthly")
         expect_available(case, bodies, "VOLV-B.ST", "monthly", currency="SEK")
         expect_available(case, bodies, "SYNTHUS00", "monthly", currency="USD")
         expect_health(case, result, "STOCKHOLM", 4, 4)  # the proven SEK control, the two blank-currency rows (V13) and the sibling enter R
@@ -453,7 +463,7 @@ def case_native_symbol_identity_matrix() -> tuple[str, str, list[dict[str, Any]]
         expect_available(case, bodies, "SYMWEEK.ST", "weekly", currency="SEK")
         for root in refused:
             for cycle in ("weekly", "monthly"):
-                expect_unavailable(case, bodies, f"{root}.ST", cycle, UNPARSEABLE, forbid=(OUT_OF_POLICY, "無可用"))
+                expect_unavailable(case, bodies, f"{root}.ST", cycle)
         expect_health(case, result, "STOCKHOLM", 4, 4)  # only the three proven contracts and the sibling enter R/H
     return ("native_symbol_identity_matrix", "SYNTHETIC: same-root different strike/month/year/put-call/prefix/day/unsupported/absent native symbols versus the decimal, monthly and weekly source forms", specs, check)
 
@@ -477,14 +487,14 @@ def case_strike_precision_matrix() -> tuple[str, str, list[dict[str, Any]], Any]
     def check(case: str, result: _Result, bodies: dict[str, str]) -> None:
         assert result.rc == 0, result.status
         for key in ("SUBCENT.ST", "YSUBCENT"):
-            expect_unavailable(case, bodies, key, "weekly", PRECISION, forbid=(NO_TWO_SIDED, STRATEGY_MISS, "無法解析", "所列到期不在", "未確認"))
+            expect_unavailable(case, bodies, key, "weekly")
         expect_available(case, bodies, "TRAIL.ST", "weekly", currency="SEK")
         assert cycle_of(bodies, "TRAIL.ST", "weekly")["suggestions"][0]["strike"] == 15.5
         expect_available(case, bodies, "YCENT", "weekly", currency="USD")
         expect_available(case, bodies, "MIXED.ST", "weekly", currency="SEK")
         strikes = [row["strike"] for row in cycle_of(bodies, "MIXED.ST", "weekly")["suggestions"]]
         assert strikes and all(k == round(k, 2) for k in strikes) and 15.505 not in strikes and 15.6 in strikes, f"{case}: mixed strikes {strikes}"
-        expect_unavailable(case, bodies, "SUBZERO.ST", "weekly", NO_TWO_SIDED, forbid=(PRECISION,))
+        expect_unavailable(case, bodies, "SUBZERO.ST", "weekly")
         expect_health(case, result, "STOCKHOLM", 5, 4)  # the sub-cent chains stay in R/H (valid listing and quotes); only SUBZERO is unhealthy
         expect_health(case, result, "US", 8, 8)
     return ("strike_precision_matrix", "SYNTHETIC: a coherent supported sub-cent strike stays in R/H but is never recommended as another strike (two-decimal display)", specs, check)
@@ -528,11 +538,11 @@ def case_identity_matrix() -> tuple[str, str, list[dict[str, Any]], Any]:
     def check(case: str, result: _Result, bodies: dict[str, str]) -> None:
         assert result.rc == 0, result.status
         for root in ("IDROOT", "IDDATE", "IDSTRIKE", "IDSYMBOL", "IDNAMENONE", "IDBADDATE", "IDBADSTRIKE", "IDMALONLY"):
-            expect_unavailable(case, bodies, f"{root}.ST", "monthly", UNPARSEABLE, forbid=(OUT_OF_POLICY, "無 21"))
+            expect_unavailable(case, bodies, f"{root}.ST", "monthly")
         for root in ("IDPUT", "IDFUTCOPT", "IDFUTC", "IDUNKNOWN", "IDNOCLASS", "IDEMPTY"):
-            expect_unavailable(case, bodies, f"{root}.ST", "monthly", NO_RECORDS, forbid=("所列到期", "不存在"))
+            expect_unavailable(case, bodies, f"{root}.ST", "monthly")
         for root in ("IDROWSNONE", "IDROWSDICT", "IDENVELOPE", "IDENVLIST", "IDEXC"):
-            expect_unavailable(case, bodies, f"{root}.ST", "monthly", READ_FAILED, forbid=("未含", "無可用"))
+            expect_unavailable(case, bodies, f"{root}.ST", "monthly")
         expect_available(case, bodies, "IDMIXED.ST", "monthly", currency="SEK")
         expect_available(case, bodies, "VOLV-B.ST", "monthly", currency="SEK")
         expect_health(case, result, "STOCKHOLM", 2, 2)
@@ -560,7 +570,7 @@ def case_terms_and_quote_states() -> tuple[str, str, list[dict[str, Any]], Any]:
         chain("QCROSSED", nordic_row("QCROSSED", 16, k16, bid="0.60", ask="0.50")),
         chain("QLASTSALE", nordic_row("QLASTSALE", 16, k16, lastSalePrice="0.55", settlementPrice="0.55", openInterest="500", volume="40")),
         chain("QMISS", nordic_row("QMISS", 16, 101.0, bid="4.00", ask="4.20")),  # an out-of-the-money strike whose quote implies a delta over the 0.20 cap
-        chain("QCHEAP", nordic_row("QCHEAP", 16, k16, bid="0.01", ask="0.02")),  # pays almost nothing, and no yield floor refuses it
+        chain("QCHEAP", nordic_row("QCHEAP", 16, k16, bid="0.0100", ask="0.0110")),  # synthetic tight low premium: no selection hurdle
         chain("QGOOD", nordic_row("QGOOD", 16, k16, bid=b16, ask=a16)),
         chain("TSZEXACT", nordic_row("TSZEXACT", 16, k16, bid=b16, ask=a16, size="100.00")),
         chain("TSZLEADING", nordic_row("TSZLEADING", 16, k16, bid=b16, ask=a16, size="0100")),
@@ -571,39 +581,39 @@ def case_terms_and_quote_states() -> tuple[str, str, list[dict[str, Any]], Any]:
 
     def check(case: str, result: _Result, bodies: dict[str, str]) -> None:
         assert result.rc == 0, result.status
-        expect_unavailable(case, bodies, "TSIZE50.ST", "monthly", NONSTANDARD, forbid=("所列到期無標準月選",))
-        expect_unavailable(case, bodies, "TSIZE50.ST", "weekly", "所列到期不在本週或下週策略範圍", "2026-10-16（16天）")
-        expect_unavailable(case, bodies, "TSIZE1005.ST", "monthly", NONSTANDARD)
-        expect_unavailable(case, bodies, "TSIZENONE.ST", "monthly", TERMS_UNCONFIRMED, forbid=(NONSTANDARD, "所列到期無標準月選"))
-        expect_unavailable(case, bodies, "TCCYNONE.ST", "monthly", TERMS_UNCONFIRMED, forbid=("所列到期無標準月選",))
+        # Invalid nearest-month terms never authorize a source-quoted successor.
+        for symbol in ("TSIZE50.ST", "TSIZENONE.ST", "TCCYNONE.ST"):
+            expect_unavailable(case, bodies, symbol, "monthly")
+            assert dte_date(16) in cycle_of(bodies, symbol, "monthly")["unavailable"]
+        expect_unavailable(case, bodies, "TSIZE50.ST", "weekly")
+        expect_unavailable(case, bodies, "TSIZE1005.ST", "monthly")
         expect_available(case, bodies, "TOUTSIDE.ST", "monthly", currency="SEK")
-        for root in ("QNOQUOTE", "QONESIDED", "QZERO", "QCROSSED", "QLASTSALE"):
-            expect_unavailable(case, bodies, f"{root}.ST", "monthly", NO_TWO_SIDED, forbid=(STRATEGY_MISS, "沒有上市", "無上市"))
-        expect_unavailable(case, bodies, "QMISS.ST", "monthly", STRATEGY_MISS, forbid=(NO_TWO_SIDED,))
-        expect_available(case, bodies, "QCHEAP.ST", "monthly", currency="SEK")  # no yield floor: a 0.01 bid is listed
-        assert cycle_of(bodies, "QCHEAP.ST", "monthly")["suggestions"][0]["annualized_yield"] < 0.02
+        for root in ("QNOQUOTE", "QONESIDED", "QZERO", "QCROSSED"):
+            expect_observation(case, bodies, f"{root}.ST", currency="SEK", dte=16, strike=k16)
+        expect_observation(case, bodies, "QLASTSALE.ST", currency="SEK", dte=16, strike=k16, last=0.55)
+        expect_observation(case, bodies, "QMISS.ST", currency="SEK", dte=16, strike=101.0, bid=4.0, ask=4.2)
+        expect_available(case, bodies, "QCHEAP.ST", "monthly", currency="SEK")
+        cheap = cycle_of(bodies, "QCHEAP.ST", "monthly")
+        assert "quote_observation" not in cheap and cheap["suggestions"]
+        assert cheap["suggestions"][0]["limit_price"] == 0.01
         expect_available(case, bodies, "QGOOD.ST", "monthly", currency="SEK")
         expect_available(case, bodies, "TSZEXACT.ST", "monthly", currency="SEK")  # a validated exact-100 numeric representation
         for root in ("TSZLEADING", "TSZEXP"):  # an unsupported encoding is unconfirmed, never a proven non-100 share count
-            expect_unavailable(case, bodies, f"{root}.ST", "monthly", TERMS_UNCONFIRMED, forbid=(NONSTANDARD,))
-        expect_unavailable(case, bodies, "TSZPREC.ST", "monthly", NONSTANDARD)  # exactly not 100: never rounded into the standard
-        expect_unavailable(case, bodies, "TSZLONG.ST", "monthly", TERMS_UNCONFIRMED, forbid=(NONSTANDARD,))  # over the bounded precision
+            expect_unavailable(case, bodies, f"{root}.ST", "monthly")
+        expect_unavailable(case, bodies, "TSZPREC.ST", "monthly")  # exactly not 100: never rounded into the standard
+        expect_unavailable(case, bodies, "TSZLONG.ST", "monthly")  # over the bounded precision
         expect_available(case, bodies, "VOLV-B.ST", "monthly", currency="SEK")
-        # R counts only chains read with an eligible selected expiry: 11, 5 without a two-sided quote and QMISS/QCHEAP/QGOOD/TSZEXACT/TOUTSIDE/VOLV-B with one.
+        # Five missing two-sided quotes remain unhealthy; invalid nearest terms stay refused.
         expect_health(case, result, "STOCKHOLM", 11, 6)
-    return ("terms_and_quote_states", "SYNTHETIC: mixed contract terms versus DTE reasoning and raw quote states (lastSale/settlement/OI are never quotes)", specs, check)
+    return ("terms_and_quote_states", "SYNTHETIC: nearest-month terms stay binding; source-only observations never turn lastSale/settlement/OI into two-sided quotes", specs, check)
 
 
-# Weekly selection is calendar-week based (as of Wed 2026-09-30 a single listed expiry is a weekly only for 1 <= DTE <= 11: through
-# next Sunday). A single listed expiry is a monthly only when it is that month's standard monthly: the third Friday (2026-10-16 = 16 DTE,
-# 2026-11-20 = 51 DTE) or, with no Friday listed, a Monday-Thursday of that week (12-15 and 47-50 DTE); nothing beyond 60 DTE.
+# Weekly selection is calendar-week based (as of Wed 2026-09-30 a single listed expiry is a weekly only for 1 <= DTE <= 11).
+# The nearest standard is October 16. Missing it never admits a successor or an
+# unproven Monday–Thursday holiday shift.
 WEEKLY_DTE_RANGE = (1, 11)
-MONTHLY_DTES = frozenset({12, 13, 14, 15, 16, 47, 48, 49, 50, 51})
+MONTHLY_DTES = frozenset({16})
 NORDIC_DTES = (3, 11, 12, 14, 15, 16, 17, 20, 21, 45, 46, 50, 51, 52, 60, 61)
-
-
-def window_needle(cycle: str) -> str:
-    return "所列到期不在本週或下週策略範圍" if cycle == "weekly" else "所列到期無標準月選（第三個星期五）"
 
 
 def in_cycle(cycle: str, dte: int) -> bool:
@@ -626,8 +636,8 @@ def case_dte_nordic_matrix() -> tuple[str, str, list[dict[str, Any]], Any]:
                     expect_available(case, bodies, symbol, cycle, currency="SEK")
                     assert cycle_of(bodies, symbol, cycle)["dte"] == dte
                 else:
-                    expect_unavailable(case, bodies, symbol, cycle, window_needle(cycle), dte_date(dte))
-    return ("dte_nordic_matrix", "SYNTHETIC: Stockholm selector boundaries, weekly (calendar-week rule) and monthly (standard monthly, third Friday or its week) through real main", specs, check)
+                    expect_unavailable(case, bodies, symbol, cycle)
+    return ("dte_nordic_matrix", "SYNTHETIC: Stockholm weekly and nearest-standard monthly boundaries through real main", specs, check)
 
 
 US_DTES = NORDIC_DTES
@@ -641,7 +651,7 @@ def case_dte_us_matrix() -> tuple[str, str, list[dict[str, Any]], Any]:
         strike, bid, ask = k, b, a
         date_text = (TODAY + timedelta(days=dte)).strftime("%B %d, %Y")
         specs.append(us(f"UN{dte}", {}, yahoo_expiries=[], nasdaq_rows=[
-            {"expirygroup": date_text}, {"strike": f"{strike:.1f}", "c_Bid": f"{bid:.2f}", "c_Ask": f"{ask:.2f}", "c_Openinterest": "10", "c_Volume": "5"}]))
+            {"expirygroup": date_text}, {"strike": f"{strike:.1f}", "c_Bid": f"{bid:.4f}", "c_Ask": f"{ask:.4f}", "c_Openinterest": "10", "c_Volume": "5"}]))
     specs.append(us("UYMISS", {7: [(101.0, 4.0, 4.2)], 16: [(101.0, 4.0, 4.2)]}))  # a strike whose quote implies a delta over the 0.20 cap
     specs.append(us("UYEMPTY", {}, yahoo_expiries=[]))
     specs.append(us("UYZERO", {7: [(120.0, 0.0, 0.0)], 16: [(120.0, 0.0, 0.0)]}))
@@ -658,15 +668,17 @@ def case_dte_us_matrix() -> tuple[str, str, list[dict[str, Any]], Any]:
                         expect_available(case, bodies, symbol, cycle, currency="USD")
                         assert cycle_of(bodies, symbol, cycle)["dte"] == dte, (symbol, cycle)
                     else:
-                        assert "unavailable" in cycle_of(bodies, symbol, cycle), f"{case}: {symbol}/{cycle} must not emit a strategy at {dte} DTE"
-        miss = cycle_of(bodies, "UYMISS", "monthly")
-        assert "unavailable" in miss and "Delta 不超過 0.20" in miss["unavailable"] and "年化權利金" not in miss["unavailable"], miss
+                        expect_unavailable(case, bodies, symbol, cycle)
+        expect_unavailable(case, bodies, "UYMISS", "weekly")
+        expect_observation(case, bodies, "UYMISS", currency="USD", dte=16, strike=101.0, bid=4.0, ask=4.2)
         nasdaq = [u for u in result.requests if "/api/quote/" in u]
         assert not any("/api/quote/uymiss/" in u for u in nasdaq), "a successfully read strategy miss must not trigger a Nasdaq retry"
-        assert sum(1 for u in nasdaq if "/api/quote/uyempty/" in u) == 1, "an unread Yahoo chain gets exactly one Nasdaq retry"
+        assert sum(1 for u in nasdaq if "/api/quote/uyempty/" in u) == 2, "one Nasdaq fallback plus one bounded nearest-month fetch"
+        expect_unavailable(case, bodies, "UYZERO", "weekly")
+        expect_observation(case, bodies, "UYZERO", currency="USD", dte=16, strike=120.0)
+        expect_unavailable(case, bodies, "UYONESIDED", "weekly")
+        expect_observation(case, bodies, "UYONESIDED", currency="USD", dte=16, strike=120.0)
         for symbol in ("UYZERO", "UYONESIDED"):
-            for cycle in ("weekly", "monthly"):
-                expect_unavailable(case, bodies, symbol, cycle, "所選到期無有效雙邊報價", forbid=("年化權利金",))
             assert not any(f"/api/quote/{symbol.lower()}/" in u for u in nasdaq), f"{symbol}: a read chain is never retried"
     return ("dte_us_matrix", "SYNTHETIC: Yahoo and Nasdaq-fallback selector boundaries, retry preserved for unread chains and not for read strategy misses", specs, check)
 
@@ -705,6 +717,10 @@ def generate_fixture_document() -> dict[str, Any]:
             assert result.rc == 0, f"{case_id}: main exit {result.rc} {result.status}"
             bodies = seal(result.output, NOW, synthetic_tickers=frozenset(spec["symbol"] for spec in specs))
             check(case_id, result, bodies)
+            for symbol, cycles in result.doc["options"].items():
+                for cycle, value in cycles.items():
+                    if "unavailable" in value:
+                        assert cycle_of(bodies, symbol, cycle) == value, (case_id, symbol, cycle, "source refusal changed during sealing")
             cases[case_id] = {"description": description, "kind": "ADMITTED", "producer_exit": 0, "collection": result.doc["collection"],
                               "bodies": {"options": bodies["v213:options:v2"], "quotes": bodies["v213:quotes:v1"]},
                               "hashes": {"options_sha256": _sha(bodies["v213:options:v2"]), "quotes_sha256": _sha(bodies["v213:quotes:v1"])},

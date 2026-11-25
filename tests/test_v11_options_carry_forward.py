@@ -32,7 +32,7 @@ from validate_v213_market_products import MarketProductValidationError, validate
 
 UTC = timezone.utc
 STAMP_IN = "2026-10-13T15:00:00Z"
-WEEKLY, MONTHLY = "2026-10-16", "2026-10-16"  # as of Tue 2026-10-13 the weekly and the nearest standard monthly (third Friday) are the same expiry
+WEEKLY, MONTHLY = "2026-10-16", "2026-11-20"  # 2026-10-16 is <7DTE, so monthly moves to November third Friday
 
 
 class Harness(unittest.TestCase):
@@ -90,12 +90,12 @@ class CarryThroughTheProducerTests(Harness):
         self.assertEqual(code, 0, status)
         self.assertEqual(status["carry_forward"]["carried"], 20)  # T00..T09, weekly and monthly
         for symbol in (f"T{index:02d}" for index in range(10)):
-            for period, expiry in (("weekly", WEEKLY), ("monthly", MONTHLY)):
+            for period in ("weekly", "monthly"):
                 carried = off["options"][symbol][period]
                 original = live["options"][symbol][period]
                 self.assertEqual(carried["quote_basis"], "previous_session_last", (symbol, period))
                 self.assertEqual((carried["expiry"], carried["timestamp"], carried["spot"], carried["dte"], carried["asof_date"]),
-                                 (expiry, STAMP_IN, 100.0, original["dte"], "2026-10-13"))
+                                 (WEEKLY, STAMP_IN, 100.0, original["dte"], "2026-10-13"))
                 self.assertEqual({key: value for key, value in carried.items() if key != "quote_basis"},
                                  {key: value for key, value in original.items() if key != "quote_basis"})  # nothing recomputed or modelled
                 validate_covered_call_cycle(carried, evaluated_at=OFF_SESSION, document_at=off["generated_at"], period=period, allow_previous_session=True)
@@ -131,13 +131,20 @@ class CarryThroughTheProducerTests(Harness):
         # to 2026-11-20 (the October monthly has passed), so the capture (another expiry) is carried for neither.
         saturday = datetime(2026, 10, 17, 15, 0, tzinfo=UTC)
         _, _, document = self.run_main(saturday, chains(ZERO_ROWS, GOOD0=ITM_ROWS, GOOD1=ITM_ROWS))
-        for period in ("weekly", "monthly"):
-            self.assertIn("unavailable", document["options"]["T00"][period])
-            self.assertNotEqual(document["options"]["T00"][period].get("expiry"), WEEKLY)
-        # Six hours later the capture is older than four days: nothing is carried.
+        weekly = document["options"]["T00"]["weekly"]
+        self.assertIn("unavailable", weekly)  # its Friday has expired, new week cannot use the old contract
+        monthly = document["options"]["T00"]["monthly"]
+        self.assertNotEqual(monthly.get("quote_basis"), "previous_session_last")  # the October standard capture has expired
+        self.assertEqual(monthly.get("expiry"), MONTHLY)
+        # Six hours later: age over four days => no carry, but live last-price observation remains labeled as such.
         _, _, document = self.run_main(saturday + timedelta(hours=6), chains(ZERO_ROWS, GOOD0=ITM_ROWS, GOOD1=ITM_ROWS))
-        for period in ("weekly", "monthly"):
-            self.assertIn("unavailable", document["options"]["T00"][period])
+        self.assertIn("unavailable", document["options"]["T00"]["weekly"])
+        old_month = document["options"]["T00"]["monthly"]
+        self.assertNotEqual(old_month.get("quote_basis"), "previous_session_last")
+        if "quote_observation" in old_month:
+            self.assertEqual(old_month["quote_observation"]["kind"], "NO_TWO_SIDED")
+        else:
+            self.assertIn("unavailable", old_month)
 
     def test_a_malformed_or_foreign_state_file_carries_nothing(self) -> None:
         self.in_session_run()
@@ -187,6 +194,8 @@ class CarryThroughTheProducerTests(Harness):
         tamper("foreign provider", lambda c: c.__setitem__("provider_id", "occ_public_market_data"))
         tamper("already carried basis", lambda c: c.__setitem__("quote_basis", "previous_session_last"))
         tamper("no identity", lambda c: c.pop("provider_id"))
+        tamper("missing common model", lambda c: c.pop("delta_model"))
+        tamper("forged side model basis", lambda c: c.__setitem__("delta_model", "E1|X,0,-|Q,0,-"))
 
     def test_the_catalog_must_admit_the_capture_and_the_carried_basis_itself(self) -> None:
         # No policy that admits Yahoo (the repository catalog before the operator entry, or after a revert): nothing is captured or carried.
@@ -302,7 +311,7 @@ class CarryUnitTests(unittest.TestCase):
         self.policy = support.yahoo_policy()
 
     def capture(self, expiry: str, dte: int, *, at: datetime = IN_SESSION, period: str = "weekly", week: str | None = "CURRENT") -> dict[str, Any]:
-        rows = [{"strike": 115.0, "bid": 0.9, "ask": 1.0, "delta": 0.1, "iv": None, "oi": 10, "volume": 1}]
+        rows = [{"strike": row.strike, "bid": row.bid, "ask": row.ask, "oi": 10, "volume": 1} for row in cases.good_rows(dte)]
         return builder.cycle_result("T00", expiry, dte, 100.0, rows, currency="USD", source="Yahoo Finance option chain (unofficial, delayed)",
                                     provenance=f"https://finance.yahoo.com/quote/T00/options?date={expiry}", rights=builder.YAHOO_RIGHTS_LABEL,
                                     stamp=at.strftime("%Y-%m-%dT%H:%M:%SZ"), asof=rules.exchange_date(at, "US").isoformat(), week=week,
@@ -316,6 +325,25 @@ class CarryUnitTests(unittest.TestCase):
         health = [{"venue": "US", "underlying": "T00", "expiry": expiry, "cycle": period, "status": "READ", "read": True, "two_sided": False}]
         state.apply(options, health, now)
         return options["T00"][period]
+
+    def test_source_date_survives_capture_storage_and_carry_without_using_evaluation_day(self) -> None:
+        captured_at = datetime(2026, 11, 6, 15, 0, tzinfo=UTC)
+        later = datetime(2026, 11, 9, 5, 50, 30, tzinfo=UTC)
+        cycle = self.capture("2026-11-20", 14, at=captured_at, period="monthly", week=None)
+        cycle["source_quote_date"] = "2026-11-05"
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "carry.json"
+            state = carry.CarryForward(path, policy=self.policy)
+            self.assertEqual(state.capture({"T00": {"monthly": cycle}}, captured_at), 1)
+            self.assertTrue(state.save(captured_at))
+            retained = carry.load_state(path, later)["T00"]["monthly"]
+        carried = self.apply(retained, later, "2026-11-20", "monthly")
+        self.assertEqual(carried["source_quote_date"], "2026-11-05")
+        self.assertEqual(carried["asof_date"], "2026-11-06")
+        self.assertEqual(carried["timestamp"], "2026-11-06T15:00:00Z")
+        self.assertEqual(carried["quote_basis"], "previous_session_last")
+        for bad_day in ("2026-11-09", "2026-02-30", None):
+            self.assertIn("unavailable", self.apply({**cycle, "source_quote_date": bad_day}, later, "2026-11-20", "monthly"))
 
     def test_an_expiry_day_capture_is_carried_until_the_close_and_never_after(self) -> None:
         cycle = self.capture("2026-10-13", 0)
@@ -358,7 +386,7 @@ class CarryUnitTests(unittest.TestCase):
 
     def test_unadmitted_cycles_are_never_captured(self) -> None:
         state = carry.CarryForward(Path(tempfile.gettempdir()) / "v11-unused-state.json", policy=self.policy)
-        rows = [{"strike": 115.0, "bid": 0.9, "ask": 1.0, "delta": 0.1, "iv": None, "oi": 10, "volume": 1}]
+        rows = [{"strike": row.strike, "bid": row.bid, "ask": row.ask, "oi": 10, "volume": 1} for row in cases.good_rows(3)]
         stamp = IN_SESSION.strftime("%Y-%m-%dT%H:%M:%SZ")
         nasdaq = builder.cycle_result("T00", "2026-10-16", 3, 100.0, rows, currency="USD", source="Nasdaq US option chain (fallback)",
                                       provenance="https://www.nasdaq.com/x", rights="candidate_local_review", stamp=stamp, asof="2026-10-13")

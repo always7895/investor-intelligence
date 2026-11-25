@@ -93,6 +93,12 @@ function validationStatus(code: string): number {
 }
 
 export async function freeRelayRequestEnv(env: V213ProductionEnv): Promise<V213ProductionEnv> {
+  // B35 runtime: never acquire a model route or inject a general-QA handler.
+  if (env.V342_SEC_ONLY_MODE === "true") return { ...env,
+    [V211_GENERAL_QA]: undefined, [V211_TOP20_REPORT]: undefined,
+    FREE_RELAY_ENABLED: "false", LOCAL_LLM_BASE_URL: "",
+    LOCAL_LLM_ALLOWED_HOSTS: "", LOCAL_LLM_MODEL: "", LOCAL_LLM_SHARED_SECRET: "", LOCAL_LLM_API_KEY: "",
+  };
   // v213 uses one compact path. Explicit false is an operational rollback,
   // not a second model or paid fallback. Legacy qa.ts safety checks still run.
   const handler = env.V213_COMPACT_QA_ENABLED !== "false" ? compactGeneralAnswer : undefined;

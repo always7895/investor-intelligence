@@ -216,7 +216,7 @@ ALLOWED_RECEIPT_KEYS = {
     "issuer", "checked_at", "status", "guidance_document_id", "guidance_published_date",
     "anchor_end", "coverage", "channels", "later_documents", "digest"
 }
-ALLOWED_CHANNEL_KEYS = {"kind", "url", "status", "checked_through", "complete"}
+ALLOWED_CHANNEL_KEYS = {"kind", "url", "status", "checked_through", "complete", "public_http_error"}
 ALLOWED_LATER_DOC_KEYS = {"channel", "date", "id", "label", "disposition"}
 
 
@@ -339,6 +339,10 @@ def recompute_receipt_status(
     if cutoff_day and chk_at.date() > cutoff_day:
         return "FRESHNESS_UNVERIFIED"
 
+    # Only the explicitly declared SEC+IR public-wire 403 substitution is
+    # eligible; no general "ignore bad channels" mode exists.
+    wire_403_substitute = (receipt.get("coverage") == "SEC_IR_WIRE_HTTP403"
+                           and expected_ir_host is not None)
     seen_channels: set[str] = set()
     for ch in channels:
         if not isinstance(ch, dict):
@@ -350,6 +354,21 @@ def recompute_receipt_status(
         if not isinstance(kind, str) or kind not in VALID_RECEIPT_CHANNELS or kind in seen_channels:
             return "FRESHNESS_UNVERIFIED"
         seen_channels.add(kind)
+        if kind == "WIRE_PRESS_RELEASES" and wire_403_substitute:
+            # Still explicitly FAILED: not a renewed Nasdaq source. Refuse all
+            # other wire states, wrong issuer endpoint and any claimed freshness.
+            url = ch.get("url")
+            sym = expected_wire_symbol or str(receipt.get("issuer") or "")
+            if (ch.get("status") != "FAILED" or ch.get("complete") is not False
+                    or ch.get("checked_through") is not None
+                    or ch.get("public_http_error") != "403"
+                    or not isinstance(url, str)
+                    or not url.startswith("https://api.nasdaq.com/api/news/topic/press_release")
+                    or (sym and f"symbol:{sym.lower()}" not in url.lower())):
+                return "FRESHNESS_UNVERIFIED"
+            continue
+        if "public_http_error" in ch:
+            return "FRESHNESS_UNVERIFIED"  # only the narrow failed wire may carry this string
         if ch.get("status") != "OK" or type(ch.get("complete")) is not bool or ch.get("complete") is not True:
             return "FRESHNESS_UNVERIFIED"
         ct = parse_day(ch.get("checked_through"))
@@ -407,6 +426,9 @@ def recompute_receipt_status(
         later_docs = []
     if not isinstance(later_docs, list):
         return "FRESHNESS_UNVERIFIED"
+    if wire_403_substitute and any(isinstance(d,dict) and d.get("channel") == "WIRE_PRESS_RELEASES"
+                                   for d in later_docs):
+        return "FRESHNESS_UNVERIFIED"  # no document from a FAILED wire was observed
 
     has_results_release = False
     has_unreviewed_possibly_relevant = False
@@ -566,7 +588,7 @@ def validate_receipt(
     # carries an official IR channel, SEC_AND_WIRE otherwise. The missing-coverage case is the distinct
     # IR_COVERAGE_MISSING diagnostic, never a generic INVALID_COVERAGE.
     if expected_ir is not None:
-        if receipt.get("coverage") != "SEC_WIRE_IR":
+        if receipt.get("coverage") not in ("SEC_WIRE_IR", "SEC_IR_WIRE_HTTP403"):
             return False, "FRESHNESS_UNVERIFIED", "IR_COVERAGE_MISSING"
     elif receipt.get("coverage") != "SEC_AND_WIRE":
         return False, "FRESHNESS_UNVERIFIED", "INVALID_COVERAGE"

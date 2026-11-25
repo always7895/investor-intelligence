@@ -14,6 +14,43 @@ function Get-SealedFreshnessTriggerXml([string]$Xml) {
     try {
         $document = [xml]$Xml
         $nodes = @($document.SelectNodes("/*[local-name()='Task']/*[local-name()='Triggers']/*"))
+        # Daily tasks share this preimage/restore library. Keep the original XML,
+        # including optional repetition and enabled state; never rebuild a schedule.
+        # The TimeTrigger branch below is deliberately unchanged.
+        if ($nodes.Count -eq 1 -and $nodes[0].LocalName -eq 'CalendarTrigger') {
+            $daily = $nodes[0]
+            $allowed = @('StartBoundary', 'EndBoundary', 'Enabled', 'Repetition',
+                'ExecutionTimeLimit', 'RandomDelay', 'ScheduleByDay')
+            foreach ($child in @($daily.SelectNodes('./*'))) {
+                if ($child.LocalName -cnotin $allowed -or
+                    @($daily.SelectNodes("./*[local-name()='$($child.LocalName)']")).Count -ne 1) {
+                    throw 'TRIGGER_UNSUPPORTED'
+                }
+            }
+            $starts = @($daily.SelectNodes("./*[local-name()='StartBoundary']"))
+            $schedules = @($daily.SelectNodes("./*[local-name()='ScheduleByDay']"))
+            if ($starts.Count -ne 1 -or [string]::IsNullOrWhiteSpace($starts[0].InnerText) -or
+                $schedules.Count -ne 1) { throw 'TRIGGER_UNSUPPORTED' }
+            $days = @($schedules[0].SelectNodes('./*'))
+            $daysInterval = 0
+            if ($days.Count -ne 1 -or $days[0].LocalName -cne 'DaysInterval' -or
+                -not [int]::TryParse($days[0].InnerText, [ref]$daysInterval) -or
+                $daysInterval -lt 1) { throw 'TRIGGER_UNSUPPORTED' }
+            $repetitions = @($daily.SelectNodes("./*[local-name()='Repetition']"))
+            if ($repetitions.Count -eq 1) {
+                $repetition = $repetitions[0]
+                if (@($repetition.SelectNodes("./*[local-name()='Interval']")).Count -ne 1) {
+                    throw 'TRIGGER_UNSUPPORTED'
+                }
+                foreach ($child in @($repetition.SelectNodes('./*'))) {
+                    if ($child.LocalName -cnotin @('Interval', 'Duration', 'StopAtDurationEnd') -or
+                        @($repetition.SelectNodes("./*[local-name()='$($child.LocalName)']")).Count -ne 1) {
+                        throw 'TRIGGER_UNSUPPORTED'
+                    }
+                }
+            }
+            return $daily.OuterXml
+        }
         if ($nodes.Count -ne 1 -or $nodes[0].LocalName -ne 'TimeTrigger' -or
             @($nodes[0].SelectNodes("./*[local-name()='StartBoundary']")).Count -ne 1 -or
             @($nodes[0].SelectNodes("./*[local-name()='Repetition']")).Count -ne 1) { throw 'TRIGGER_UNSUPPORTED' }

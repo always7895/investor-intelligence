@@ -3,8 +3,9 @@
 // (regenerate: `python -m tests.fixtures.v21_worker_cases`). Synthetic data only.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import fixture from "./fixtures/v21-three-strategies.json";
-import type { LineOutboundMessage } from "../src/line-messages";
-import { STRATEGY_DEGRADED_TEXT, buildCoveredCallMessages, validateCoveredCallCycle } from "../src/v213/covered-call";
+import { assertLineMessages, type LineOutboundMessage } from "../src/line-messages";
+import { STRATEGY_DEGRADED_TEXT, buildCoveredCallMessages, validateCoveredCallCycle,
+  type CoveredCallCycle, type CoveredCallSuggestion, type CspItem, type BuyStrategyLeg, type SellStrategyLeg, type CollarItem } from "../src/v213/covered-call";
 import { BULLET_DOT_SIZE } from "../src/v213/line-theme";
 import * as admission from "../src/v213/public-options-admission";
 import { admitSyntheticTickers, resetAdmissionToReal } from "./synthetic-option-admission";
@@ -186,14 +187,14 @@ describe("V21 card", () => {
   it("keeps compact strategy figures and preserves complete same-reply qualifications", () => {
     const list = bubbles(full());
     const overview = joined(list[0]);
-    const disclosure = joined(list[4]);
+    const detail = joined(list);
     for (const expected of ["$94.00", "年化", "$107.00", "+$46.00", "以備妥現金計"]) expect(overview).toContain(expected);
     for (const expected of ["$1.00", "$100.00", "$9400.00", "$9600.00", "$92.00", "$107.00",
-      "Bid/Mid/Ask 備兌 $0.36/$0.38/$0.40", "Bid/Mid/Ask 賣沽 $0.98/$1.00/$1.02",
-      "領口 Put Bid/Mid/Ask $0.59/$0.61/$0.63", "Call Bid/Mid/Ask $1.05/$1.07/$1.09",
-      "年化 13.9%（以備妥現金計）", "損益兩平 $93.00", "Delta 0.20", "Bid $0.98",
-      "Bid $0.59", "Bid $1.05", "$754.00", "$746.00", "$99.54", "模型值，依報價隱含波動率"]) {
-      expect(disclosure, expected).toContain(expected);
+      "Bid $0.36", "中價 $0.38", "Ask $0.40", "Bid $0.98", "中價 $1.00", "Ask $1.02",
+      "Bid $0.59", "中價 $0.61", "Ask $0.63", "Bid $1.05", "中價 $1.07", "Ask $1.09",
+      "年化 13.9%（以備妥現金計）", "損益兩平 $93.00", `Delta ${clone("yahoo_monthly_full").strategies.csp.suggestions[0].delta.toFixed(2)}`, "Bid $0.98",
+      "Bid $0.59", "Bid $1.05", "$754.00", "$746.00", "$99.54", "報價隱含模型"]) {
+      expect(detail, expected).toContain(expected);
     }
     expect(JSON.stringify(list[0])).toContain("AAA 每月期權 文字");
     expect(overview).not.toContain("後續頁面");
@@ -202,7 +203,7 @@ describe("V21 card", () => {
     const cc = joined(list[1]);
     expect(cc).toContain("Bid $0.36");
     expect(joined(list[4])).toContain("年化收益＝期間收益×365÷DTE");
-    expect(joined(list[4])).toContain("模型值，依報價隱含波動率 30%");
+    expect(joined(list)).toContain("各腿可使用不同波動率");
     const text = joined(render(clone("yahoo_monthly_full"), "text"));
     for (const expected of ["$94.00", "$96.00", "$9400.00", "$9600.00", "損益兩平 $93.00", "$92.00", "$107.00",
       "每口淨權利金（收入）$46.00", "最大損失 $754.00／口", "最大獲利 $746.00／口", "保護賣權（買進）履約價 $92.00"]) {
@@ -226,7 +227,7 @@ describe("V21 card", () => {
     for (const required of ["每組100股＋買1口Put＋賣1口Call", "下跌有界、上漲封頂", "最大損失"])
       expect(collar).toContain(required);
     const disclosure = joined(list[list.length - 1]);
-    for (const required of ["正股仍有下跌風險", "損失可大於權利金", "最大盈虧為到期估算", "買進Put取Ask－四分之一價差"])
+    for (const required of ["正股仍有下跌風險", "損失可大於權利金", "最大盈虧為到期估算"])
       expect(disclosure).toContain(required);
   });
 
@@ -237,8 +238,7 @@ describe("V21 card", () => {
     const list = bubbles(buildCoveredCallMessages(check(cycle) as never, "每月期權", "flex"));
     const disclosure = joined(list[list.length - 1]);
     for (const required of ["資料來源與說明", "Yahoo Finance 期權鏈（非官方，延遲）", "10-24 01:00（台北）", "擷取時間",
-      "依營運者決定顯示；本資料未取得再散布授權", "非投資建議", "不下單",
-      "價差25%內取中間價；較寬時賣出腿取Bid＋四分之一價差、買進Put取Ask－四分之一價差"])
+      "依營運者決定顯示；本資料未取得再散布授權", "非投資建議", "不下單"])
       expect(disclosure).toContain(required);
     expect(list.filter(bubble => joined(bubble.header).includes("資料來源與說明"))).toHaveLength(1);
     for (const bubble of list.slice(0, -1)) {
@@ -306,12 +306,13 @@ describe("V21 card", () => {
     const overview = joined(list[0]);
     expect(overview.match(/無資料/g)).toHaveLength(2);
     const disclosure = joined(list.at(-1));
-    expect(disclosure).toContain("現金擔保賣權（備足現金賣出賣權）】無資料：此筆為舊版資料，未含此策略報價");
-    expect(disclosure).toContain("領口策略（持股＋買保護賣權＋賣買權）】無資料：此筆為舊版資料，未含此策略報價");
+    expect(disclosure).toContain("無法判定賣權鏈或報價是否可用");
+    expect(disclosure).not.toContain("未包含可核驗賣權鏈");
     expect(overview).toContain("備兌買權");
     expect(joined(list[1])).toContain("建議一：高履約價（不易被賣掉）");
     const text = joined(render(old, "text"));
-    expect(text.match(/無資料：此筆為舊版資料，未含此策略報價/g)).toHaveLength(2);
+    expect(text).toContain("無法判定賣權鏈或報價是否可用");
+    expect(text).not.toContain("未包含可核驗賣權鏈");
     expect(text).toContain("備兌買權（持股賣出買權）");
   });
 
@@ -341,9 +342,9 @@ describe("V21 card", () => {
     admitSyntheticTickers(cycle.ticker);
     vi.mocked(admission.admitPublicOption).mockImplementation(() => ({ ok: true, provider_id: "synthetic-test-only-not-in-catalog", operator_accepted: true }) as never);
     const messages = buildCoveredCallMessages(check(cycle) as never, "每月期權", "text") as { type: "text"; text: string }[];
-    expect(messages).toHaveLength(1);
-    const text = messages[0]!.text;
-    expect(text.length).toBeLessThan(4900);
+    expect(messages.length).toBeLessThanOrEqual(5);
+    for (const message of messages) expect(message.text.length).toBeLessThanOrEqual(4900);
+    const text = messages.map(message => message.text).join("");
     expect(text).toContain("【備兌買權建議｜AAA");
     for (const expected of ["現金擔保賣權", "領口策略", "需備現金 $9400.00", "最大損失 $754.00／口", "最大獲利 $746.00／口", "保護賣權（買進）履約價 $92.00"]) expect(text).toContain(expected);
     expect(text.indexOf("備兌買權")).toBeLessThan(text.indexOf("現金擔保賣權"));
@@ -364,5 +365,273 @@ describe("V21 card", () => {
     const text = JSON.stringify(full());
     expect(text).toContain("不設年化收益下限");
     for (const stale of ["至少 2%", "至少 6%", "年化權利金至少"]) expect(text).not.toContain(stale);
+  });
+});
+
+describe("Stage 1C producer bridge and observation boundaries", () => {
+  // Parent regenerates the bridge: names describe input chains, not guaranteed observation-only outcomes.
+  const observationFixture = fixture as unknown as { observations: Record<string, Json> };
+  const observed = (name: string): Json => structuredClone(observationFixture.observations[name]!);
+  const observationOnly = (): Json => {
+    const raw = clone("yahoo_monthly_full");
+    const call = raw.suggestions[0];
+    raw.quote_observation = { kind: "TWO_SIDED", strike: call.strike, bid: call.bid, ask: call.ask,
+      last: null, annualized_yield: call.bid / raw.spot * 365 / Math.max(raw.dte, 1), oi: call.oi, volume: call.volume };
+    raw.suggestions = [];
+    delete raw.middle_suggestion;
+    raw.strategies = { cc: { unavailable: "買權 Delta 超出保守範圍" },
+      csp: { unavailable: "無該到期的賣權報價" }, collar: { unavailable: "無該到期的賣權報價" } };
+    return raw;
+  };
+
+  it.each(["wide_all", "wide_calls", "no_two_sided_put", "absent_puts", "unknown_puts", "delta_call", "collar_only"])(
+    "%s renders every independently available strategy and preserves remaining reasons", name => {
+      const raw = observed(name);
+      const valid = check(raw);
+      expect(valid).not.toBeNull();
+      expect(valid!.strategies).toEqual(raw.strategies);
+      for (const style of ["text", "flex"] as const) {
+        const visible = joined(render(raw, style));
+        expect(visible).toContain(raw.expiry);
+        for (const strategy of ["cc", "csp", "collar"]) {
+          const reason = raw.strategies?.[strategy]?.unavailable;
+          if (reason) expect(visible).toContain(reason);
+        }
+        expect(visible).not.toContain("買賣價差大於中價");
+        if (raw.suggestions.length) {
+          expect(visible).toContain("LIMIT");
+          expect(visible).toContain("Bid情境");
+        }
+      }
+    });
+
+  it("refuses put strategies on a whole wide cohort without verified HV rather than inventing a leg", () => {
+    const wide = check(observed("wide_all"))!;
+    expect(wide.suggestions).toHaveLength(0);
+    expect(wide.strategies.csp.unavailable).toContain("HV20/HV60");
+    expect(wide.strategies.collar.unavailable).toContain("HV20/HV60");
+    const oneSided = check(observed("no_two_sided_put"))!;
+    expect(oneSided.strategies.csp.unavailable).toContain("雙邊");
+    expect(oneSided.strategies.collar.unavailable).toContain("雙邊");
+    expect(oneSided.strategies.collar.put).toBeUndefined();
+  });
+
+  it("routes a qualified put beside a call observation through the shared recommendation cards", () => {
+    const mixed = observed("delta_call");
+    expect(mixed.quote_observation).toBeDefined();
+    expect(mixed.suggestions).toEqual([]);
+    const cards = bubbles(render(mixed, "flex"));
+    expect(joined(cards[0])).toContain("可用策略");
+    expect(joined(cards.at(-1))).toContain("資料來源與說明");
+    const visible = joined(cards);
+    expect(visible).toContain(mixed.strategies.cc.unavailable);
+    expect(visible).toContain("現金擔保賣權");
+    expect(visible).toContain("建議賣出限價");
+    expect(visible).toContain("Bid情境");
+    expect(joined(render(mixed, "text"))).toContain("建議賣出限價");
+    const observationCards = bubbles(render(observationOnly(), "flex"));
+    expect(joined(observationCards[0])).toContain("報價觀察");
+    expect(joined(observationCards)).not.toContain("建議賣出限價");
+  });
+
+  it("does not infer put-chain absence from omitted metadata or an omitted strategy block", () => {
+    const raw = observationOnly();
+    delete raw.strategies;
+    for (const style of ["text", "flex"] as const) {
+      const visible = joined(render(raw, style));
+      expect(visible).toContain("無法判定賣權鏈或報價是否可用");
+      expect(visible).not.toContain("未包含可核驗賣權鏈");
+    }
+  });
+
+  it("keeps monthly observation validation, freshness and precise independent reasons", () => {
+    const raw = observationOnly();
+    expect(check(raw)).not.toBeNull();
+    for (const style of ["text", "flex"] as const) {
+      const visible = joined(render(raw, style));
+      for (const name of ["cc", "csp", "collar"]) expect(visible).toContain(raw.strategies[name].unavailable);
+    }
+    for (const mutate of [
+      (row: Json) => { delete row.quote_observation; },
+      (row: Json) => { row.quote_observation.annualized_yield = 99; },
+      (row: Json) => { delete row.strategies.cc; },
+      (row: Json) => { row.strategies.cc.unavailable = ""; },
+      (row: Json) => { row.strategies.cc.unavailable = "x".repeat(201); },
+    ]) {
+      const bad = observationOnly(); mutate(bad);
+      expect(check(bad)).toBeNull();
+    }
+    expect(validateCoveredCallCycle(raw, NOW, STAMP, "weekly")).toBeNull();
+    expect(validateCoveredCallCycle(raw, NOW + 7 * 3600_000, STAMP, "monthly")).toBeNull();
+    raw.strategies.csp = { unavailable: "x", suggestions: [] };
+    const kept = check(raw)!;
+    expect(kept.strategies.csp).toEqual(unavailable);
+    expect(kept.strategies.cc).toEqual(raw.strategies.cc);
+    expect(kept.strategies.collar).toEqual(raw.strategies.collar);
+  });
+});
+
+
+/** Stage 1D: widen a Python-produced, fully coherent original quote cohort.
+ * The Greeks and source identity come from the independent Python producer.
+ * All bid/ask updates enclose the original narrow quotes and thus its validated
+ * Black-Scholes prices; the history and model change together, never ad hoc Greeks. */
+function coherentWideCycle(currency: "USD" | "SEK" = "USD"): CoveredCallCycle {
+  // Python-produced Stage1F fixture, not a hand-built legacy common-sigma
+  // dictionary or ad hoc mid-price quote mutation.
+  const cycle=clone("yahoo_monthly_hv") as CoveredCallCycle;
+  cycle.currency=currency;
+  if (cycle.historical_volatility) cycle.historical_volatility.currency=currency;
+  return cycle;
+}
+
+describe("Stage 1F per-side historical Delta, model LIMIT and strict two-sided quotes", () => {
+  it.each(["USD", "SEK"] as const)("%s admits an entirely wide, coherent cohort with all three strategies", currency => {
+    const cycle = coherentWideCycle(currency);
+    const valid = check(cycle);
+    expect(valid).not.toBeNull();
+    expect(typeof valid!.delta_model).toBe("string");
+    expect(valid!.delta_model).toMatch(/^E1\|H,/u);
+    expect(valid!.suggestions.length).toBeGreaterThan(0);
+    expect("suggestions" in valid!.strategies.csp).toBe(true);
+    expect("items" in valid!.strategies.collar).toBe(true);
+    for (const style of ["text", "flex"] as const) {
+      admitSyntheticTickers(cycle.ticker);
+      const messages = buildCoveredCallMessages(valid! as unknown as CoveredCallCycle, "每月期權", style);
+      assertLineMessages(messages);
+      const visible = joined(messages);
+      for (const phrase of ["現金擔保賣權", "領口策略", "LIMIT", "Bid情境",
+         "成交前不計收益", "HV20", "HV60", "截至 2026-10-22",
+        "歷史波動率模型", "未成交每15分鐘最多降0.01", "每時段最多4次",
+        "不保證成交", "不下單"]) expect(visible).toContain(phrase);
+      expect(visible).not.toContain("由買賣報價反推");
+      expect(visible).not.toMatch(/NaN|Infinity/);
+      const cur = currency === "USD" ? "$" : "SEK";
+      expect(visible).toContain(cur);
+    }
+  });
+
+  it("refuses missing or forged 61-adjusted-close evidence, not just an individual leg", () => {
+    const raw = coherentWideCycle();
+    const absent = structuredClone(raw); delete absent.historical_volatility;
+    expect(check(absent)).toBeNull();
+    const falseDate = structuredClone(raw);
+    falseDate.historical_volatility!.asof_date = "2026-10-23";
+    expect(check(falseDate)).toBeNull();
+    const wrongTicker = structuredClone(raw);
+    wrongTicker.historical_volatility!.ticker = "OTHER";
+    expect(check(wrongTicker)).toBeNull();
+    const badWindow = structuredClone(raw);
+    badWindow.historical_volatility!.hv60 = Infinity;
+    expect(check(badWindow)).toBeNull();
+    const missingModel = structuredClone(raw); delete missingModel.delta_model;
+    expect(check(missingModel)).toBeNull();
+    const oldBasis = structuredClone(raw);
+    oldBasis.delta_model = "E1|Q,0,-|Q,0,-";
+    expect(check(oldBasis)).toBeNull();
+  });
+
+  it("never reprices from historical volatility: an out-of-quote limit or premium is rejected", () => {
+    const raw = coherentWideCycle();
+    const outside = structuredClone(raw);
+    outside.suggestions[0]!.limit_price = Number(outside.suggestions[0]!.ask) + 0.01;
+    expect(check(outside)).toBeNull();
+    const fabricatedYield = structuredClone(raw);
+    fabricatedYield.suggestions[0]!.annualized_yield += 0.01;
+    expect(check(fabricatedYield)).toBeNull();
+    const fabricatedMoney = structuredClone(raw);
+    fabricatedMoney.suggestions[0]!.premium_per_contract += 1;
+    expect(check(fabricatedMoney)).toBeNull();
+    const crossed = structuredClone(raw);
+    crossed.suggestions[0]!.ask = crossed.suggestions[0]!.bid * 0.5;
+    expect(check(crossed)).toBeNull();
+  });
+
+  it("does not discard a mixed tight/wide recommended call to make the remaining cycle appear viable", () => {
+    const raw = coherentWideCycle();
+    const leg = raw.suggestions[0]!;
+    leg.ask = leg.bid * 1.02; leg.mid = leg.bid * 1.01;
+    leg.limit_price = leg.bid;
+    leg.premium_per_contract = Math.round(leg.limit_price * 10000) / 100;
+    leg.period_yield = leg.limit_price / raw.spot;
+    leg.annualized_yield = leg.period_yield * 365 / Math.max(raw.dte, 1);
+    expect(check(raw)).toBeNull();
+  });
+
+  it.each(["cc", "csp", "protective_put", "collar_call"] as const)(
+    "never admits %s with one missing executable side or a made-up midpoint", subject => {
+      const raw = coherentWideCycle();
+      if (subject === "cc") {
+        raw.suggestions[0]!.ask = null;
+        raw.suggestions[0]!.mid = null;
+        expect(check(raw)).toBeNull();
+      } else if (subject === "csp") {
+        const csp = raw.strategies!.csp!;
+        if (!("suggestions" in csp)) throw new Error("CSP_FIXTURE_MISSING");
+        csp.suggestions[0]!.ask = null;
+        expect(check(raw)?.strategies?.csp).toEqual(unavailable);
+      } else {
+        const collar = raw.strategies!.collar!;
+        if (!("items" in collar)) throw new Error("COLLAR_FIXTURE_MISSING");
+        if (subject === "protective_put") collar.put.bid = null;
+        else collar.items[0]!.call.ask = null;
+        expect(check(raw)?.strategies?.collar).toEqual(unavailable);
+      }
+    });
+
+  it("checks historical model delta against quoted Black-Scholes prices and full-precision bands", () => {
+    const raw = coherentWideCycle();
+    const tamper = structuredClone(raw);
+    tamper.suggestions[0]!.delta = 0.8;
+    expect(check(tamper)).toBeNull();
+    const sourceIv = structuredClone(raw);
+    sourceIv.suggestions[0]!.iv = 0.5;
+    expect(check(sourceIv)).toBeNull();
+    const badBasis = structuredClone(raw);
+    badBasis.suggestions[0]!.delta_basis = "QUOTED" as never;
+    expect(check(badBasis)).toBeNull();
+    const inconsistentSigma = structuredClone(raw);
+    // Mutating the side wire without recomputing its quoted Greeks is refused.
+    inconsistentSigma.delta_model = "E1|Q,0,-|H,0,-";
+    expect(check(inconsistentSigma)).toBeNull();
+  });
+
+  it("retiming expiry without refitting every quoted leg cannot smuggle a model into weekly", () => {
+    const raw = coherentWideCycle("USD");
+    raw.dte = 7; raw.expiry = "2026-10-30"; raw.weekly_week = "NEXT";
+    delete raw.monthly_rule;
+    expect(validateCoveredCallCycle(raw, NOW, STAMP, "weekly")).toBeNull();
+  });
+
+  it("rejects previous-session one-sided live data even when carry-forward is explicitly allowed", () => {
+    const raw = coherentWideCycle("USD");
+    raw.quote_basis = "previous_session_last";
+    for (const key of ["csp", "collar"] as const) {
+      const block = raw.strategies?.[key];
+      if (block && !("unavailable" in block)) block.quote_basis = raw.quote_basis;
+    }
+    const opts = { allowPreviousSession: true };
+    expect(validateCoveredCallCycle(raw, NOW, STAMP, "monthly", opts)).not.toBeNull();
+    raw.suggestions[0]!.ask = null; raw.suggestions[0]!.mid = null;
+    expect(validateCoveredCallCycle(raw, NOW, STAMP, "monthly", opts)).toBeNull();
+  });
+
+  it("keeps bounded quote-midpoint limits and independent bid scenarios without a filled-order claim", () => {
+    const raw = coherentWideCycle();
+    const checked = check(raw)!;
+    expect(checked).not.toBeNull();
+    const cc = checked.suggestions[0]!;
+    expect(cc.limit_price).toBeGreaterThanOrEqual(cc.bid);
+    expect(cc.limit_price).toBeLessThanOrEqual(cc.mid);
+    const strategy = checked.strategies!.csp!;
+    if (!("suggestions" in strategy)) throw new Error("CSP_FIXTURE_MISSING");
+    const csp = strategy.suggestions[0]!;
+    expect(csp.limit_price).toBeGreaterThanOrEqual(csp.bid);
+    expect(csp.limit_price).toBeLessThanOrEqual((csp.bid + csp.ask) / 2);
+    admitSyntheticTickers(raw.ticker);
+    const text = joined(buildCoveredCallMessages(checked as unknown as CoveredCallCycle, "每月期權", "text"));
+    expect(text).toContain("Call Bid－Put Ask");
+    expect(text).toContain("限價成交前不計入收益");
+    expect(text).not.toContain("已成交");
   });
 });

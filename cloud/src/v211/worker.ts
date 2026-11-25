@@ -14,6 +14,8 @@ import {
 } from "../line";
 import { manualOptionQuoteAnswer } from "../manual-options";
 import { handleGlobalEquityLookup } from "../v213/global-equity-lookup";
+import { v342LegacyOptionsAnswer } from "../v213/v342-options-legacy";
+import { guardedV342FriendDeletion } from "../v213/v342-friend-write-budget";
 import {
   deterministicAnswer,
   generalAnswer,
@@ -86,10 +88,14 @@ import {
 // Internal dependency injection only; a config string cannot install a handler.
 export const V211_GENERAL_QA = Symbol("v213.request-scoped-general-qa");
 export const V211_TOP20_REPORT = Symbol("v213.request-scoped-top20-report");
+export const V342_SEC_CORE = Symbol("v342.sec-only-signed-source-report");
 
 export interface V211Env extends QaEnv, LineEnv, V21AdminEnv, V21BroadcastEnv, FriendQaGateEnv {
   /** Exactly "all_friends" opens public features and Q&A to every direct-chat friend; anything else is owner-only. */
   V213_LINE_ACCESS_MODE?: string;
+  V342_SEC_ONLY_MODE?: string;
+  V342_OFFLINE_PREVIEW_ONLY?: string;
+  [V342_SEC_CORE]?: (env: V211Env, query: ParsedQuery) => Promise<LineOutboundMessage[] | string | null>;
   [V211_GENERAL_QA]?: typeof generalAnswer;
   [V211_TOP20_REPORT]?: (env: V211Env, query: ParsedQuery) => Promise<string | LineOutboundMessage[] | null>;
   V21_OWNER_PAIRING_ENABLED?: string;
@@ -423,8 +429,15 @@ export async function processAuthorizedLineEvent(
   }
 
   if (query.intent === "delete_data" && friend) {
-    // Own tenant prefix only; a friend has no pairing to remove and the reply never mentions one.
-    await replyText(env, event.replyToken, friendDeleteReply(await deleteTenantData(env, tenantId)));
+    // Preserve B8.2 own-tenant deletion, but account globally for its SEC-only
+    // writer-side KV mutations before any write. Legacy non-v342 is unchanged.
+    if (env.V342_SEC_ONLY_MODE === "true") {
+      const guarded = await guardedV342FriendDeletion(env, tenantId);
+      await replyText(env, event.replyToken, guarded.ok
+        ? friendDeleteReply(guarded.deleted) : FRIEND_SERVICE_BUSY_REPLY);
+    } else {
+      await replyText(env, event.replyToken, friendDeleteReply(await deleteTenantData(env, tenantId)));
+    }
     return;
   }
   if (query.intent === "delete_data") {
@@ -441,6 +454,29 @@ export async function processAuthorizedLineEvent(
   // One lazy public view for this authorized question, including asynchronous
   // QA completion. Never memoize on the Worker env shared by other events.
   env = scopePublicSnapshot(env, friend ? "friend" : "owner");
+
+  // B36 R1: SEC-only Top20 replaces old seven-field price-return; existing option data/renderer remains original.
+  // The cryptographically sealed SEC-only reader runs before every legacy lookup.
+  if (env.V342_SEC_ONLY_MODE === "true") {
+    if (query.intent === "help" || /^(?:說明|帮助|help)$/i.test(query.normalized)) {
+      await replyText(env, event.replyToken, "SEC 財報：Top20｜Top20 公司 股票代碼｜說明｜期權。已停用自由問答；SEC 成長率與股價來源分離，原有期權維持 B8.2 規則。");
+      return;
+    }
+    const sec = await env[V342_SEC_CORE]?.(env, query);
+    if (sec != null) {
+      if (typeof sec === "string") await replyText(env, event.replyToken, sec);
+      else await replyMessages(env, event.replyToken, sec);
+      return;
+    }
+    const options = await v342LegacyOptionsAnswer(env, query);
+    if (options != null) {
+      if (typeof options === "string") await replyText(env, event.replyToken, options);
+      else await replyMessages(env, event.replyToken, options);
+      return;
+    }
+    await replyText(env, event.replyToken, "自由問答已停用。請輸入「Top20」或「Top20 公司 股票代碼」查看 SEC 年度財報；原有期權仍受來源時效與權利限制。");
+    return;
+  }
 
   // Global equity quick lookup intercepts well-formed equity queries before the
   // QA/research lane; the module itself gates intent and shape.

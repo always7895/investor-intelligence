@@ -924,13 +924,28 @@ function recomputeReceiptStatus(
   const chkMs = instantMs(chkAt);
   if (chkMs === null || (cutoffMs !== undefined && chkMs > cutoffMs)) return "FRESHNESS_UNVERIFIED";
 
+  // B30 parity with Python's explicitly typed SEC+reviewed-IR substitution.
+  // A failed Nasdaq wire remains FAILED, never fabricated as a complete feed.
+  const wire403Substitute = receipt.coverage === "SEC_IR_WIRE_HTTP403" && !!expectedIrHost;
   const seenChannels = new Set<string>();
   for (const ch of channels) {
     if (!isObject(ch) || typeof ch.kind !== "string" || !VALID_V3_RECEIPT_CHANNELS.has(ch.kind) || seenChannels.has(ch.kind)) {
       return "FRESHNESS_UNVERIFIED";
     }
-    if (!onlyKeys(ch, ["kind", "url", "status", "checked_through", "complete"], [])) return "FRESHNESS_UNVERIFIED";
+    if (!onlyKeys(ch, ["kind", "url", "status", "checked_through", "complete"], ["public_http_error"])) return "FRESHNESS_UNVERIFIED";
     seenChannels.add(ch.kind);
+    if (ch.kind === "WIRE_PRESS_RELEASES" && wire403Substitute) {
+      const url = ch.url;
+      const sym = expectedWireSymbol ?? (typeof receipt.issuer === "string" ? receipt.issuer : "");
+      if (ch.status !== "FAILED" || ch.complete !== false || ch.checked_through !== null ||
+          ch.public_http_error !== "403" || typeof url !== "string" ||
+          !url.startsWith("https://api.nasdaq.com/api/news/topic/press_release") ||
+          (sym && !url.toLowerCase().includes(`symbol:${sym.toLowerCase()}`))) {
+        return "FRESHNESS_UNVERIFIED";
+      }
+      continue;
+    }
+    if (ch.public_http_error !== undefined) return "FRESHNESS_UNVERIFIED";
     if (ch.status !== "OK" || ch.complete !== true || !claimDay(ch.checked_through)) {
       return "FRESHNESS_UNVERIFIED";
     }
@@ -982,6 +997,9 @@ function recomputeReceiptStatus(
   const laterDocs = Array.isArray(receipt?.later_documents) ? receipt.later_documents : [];
   if (receipt?.later_documents !== undefined && !Array.isArray(receipt?.later_documents)) {
     return "FRESHNESS_UNVERIFIED";
+  }
+  if (wire403Substitute && laterDocs.some((row: unknown) => isObject(row) && row.channel === "WIRE_PRESS_RELEASES")) {
+    return "FRESHNESS_UNVERIFIED"; // No documents exist from the observed failed wire
   }
 
   let hasResultsRelease = false;
@@ -1473,7 +1491,7 @@ function checkV3Evidence(value: any, ev: any, issuer: string, reportDay: string,
   const irCoverageMissing = (activeQuarter.length > 0 || activeFy.length > 0)
     ? (irSpec === null
       ? true
-      : (receipt === null || receipt.coverage !== "SEC_WIRE_IR"))
+      : (receipt === null || !["SEC_WIRE_IR", "SEC_IR_WIRE_HTTP403"].includes(receipt.coverage)))
     : false;
 
   // The consensus capture (whenever sealed): full metadata validation (item 15). Operator 2026-10-13: a capture is an
@@ -2607,7 +2625,8 @@ export function parseOrderForecastV3Machine(raw: unknown, reportDay: string, iss
     digest: sha256Hex, receiptDigest: computeReceiptDigest,
     receiptStatus(receipt, record, cutoff) {
       const rc = record.release_channels;
-      if (!isObject(rc) || !isObject(rc.ir) || receipt.coverage !== "SEC_WIRE_IR") return "FRESHNESS_UNVERIFIED";
+      if (!isObject(rc) || !isObject(rc.ir) ||
+      !["SEC_WIRE_IR", "SEC_IR_WIRE_HTTP403"].includes(receipt.coverage)) return "FRESHNESS_UNVERIFIED";
       let host: string; try { host = new URL(rc.ir.url).host; } catch { return "FRESHNESS_UNVERIFIED"; }
       if (!["Q4_PRESS_RELEASES", "RSS", "NEWSROOM_HTML", "TSMC_NEWS_HTML"].includes(rc.ir.kind)) return "FRESHNESS_UNVERIFIED";
       const doc = record.documents.find((d: any) => d.id === receipt.guidance_document_id);
@@ -3163,7 +3182,8 @@ function forecastLinesV3(forecast: OrderForecast, money: Money, history: History
   const lrc = forecast.latestReleaseCheck;
   if (lrc) {
     // The channel text follows the receipt's coverage: the official IR channel is listed only when it was checked.
-    const coverageText = lrc.coverage === "SEC_WIRE_IR" ? "SEC 申報、通訊社新聞稿與官方IR" : "SEC 申報與通訊社新聞稿";
+    const coverageText = lrc.coverage === "SEC_IR_WIRE_HTTP403" ? "SEC申報與官方IR完整；Nasdaq新聞稿端點403不可用"
+      : lrc.coverage === "SEC_WIRE_IR" ? "SEC 申報、通訊社新聞稿與官方IR" : "SEC 申報與通訊社新聞稿";
     lines.push(`最新發布查核：${lrc.checked_at}；查核管道：${lrc.coverage}（${coverageText}）；狀態：${humanizeStatusText(lrc.status)}`);
   }
 

@@ -9,7 +9,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
+from tests.runtime_test_directory import RuntimeTemporaryDirectory
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
@@ -97,9 +97,10 @@ try {
 @unittest.skipUnless(shutil.which("powershell.exe"), "Windows PowerShell not available")
 class TaifexTaskRegistrationTests(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
+        self._tmp = RuntimeTemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        tmp = Path(self._tmp.name).resolve()
+        # Keep the verified test-only DOS path, not its physical protected ancestor.
+        tmp = Path(self._tmp.name).absolute()
         self.source = tmp / "InstalledRuntime"
         (self.source / "scripts").mkdir(parents=True)
         (self.source / "scripts" / "fetch_public_source_observations.py").write_text("# collector stub\n", encoding="utf-8")
@@ -310,7 +311,7 @@ class TaifexEntryScriptTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("powershell.exe"), "Windows PowerShell not available")
     def test_validate_only_prints_resolved_action_without_touching_the_scheduler(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with RuntimeTemporaryDirectory() as tmp:
             source = Path(tmp) / "Runtime"
             (source / "scripts").mkdir(parents=True)
             (source / "scripts" / "fetch_public_source_observations.py").write_text("#\n", encoding="utf-8")

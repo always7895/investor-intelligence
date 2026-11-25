@@ -46,6 +46,11 @@ export const DEFAULT_ACQUIRE_WAIT_MS = 5000;
 /** A lease outlives the absolute budget, so a crashed Worker cannot hold a slot for long. */
 export const DEFAULT_LEASE_MS = COMPACT_ABSOLUTE_BUDGET_MS + 12_000;
 export const DEFAULT_JOB_WRITES_PER_DAY = 150;
+/** B48: independent fixed UTC-day additional friend private KV write ceiling.
+ * 240 sealed publication + 600 original other-partition + 110 friends = 950.
+ * This is NOT the existing Taipei-day friend slow-job cap; never change that live setting.
+ */
+export const V342_FRIEND_ADDITIONAL_UTC_WRITES_MAX = 110;
 
 export interface FriendQaLimits {
   globalInFlight: number;
@@ -206,6 +211,17 @@ export async function gateRelease(env: FriendQaGateEnv, attemptId: string): Prom
 }
 
 /** Reserve the KV writes of one parked slow job. false => no parked job (answer busy). */
+/** Reserve a complete known write plan atomically in the original friend DO, UTC day.
+ * Unsupported/old DO, unbound and timeout all refuse before public KV side effects.
+ */
+export async function gateReserveV342FriendUtcWrites(
+  env: FriendQaGateEnv, count: number,
+): Promise<boolean> {
+  if (!Number.isInteger(count) || count < 1 || count > V342_FRIEND_ADDITIONAL_UTC_WRITES_MAX) return false;
+  const response = await callGate(env, { action:"v342_friend_utc_writes", n:count });
+  return response?.ok === true;
+}
+
 export async function gateReserveJobWrites(env: FriendQaGateEnv): Promise<boolean> {
   const result = await callGate(env, {
     action: "job_writes",
@@ -271,6 +287,7 @@ export class V213FriendQaGate {
       if (body.action === "acquire") return await this.acquire(body);
       if (body.action === "release") return await this.release(body);
       if (body.action === "job_writes") return await this.jobWrites(body);
+      if (body.action === "v342_friend_utc_writes") return await this.v342FriendUtcWrites(body);
     } catch {
       return json({ error: "FRIEND_GATE_FAILED" }, 500);
     }
@@ -414,6 +431,24 @@ export class V213FriendQaGate {
     return json({ released: true });
   }
 
+  /** Atomic independent UTC account-day friend budget; no Cloudflare KV mutation here. */
+  private async v342FriendUtcWrites(body: Record<string, unknown>): Promise<Response> {
+    const n = body.n;
+    if (!Number.isInteger(n) || typeof n !== "number" ||
+        n < 1 || n > V342_FRIEND_ADDITIONAL_UTC_WRITES_MAX) return json({ok:false},400);
+    const utcDay = Math.floor(Date.now()/DAY_MS);
+    const ok = await this.state.storage.transaction(async(txn)=>{
+      const key = `v342-fw:${utcDay}`;
+      const current = await txn.get<Counter>(key);
+      const used = current?.n ?? 0;
+      if (!Number.isInteger(used) || used < 0 || used > V342_FRIEND_ADDITIONAL_UTC_WRITES_MAX ||
+          used + n > V342_FRIEND_ADDITIONAL_UTC_WRITES_MAX) return false;
+      await txn.put(key,{n:used+n,exp:(utcDay+2)*DAY_MS} satisfies Counter);
+      return true;
+    });
+    return json({ok});
+  }
+
   private async jobWrites(body: Record<string, unknown>): Promise<Response> {
     const n = Number(body.n);
     const cap = Number(body.cap);
@@ -510,7 +545,7 @@ export class V213FriendQaGate {
     if (now - this.lastPrune < 5 * MINUTE_MS) return;
     this.lastPrune = now;
     try {
-      for (const prefix of ["ev:", "rm:", "rd:", "qm:", "qd:", "kd:", "jw:"]) {
+      for (const prefix of ["ev:", "rm:", "rd:", "qm:", "qd:", "kd:", "jw:", "v342-fw:"]) {
         const rows = await this.state.storage.list<unknown>({ prefix, limit: 1000 });
         for (const [key, value] of rows) {
           const expiry = typeof value === "number" ? value : Number(object(value).exp);

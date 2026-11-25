@@ -1,5 +1,7 @@
 name: Final Full-History Clean Release Gate
 
+
+# Retired in v3.4.1: source history only; every job is unconditionally skipped.
 on:
   workflow_dispatch:
     inputs:
@@ -17,7 +19,7 @@ concurrency:
 
 jobs:
   audit:
-    if: github.actor == 'always7895'
+    if: ${{ false }}
     runs-on: [self-hosted, Windows, X64, investor-intelligence]
     timeout-minutes: 60
     env:

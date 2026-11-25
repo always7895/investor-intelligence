@@ -1,0 +1,246 @@
+/**
+ * B36 v3.4.2 R1: model-free SEC screened research cohort and NO_QUOTE growth.
+ * Strictly separate the original 13-layer SEC cohort from UNCHANGED B8.2 options.
+ */
+import type { ParsedQuery } from "../core";
+import type { LineOutboundMessage } from "../line-messages";
+import type { StorageEnv } from "../storage";
+import { hasSealedManifestObject, pinPublicSnapshot } from "./public-snapshot";
+
+export type V342UniverseState =
+  | "SEC_10K_TWO_YEAR_BOUND"
+  | "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS"
+  | "SEC_US_LISTING_IDENTITY_UNVERIFIED";
+export type V342GrowthRow = {
+  rank:number;ticker:string;score:number;original_layer:string;
+  revenue_yoy:number;net_income_margin:number|null;
+  annual_revenue_usd:number;prior_annual_revenue_usd:number;
+  filed:string;period_end:string;source_sha256:string;source_acquired_at:string;
+  both_revenue_operands_sec_bound:true;no_quote_branch_v1:true;
+  no_quote_method:"B34_SEC_ONLY_EXPLICIT_NO_QUOTE_V1";
+  price_state:"NO_QUOTE";last_price:null;quote_date:null;market_cap:null;long_term_return:null;
+};
+export type V342UniverseRow = {
+  ticker:string;state:V342UniverseState;research_layer_only:true;
+  quote_state:"NO_QUOTE";price:null;sec_us_listing_identity_established:boolean;
+  exchange?:string;revenue_yoy?:number;net_income_margin?:number|null;
+  filed?:string;period_end?:string;source_sha256?:string;
+  source_acquired_at?:string;accession_crosschecked?:boolean;
+  both_revenue_operands_sec_bound?:boolean;
+};
+export type V342GrowthReport = {
+  schema:"V342_SEC_GROWTH_TOP20_V2";method:"B34_SEC_ONLY_EXPLICIT_NO_QUOTE_V1";
+  source:"V342_INSTALLED_SEC_REFRESH";
+  qualification:"SEC_ACC_BOUND_SOURCE_QUALIFIED";
+  publication_status:"QUALIFIED";published:true;
+  generated_at:string;source_report_sha256:string;
+  price_state:"NO_QUOTE";swedish_market_state:"PAUSED";
+  guidance_state:"GUIDANCE_NOT_VERIFIED";model_calls:0;owner_watchlist_inherited:false;
+  options_scope:"OUT_OF_V342_FROZEN_B8_2";
+  coverage:{
+    scope:"US_SEC_ORIGINAL_13_LAYER_SCREENED_COHORT";
+    frozen_industry_layer_count:13;screened_symbol_count:number;
+    sec_listing_identity_count:number;annual_two_period_sec_bound_count:number;
+    sec_identity_without_bound_annual_count:number;
+    unverified_sec_listing_identity_count:number;
+    typed_status_count:number;ranked_count:20;
+    source_basis:"FROZEN_B8_2_13_LAYER_CAPTURERS_AND_SEC_EDGAR";
+    sec_identity_retrieved_at:string;sec_annual_retrieved_at:string;
+    latest_annual_filed_at:string;latest_annual_period_end:string;
+    freshness_semantics:"SEC_ANNUAL_FILING_DATE_NOT_MARKET_QUOTE";
+    swedish_status:"PAUSED_WITH_NO_APPROVED_PRICE";
+  };
+  ranks:V342GrowthRow[];records:V342GrowthRow[];universe:V342UniverseRow[];
+};
+type Env=StorageEnv&{V342_OFFLINE_PREVIEW_ONLY?:string};
+const SHA=/^[0-9a-f]{64}$/;
+const TICKER=/^[A-Z0-9][A-Z0-9.-]{0,14}$/;
+const DAY=/^\d{4}-\d{2}-\d{2}$/;
+const UTC=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const STATES=new Set<V342UniverseState>([
+  "SEC_10K_TWO_YEAR_BOUND","SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS",
+  "SEC_US_LISTING_IDENTITY_UNVERIFIED",
+]);
+function obj(x:unknown):x is Record<string,unknown>{return !!x&&typeof x==="object"&&!Array.isArray(x);}
+function finite(x:unknown):x is number{return typeof x==="number"&&Number.isFinite(x);}
+function day(x:unknown):x is string{
+ if(typeof x!=="string"||!DAY.test(x))return false;
+ const d=Date.parse(x+"T00:00:00Z");
+ return Number.isFinite(d)&&new Date(d).toISOString().slice(0,10)===x;
+}
+function instant(x:unknown):x is string{
+ if(typeof x!=="string"||!UTC.test(x))return false;
+ const d=Date.parse(x);return Number.isFinite(d)&&new Date(d).toISOString().slice(0,19)+"Z"===x;
+}
+// The signed publication/allowance gate is at the writer; a verified sealed published=true
+// report is admitted here without a privileged preview switch.
+const MISSING_TEXT="SEC 財報候選資料尚未取得有效封存或已逾有效時效，未以舊報價或未核實資料替代。";
+export const V342_NO_FREE_FORM_REPLY="LINE 自由問答已停用。可使用「Top20」或「Top20 公司 股票代碼」查詢已核驗 SEC 年度營收，價格 NO_QUOTE；原有期權另依封存來源與時效檢查。";
+export const V342_HELP_TEXT="SEC 年度財報：Top20｜Top20 公司 股票代碼｜說明｜通知狀態；期權功能維持原 B8.2 封存來源限制，沒有模型問答、預測股價或下單。";
+export const V342_RICH_MENU_ACTIONS=Object.freeze([
+ {label:"SEC 成長 Top20",text:"Top20"},
+ {label:"公司 SEC 分析",text:"Top20 公司 股票代碼"},
+ {label:"原有期權入口",text:"期權"},
+ {label:"功能說明",text:"說明"},
+]);
+
+export function parseV342SecGrowth(input:unknown):V342GrowthReport|null{
+ if(!obj(input)||input.schema!=="V342_SEC_GROWTH_TOP20_V2"||
+   input.method!=="B34_SEC_ONLY_EXPLICIT_NO_QUOTE_V1"||
+   input.source!=="V342_INSTALLED_SEC_REFRESH"||
+   input.qualification!=="SEC_ACC_BOUND_SOURCE_QUALIFIED"||
+   input.publication_status!=="QUALIFIED"||
+   input.published!==true||input.price_state!=="NO_QUOTE"||
+   input.swedish_market_state!=="PAUSED"||input.guidance_state!=="GUIDANCE_NOT_VERIFIED"||
+   input.model_calls!==0||input.owner_watchlist_inherited!==false||
+   input.options_scope!=="OUT_OF_V342_FROZEN_B8_2"||
+   !instant(input.generated_at)||typeof input.source_report_sha256!=="string"||
+   !SHA.test(input.source_report_sha256)||!obj(input.coverage)||
+   !Array.isArray(input.ranks)||input.ranks.length!==20||
+   !Array.isArray(input.records)||input.records.length!==20||
+   !Array.isArray(input.universe)||input.universe.length!==61)return null;
+ if(JSON.stringify(input.ranks)!==JSON.stringify(input.records))return null;
+ // Prevent new seal clocks from laundering expired SEC-source evidence.
+ const generation=Date.parse(input.generated_at as string);
+ const maxSourceLag=90*60*1000;
+ if(generation-Date.parse((input.coverage as any).sec_identity_retrieved_at)>maxSourceLag||
+    generation-Date.parse((input.coverage as any).sec_annual_retrieved_at)>maxSourceLag)return null;
+ const cov=input.coverage;
+ if(cov.scope!=="US_SEC_ORIGINAL_13_LAYER_SCREENED_COHORT"||
+   cov.frozen_industry_layer_count!==13||
+   cov.screened_symbol_count!==61||cov.typed_status_count!==61||
+   cov.ranked_count!==20||
+   cov.source_basis!=="FROZEN_B8_2_13_LAYER_CAPTURERS_AND_SEC_EDGAR"||
+   cov.freshness_semantics!=="SEC_ANNUAL_FILING_DATE_NOT_MARKET_QUOTE"||
+   cov.swedish_status!=="PAUSED_WITH_NO_APPROVED_PRICE"||
+   !instant(cov.sec_identity_retrieved_at)||!instant(cov.sec_annual_retrieved_at)||
+   !day(cov.latest_annual_filed_at)||!day(cov.latest_annual_period_end))return null;
+ if(Date.parse(cov.sec_identity_retrieved_at)>generation+120000||
+    Date.parse(cov.sec_annual_retrieved_at)>generation+120000)return null;
+ const counts:Record<V342UniverseState,number>={
+  SEC_10K_TWO_YEAR_BOUND:0,
+  SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS:0,
+  SEC_US_LISTING_IDENTITY_UNVERIFIED:0,
+ };
+ const known=new Set<string>();
+ const byTicker=new Map<string,V342UniverseRow>();
+ for(const row of input.universe){
+  if(!obj(row)||typeof row.ticker!=="string"||!TICKER.test(row.ticker)||
+     known.has(row.ticker)||!STATES.has(row.state as V342UniverseState)||
+     row.research_layer_only!==true||row.quote_state!=="NO_QUOTE"||row.price!==null||
+     typeof row.sec_us_listing_identity_established!=="boolean")return null;
+  known.add(row.ticker);counts[row.state as V342UniverseState]++;
+  if(row.state==="SEC_US_LISTING_IDENTITY_UNVERIFIED"){
+   if(row.sec_us_listing_identity_established!==false||"exchange" in row||"revenue_yoy" in row)return null;
+  }else{
+   if(row.sec_us_listing_identity_established!==true||typeof row.exchange!=="string"||!row.exchange)return null;
+  }
+  if(row.state==="SEC_10K_TWO_YEAR_BOUND"){
+   if(!finite(row.revenue_yoy)||!(row.net_income_margin===null||finite(row.net_income_margin))||
+      !day(row.filed)||!day(row.period_end)||!instant(row.source_acquired_at)||
+      typeof row.source_sha256!=="string"||!SHA.test(row.source_sha256)||
+      row.accession_crosschecked!==true||row.both_revenue_operands_sec_bound!==true)return null;
+  }else if("source_sha256" in row||"revenue_yoy" in row)return null;
+  byTicker.set(row.ticker,row as V342UniverseRow);
+ }
+ if(counts.SEC_10K_TWO_YEAR_BOUND!==cov.annual_two_period_sec_bound_count||
+   counts.SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS!==cov.sec_identity_without_bound_annual_count||
+   counts.SEC_US_LISTING_IDENTITY_UNVERIFIED!==cov.unverified_sec_listing_identity_count||
+   counts.SEC_10K_TWO_YEAR_BOUND+counts.SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS!==cov.sec_listing_identity_count)return null;
+ const seen=new Set<string>();
+ for(let i=0;i<20;i++){
+  const row=input.ranks[i];
+  if(!obj(row)||row.rank!==i+1||typeof row.ticker!=="string"||
+    seen.has(row.ticker)||byTicker.get(row.ticker)?.state!=="SEC_10K_TWO_YEAR_BOUND"||
+    !finite(row.score)||row.score<0||row.score>100||
+    !finite(row.revenue_yoy)||!finite(row.annual_revenue_usd)||row.annual_revenue_usd<=0||
+    !finite(row.prior_annual_revenue_usd)||row.prior_annual_revenue_usd<=0||
+    !(row.net_income_margin===null||finite(row.net_income_margin))||
+    typeof row.original_layer!=="string"||!row.original_layer||
+    !day(row.filed)||!day(row.period_end)||!instant(row.source_acquired_at)||
+    typeof row.source_sha256!=="string"||!SHA.test(row.source_sha256)||
+    row.both_revenue_operands_sec_bound!==true||row.no_quote_branch_v1!==true||
+    row.no_quote_method!=="B34_SEC_ONLY_EXPLICIT_NO_QUOTE_V1"||
+    row.price_state!=="NO_QUOTE"||row.last_price!==null||row.quote_date!==null||
+    row.market_cap!==null||row.long_term_return!==null||
+    row.filed!==byTicker.get(row.ticker)!.filed||
+    row.source_sha256!==byTicker.get(row.ticker)!.source_sha256)return null;
+  seen.add(row.ticker);
+ }
+ return input as V342GrowthReport;
+}
+function pct(v:number):string{return (v*100).toFixed(1)+"%";}
+function usd(v:number):string{return "US$"+Math.round(v).toLocaleString("en-US");}
+function reportLines(report:V342GrowthReport):string[]{
+ const c=report.coverage;
+ return [
+  "【SEC 財報成長 Top20｜已封存公開研究，非投資建議】",
+  "本輪計算："+report.generated_at+"｜最新年度申報："+c.latest_annual_filed_at+
+    "｜財報所屬期末："+c.latest_annual_period_end,
+  `研究範圍：原 B8.2 ${c.frozen_industry_layer_count} 產業層／${c.screened_symbol_count} 候選，
+SEC 身分 ${c.sec_listing_identity_count}、年度雙申報可驗證 ${c.annual_two_period_sec_bound_count}、Top20 20；不代表整個美國股市。`,
+  "方法：Serenity 原篩選邏輯與 Leopold 13F 保留；SEC-only NO_QUOTE 明示方法，非含價原策略。",
+  "價格／股價報酬／市值：NO_QUOTE（沒有已核准來源）；瑞典報價：PAUSED，原期權模組不在此版新功能範圍。",
+  ...report.ranks.map(x=>`${x.rank}. ${x.ticker}｜SEC 成長分 ${x.score.toFixed(2)}｜年度營收 YoY ${pct(x.revenue_yoy)}｜申報 ${x.filed}｜NO_QUOTE`),
+ ];
+}
+function chunks(lines:string[]):LineOutboundMessage[]{
+ const messages:LineOutboundMessage[]=[];let t="";
+ for(const line of lines){
+  if(line.length>4900)throw new Error("V342_ROW_TOO_LARGE");
+  if(t&&t.length+line.length+1>4900){messages.push({type:"text",text:t});t="";}
+  t+=(t?"\n":"")+line;
+ }
+ if(t)messages.push({type:"text",text:t});
+ if(messages.length>5)throw new Error("V342_MESSAGES_EXCEEDED");
+ return messages;
+}
+export function buildV342Top20Messages(report:V342GrowthReport):LineOutboundMessage[]{
+ return chunks(reportLines(report));
+}
+export function formatV342Company(report:V342GrowthReport,raw:string):string{
+ const symbol=raw.toUpperCase();
+ const row=report.universe.find(x=>x.ticker===symbol);
+ if(!row)return "此代碼未出現在本輪原始 13 層 SEC 研究候選名單；不代表其他證券未上市或未成長。";
+ const summary=row.state==="SEC_10K_TWO_YEAR_BOUND"?"兩年度 SEC 10-K 財報 accession 核對":
+  row.state==="SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS"?"有 SEC 掛牌身分，但缺可核對的兩期年度財報":
+  "無法確認本輪 SEC 美國上市身分；未補造公司財務。";
+ const lines=[`【SEC 公司分析｜${symbol}】`,`研究狀態：${summary}`,
+   `資料基準：${report.coverage.sec_annual_retrieved_at}（擷取時間，非行情日期）`,
+   "股價／已實現報酬：NO_QUOTE；不提供目標價或預測。"];
+ if(row.state==="SEC_10K_TWO_YEAR_BOUND"){
+  const rank=report.ranks.find(x=>x.ticker===symbol);
+  lines.push("年度營收 YoY："+pct(row.revenue_yoy!),"10-K 申報日："+row.filed,
+    "財務期間終點："+row.period_end,
+    "毛利／淨利率資料："+(row.net_income_margin===null?"未取得相符 SEC 分子":pct(row.net_income_margin!)),
+    "原始證據：SEC companyfacts + submissions accession 雙年度匹配");
+  if(rank)lines.push("本輪研究排名："+rank.rank+"/20",
+    "本年度營收："+usd(rank.annual_revenue_usd),
+    "上一年度營收："+usd(rank.prior_annual_revenue_usd),
+    "原篩選層："+rank.original_layer,"SEC-only NO_QUOTE 分數："+rank.score.toFixed(2));
+  else lines.push("本輪未進入 Top20；不能推論公司營收為零。");
+ }else lines.push("缺資料≠零成長；不產生推測訂單或價格。");
+ lines.push("不包含本期權利金／歷史價格；原期權卡片仍依 B8.2 封存來源與時效獨立判斷。");
+ return lines.join("\n");
+}
+export function v342QueryKind(query:ParsedQuery):{kind:"top20"|"company";ticker?:string}|null{
+ const t=query.normalized.trim();
+ if(/^(?:top\s*20|每日\s*top\s*20\s*榜單)(?:\s*(?:文字|text))?$/i.test(t))return {kind:"top20"};
+ const m=/^(?:(?:top\s*20\s*)?公司|top\s*20\s*個股|company)\s+([A-Z0-9][A-Z0-9.-]{0,14})$/i.exec(t);
+ return m?{kind:"company",ticker:m[1]!.toUpperCase()}:null;
+}
+export async function readV342Sealed(env:Env):Promise<V342GrowthReport|null>{
+ const view=await pinPublicSnapshot(env);
+ if(view.kind!=="snapshot"||view.integrity!=="sealed"||
+   !hasSealedManifestObject(view,"v213:top20-report:latest"))return null;
+ return parseV342SecGrowth(await view.json(["v213:top20-report:latest"]));
+}
+export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineOutboundMessage[]|string|null>{
+ const action=v342QueryKind(query);
+ if(!action)return null;
+ const doc=await readV342Sealed(env);
+ if(!doc)return MISSING_TEXT;
+ const now=Date.now(),generated=Date.parse(doc.generated_at);
+ if(generated>now+300000||generated<now-14*3600000)return MISSING_TEXT;
+ return action.kind==="top20"?buildV342Top20Messages(doc):formatV342Company(doc,action.ticker!);
+}

@@ -389,7 +389,7 @@ def lazy_identity_bodies(path: Path, now: datetime) -> "dict[str, str]":
     try:
         document = json.loads(path.read_bytes().decode("utf-8"))
         generated = datetime.strptime(document["generated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-        if document.get("schema") != "v213-identity-shard-v2" or now - generated > IDENTITY_MAX_AGE:
+        if document.get("schema") != "v213-identity-shard-v2" or not timedelta(0) <= now - generated <= IDENTITY_MAX_AGE:
             return {}
         bodies = {f"v213:identity:v2:sym:{bucket}": _dumps(shard) for bucket, shard in sorted(document["symbol_shards"].items())}
         bodies.update({f"v213:identity:v2:name:{bucket}": _dumps(shard) for bucket, shard in sorted(document["name_shards"].items())})
@@ -824,6 +824,11 @@ def captured_bottleneck_v3_body(raw: bytes, now: datetime, effective_inputs=None
             if guidance_machine_enabled:
                 raise machine.MachinePublicationBlocked()
             return {}
+        rotation_provenance = doc.get("rotation_provenance")
+        if rotation_provenance is not None:
+            from top20_rotation_provenance import UNVERIFIED_NOTICE_ZH
+            if rotation_provenance != {"status": "UNVERIFIED", "notice_zh": UNVERIFIED_NOTICE_ZH}:
+                raise ValueError("ROTATION_PROVENANCE_INVALID")
         # Apply corporate-action state at the ranking's evidence cutoff, never before its announcement.
         actions = (corporate_actions.load_actions_bytes(operand("corporate_actions").read_bytes(), today=generated.date())
                    if operand else corporate_actions.load_actions(today=generated.date()))
@@ -831,11 +836,18 @@ def captured_bottleneck_v3_body(raw: bytes, now: datetime, effective_inputs=None
                   and entry["announced_on"] <= generated.date().isoformat()]
         pending_targets = {entry["target_symbol"] for entry in active}
         distributions = corporate_actions.completed_distributions(actions, asof=generated.date())
+        # Independent recheck against the SAME frozen entitlement observations.
+        # A ranking's own claimed value/proof cannot authorize a public return.
+        import distribution_adjusted_returns as entitlement
+        from bottleneck_top20_v3 import DISTRIBUTION_EVIDENCE
+        source = (operand("entitlement_evidence") if operand and
+                  "entitlement_evidence" in captured.manifest() else
+                  DISTRIBUTION_EVIDENCE if not operand else None)
+        reviewed_entitlements = entitlement.load_evidence_document(source)
         # Do not seal a cached, pre-distribution ranking with misleading positive historical returns.
         # No Yahoo adjustment proof for the MOD/THRM RMT is available; reject instead of rescoring
         # an already selected Top20 behind the ranking gate.
         if distributions:
-            from bottleneck_top20_v3 import suppress_unproven_distribution_returns
             for ranked in doc["top"]:
                 events = distributions.get(ranked["symbol"], [])
                 if not events:
@@ -845,7 +857,8 @@ def captured_bottleneck_v3_body(raw: bytes, now: datetime, effective_inputs=None
                     if guidance_machine_enabled:
                         raise machine.MachinePublicationBlocked("DISTRIBUTION_MARKET")
                     return {}
-                guarded = suppress_unproven_distribution_returns(market, events)
+                guarded = entitlement.apply_qualified_market(
+                    market, events, reviewed_entitlements.get(ranked["symbol"]))
                 if guarded != market:
                     if guidance_machine_enabled:
                         raise machine.MachinePublicationBlocked("DISTRIBUTION_IN_WINDOW")
@@ -854,7 +867,20 @@ def captured_bottleneck_v3_body(raw: bytes, now: datetime, effective_inputs=None
             if guidance_machine_enabled:
                 raise machine.MachinePublicationBlocked("DEAL_PENDING_TARGET")
             return {}  # do not seal an obsolete pre-deal target ranking into a newer report
-        acquirer_actions = {entry["acquirer_symbol"]: entry for entry in active}
+        action_notes = corporate_actions.public_notes(actions, asof=generated.date())
+        ranked_symbols = {entry["symbol"] for entry in doc["top"]}
+        excluded_actions = [
+            {"symbol": entry["target_symbol"], "reason_zh": "併購待完成，暫不納入排行",
+             "corporate_action": action_notes[entry["target_symbol"]]}
+            for entry in active if entry["target_symbol"] not in ranked_symbols]
+        excluded_symbols = {entry.get("symbol") for entry in doc.get("excluded", [])
+                            if isinstance(entry, dict)}
+        for symbol in sorted(excluded_symbols & distributions.keys() - ranked_symbols):
+            note = action_notes.get(symbol)
+            if note and note["kind"] == "DISTRIBUTION" and note["target_symbol"] == symbol:
+                excluded_actions.append({
+                    "symbol": symbol, "reason_zh": entitlement.UNAVAILABLE_REASON_ZH,
+                    "corporate_action": note})
         pick = lambda row, keys: {key: row.get(key) for key in keys}  # noqa: E731
         top = []
         zh = build_zh_names.names_for([entry["symbol"] for entry in doc["top"]],
@@ -893,6 +919,10 @@ def captured_bottleneck_v3_body(raw: bytes, now: datetime, effective_inputs=None
         checks = _exchange_cross_checks([entry["symbol"] for entry in doc["top"]],
                                         {entry["symbol"]: entry.get("market") or {} for entry in doc["top"]},
                                         operand("prices") if operand else PRICE_SHARDS_PATH)
+        import validated_rule_engine
+        import public_event_research
+        reviewed_events = json.loads((operand("reviewed_events") if operand else
+            ROOT / "config" / "public-reviewed-events-v1.json").read_text(encoding="utf-8"))
         for entry in doc["top"]:
             parts = entry["score_parts"]
             sig, pos = entry.get("serenity"), entry.get("leopold")
@@ -921,6 +951,12 @@ def captured_bottleneck_v3_body(raw: bytes, now: datetime, effective_inputs=None
                 sealed_fund = {
                     **pick(fund, ("source", "source_url", "quarter_end", "revenue_yoy", "revenue_yoy_prev", "gross_margin",
                                   "gross_margin_change", "rpo_yoy", "shares_yoy")),
+                    # Optional provenance-preserving numeric anchor for the independently labeled Top20 estimate.
+                    # Keep existing old sealed documents byte-compatible; never turn missing/invalid into zero.
+                    **({"revenue": fund["revenue"], "revenue_unit": fund["revenue_unit"]}
+                       if type(fund.get("revenue")) in (int, float) and math.isfinite(fund["revenue"])
+                       and fund["revenue"] > 0 and isinstance(fund.get("revenue_unit"), str)
+                       and re.fullmatch(r"[A-Z]{3}", fund["revenue_unit"]) else {}),
                     **_sealed_sec_lineage(fund, generated),
                     # What the share-count change measures; a figure without a known basis is not sealed.
                     "shares_basis": fund.get("shares_basis") if fund.get("shares_basis") in SHARES_BASES else None,
@@ -935,10 +971,7 @@ def captured_bottleneck_v3_body(raw: bytes, now: datetime, effective_inputs=None
                 "name_zh_source": zh[entry["symbol"]][1] if entry["symbol"] in zh else None,
                 "layer": entry["layer"], "archetype": entry["archetype"], "score": entry["score"],
                 "role": entry["role"][:200], "role_zh": str(role_zh)[:200] if role_zh else None,
-                **({"corporate_action": corporate_actions.distribution_note(distributions[entry["symbol"]][-1])}
-                   if entry["symbol"] in distributions else
-                   {"corporate_action": corporate_actions.acquirer_note(acquirer_actions[entry["symbol"]])}
-                   if entry["symbol"] in acquirer_actions else {}),
+                **({"corporate_action": action_notes[entry["symbol"]]} if entry["symbol"] in action_notes else {}),
                 "role_source": entry["role_source"], "outlook": _with_order_forecast(
                     entry["symbol"], _sealed_outlook(entry.get("outlook"), generated), (entry.get("outlook") or {}).get("orders"),
                     order_scenarios.get(entry["symbol"]), generated, order_claim_registry,
@@ -954,10 +987,18 @@ def captured_bottleneck_v3_body(raw: bytes, now: datetime, effective_inputs=None
                 # The long-term fields travel validated and consistent (scripts/listing_lineage.py); malformed ones fail closed.
                 "market": {**pick(entry["market"], ("source", "source_url", "asof", "ret_6m", "ret_1y", "history_start", "currency")),
                            **listing_lineage.clean_market_lineage(entry["market"], generated.date()),
+                           **({"distribution_adjustment": dict(entry["market"]["distribution_adjustment"])}
+                              if isinstance(entry["market"].get("distribution_adjustment"), dict) else {}),
                            **({"return_reasons": dict(entry["market"]["return_reasons"])}
                               if isinstance(entry["market"].get("return_reasons"), dict) and entry["market"]["return_reasons"] else {}),
                            **({"cross_check": checks[entry["symbol"]]} if entry["symbol"] in checks else {})},
                 "market_cap_usd": entry.get("market_cap_usd"),
+                **({"latest_event": event} if (event := public_event_research.validate_latest_event(
+                    entry.get("latest_event"), cutoff=generated.date(), symbol=entry["symbol"],
+                    reviewed_events=reviewed_events)) is not None else {}),
+                **({"screen_conditions": validated_rule_engine.display_projection(
+                    validated_rule_engine.evaluate(fund, entry.get("market"), cutoff=generated.date(), symbol=entry["symbol"]))}
+                   if isinstance(doc.get("screener_shadow"), list) else {}),
                 "serenity": None if not sig else pick(sig, ("mentions", "bullish", "bearish", "stance", "latest_at", "latest_url")),
                 "leopold": None if not pos else {"long_weight": pos["long_weight"], "status": pos["status"]},
             })
@@ -973,6 +1014,8 @@ def captured_bottleneck_v3_body(raw: bytes, now: datetime, effective_inputs=None
                   "serenity_source": {"url": serenity.get("url"), "latest_post_at": serenity.get("latest_post_at")} if serenity.get("url") else None,
                   "leopold_filing": pick(filing, ("period", "filed", "url")) if filing.get("url") else None,
                   "top": top, "industries": industries,
+                  **({"excluded_actions": excluded_actions} if excluded_actions else {}),
+                  **({"rotation_provenance": rotation_provenance} if rotation_provenance is not None else {}),
                   **({"market_window": market_window} if market_window is not None else {})}
         body = (machine.compact(sealed, machine.REPORT_BYTES).decode("utf-8") if guidance_machine_enabled else
                 json.dumps(sealed, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
@@ -1013,6 +1056,63 @@ def lazy_price_bodies(path: Path, now: datetime) -> "dict[str, str]":
 
 
 LAZY_BODY_MAX_BYTES = 1_900_000  # per lazy market body (quotes, options)
+STAGE1F_HISTORY_KEYS = ("ticker", "currency", "hv20", "hv60", "observations",
+    "start_date_20", "start_date_60", "asof_date", "source_url",
+    "source_sha256", "price_basis")
+STAGE1F_HISTORY_MARKER = "@"
+
+
+def expand_sealed_cycle(cycle: dict, per_ticker_history: object = None) -> dict:
+    """Losslessly expand a Stage1F per-ticker shared HV record for *any* Python
+    reader of the exact sealed body, including coverage. No invented history.
+    A malformed shared reference remains invalid and is refused by the strict
+    cycle validator. Old self-contained Stage1E arrays are also decoded.
+    """
+    if not isinstance(cycle, dict):return cycle
+    raw=cycle.get("historical_volatility")
+    if raw != STAGE1F_HISTORY_MARKER and not isinstance(raw,list):
+        return cycle
+    values=per_ticker_history if raw == STAGE1F_HISTORY_MARKER else raw
+    if not isinstance(values,list) or len(values)!=len(STAGE1F_HISTORY_KEYS):
+        return cycle
+    return {**cycle,"historical_volatility":dict(zip(STAGE1F_HISTORY_KEYS,values))}
+
+
+def dedupe_sealed_history(options: dict) -> None:
+    """Dedupe a ticker only when all period-level authenticated histories agree.
+    Previous-session carry-forward and a new live period may legitimately
+    have different as-of dates and SHA-256; preserve both arrays losslessly,
+    with no shared marker, instead of aborting the entire snapshot.
+    """
+    for ticker,cycles in options.items():
+        if not isinstance(cycles,dict):continue
+        common=None
+        conflict=False
+        for period in ("weekly","monthly"):
+            cycle=cycles.get(period)
+            if not isinstance(cycle,dict):continue
+            raw=cycle.get("historical_volatility")
+            if raw is None:continue
+            if isinstance(raw,dict) and set(raw)==set(STAGE1F_HISTORY_KEYS):
+                # Validated source evidence attached to an observation without
+                # model recommendation is also eligible for lossless dedupe.
+                raw=[raw[key] for key in STAGE1F_HISTORY_KEYS]
+                cycle["historical_volatility"]=raw
+            if not isinstance(raw,list) or len(raw)!=len(STAGE1F_HISTORY_KEYS):
+                raise RuntimeError("STAGE1F_HISTORY_TRANSPORT_INVALID")
+            if common is None:common=raw
+            elif common!=raw:conflict=True
+        if conflict:
+            # Keep original, independently validated arrays with each cycle;
+            # Worker already accepts the per-cycle eleven-value transport.
+            cycles.pop("_hv", None)
+            continue
+        if common is not None:
+            cycles["_hv"]=common
+            for period in ("weekly","monthly"):
+                cycle=cycles.get(period)
+                if isinstance(cycle,dict) and isinstance(cycle.get("historical_volatility"),list):
+                    cycle["historical_volatility"]=STAGE1F_HISTORY_MARKER
 
 
 def lazy_market_bodies(path: Path, now: datetime) -> "dict[str, str]":
@@ -1037,7 +1137,13 @@ def lazy_market_bodies(path: Path, now: datetime) -> "dict[str, str]":
             for cycle, value in cycles.items():
                 try:
                     if isinstance(value, dict) and "unavailable" in value:
-                        options[ticker][cycle] = {"unavailable": str(value["unavailable"])[:200]}
+                        stripped={"unavailable": str(value["unavailable"])[:200]}
+                        reasons=value.get("strategy_reasons")
+                        if (isinstance(reasons,dict) and set(reasons)=={"cc","csp","collar"}
+                            and all(isinstance(reasons[k],str) and 0<len(reasons[k])<=180
+                                    for k in ("cc","csp","collar"))):
+                            stripped["strategy_reasons"]={k:reasons[k] for k in ("cc","csp","collar")}
+                        options[ticker][cycle]=stripped
                         continue
                     if isinstance(value, dict) and option_rights.public_option_cycle_admission(value, policy) is not None:
                         options[ticker][cycle] = {"unavailable": option_rights.OPTION_RIGHTS_UNAVAILABLE_ZH}  # label/currency/source never admit
@@ -1051,25 +1157,40 @@ def lazy_market_bodies(path: Path, now: datetime) -> "dict[str, str]":
                     value = degrade_bad_strategy_blocks(value)
                     validate_covered_call_cycle(value, evaluated_at=now, document_at=doc["generated_at"], period=cycle,
                                                 allow_previous_session=True)
+                    # Stage 1E only: lossless compact transport of the authenticated
+                    # historical evidence; this is AFTER strict Python validation.
+                    # Its exact 11 fields (including source URL and raw SHA-256)
+                    # are re-expanded and authenticated by the Worker. No source
+                    # observation or trading price is modified, and the 1.9MB
+                    # maximum is never raised. Earlier cycle schemas are unchanged.
+                    if (isinstance(value, dict)
+                            and isinstance(value.get("delta_model"), str)
+                            and value["delta_model"].startswith("E1|")
+                            and isinstance(value.get("historical_volatility"), dict)):
+                        evidence = value["historical_volatility"]
+                        value = {**value, "historical_volatility": [evidence[key] for key in STAGE1F_HISTORY_KEYS]}
                     options[ticker][cycle] = value
                 except MarketProductValidationError as error:
                     options[ticker][cycle] = {"unavailable": f"報價未通過驗證（{str(error)[:60]}）"}
+        dedupe_sealed_history(options)
         quotes = {"schema": "v213-quotes-v1", "generated_at": doc["generated_at"], "quotes": doc["quotes"]}
         option_doc = {"schema": "v213-options-v2", "generated_at": doc["generated_at"], "options": options}
         bodies = {"v213:quotes:v1": json.dumps(quotes, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
                   "v213:options:v2": json.dumps(option_doc, ensure_ascii=False, separators=(",", ":"), allow_nan=False)}
-        if len(bodies["v213:options:v2"].encode("utf-8")) > LAZY_BODY_MAX_BYTES:
-            # V21: the strategies are additive. Over the size cap they are dropped first (a cycle that has only strategies becomes
-            # unavailable), so the covered calls still publish instead of the whole options object being withheld.
-            for per_ticker in options.values():
-                for cycle, value in list(per_ticker.items()):
-                    if isinstance(value, dict) and "strategies" in value:
-                        per_ticker[cycle] = ({k: v for k, v in value.items() if k != "strategies"} if value.get("suggestions")
-                                             else {"unavailable": "報價資料量超過上限，策略暫不提供"})
-            bodies["v213:options:v2"] = json.dumps(option_doc, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        final_size=len(bodies["v213:options:v2"].encode("utf-8"))
+        if final_size > LAZY_BODY_MAX_BYTES:
+            # No universe-wide removal of CSP/collar. A payload that cannot
+            # carry its *validated* strategy blocks fails loudly and exposes
+            # the actual overage in the offline report.
+            raise RuntimeError("STAGE1F_OPTIONS_CAP_EXCEEDED: "+
+                               str(final_size)+"/"+str(LAZY_BODY_MAX_BYTES))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
-    return bodies if all(len(body.encode("utf-8")) <= LAZY_BODY_MAX_BYTES for body in bodies.values()) else {}
+    for key,body in bodies.items():
+        size=len(body.encode("utf-8"))
+        if size>LAZY_BODY_MAX_BYTES:
+            raise RuntimeError("STAGE1F_LAZY_BODY_CAP_EXCEEDED: "+key+":"+str(size))
+    return bodies
 
 
 COVERAGE_KEY = "v213:options-coverage:v1"
@@ -1111,18 +1232,21 @@ def _coverage_observed(options_body: "str | None", policy: "object", now: dateti
             if isinstance(cycle, dict) and isinstance(cycle.get("unavailable"), str):
                 continue
             try:
-                validate_covered_call_cycle(cycle, evaluated_at=now_utc, document_at=document["generated_at"], period=period)
+                expanded=expand_sealed_cycle(cycle,cycles.get("_hv"))
+                validate_covered_call_cycle(expanded, evaluated_at=now_utc, document_at=document["generated_at"], period=period)
+                if expanded.get("ticker")!=ticker:
+                    continue
             except (MarketProductValidationError, TypeError, ValueError, KeyError, AttributeError, OverflowError):
                 continue
-            if not coverage_instant(cycle["timestamp"]) or option_rights.public_option_cycle_admission(cycle, policy) is not None:
+            if not coverage_instant(expanded["timestamp"]) or option_rights.public_option_cycle_admission(expanded, policy) is not None:
                 continue  # a label, a boolean or the mere presence in the body never counts
-            identity = tuple(cycle[key] for key in ("provider_id", "jurisdiction", "venue", "instrument_kind", "quote_basis", "publication_scope"))
-            stamp = datetime.strptime(cycle["timestamp"][:-1], "%Y-%m-%dT%H:%M:%S" + (".%f" if len(cycle["timestamp"]) == 24 else ""))
-            group = groups.setdefault(identity, {"cycles": 0, "tickers": set(), "as_of": cycle["timestamp"], "stamp": stamp})
+            identity = tuple(expanded[key] for key in ("provider_id", "jurisdiction", "venue", "instrument_kind", "quote_basis", "publication_scope"))
+            stamp = datetime.strptime(expanded["timestamp"][:-1], "%Y-%m-%dT%H:%M:%S" + (".%f" if len(expanded["timestamp"]) == 24 else ""))
+            group = groups.setdefault(identity, {"cycles": 0, "tickers": set(), "as_of": expanded["timestamp"], "stamp": stamp})
             group["cycles"] += 1
             group["tickers"].add(ticker)
             if stamp > group["stamp"]:
-                group["stamp"], group["as_of"] = stamp, cycle["timestamp"]
+                group["stamp"], group["as_of"] = stamp, expanded["timestamp"]
     rows = [{"provider_id": key[0], "jurisdiction": key[1], "venue": key[2], "instrument_kind": key[3], "quote_basis": key[4],
              "publication_scope": key[5], "cycle_count": group["cycles"], "ticker_key_count": len(group["tickers"]),
              "quote_as_of_max": group["as_of"]} for key, group in sorted(groups.items(), key=lambda item: "|".join(item[0]))]
@@ -1142,7 +1266,11 @@ def lazy_options_coverage_body(options_body: "str | None", now: datetime) -> "di
         findings, _summary = option_rights.audit_public_options_providers(ROOT, today=day)
         if findings:
             return {}
-        catalog = option_rights._object(ROOT / "config" / "public-options-provider-candidates.json")
+        catalog_file = ROOT / "config" / "public-options-provider-candidates.json"
+        catalog = option_rights._object(catalog_file)
+        # Version is the SHA-256 of the exact audited catalog BYTES used for this seal.
+        # An earlier sealed body with a different projection may not be silently relabelled.
+        catalog_version = "sha256:" + hashlib.sha256(catalog_file.read_bytes()).hexdigest()
         policy = option_rights.load_public_option_policy(ROOT, today=day)
         admitted = set(policy.provider_ids())
         providers: list = []
@@ -1163,7 +1291,8 @@ def lazy_options_coverage_body(options_body: "str | None", now: datetime) -> "di
                  for market in sorted(routing["covered_markets"])]
         observed, link = _coverage_observed(options_body, policy, now)
         document = {
-            "schema": "v213-options-coverage-v1", "generated_at": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "schema": "v213-options-coverage-v2", "catalog_version": catalog_version,
+            "generated_at": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "purpose": "SOURCE_COVERAGE_METADATA_ONLY", "options_link": link,
             "catalog_summary": {"catalog_provider_count": len(providers), "public_admitted_provider_count": len(admitted),
                                 "production_provider_selected": catalog["production_quote_provider_selected"]},
@@ -1212,6 +1341,8 @@ def pointer_text(meta, seal_sha: str) -> str:
     return _dumps(pointer)
 
 
+
+
 def main(argv=None) -> None:
     import argparse
     ap = argparse.ArgumentParser()
@@ -1223,6 +1354,8 @@ def main(argv=None) -> None:
                     help="Carry-forward mode, but seal an INSUFFICIENT Top20 with this reason (replay fallback).")
     ap.add_argument("--snapshot-root", type=Path, default=SNAPSHOT_ROOT,
                     help="Directory for sealed runs (default state/v213-snapshots).")
+    ap.add_argument("--reconcile-confirmed", action="store_true",
+                    help="Read-only remote reconciliation before live product selection when local confirmation is unavailable.")
     ap.add_argument("--identity-shards", nargs="?", const=str(IDENTITY_SHARDS_PATH), default=None, metavar="PATH",
                     help="Seal the global identity shards as lazy objects (no PATH: data/cache/identity_shards_latest.json).")
     ap.add_argument("--market-observations", nargs="?", const=str(MARKET_OBSERVATIONS_PATH), default=None, metavar="PATH",
@@ -1281,12 +1414,31 @@ def main(argv=None) -> None:
         lazy.update(lazy_bottleneck_v3_body(Path(args.bottleneck_v3), LIVE_NOW or datetime.now(timezone.utc)))
     seal_text, seal_sha = build_seal(bodies, meta, lazy)
     pointer = pointer_text(meta, seal_sha)
-    out_dir = args.snapshot_root / meta["run_id"]
+    args.snapshot_root = top20_carry_forward.plain_path(args.snapshot_root)
     prefix = f"snapshot:{meta['run_id']}:"
     objects = {prefix + key: bodies[key] for key in [*OBJECT_KEYS, MACRO_KEY]}
     objects[prefix + SEAL_KEY] = seal_text
     for body in lazy.values():
         objects[LAZY_BLOB_PREFIX + _sha(body)] = body
+    selection = None
+    selected_pointer = json.loads(pointer)
+    if args.live_clock:
+        import sealed_product_policy as products
+        selection = products.prepare_publication(args.snapshot_root, objects, pointer, LIVE_NOW,
+                                                  reconcile=args.reconcile_confirmed)
+        if "retained" in selection:
+            print(json.dumps(selection["retained"], indent=2))
+            return
+        objects, pointer = selection["objects"], selection["pointer"]
+        selected_pointer = json.loads(pointer)
+        selected_parts = products.parts(objects, selected_pointer)
+        lazy = selected_parts["lazy"]
+        selected_report = json.loads(selected_parts["core"]["v213:top20-report:latest"])
+        meta = {**meta, "run_id": selected_pointer["run_id"], "transaction_id": selected_pointer["transaction_id"],
+                "top20": selected_report, "report": selected_report}
+        seal_sha = selected_pointer["seal_sha256"]
+    out_dir = args.snapshot_root / meta["run_id"]
+    out_dir = top20_carry_forward.plain_path(out_dir)
     objects_path = out_dir / "objects.json"
     objects_bytes = _dumps(objects).encode("utf-8")
     pointer_path = out_dir / "pointer.raw.json"
@@ -1312,13 +1464,16 @@ def main(argv=None) -> None:
         "run_id": meta["run_id"],
         "transaction_id": meta["transaction_id"],
         "seal_sha256": seal_sha,
-        "promoted_at": PROMOTED_AT,
-        "public_data_as_of": PUBLISHED_DATA_AS_OF,
+        "promoted_at": selected_pointer["promoted_at"],
+        "public_data_as_of": selected_pointer["public_data_as_of"],
         "ranked": ranked,
         **counts,
         "objects_json": _display_path(objects_path),
         "pointer_raw_json": _display_path(pointer_path),
     }
+    if selection is not None:
+        summary.update({key: selection[key] for key in ("ranking_status", "ranking_reason", "writes_by_product")
+                        if key in selection})
     if lazy:
         summary["lazy_objects"] = len(lazy)
     if carry is not None:

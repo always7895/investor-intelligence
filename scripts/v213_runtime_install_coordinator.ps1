@@ -9,7 +9,10 @@ param(
     [ValidateSet('R75_PACKAGE','LOCAL_SOURCE_CHECKOUT')][string]$PackageOrigin = 'R75_PACKAGE',
     [string]$SourceRepository = '',
     # Undo the most recent finalized install: swap <runtime>.old.<transaction> back and restore state and receipt.
-    [string]$RestorePrevious = ''
+    [string]$RestorePrevious = '',
+    # Test injection only: production callers must use the defaults.
+    [string]$OperationMutexName = 'Local\InvestorIntelligence_V213_R75_OPERATION',
+    [scriptblock]$TaskStateProvider
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -386,15 +389,53 @@ function Remove-V213OwnedTree([string]$Root, [string]$MarkerPath, [string]$Marke
     return (-not (Test-Path -LiteralPath $Root))
 }
 
-function Restore-V213Metadata([string]$Path, [byte[]]$Original, [bool]$Existed, [byte[]]$NewBytes) {
-    if (-not (Test-Path -LiteralPath $Path) -and -not $Existed) { return $true }
+function Restore-V213Metadata([string]$Path, [byte[]]$Original, [bool]$Existed, [byte[]]$NewBytes, [bool]$NewAbsent = $false) {
+    # An attempted atomic write may fail before replacement: the preimage is already restored.
+    # NewAbsent: the forward step's new state is "file deleted"; an absent file is then the
+    # expected new state and the exact preimage bytes are written back.
+    if (-not (Test-Path -LiteralPath $Path)) {
+        if (-not $Existed) { return $true }
+        if (-not $NewAbsent -or $null -eq $Original) { return $false }
+        Write-V213BytesAtomic $Path $Original
+        return ((Test-Path -LiteralPath $Path -PathType Leaf) -and
+            ((Get-V213Sha256Bytes ([IO.File]::ReadAllBytes($Path))) -eq (Get-V213Sha256Bytes $Original)))
+    }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
     $current = [IO.File]::ReadAllBytes($Path)
-    if ($null -eq $NewBytes -or (Get-V213Sha256Bytes $current) -ne (Get-V213Sha256Bytes $NewBytes)) { return $false }
-    if ($Existed) { Write-V213BytesAtomic $Path $Original }
+    $currentHash = Get-V213Sha256Bytes $current
+    if ($Existed -and $null -ne $Original -and $currentHash -eq (Get-V213Sha256Bytes $Original)) { return $true }
+    # Only the expected new bytes may be rolled back; unknown third states fail closed.
+    if ($null -eq $NewBytes -or $currentHash -ne (Get-V213Sha256Bytes $NewBytes)) { return $false }
+    if ($Existed) {
+        if ($null -eq $Original) { return $false }
+        Write-V213BytesAtomic $Path $Original
+    }
     else { Remove-Item -LiteralPath $Path -Force; if (Test-Path -LiteralPath $Path) { return $false } }
     return $true
 }
+
+. (Join-Path $PSScriptRoot 'v213_operation_lock.ps1')
+$operationHeld = $false
+try {
+    [void](Enter-V213OperationLock -Owner 'runtime-install' -MutexName $OperationMutexName)
+    $operationHeld = $true
+    $taskNames = @('InvestorDailyBriefing', 'InvestorIntelligence-TaifexOptionsEod',
+        'InvestorIntelligence-v213-FreeRelay', 'InvestorIntelligenceFreshnessWatchdog',
+        'InvestorIntelligenceSealedFreshness')
+    try {
+        $tasks = if ($null -ne $TaskStateProvider) { @(& $TaskStateProvider) }
+                 else { @(Get-ScheduledTask -ErrorAction Stop) }
+        foreach ($task in $tasks) {
+            if ([string]$task.TaskName -notin $taskNames) { continue }
+            $state = [string]$task.State
+            if ($state -eq 'Running') { throw 'RUNTIME_TASK_RUNNING' }
+            if ($state -notin @('Ready', 'Disabled', 'Queued')) { throw 'RUNTIME_TASK_STATE_UNKNOWN' }
+        }
+    }
+    catch {
+        if ($_.Exception.Message -in @('RUNTIME_TASK_RUNNING', 'RUNTIME_TASK_STATE_UNKNOWN')) { throw }
+        throw 'RUNTIME_TASK_QUERY_FAILED'
+    }
 
 $RuntimeRoot = [IO.Path]::GetFullPath($RuntimeRoot)
 if ($RestorePrevious) {
@@ -735,4 +776,8 @@ catch {
 }
 finally {
     if ($lock) { $lock.Dispose() }
+}
+}
+finally {
+    if ($operationHeld) { Exit-V213OperationLock }
 }

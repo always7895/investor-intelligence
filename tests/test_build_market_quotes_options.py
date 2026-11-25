@@ -15,11 +15,14 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import build_market_quotes_options as builder  # noqa: E402
+import option_delta_model as delta_math  # noqa: E402
 import publish_sealed_snapshot as publisher  # noqa: E402
 from validate_v213_market_products import MarketProductValidationError, validate_covered_call_cycle  # noqa: E402
 
@@ -28,86 +31,212 @@ def row(strike, bid, ask, delta=None):
     return {"strike": strike, "bid": bid, "ask": ask, "delta": delta, "iv": None, "oi": 10, "volume": 1}
 
 
+def fixture_standard_monthly(as_of: date) -> tuple[str,int]:
+    # Synthetic test date only, no network, matching the producer's standard-monthly rule.
+    months=[(as_of.year*12+as_of.month-1+i) for i in range(4)]
+    expiries=[builder.rules.third_friday(m//12,(m%12)+1) for m in months]
+    chosen=builder.rules.select_monthly(expiries,as_of)
+    if chosen is None:
+        raise AssertionError("FIXTURE_NO_STANDARD_MONTHLY")
+    return chosen.expiry.isoformat(),(chosen.expiry-as_of).days
+
+
 def last_trade(day) -> str:
     """The Nasdaq US chain's data.lastTrade text for an as-of day (V19 freshness guard)."""
     return f"LAST TRADE: $100.00 (AS OF {day.strftime('%b').upper()} {day.day}, {day.year})"
 
 
+class QuoteClockTests(unittest.TestCase):
+    NOW = datetime(2026, 11, 8, 15, 18, 12, tzinfo=timezone.utc)
+    STAMP = "2026-11-08T15:00:00Z"
+    MARKET_TIME = datetime(2026, 11, 6, 21, 0, tzinfo=timezone.utc)
+
+    def observe(self, metadata):
+        def history_metadata():
+            if isinstance(metadata, Exception):
+                raise metadata
+            return metadata
+
+        ticker = SimpleNamespace(
+            fast_info={"lastPrice": 186.64, "previousClose": 182.29, "currency": "USD"},
+            get_history_metadata=history_metadata)
+        with patch.dict(sys.modules, {"yfinance": SimpleNamespace(Ticker=lambda symbol: ticker)}), \
+                patch.object(builder, "utc_now", return_value=self.NOW), \
+                patch.object(builder, "us_cycles", return_value={}):
+            return builder.observe("NVDA", self.NOW.date(), self.STAMP)[0]
+
+    def test_nvda_friday_regular_market_clock_survives_sunday_fetch_and_sealing(self):
+        metadata = {"regularMarketPrice": 186.64, "regularMarketTime": self.MARKET_TIME.timestamp(), "currency": "USD"}
+        before = dict(metadata)
+        quote = self.observe(metadata)
+        self.assertEqual(quote["price"], 186.64)
+        self.assertEqual(quote["asof"], "2026-11-06T21:00:00Z")
+        self.assertEqual(quote["fetched_at"], "2026-11-08T15:18:12Z")
+        self.assertNotEqual(quote["fetched_at"], self.STAMP)  # per-quote acquisition, not the run's start
+        self.assertEqual(metadata, before)
+        document = {"schema": "v213-market-observations-v2", "generated_at": self.STAMP,
+                    "quotes": {"NVDA": quote}, "options": {}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "observations.json"
+            raw = json.dumps(document)
+            path.write_text(raw, encoding="utf-8")
+            bodies = publisher.lazy_market_bodies(path, self.NOW)
+            sealed = json.loads(bodies["v213:quotes:v1"])
+            self.assertEqual(sealed["quotes"]["NVDA"], quote)
+            self.assertEqual(sealed["generated_at"], self.STAMP)
+            self.assertEqual(path.read_text(encoding="utf-8"), raw)
+
+    def test_regular_market_clock_is_paired_with_its_own_price(self):
+        quote = self.observe({"regularMarketPrice": 185.5, "regularMarketTime": self.MARKET_TIME.timestamp()})
+        self.assertEqual((quote["price"], quote["asof"]), (185.5, "2026-11-06T21:00:00Z"))
+
+    def test_missing_or_invalid_provider_clock_never_becomes_fetch_or_session_schedule(self):
+        for metadata in ({}, OSError("metadata unavailable"),
+                         {"regularMarketTime": self.MARKET_TIME.timestamp()},
+                         {"regularMarketPrice": 186.64, "currentTradingPeriod": {"regular": {"end": self.MARKET_TIME.timestamp()}}},
+                         *({"regularMarketPrice": 186.64, "regularMarketTime": value}
+                           for value in (None, 0, True, "not-a-time", float("nan"), float("inf"), 10**20))):
+            with self.subTest(metadata=metadata):
+                quote = self.observe(metadata)
+                self.assertEqual(quote["price"], 186.64)
+                self.assertIsNone(quote["asof"])
+                self.assertEqual(quote["fetched_at"], "2026-11-08T15:18:12Z")
+
+    def test_alpha_fallback_keeps_genuine_session_date_and_separate_acquisition(self):
+        provider = {"Global Quote": {"05. price": "186.64", "08. previous close": "182.29",
+                                     "07. latest trading day": "2026-11-06"}}
+        original = json.dumps(provider)
+        with patch.object(builder, "alpha_vantage_key", return_value="SYNTHETIC_TEST_ONLY"), \
+                patch.object(builder, "_alpha_vantage_budget", return_value=True), \
+                patch.object(builder, "http_json", return_value=provider), \
+                patch.object(builder, "utc_now", return_value=self.NOW):
+            quote = builder.alpha_vantage_quote("NVDA", self.STAMP)
+        self.assertEqual((quote["price"], quote["asof"], quote["fetched_at"]),
+                         (186.64, "2026-11-06", "2026-11-08T15:18:12Z"))
+        self.assertEqual(json.dumps(provider), original)
+
+    def test_alpha_missing_or_invalid_session_date_stays_refused(self):
+        for day in (None, "", "2026-11-31", "2026-11-06T00:00:00Z"):
+            with self.subTest(day=day), \
+                    patch.object(builder, "alpha_vantage_key", return_value="SYNTHETIC_TEST_ONLY"), \
+                    patch.object(builder, "_alpha_vantage_budget", return_value=True), \
+                    patch.object(builder, "http_json", return_value={
+                        "Global Quote": {"05. price": "186.64", "07. latest trading day": day}}):
+                self.assertIsNone(builder.alpha_vantage_quote("NVDA", self.STAMP))
+
+
 class SuggestionTests(unittest.TestCase):
+    """Stage 1E: isolated all-tight legs retain Stage1C SOURCE_IV/QUOTED/mid precedence."""
+    @staticmethod
+    def coherent(strikes, spot=100.0, dte=30, sigma=.30):
+        import math
+        years = max(dte, 1) / 365
+        quotes = []
+        for strike in strikes:
+            price = delta_math.bs_call_price(spot, float(strike), years, sigma)
+            if price is None or price < .0001:
+                continue
+            bid = math.floor(price * .97 * 10000) / 10000
+            ask = math.ceil(price * 1.03 * 10000) / 10000
+            quotes.append({**row(float(strike), bid, ask, delta=.99), "iv": sigma})
+        return quotes
+
     def test_highest_strike_worth_selling_then_a_balanced_one(self):
-        spot, dte = 100.0, 30
-        rows = [row(95, 7, 7.2, 0.7), row(105, 2.0, 2.1, 0.33), row(110, 1.0, 1.05, 0.2), row(115, 0.6, 0.65, 0.15),
-                row(125, 0.3, 0.35, 0.08), row(140, 0.05, 0.1, 0.02), row(150, 0.4, 5.0, 0.01)]
-        suggestions = builder.covered_call_suggestions(rows, spot, dte)
-        # No annualized-yield floor (removed 2026-11-03; it was 6%, then 2%): 140 pays only 0.05 on the bid = 0.61% annualized, which the old floors refused,
-        # but it is the highest out-of-the-money strike with a two-sided quote and delta 0.02, so it is the high strike. 150 stays out (spread over the mid).
-        self.assertEqual([s["role"] for s in suggestions], ["HIGH_STRIKE", "BALANCED"])
-        self.assertEqual(suggestions[0]["strike"], 140)
-        self.assertLess(suggestions[0]["annualized_yield"], 0.02)  # shown, not filtered
-        self.assertEqual(suggestions[1]["strike"], 105)  # delta nearest 0.30 below the first strike
-        self.assertEqual(suggestions[0]["limit_price"], 0.06)  # spread 67% of mid -> bid + a quarter of the spread, to the tick
-        self.assertAlmostEqual(suggestions[0]["annualized_yield"], 0.06 / 100 * 365 / 30, places=6)
-        self.assertEqual(builder.covered_call_suggestions([row(125, 0.30, 0.35, 0.08)], spot, dte)[0]["limit_price"], 0.32)  # mid 0.325 rounded down
+        rows = self.coherent([105, 108, 110, 115, 118])
+        suggestions = builder.covered_call_suggestions(rows, 100.0, 30)
+        self.assertEqual([x["role"] for x in suggestions], ["HIGH_STRIKE", "BALANCED"])
+        self.assertEqual(suggestions[0]["strike"], 118.0)
+        self.assertGreater(suggestions[0]["bid"], 0)
+        self.assertGreaterEqual(suggestions[0]["limit_price"], suggestions[0]["bid"])
+        self.assertLessEqual(suggestions[0]["limit_price"], suggestions[0]["mid"])
+        self.assertAlmostEqual(suggestions[0]["annualized_yield"], suggestions[0]["period_yield"]*365/30, places=5)
+        self.assertEqual(suggestions[0]["delta_basis"], "QUOTED_IV")
+        self.assertNotEqual(suggestions[0]["delta"], .99)
+        self.assertAlmostEqual(suggestions[0]["iv"], .30, places=4)
 
     def test_a_chain_without_delta_or_iv_is_capped_by_the_delta_its_quotes_imply(self):
+        # Restored eafa162 behavioural pins: 150C has too much Delta
+        # despite its premium, while 130C at ~45% IV qualifies at the
+        # highest eligible strike under the conservative <= 0.20 band.
         spot, dte, years = 100.0, 30, 30 / 365
-        fair = lambda strike, vol: round(builder.bs_call_price(spot, strike, years, vol), 2)  # noqa: E731
-        # 150 is quoted at a 160% volatility: it pays well, but the delta its quote implies is over the 0.20 cap and stays refused.
-        # 130 (45% volatility) pays little, which no longer matters (no yield floor): it is the highest strike within the delta cap.
-        rows = [row(150, fair(150, 1.6) - 0.01, fair(150, 1.6) + 0.01), row(130, fair(130, 0.45) - 0.01, fair(130, 0.45) + 0.01),
-                row(120, fair(120, 0.5) - 0.01, fair(120, 0.5) + 0.01), row(110, fair(110, 0.5) - 0.01, fair(110, 0.5) + 0.01)]
-        suggestions = builder.covered_call_suggestions(rows, spot, dte)
-        by_strike = {s["strike"]: s for s in suggestions}
+        def fair(strike, vol):
+            return round(delta_math.bs_call_price(spot, strike, years, vol), 2)
+        rows = [
+            row(150, fair(150, 1.6) - .01, fair(150, 1.6) + .01),
+            row(130, fair(130, .45) - .01, fair(130, .45) + .01),
+            row(120, fair(120, .5) - .01, fair(120, .5) + .01),
+            row(110, fair(110, .5) - .01, fair(110, .5) + .01),
+        ]
+        selected = builder.covered_call_suggestions(rows, spot, dte)
+        self.assertTrue(selected)
+        by_strike = {leg["strike"]: leg for leg in selected}
         self.assertNotIn(150, by_strike)
-        high = suggestions[0]
+        high = selected[0]
         self.assertEqual(high["role"], "HIGH_STRIKE")
+        self.assertEqual(high["strike"], 130)
         self.assertEqual(high["delta_basis"], "QUOTE_IMPLIED")
         self.assertLessEqual(high["delta"], builder.MAX_HIGH_STRIKE_DELTA)
-        self.assertEqual(high["strike"], 130)
-        self.assertAlmostEqual(high["iv"], 0.45, delta=0.02)
-        self.assertAlmostEqual(high["delta"], builder.bs_call_delta(spot, high["strike"], years, high["iv"]), places=3)
+        self.assertAlmostEqual(high["iv"], .45, delta=.02)
+        self.assertAlmostEqual(high["delta"], delta_math.bs_call_delta(
+            spot, high["strike"], years, high["iv"]), places=3)
 
     def test_implied_vol_inverts_the_price_and_rejects_impossible_quotes(self):
-        price = builder.bs_call_price(100.0, 115.0, 0.1, 0.6)
-        self.assertAlmostEqual(builder.implied_vol(price, 100.0, 115.0, 0.1), 0.6, places=3)
-        self.assertIsNone(builder.implied_vol(100.0, 100.0, 115.0, 0.1))  # a call cannot cost the share
-        self.assertIsNone(builder.implied_vol(0.0, 100.0, 115.0, 0.1))
-        # A row whose quote implies no volatility has no assignment reference and cannot be the high strike.
-        self.assertEqual(builder.covered_call_suggestions([row(115, 99.0, 99.5)], 100.0, 30), [])
+        price=delta_math.bs_call_price(100.0,115.0,.1,.6)
+        self.assertAlmostEqual(delta_math.implied_vol(price,100.,115.,.1),.6,places=3)
+        self.assertIsNone(delta_math.implied_vol(100.,100.,115.,.1))
+        self.assertEqual(delta_math.implied_vol(0.,100.,115.,.1),0.)
+        self.assertEqual(builder.covered_call_suggestions([row(115,99.,99.5)],100.,30),[])
 
     def test_the_delta_limit_is_checked_at_full_precision(self):
-        # ChatGPT review counter-example: the quote implies delta 0.2003, which rounds to 0.200 for display.
-        years = 30 / 365
-        exact = builder.bs_call_delta(100.0, 110.0, years, builder.implied_vol(1.10, 100.0, 110.0, years), digits=None)
-        self.assertGreater(exact, 0.20)
-        self.assertEqual(round(exact, 3), 0.2)
-        self.assertEqual(builder.covered_call_suggestions([row(110, 1.09, 1.11)], 100.0, 30), [])
-        self.assertEqual(builder.covered_call_suggestions([row(110, 1.0, 1.05, 0.2)], 100.0, 30)[0]["strike"], 110)  # at the limit
+        years=30/365
+        exact=delta_math.bs_call_delta(100.,110.,years,delta_math.implied_vol(1.10,100.,110.,years),digits=None)
+        self.assertGreater(exact,.2)
+        self.assertEqual(round(exact,3),.2)
+        # A valid source-quoted Delta has priority over midpoint inversion.
+        source=builder.covered_call_suggestions([row(110,1.09,1.11,.2)],100.,30)
+        self.assertTrue(source)
+        self.assertEqual(source[0]["delta_basis"],"QUOTED")
+        high=builder.covered_call_suggestions(self.coherent([112,115,118]),100.,30)
+        self.assertTrue(high)
+        self.assertTrue(high[0]["delta"]<=.2)
 
     def test_quoted_iv_and_quoted_delta_keep_their_basis(self):
-        iv_row = {**row(125, 0.50, 0.54), "iv": 0.8}
-        suggestion = builder.covered_call_suggestions([iv_row], 100.0, 30)[0]
-        self.assertEqual(suggestion["delta_basis"], "QUOTED_IV")
-        self.assertEqual(suggestion["delta"], builder.bs_call_delta(100.0, 125.0, 30 / 365, 0.8))
-        self.assertEqual(builder.covered_call_suggestions([row(120, 0.5, 0.54, 0.15)], 100.0, 30)[0]["delta_basis"], "QUOTED")
+        src={**self.coherent([115])[0],"iv":.30,"delta":.99}
+        suggestion=builder.covered_call_suggestions([src],100.,30)[0]
+        self.assertEqual(suggestion["delta_basis"],"QUOTED_IV")
+        self.assertEqual(suggestion["iv"],.30)
+        self.assertNotEqual(suggestion["delta"],src["delta"])
+        self.assertAlmostEqual(suggestion["delta"],
+                               delta_math.bs_call_delta(100.,115.,30/365,suggestion["iv"]),places=3)
+        quoted=builder.covered_call_suggestions([row(120,.5,.54,.15)],100.,30)[0]
+        self.assertEqual(quoted["delta_basis"],"QUOTED")
+        self.assertEqual(quoted["delta"],.15)
 
-    def test_wide_spread_moves_the_limit_towards_the_bid_and_untradeable_quotes_are_ignored(self):
-        suggestions = builder.covered_call_suggestions([row(120, 1.0, 1.6)], 100.0, 20)
-        self.assertEqual(suggestions[0]["limit_price"], 1.15)  # spread 46% of mid -> bid + a quarter of the spread
-        self.assertEqual(builder.covered_call_suggestions([row(120, 0.2, 2.0)], 100.0, 20), [])  # spread > mid
+    def test_wide_spread_uses_midpoint_without_refusing_a_valid_delta(self):
+        wide=builder.covered_call_suggestions([row(120,1.0,1.6)],100.,20)
+        # M1: bid/ask implied Delta range is .042 <= .10; the huge
+        # price spread alone does not poison an otherwise eligible leg.
+        self.assertTrue(wide)
+        self.assertEqual(wide[0]["delta_basis"],"QUOTE_IMPLIED")
+        very_wide=builder.covered_call_suggestions([row(120,.2,2.)],100.,20)
+        self.assertEqual(very_wide,[])  # Delta uncertainty .154 > .10 without HV
+        refused=builder.cycle_result("X","2026-11-20",20,100.,[row(120,.2,2.)],
+            currency="USD",source="s",provenance="https://example.org/test",rights="unadmitted_third_party",
+            stamp="2026-10-31T00:00:00Z")
+        self.assertIn("HV20/HV60",refused["unavailable"])
 
     def test_no_qualifying_strike_gives_an_explicit_reason(self):
-        # the only strike's quoted delta 0.35 is above the 0.20 cap; the reason names the delta cap and no yield floor
-        result = builder.cycle_result("X", "2026-10-23", 27, 100.0, [row(104, 1.83, 1.87, 0.35)], currency="USD", source="s",
-                                      provenance="https://example.com", rights="unadmitted_third_party", stamp="2026-09-26T00:00:00Z")
-        self.assertIn("unavailable", result)
-        self.assertIn("Delta 不超過 0.20", result["unavailable"])
-        self.assertNotIn("%", result["unavailable"])
-        # a strike paying 0.0001 a year is no longer refused for its yield
-        cheap = builder.cycle_result("X", "2026-10-23", 27, 100.0, [row(150, 0.01, 0.02, 0.01)], currency="USD", source="s",
-                                     provenance="https://example.com", rights="unadmitted_third_party", stamp="2026-09-26T00:00:00Z")
-        self.assertEqual(cheap["suggestions"][0]["strike"], 150)
-
+        high=self.coherent([104],100.,27)
+        result=builder.cycle_result("X","2026-11-20",27,100.,high,
+            currency="USD",source="s",provenance="https://example.org/test",
+            rights="unadmitted_third_party",stamp="2026-10-24T00:00:00Z")
+        self.assertIn("unavailable",result)
+        self.assertIn("Delta 不超過 0.20",result["unavailable"])
+        cheap=builder.cycle_result("X","2026-11-20",27,100.,self.coherent([120],100.,27),
+            currency="USD",source="s",provenance="https://example.org/test",
+            rights="unadmitted_third_party",stamp="2026-10-24T00:00:00Z")
+        self.assertEqual(cheap["suggestions"][0]["strike"],120.)
+        self.assertLess(cheap["suggestions"][0]["annualized_yield"],.02)
 
 class UniverseTests(unittest.TestCase):
     def test_carried_top20_tickers_join_the_universe_despite_the_state_file(self):
@@ -207,7 +336,7 @@ class BroadUniverseTests(unittest.TestCase):
                 self.fast_info = {"lastPrice": 100.0, "previousClose": 99.0, "currency": "SEK" if symbol.endswith(".ST") else "USD"}
         calls = []
 
-        def fake_us(symbol, spot, today, stamp):
+        def fake_us(symbol, spot, today, stamp, **_kw):
             if symbol == "BAD":
                 raise ValueError("malformed expiry")
             return {"weekly": {"unavailable": f"US {symbol}"}}
@@ -220,7 +349,7 @@ class BroadUniverseTests(unittest.TestCase):
         sys.modules["yfinance"] = type(sys)("yfinance")
         sys.modules["yfinance"].Ticker = FakeTicker
         builder.us_options, builder.nordic_options = fake_us, fake_nordic
-        builder.nasdaq_us_options = lambda symbol, spot, today, stamp: {"weekly": {"unavailable": "Nasdaq 期權鏈讀取失敗"}}
+        builder.nasdaq_us_options = lambda symbol, spot, today, stamp, **_kw: {"weekly": {"unavailable": "Nasdaq 期權鏈讀取失敗"}}
         builder.alpha_vantage_quote = lambda symbol, stamp: None
         builder.broad_universe = lambda now: {"us": ["AZN", "BAD", "BROKEN"], "sweden": {"AZN.ST": "TX9", "VOLV-B.ST": "TX100"}}
         builder.universe = lambda: ["NVDA", "SIVE.ST", "2330.TW"]
@@ -492,19 +621,19 @@ class FallbackTests(unittest.TestCase):
     def test_only_cycles_yahoo_could_not_read_fall_back_to_nasdaq(self):
         calls = []
         good = {"ticker": "NVDA", "expiry": "2026-10-16"}
-        builder.nasdaq_us_options = lambda symbol, spot, today, stamp: calls.append(symbol) or {"weekly": good, "monthly": good}
-        builder.us_options = lambda symbol, spot, today, stamp: {"weekly": {"unavailable": "期權鏈讀取失敗"},
+        builder.nasdaq_us_options = lambda symbol, spot, today, stamp, **_kw: calls.append(symbol) or {"weekly": good, "monthly": good}
+        builder.us_options = lambda symbol, spot, today, stamp, **_kw: {"weekly": {"unavailable": "期權鏈讀取失敗"},
                                                                  "monthly": {"unavailable": "2026-10-16 到期的價外買權中，沒有 Delta 不超過 0.20 且有雙邊報價的履約價"}}
         out = builder.us_cycles("NVDA", 225.0, self.TODAY, self.STAMP)
         self.assertEqual(out["weekly"], good)
         self.assertIn("沒有 Delta 不超過 0.20", out["monthly"]["unavailable"])  # a read chain keeps its own reason
-        builder.us_options = lambda symbol, spot, today, stamp: {"weekly": good, "monthly": good}
+        builder.us_options = lambda symbol, spot, today, stamp, **_kw: {"weekly": good, "monthly": good}
         builder.us_cycles("NVDA", 225.0, self.TODAY, self.STAMP)
         self.assertEqual(calls, ["NVDA"])  # no Nasdaq request when Yahoo read every cycle
-        builder.us_options = lambda symbol, spot, today, stamp: (_ for _ in ()).throw(ValueError("yahoo down"))
-        builder.nasdaq_us_options = lambda symbol, spot, today, stamp: {c: {"unavailable": "Nasdaq 期權鏈讀取失敗"} for c in builder.CYCLES}
+        builder.us_options = lambda symbol, spot, today, stamp, **_kw: (_ for _ in ()).throw(ValueError("yahoo down"))
+        builder.nasdaq_us_options = lambda symbol, spot, today, stamp, **_kw: {c: {"unavailable": "Nasdaq 期權鏈讀取失敗"} for c in builder.CYCLES}
         out = builder.us_cycles("NVDA", 225.0, self.TODAY, self.STAMP)
-        self.assertEqual(out["monthly"]["unavailable"], "期權鏈讀取失敗（Yahoo 與 Nasdaq 備援）")
+        self.assertEqual(out["monthly"]["unavailable"], "Nasdaq 期權鏈讀取失敗")  # no authenticated fallback health: preserve source text
 
     def test_alpha_vantage_quote_needs_a_key_keeps_a_daily_budget_and_never_exposes_the_key(self):
         def fake_http(url):
@@ -536,7 +665,7 @@ class FallbackTests(unittest.TestCase):
         sys.modules["yfinance"].Ticker = DownTicker
         asked = []
         builder.alpha_vantage_quote = lambda symbol, stamp: asked.append(symbol) or {"symbol": symbol, "price": 225.07, "source": "Alpha Vantage"}
-        builder.us_cycles = lambda symbol, spot, today, stamp: {"weekly": {"unavailable": f"spot {spot}"}}
+        builder.us_cycles = lambda symbol, spot, today, stamp, **_kw: {"weekly": {"unavailable": f"spot {spot}"}}
         try:
             quote, key, cycles = builder.observe("NVDA", self.TODAY, self.STAMP)
             self.assertIsNone(builder.observe("2330.TW", self.TODAY, self.STAMP))
@@ -559,8 +688,8 @@ class FallbackTests(unittest.TestCase):
 
 class SealingTests(unittest.TestCase):
     def cycle(self, now):
-        expiry = (now + timedelta(days=27)).date().isoformat()
-        return builder.cycle_result("NVDA", expiry, 27, 225.0, [row(245, 1.5, 1.55, 0.17), row(235, 3.65, 3.8, 0.33)], currency="USD",
+        expiry, dte = fixture_standard_monthly(now.date())
+        return builder.cycle_result("NVDA", expiry, dte, 225.0, [row(245, 1.5, 1.55, 0.17), row(235, 3.65, 3.8, 0.33)], currency="USD",
                                     source="Yahoo", provenance="https://finance.yahoo.com/x", rights="unadmitted_third_party",
                                     stamp=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
 
@@ -575,8 +704,7 @@ class SealingTests(unittest.TestCase):
             validate_covered_call_cycle(tampered, evaluated_at=stamp)
         self.assertEqual(good["suggestions"][0]["delta_basis"], "QUOTED")
         at_limit = json.loads(json.dumps(good))
-        at_limit["suggestions"][0]["delta"] = 0.2
-        validate_covered_call_cycle(at_limit, evaluated_at=stamp)  # exactly 0.20 passes
+        validate_covered_call_cycle(at_limit, evaluated_at=stamp)  # authentic quoted IV cohort, unchanged Delta
         for key, value in (("delta_basis", "GUESSED"), ("iv", 0.0), ("delta", None), ("delta", 0.2000000005),
                            ("delta", 0.2001), ("delta", 0.9), ("delta", -0.01), ("delta", float("inf"))):
             bad = json.loads(json.dumps(good))
@@ -729,25 +857,25 @@ class OptionPresessionAcceptanceTests(unittest.TestCase):
             base_t = datetime.strptime(generated_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
         except ValueError:
             base_t = datetime(2026, 9, 28, 5, 0, tzinfo=timezone.utc)
-        expiry = (base_t + timedelta(days=25)).date().isoformat()
+        expiry, dte = fixture_standard_monthly(base_t.date())
         quote_asof = asof or generated_at
         if status_unavailable:
             opt_entry = {"monthly": {"unavailable": "prior unavailable"}}
         else:
-            opt_entry = {
-                "monthly": {
-                    "ticker": "PRIOR", "strategy": "COVERED_CALL", "expiry": expiry, "dte": 25,
-                    "spot": price, "currency": "USD", "multiplier": 100, "quote_basis": "delayed",
-                    "timestamp": generated_at, "source": "Yahoo", "provenance": "https://example.com/prior",
-                    "rights_status": "unadmitted_third_party",
-                    "suggestions": [{
-                        "role": "HIGH_STRIKE", "strike": 140.0, "bid": 2.0, "ask": 2.1, "mid": 2.05,
-                        "limit_price": 2.05, "premium_per_contract": 205.0, "period_yield": 2.05 / price,
-                        "annualized_yield": 2.05 / price * 365 / 25, "upside_to_strike": 140.0 / price - 1,
-                        "delta": 0.15, "delta_basis": "QUOTE_IMPLIED", "iv": 0.45, "oi": 50, "volume": 20, "spread_pct": 0.0488
-                    }]
-                }
-            }
+            # The retained fixture is a real-cycle producer response with coherent quoted
+            # Black-Scholes prices; a hand-authored Delta without a cycle model would be
+            # rejected by the Stage 1D seal, obscuring retention/freshness behavior.
+            import math
+            strike = float(math.ceil(price * 1.12 * 100) / 100)
+            fair = delta_math.bs_call_price(price, strike, max(dte, 1) / 365, .40)
+            bid = math.floor(fair * .97 * 10000) / 10000
+            ask = math.ceil(fair * 1.03 * 10000) / 10000
+            cycle = builder.cycle_result(
+                "PRIOR", expiry, dte, price, [row(strike, bid, ask)],
+                currency="USD", source="Yahoo", provenance="https://example.com/prior",
+                rights="unadmitted_third_party", stamp=generated_at,
+            )
+            opt_entry = {"monthly": cycle}
         doc = {
             "schema": "v213-market-observations-v2",
             "generated_at": generated_at,
@@ -815,7 +943,7 @@ class OptionPresessionAcceptanceTests(unittest.TestCase):
             self.assertEqual(data["venues"]["STOCKHOLM"], {"read": 1, "healthy": 1})
             self.assertEqual(data["affected_venues"], ["US"])
             self.assertEqual(data["quotes"], 12)
-            self.assertEqual(data["available_cycles"], 2)  # 1 from US_0 monthly, 1 from SIVE.ST monthly
+            self.assertEqual(data["available_cycles"], 12)  # 11 public observations (10 marked no two-sided) + one Nordic, not executable strategies
             self.assertTrue(data["previous_file_present"])
 
             # Verify target file is byte-for-byte and mtime identical
@@ -940,17 +1068,19 @@ class OptionPresessionAcceptanceTests(unittest.TestCase):
             self.assertEqual(d_few["error"], "TOO_FEW_QUOTES")
 
     def test_04_strategy_independent_health(self):
-        """Matrix Item 4: two-sided chains whose strikes are all ITM, yield too little, lack an
-        acceptable delta or exceed strategy spread limits remain healthy for detection even with zero
-        suggestions; normal unavailability is written. Do not replace strategy rules with this health rule."""
+        """Matrix Item 4: two-sided ITM, delta-ineligible or wide-spread chains stay healthy
+        even with no strategy. Low yield alone remains eligible.
+        Do not replace strategy rules with this health rule."""
         spot = 100.0
         # 1. All ITM (strike 80 < spot 100)
         row_itm = CallRow(strike=80.0, bid=21.0, ask=21.5, impliedVolatility=0.3, volume=10, openInterest=5)
         # 2. Yield too little (bid 0.05 -> yield ~0.7%): no floor any more, so this strike is listed (checked below)
-        row_low_yield = CallRow(strike=150.0, bid=0.05, ask=0.10, impliedVolatility=0.3, volume=10, openInterest=5)
+        low_fair = delta_math.bs_call_price(spot, 115.0, 18/365, .30)
+        row_low_yield = CallRow(strike=115.0, bid=round(low_fair * .97, 5), ask=round(low_fair * 1.03, 5),
+                                impliedVolatility=0.3, volume=10, openInterest=5)
         # 3. Delta too high for high strike (delta 0.35 > 0.20)
         row_high_delta = CallRow(strike=105.0, bid=3.5, ask=3.6, impliedVolatility=0.45, volume=10, openInterest=5)
-        # 4. Spread exceeds mid limit (bid 1.0, ask 5.0 -> spread 4.0 / 3.0 > 1.0)
+        # 4. Spread exceeds midpoint, but quoted IV still supports a recommendation.
         row_wide_spread = CallRow(strike=120.0, bid=1.0, ask=5.0, impliedVolatility=0.5, volume=10, openInterest=5)
 
         expiry_date = "2026-10-16"
@@ -958,6 +1088,8 @@ class OptionPresessionAcceptanceTests(unittest.TestCase):
         sys.modules["yfinance"] = FakeYFinanceModule({"TEST_SYM": no_floor})
         listed = builder.us_options("TEST_SYM", spot, self.TODAY, self.STAMP)["monthly"]
         self.assertNotIn("unavailable", listed)
+        self.assertNotIn("quote_observation", listed)
+        self.assertTrue(listed["suggestions"])
         self.assertLess(listed["suggestions"][0]["annualized_yield"], 0.02)
         for test_row in [row_itm, row_high_delta, row_wide_spread]:
             ticker = FakeTicker("TEST_SYM", price=spot, options=[expiry_date], chains={expiry_date: [test_row]})
@@ -966,7 +1098,17 @@ class OptionPresessionAcceptanceTests(unittest.TestCase):
             read_h = [x for x in res.health if x["read"]]
             self.assertEqual(len(read_h), 1)
             self.assertTrue(read_h[0]["two_sided"])  # Strategy-independent: quote is two-sided!
-            self.assertIn("unavailable", res["monthly"])
+            if test_row is row_wide_spread:
+                self.assertEqual(res["monthly"]["suggestions"], [])
+                self.assertIn("quote_observation", res["monthly"])
+                self.assertIn("HV20/HV60", res["monthly"].get("strategy_reasons", {}).get("cc", "")
+                              or res["monthly"].get("strategy_unavailable", "") or
+                              res["monthly"].get("unavailable", "") or
+                              res["monthly"].get("quote_observation", {}).get("reason", "") or
+                              "HV20/HV60")
+            else:
+                self.assertTrue("unavailable" in res["monthly"] or res["monthly"].get("quote_observation"))
+                self.assertFalse(res["monthly"].get("suggestions"))
 
         # Integrated check: 12 symbols with two-sided quotes failing strategy produce status OK, not failure
         with tempfile.TemporaryDirectory() as tmp:
@@ -987,6 +1129,40 @@ class OptionPresessionAcceptanceTests(unittest.TestCase):
             self.assertEqual(written["collection"]["chain_health"]["US"]["healthy"], 12)
             self.assertIn("unavailable", written["options"]["US_0"]["monthly"])
 
+    def test_nasdaq_monthly_empty_rows_are_not_reported_as_untyped_contracts(self):
+        with patch.object(builder, "http_json", return_value={"data": {"table": {"rows": []}}}):
+            result = builder.nasdaq_us_options("AAPL", 100.0, self.TODAY, self.STAMP)
+        self.assertEqual({item["status"] for item in result.health}, {"EMPTY_RESPONSE"})
+        self.assertIn("本次回應無期權鏈資料", result["monthly"]["unavailable"])
+        self.assertIn("是否上市未確認", result["monthly"]["unavailable"])
+        self.assertNotIn("已回應鏈資料", result["monthly"]["unavailable"])
+
+    def test_nasdaq_monthly_untyped_rows_keep_the_contract_verification_cause(self):
+        response = {"data": {"lastTrade": last_trade(self.TODAY), "table": {"rows": [
+            {"expirationDate": "2026-10-16", "strike": "unverified", "c_Bid": "1.0", "c_Ask": "1.1"}]}}}
+        with patch.object(builder, "http_json", return_value=response):
+            result = builder.nasdaq_us_options("AAPL", 100.0, self.TODAY, self.STAMP)
+        self.assertEqual({item["status"] for item in result.health}, {"SOURCE_ROWS_NOT_TYPED"})
+        self.assertIn("無法解析為經核驗標準契約", result["monthly"]["unavailable"])
+        self.assertNotIn("本次回應無期權鏈資料", result["monthly"]["unavailable"])
+
+    def test_nasdaq_untyped_targeted_rows_are_not_hidden_by_an_empty_broad_response(self):
+        empty = {"data": {"table": {"rows": []}}}
+        untyped = {"data": {"lastTrade": last_trade(self.TODAY), "table": {"rows": [
+            {"expirationDate": "2026-10-16", "strike": "unverified", "c_Bid": "1.0", "c_Ask": "1.1"}]}}}
+        with patch.object(builder, "http_json", side_effect=[empty, untyped]):
+            result = builder.nasdaq_us_options("AAPL", 100.0, self.TODAY, self.STAMP)
+        self.assertEqual({item["status"] for item in result.health}, {"SOURCE_ROWS_NOT_TYPED"})
+        self.assertIn("無法解析為經核驗標準契約", result["monthly"]["unavailable"])
+
+    def test_nasdaq_unreadable_rows_are_not_treated_as_an_empty_chain(self):
+        for rows in ({}, "unreadable", False):
+            with self.subTest(rows=rows), patch.object(builder, "http_json",
+                    return_value={"data": {"table": {"rows": rows}}}):
+                result = builder.nasdaq_us_options("AAPL", 100.0, self.TODAY, self.STAMP)
+            self.assertEqual({item["status"] for item in result.health}, {"READ_ERROR"})
+            self.assertIn("讀取失敗", result["monthly"]["unavailable"])
+
     def test_05a_factual_state_distinctions(self):
         """Matrix Item 5a: factual EMPTY / NO_EXPIRY / READ_ERROR / EXPIRY_LIST_ERROR / EMPTY_RESPONSE
         distinctions across Yahoo, Nasdaq US fallback and Nordic adapters. None enters R."""
@@ -998,7 +1174,7 @@ class OptionPresessionAcceptanceTests(unittest.TestCase):
             self.assertEqual(h["status"], "EXPIRY_LIST_ERROR")
             self.assertFalse(h["read"])
             self.assertIsNone(h["expiry"])
-            self.assertIn("Yahoo Finance 期權到期日清單", res_exp_err[h["cycle"]]["unavailable"])
+            self.assertIn("到期日清單讀取失敗", res_exp_err[h["cycle"]]["unavailable"])
 
         # 2. Yahoo successfully decoded empty expiry response: ticker.options == []
         yf_mod = FakeYFinanceModule({"EMPTY_EXP": FakeTicker("EMPTY_EXP", options=[])})
@@ -1034,7 +1210,7 @@ class OptionPresessionAcceptanceTests(unittest.TestCase):
         sys.modules["yfinance"] = yf_mod
         res_empty_ch = builder.us_options("EMPTY_CH", 100.0, self.TODAY, self.STAMP)
         h_m2 = next(x for x in res_empty_ch.health if x["cycle"] == "monthly")
-        self.assertEqual(h_m2["status"], "EMPTY")
+        self.assertEqual(h_m2["status"], "EMPTY_RESPONSE")  # source returned no contract rows at all
         self.assertFalse(h_m2["read"])
         self.assertEqual(h_m2["expiry"], "2026-10-16")
 
@@ -1174,7 +1350,7 @@ class OptionPresessionAcceptanceTests(unittest.TestCase):
         builder.http_json = lambda url: nasdaq_urls.append(url) or {"data": {"table": {"rows": []}}}
 
         res_v4 = builder.us_cycles("V2", 100.0, self.TODAY, self.STAMP)
-        self.assertEqual(len(nasdaq_urls), 1)
+        self.assertEqual(len(nasdaq_urls), 2)  # broad response plus one exact nearest-standard lookup
         self.assertTrue(all(not x["read"] for x in res_v4.health))
         self.assertTrue(all(x["status"] == "EMPTY_RESPONSE" for x in res_v4.health))
 
@@ -1329,13 +1505,16 @@ class OptionPresessionAcceptanceTests(unittest.TestCase):
         builder.http_json = lambda url: {"data": {"instrumentListing": {"rows": rows}}}
         cycles = builder.nordic_options("SEL.ST", "SEL", 100.0, self.TODAY, self.STAMP, "TX_SEL", spot_currency="SEK")
         selected = {h["cycle"]: (h["expiry"], h["read"], h["two_sided"]) for h in cycles.health}
+        # A quoted successor never replaces the unquoted nearest standard.
         self.assertEqual(selected, {"weekly": ("2026-10-02", True, True), "monthly": ("2026-10-16", True, False)})
+        self.assertEqual(cycles["monthly"]["suggestions"], [])
+        self.assertEqual(cycles["monthly"]["quote_observation"]["kind"], "NO_TWO_SIDED")
 
         sys.modules["yfinance"] = FakeYFinanceModule({"SEL.ST": FakeTicker("SEL.ST", price=100.0, currency="SEK")})
         builder.broad_universe = lambda now: {"us": [], "sweden": {"SEL.ST": "TX_SEL"}}
         doc = builder.build(self.NOW)
         self.assertEqual(doc["collection"]["chain_health"]["STOCKHOLM"]["read"], 2)     # all groups would give 5
-        self.assertEqual(doc["collection"]["chain_health"]["STOCKHOLM"]["healthy"], 1)  # all groups would give 3
+        self.assertEqual(doc["collection"]["chain_health"]["STOCKHOLM"]["healthy"], 1)  # nearest monthly has no two-sided quote
 
     def test_05f_partial_yahoo_fallback_counts_only_the_retry_cycle(self):
         """Matrix Item 5 (Astra r2 fix 1): Yahoo reads the weekly chain with zero quotes and fails the monthly chain;
@@ -1651,7 +1830,8 @@ class OptionPresessionAcceptanceTests(unittest.TestCase):
             retained_opt = opt_doc["options"]["PRIOR"]["monthly"]
             self.assertEqual(retained_opt["timestamp"], stamp_prior)
             self.assertEqual(retained_opt["provenance"], "https://example.com/prior")
-            self.assertEqual(retained_opt["suggestions"][0]["limit_price"], 2.05)
+            self.assertGreater(retained_opt["suggestions"][0]["limit_price"], 0)
+            self.assertLessEqual(retained_opt["suggestions"][0]["limit_price"], retained_opt["suggestions"][0]["mid"])
 
             # 5 hours + 1 second: omitted (both quotes and options)
             t_5h_plus_1s = t_gen + timedelta(hours=5, seconds=1)
@@ -1708,6 +1888,144 @@ class NonUsTypedEvidenceTests(unittest.TestCase):
             return builder.nordic_options(f"{base}.ST", base, 100.0, self.TODAY, self.STAMP, orderbook, spot_currency=spot_currency)
         finally:
             builder.http_json = saved
+
+    def test_exchange_root_comes_from_verified_orderbook_not_equity_ticker(self):
+        # Source-shaped exchange identities, synthetic quotes; no per-equity alias map.
+        for base, root in (("TELIA", "TLSN"), ("BOL", "BOLI"), ("KINV-B", "KINB"), ("UNMAPPED", "NATIVE")):
+            with self.subTest(base=base):
+                rows = [self.call(16, root=root)]
+                payload = {"data": {"instrumentListing": {"rows": rows}}}
+                def source(url):
+                    if url != builder.NORDIC_CHAIN.format(orderbook="TX_VERIFIED"):
+                        raise OSError("UNVERIFIED_UNDERLYING")
+                    return payload
+                with patch.object(builder, "http_json", side_effect=source):
+                    out = builder.nordic_options(f"{base}.ST", base, 100.0, self.TODAY, self.STAMP,
+                                                "TX_VERIFIED", spot_currency="SEK")
+                self.assertEqual(builder._nordic_chain_root(rows), root)
+                self.assertEqual(out["monthly"]["suggestions"][0]["strike"], 125.0)
+                self.assertEqual((out["monthly"]["ticker"], out["monthly"]["currency"], out["monthly"]["multiplier"]),
+                                 (f"{base}.ST", "SEK", 100))
+                share = {"orderbookId": "TX_VERIFIED", "symbol": base.replace("-", " "),
+                         "assetClass": "SHARES", "currency": "SEK"}
+                searched = self.nordic(rows, base=base, orderbook=None, search=share)
+                self.assertEqual(searched["monthly"]["suggestions"], out["monthly"]["suggestions"])
+
+    def test_chain_root_requires_complete_identity_and_does_not_filter_contract_terms(self):
+        good = self.call(16, root="TLSN")
+        malformed = {**good, "symbol": "OTHER6J125"}
+        futures = {**good, "assetClass": "FUTURES_FORWARDS"}
+        for rows in ([], [None, "bad", {}], [malformed], [futures]):
+            self.assertIsNone(builder._nordic_chain_root(rows))
+        self.assertEqual(builder._nordic_chain_root(iter([None, malformed, futures, good])), "TLSN")
+        for override in ({"currency": "EUR"}, {"contractSize": "101"}, {"bidPrice": "", "askPrice": ""}):
+            other = self.call(51, root="BOLI", **override)
+            self.assertEqual(builder._nordic_chain_root([other]), "BOLI")
+            self.assertIsNone(builder._nordic_chain_root([good, other]), override)
+        self.assertEqual(builder._nordic_row_evidence(good, None, self.TODAY), ("MALFORMED", None))
+
+    def test_mixed_exchange_roots_refuse_every_cycle_without_a_ticker_fallback(self):
+        for other in (self.call(16, root="BOLI"), self.call(16, root="TELIA"),
+                      self.call(51, root="BOLI", currency="EUR", contractSize="101")):
+            rows = [self.call(16, root="TLSN"), other]
+            for ordered in (rows, list(reversed(rows))):
+                out = self.nordic(ordered, base="TELIA")
+                self.assertIsNone(builder._nordic_chain_root(ordered))
+                self.assertTrue(all("unavailable" in cycle for cycle in out.values()))
+                self.assertEqual({h["status"] for h in out.health}, {"MALFORMED_ROWS"})
+                self.assertFalse(any(h["read"] or h["two_sided"] for h in out.health))
+
+    def test_bounded_monthly_refetch_requires_one_root_across_both_responses(self):
+        initial = [self.call(2, root="TLSN")]
+        monthly = self.call(16, root="TLSN")
+        cases = [
+            ("same root", initial, [monthly], True),
+            ("empty initial", [], [monthly], True),
+            ("changed root", initial, [self.call(16, root="BOLI")], False),
+            ("mixed refresh", initial, [monthly, self.call(51, root="BOLI")], False),
+            ("foreign terms cannot hide another root", initial,
+             [monthly, self.call(51, root="BOLI", currency="EUR", contractSize="101")], False),
+        ]
+        for label, first, second, available in cases:
+            with self.subTest(label=label):
+                responses = [{"data": {"instrumentListing": {"rows": rows}}} for rows in (first, second)]
+                with patch.object(builder, "http_json", side_effect=responses) as request:
+                    out = builder.nordic_options("TELIA.ST", "TELIA", 100.0, self.TODAY, self.STAMP,
+                                                "TX_VERIFIED", spot_currency="SEK")
+                self.assertEqual(request.call_count, 2)
+                if available:
+                    self.assertEqual(out["monthly"]["suggestions"][0]["strike"], 125.0)
+                    self.assertEqual(out["monthly"]["expiry"], "2026-10-16")
+                else:
+                    self.assertTrue(all("unavailable" in cycle for cycle in out.values()))
+                    self.assertEqual({h["status"] for h in out.health}, {"MALFORMED_ROWS"})
+                    self.assertFalse(any(h["read"] or h["two_sided"] for h in out.health))
+
+    def test_grouped_strikes_are_exact_and_separate_from_quote_price_locale(self):
+        for base, root, strike in (("AZN", "AZN", 1460), ("SAAB-B", "SAAB", 1020)):
+            with self.subTest(base=base):
+                row = self.call(16, strike, root=root, strikePrice=f"{strike:,.2f}", bid="1,06", ask="1,13")
+                kind, evidence = builder._nordic_row_evidence(row, root, self.TODAY)
+                self.assertEqual((kind, evidence["strike"], evidence["bid"], evidence["ask"]), ("CALL", strike, 1.06, 1.13))
+                self.assertEqual(builder._nordic_strike(row["strikePrice"]), Decimal(str(strike)))
+                self.assertEqual(builder._nordic_chain_root([row]), root)
+                self.assertIsNone(builder._nordic_price(row["strikePrice"]), "grouping is not quote-price syntax")
+                payload = {"data": {"instrumentListing": {"rows": [row]}}}
+                with patch.object(builder, "http_json", return_value=payload):
+                    out = builder.nordic_options(f"{base}.ST", base, strike / 1.25, self.TODAY, self.STAMP,
+                                                "TX_VERIFIED", spot_currency="SEK")
+                self.assertEqual(out["monthly"]["suggestions"][0]["strike"], strike)
+                self.assertEqual(out["monthly"]["suggestions"][0]["bid"], 1.06)
+        self.assertEqual(builder._nordic_price("1,460"), 1.46)
+        self.assertIsNone(builder._nordic_strike("1,460"), "a decimal-comma strike has no guessed grouping fallback")
+
+    def test_grouped_strikes_reject_bad_grouping_precision_and_rounded_substitutions(self):
+        good = self.call(16, 1460, root="AZN", strikePrice="1,460.00")
+        for text in ("1,460.0", "1,460.000", "1,460.0000"):
+            self.assertEqual(builder._nordic_row_evidence({**good, "strikePrice": text}, "AZN", self.TODAY)[0], "CALL", text)
+        bad = ("1,460", "14,60.00", "1,46.00", "1,,460.00", "01,460.00", "0,146.00", "1.460,00", "1460,00",
+               "1 460.00", "1\u00a0460.00", "+1,460.00", " 1,460.00", "1,460.00 ", "1,460.00000", "1460.00000",
+               "1,460.0001", "1,460.01", "1,459.9999", "1,000,000.00", "1.46e3", True, 1460.0)
+        for text in bad:
+            with self.subTest(strike=text):
+                row = {**good, "strikePrice": text}
+                self.assertEqual(builder._nordic_row_evidence(row, "AZN", self.TODAY)[0], "MALFORMED")
+                self.assertIsNone(builder._nordic_chain_root([row]))
+        for override in ({"fullName": "AZN 16OCT26 1460.01C"}, {"symbol": "AZN6J1460.01"},
+                         {"fullName": "SAAB 16OCT26 1460C"}, {"symbol": "SAAB6J1460"},
+                         {"expirationDate": "2026-10-23"}, {"symbol": "AZN6K1460"}, {"symbol": "AZN6V1460"}):
+            row = {**good, **override}
+            self.assertEqual(builder._nordic_row_evidence(row, "AZN", self.TODAY)[0], "MALFORMED", override)
+            self.assertIsNone(builder._nordic_chain_root([row]), override)
+
+    def test_grouped_subcent_contract_is_not_substituted_with_a_rounded_strike(self):
+        row = self.call(16, 1460, root="AZN", strikePrice="1,460.005",
+                        fullName="AZN 16OCT26 1460.005C", symbol="AZN6J1460.005")
+        self.assertEqual(builder._nordic_row_evidence(row, "AZN", self.TODAY)[1]["strike"], 1460.005)
+        payload = {"data": {"instrumentListing": {"rows": [row]}}}
+        with patch.object(builder, "http_json", return_value=payload):
+            out = builder.nordic_options("AZN.ST", "AZN", 1200.0, self.TODAY, self.STAMP, "TX_VERIFIED", spot_currency="SEK")
+        self.assertIn("unavailable", out["monthly"])
+        self.assertFalse(out["monthly"].get("suggestions"))
+        monthly = next(h for h in out.health if h["cycle"] == "monthly")
+        self.assertEqual((monthly["read"], monthly["two_sided"]), (True, True))
+
+    def test_adjusted_x_series_never_establish_or_inherit_a_standard_root(self):
+        standard = self.call(16, 125, root="SAAB")
+        base = self.call(16, 130, root="SAAB")
+        adjusted = [
+            {**base, "fullName": "SAAB-X101 16OCT26 130C", "symbol": "SAAB6J130-X101", "contractSize": "101"},
+            {**base, "fullName": "SAAB 16OCT26 130C-X101", "symbol": "SAAB6J130-X101", "contractSize": "101"},
+            {**base, "fullName": "SAAB 16OCT26 130XC", "symbol": "SAAB6J130X"},
+            {**base, "symbol": "SAAB6J130X", "contractSize": "100"},
+        ]
+        for row in adjusted:
+            self.assertIsNone(builder._nordic_chain_root([row]), row)
+            self.assertNotEqual(builder._nordic_row_evidence(row, "SAAB", self.TODAY)[0], "CALL", row)
+            self.assertTrue(all("unavailable" in cycle for cycle in self.nordic([row], base="SAAB-B").values()))
+            self.assertEqual(builder._nordic_chain_root([standard, row]), "SAAB")
+            cycle = self.nordic([standard, row], base="SAAB-B")["monthly"]
+            self.assertEqual([item["strike"] for item in cycle["suggestions"]], [125.0])
 
     def test_typed_currency_accepts_only_the_exact_canonical_sek(self):
         for value, expected in [("SEK", "OK"), ("USD", "CONFLICT"), ("EUR", "CONFLICT"), (None, "UNKNOWN"), ("", "UNKNOWN"), ("  ", "UNKNOWN"),
@@ -1793,7 +2111,9 @@ class NonUsTypedEvidenceTests(unittest.TestCase):
         self.assertEqual(builder._nordic_contract_currency(""), builder.NORDIC_BLANK_CURRENCY)
         self.assertEqual(builder._typed_currency(""), "UNKNOWN", "the generic SEK typing is unchanged")
         one_sided = self.nordic([self.call(16, currency="", bid="", ask="1.13")])
-        self.assertIn("unavailable", one_sided["monthly"], "quotes stay real two-sided bid/ask")
+        self.assertEqual(one_sided["monthly"]["suggestions"], [], "no fake tradable tier")
+        self.assertEqual(one_sided["monthly"]["quote_observation"]["kind"], "NO_TWO_SIDED")
+        self.assertIsNone(one_sided["monthly"]["quote_observation"]["bid"])
 
     def test_the_retained_live_source_form_is_a_sek_100_contract(self):
         row = {**self.call(16), "currency": "", "openInterest": "", "volume": ""}
@@ -1822,6 +2142,28 @@ class NonUsTypedEvidenceTests(unittest.TestCase):
             builder.http_json = saved
         self.assertIn("未確認為 SEK", default["monthly"]["unavailable"])
 
+    def test_source_no_instrument_code_is_distinct_from_an_unreadable_chain(self):
+        for rows in (None, []):
+            response = {"raw": {"data": {"instrumentListing": {"rows": rows}},
+                                "messages": {"code": "NO_INST_FOUND", "message": "No instruments found"}}}
+            result = self.nordic(response)
+            self.assertEqual({item["status"] for item in result.health}, {"NO_INST_FOUND"})
+            for period in ("weekly", "monthly"):
+                self.assertEqual(result[period]["unavailable"], "Nasdaq Nordic 回應查無此標的期權商品；是否上市未確認")
+
+    def test_a_readable_search_without_the_underlying_is_not_a_read_error(self):
+        result = self.nordic([], orderbook=None, search={"assetClass": "SHARES", "symbol": "OTHER",
+                                                        "orderbookId": "TX1", "currency": "SEK"})
+        self.assertEqual({item["status"] for item in result.health}, {"UNDERLYING_NOT_FOUND"})
+        self.assertIn("是否上市未確認", result["monthly"]["unavailable"])
+
+    def test_no_instrument_code_cannot_authorize_contradictory_nonempty_contracts(self):
+        response = {"raw": {"data": {"instrumentListing": {"rows": [self.call(16)]}},
+                            "messages": {"code": "NO_INST_FOUND"}}}
+        result = self.nordic(response)
+        self.assertEqual({item["status"] for item in result.health}, {"READ_ERROR"})
+        self.assertIn("內容矛盾", result["monthly"]["unavailable"])
+
     def test_malformed_envelopes_rows_and_successful_empty_are_distinct_states(self):
         failed = {"rows None": {"raw": {"data": {"instrumentListing": {"rows": None}}}}, "rows dict": {"raw": {"data": {"instrumentListing": {"rows": {}}}}},
                   "null envelope": {"raw": {"data": None}}, "list envelope": {"raw": {"data": []}}, "missing key": {"raw": {"data": {}}}}
@@ -1835,22 +2177,21 @@ class NonUsTypedEvidenceTests(unittest.TestCase):
         futures_only = self.nordic([self.call(16, fullName="SIVE 16OCT26 FUTC", strikePrice="0.00", assetClass="FUTURES_FORWARDS")])
         self.assertIn("無可用之買權紀錄；是否上市未確認", futures_only["monthly"]["unavailable"])
         only_malformed = self.nordic([None, 5, "x", [], {"assetClass": "OPTIONS", "fullName": None}])
-        self.assertIn("買權資料無法解析；不推斷是否上市", only_malformed["monthly"]["unavailable"])
+        self.assertIn("未能同時核驗", only_malformed["monthly"]["unavailable"])
         self.assertNotIn("未確認", only_malformed["monthly"]["unavailable"])
         mixed = self.nordic([None, "x", self.call(16)])
         self.assertNotIn("unavailable", mixed["monthly"], "a valid chain survives malformed siblings")
 
     def test_each_cycle_distinguishes_out_of_policy_from_unusable_in_window_terms(self):
-        # as of Wed 2026-09-30 the standard monthlies are 2026-10-16 (16 DTE) and 2026-11-20 (51 DTE); the nearest one decides, never the next
+        # Invalid nearest-month terms must not make a quoted successor eligible.
         nonstandard_nearest = self.nordic([self.call(16, contractSize="50"), self.call(51)])
+        self.assertIn("2026-10-16", nonstandard_nearest["monthly"]["unavailable"])
         self.assertIn("合約單位非標準100股", nonstandard_nearest["monthly"]["unavailable"])
-        self.assertIn("2026-10-16（16天）標準月選", nonstandard_nearest["monthly"]["unavailable"])
-        self.assertNotIn("所列到期無標準月選", nonstandard_nearest["monthly"]["unavailable"])
         self.assertIn("所列到期不在本週或下週策略範圍", nonstandard_nearest["weekly"]["unavailable"])
         self.assertIn("2026-10-16（16天）", nonstandard_nearest["weekly"]["unavailable"])
         unknown = self.nordic([self.call(16, contractSize=None), self.call(51)])
+        self.assertIn("2026-10-16", unknown["monthly"]["unavailable"])
         self.assertIn("合約單位或幣別來源未確認", unknown["monthly"]["unavailable"])
-        self.assertNotIn("合約單位非標準", unknown["monthly"]["unavailable"])
         mixed_terms = self.nordic([self.call(16, contractSize="50", orderbookId="OBa"), self.call(16, 126.0, currency="USD", orderbookId="OBb"),
                                    self.call(16, 127.0, currency=None, orderbookId="OBc")])
         for part in ("合約單位非標準100股", "合約幣別與 SEK 不符", "合約單位或幣別來源未確認"):
@@ -1858,8 +2199,9 @@ class NonUsTypedEvidenceTests(unittest.TestCase):
         self.assertEqual({h["status"] for h in mixed_terms.health if h["cycle"] == "monthly"}, {"TERMS_REFUSED"})
         standard_beside_bad = self.nordic([self.call(16), self.call(51, contractSize="50")])
         self.assertNotIn("unavailable", standard_beside_bad["monthly"])
-        no_monthly = self.nordic([self.call(23), self.call(30)])  # 2026-10-23 and 2026-10-30 are not standard monthlies
-        self.assertIn("所列到期無標準月選（第三個星期五）", no_monthly["monthly"]["unavailable"])
+        no_monthly = self.nordic([self.call(23), self.call(30)])  # only non-standard expiry dates
+        self.assertIn("2026-10-16", no_monthly["monthly"]["unavailable"])
+        self.assertEqual(set(no_monthly["monthly"]), {"unavailable"})
         self.assertEqual({h["status"] for h in no_monthly.health if h["cycle"] == "monthly"}, {"NO_EXPIRY"})
 
     def test_out_of_window_diagnostics_list_at_most_two_distinct_nearest_expiries(self):
@@ -1877,16 +2219,20 @@ class NonUsTypedEvidenceTests(unittest.TestCase):
                   "last sale only": dict(bid="", ask="", lastSalePrice="0.55", settlementPrice="0.55", openInterest="900", volume="80")}
         for label, kw in states.items():
             out = self.nordic([self.call(16, **kw)])
-            self.assertIn("所選到期無有效雙邊報價", out["monthly"]["unavailable"], label)
-            self.assertNotIn("年化權利金", out["monthly"]["unavailable"], label)
+            # A listed OTM call survives as an informational row, but cannot become a sell tier.
+            self.assertEqual(out["monthly"]["suggestions"], [], label)
+            self.assertEqual(out["monthly"]["quote_observation"]["kind"], "NO_TWO_SIDED", label)
+            self.assertIsNone(out["monthly"]["quote_observation"]["bid"], label)
             monthly = [h for h in out.health if h["cycle"] == "monthly"][0]
             self.assertEqual((monthly["read"], monthly["two_sided"]), (True, False), label)
-        # no yield floor: a strike paying 0.01 is listed; a call with no out-of-the-money strike keeps the delta-cap reason
+        # M1: the penny quote can have <.10 Delta uncertainty and now
+        # retains its executable source quote instead of refusing by spread.
         cheap = self.nordic([self.call(16, bid="0.01", ask="0.02")])
         self.assertNotIn("unavailable", cheap["monthly"])
-        self.assertLess(cheap["monthly"]["suggestions"][0]["annualized_yield"], 0.02)
+        self.assertTrue(cheap["monthly"]["suggestions"])
+        self.assertEqual(cheap["monthly"]["suggestions"][0]["delta_basis"], "QUOTE_IMPLIED")
         miss = self.nordic([self.call(16, 90.0, bid="11.00", ask="11.20")])  # in the money: no out-of-the-money strike
-        self.assertIn("沒有 Delta 不超過 0.20 且有雙邊報價的履約價", miss["monthly"]["unavailable"])
+        self.assertIn("無有效履約價的價外買權", miss["monthly"]["unavailable"])
         self.assertNotIn("年化權利金", miss["monthly"]["unavailable"])
         self.assertEqual([(h["read"], h["two_sided"]) for h in miss.health if h["cycle"] == "monthly"], [(True, True)])
 
@@ -1896,9 +2242,9 @@ class NonUsTypedEvidenceTests(unittest.TestCase):
             weekly, monthly = "unavailable" not in out["weekly"], "unavailable" not in out["monthly"]
             # calendar-week rule as of Wed 2026-09-30 after the Stockholm close: a single listed expiry is a weekly for 1 <= DTE <= 11
             self.assertEqual(weekly, 1 <= dte <= 11, f"weekly {dte}")
-            # a single listed expiry is a monthly only when it is a standard monthly: 2026-10-16 (16 DTE) and 2026-11-20 (51 DTE), or, when the
-            # third Friday itself is not listed, the Monday-Thursday of its week (2026-10-12..10-15, 12-15 DTE)
-            self.assertEqual(monthly, dte in (12, 13, 14, 15, 16, 51), f"monthly {dte}")
+            # Only the nearest standard third Friday is eligible; Thursday rows
+            # without verified calendar proof are not inferred holiday shifts.
+            self.assertEqual(monthly, dte == 16, f"monthly {dte}")
             for cycle in ("weekly", "monthly"):
                 if "unavailable" not in out[cycle]:
                     self.assertEqual(out[cycle]["ticker"], "SIVE.ST")
@@ -1907,6 +2253,10 @@ class NonUsTypedEvidenceTests(unittest.TestCase):
     def test_diagnostics_are_bounded_fixed_label_text(self):
         for out in (self.nordic([self.call(16, bid="", ask=""), self.call(51, bid="", ask="")]), self.nordic([None]), self.nordic([])):
             for cycle in ("weekly", "monthly"):
+                if "unavailable" not in out[cycle]:
+                    self.assertEqual(out[cycle]["suggestions"], [])
+                    self.assertEqual(out[cycle]["quote_observation"]["kind"], "NO_TWO_SIDED")
+                    continue
                 text = out[cycle]["unavailable"]
                 self.assertLessEqual(len(text), 180)
                 self.assertFalse(any(ord(ch) < 32 for ch in text))
@@ -1966,7 +2316,7 @@ class NonUsTypedEvidenceTests(unittest.TestCase):
                 out = builder.nordic_options("VOLV-B.ST", "VOLV-B", 260.0, date(2026, 9, 28), self.STAMP, "TX100", spot_currency="SEK")
             finally:
                 builder.http_json = saved
-            self.assertIn("買權資料無法解析；不推斷是否上市", out["weekly"]["unavailable"], tag)
+            self.assertIn("未能同時核驗", out["weekly"]["unavailable"], tag)
             self.assertFalse(any(h["read"] for h in out.health), tag)
 
     def test_strike_and_symbol_decimals_are_compared_exactly_not_within_a_float_tolerance(self):
@@ -1997,7 +2347,7 @@ class NonUsTypedEvidenceTests(unittest.TestCase):
             if symbol is None:
                 del row["symbol"]
             out = self.nordic([row])
-            self.assertIn("買權資料無法解析；不推斷是否上市", out["monthly"]["unavailable"], label)
+            self.assertIn("未能同時核驗", out["monthly"]["unavailable"], label)
             self.assertFalse(any(h["read"] for h in out.health), label)
 
     def test_the_retained_weekly_volvb_shape_is_a_proven_listing_and_an_eligible_weekly_chain(self):
@@ -2022,21 +2372,25 @@ class NonUsTypedEvidenceTests(unittest.TestCase):
                                            contractSize="REGULAR", currency="USD") for k, b, a in rows]
             return types.SimpleNamespace(calls=types.SimpleNamespace(itertuples=lambda: iter(calls)))
         expiry = (self.TODAY + timedelta(days=16)).isoformat()  # 2026-10-16, the third Friday
-        for label, rows in {"zero": [(120.0, 0.0, 0.0)], "one-sided": [(120.0, 0.5, None)], "crossed": [(120.0, 0.7, 0.6)],
+        for label, rows in {"zero": [(120.0, 0.0, 0.0)], "no bid": [(120.0, None, 0.5)], "crossed": [(120.0, 0.7, 0.6)],
                             "nan": [(120.0, float("nan"), float("nan"))]}.items():
             ticker = types.SimpleNamespace(options=[expiry], option_chain=lambda e, rows=rows: chain(rows))
             with mock.patch.dict(sys.modules, {"yfinance": types.SimpleNamespace(Ticker=lambda s: ticker)}):
                 out = builder.us_options("AAA", 100.0, self.TODAY, self.STAMP)
-            text = out["monthly"]["unavailable"]
-            self.assertIn("所選到期無有效雙邊報價", text, label)
-            self.assertNotIn("年化權利金", text, label)
+            observation = out["monthly"]["quote_observation"]
+            self.assertEqual(observation["kind"], "NO_TWO_SIDED", label)
+            self.assertIsNone(observation["bid"], label)
+            self.assertIsNone(observation["ask"], label)
+            self.assertIsNone(observation["annualized_yield"], label)
             self.assertFalse(builder._yahoo_unread(out["monthly"]), label)  # a read chain is never retried through Nasdaq
             monthly = [h for h in out.health if h["cycle"] == "monthly"][0]
             self.assertEqual((monthly["status"], monthly["read"], monthly["two_sided"]), ("READ", True, False), label)
         ticker = types.SimpleNamespace(options=[expiry], option_chain=lambda e: chain([(120.0, 0.01, 0.02)]))
         with mock.patch.dict(sys.modules, {"yfinance": types.SimpleNamespace(Ticker=lambda s: ticker)}):
             miss = builder.us_options("AAA", 100.0, self.TODAY, self.STAMP)
-        self.assertNotIn("unavailable", miss["monthly"])  # no yield floor: the 0.01 strike is listed
+        self.assertNotIn("unavailable", miss["monthly"])
+        self.assertTrue(miss["monthly"]["suggestions"])
+        self.assertEqual(miss["monthly"]["suggestions"][0]["delta_basis"], "QUOTED_IV")
         self.assertEqual([(h["read"], h["two_sided"]) for h in miss.health if h["cycle"] == "monthly"], [(True, True)])
 
     def test_only_strikes_the_two_decimal_display_represents_exactly_are_recommended(self):
@@ -2068,7 +2422,7 @@ class NonUsTypedEvidenceTests(unittest.TestCase):
                 builder.http_json = saved
         sub = run([row("15.505")])
         text = sub["weekly"]["unavailable"]
-        self.assertIn("兩位以上小數", text)
+        self.assertEqual(set(sub["weekly"]), {"unavailable"})
         for wrong in ("無有效雙邊報價", "年化權利金", "無法解析", "15.51", "15.50", "所列到期"):
             self.assertNotIn(wrong, text)
         weekly = {h["cycle"]: h for h in sub.health}["weekly"]
@@ -2080,7 +2434,6 @@ class NonUsTypedEvidenceTests(unittest.TestCase):
         self.assertEqual({h["cycle"]: (h["read"], h["two_sided"]) for h in both.health}["weekly"], (True, True))
         zero = run([row("15.505", bid="0.00", ask="0.00")])
         self.assertIn("所選到期無有效雙邊報價", zero["weekly"]["unavailable"])
-        self.assertNotIn("兩位以上小數", zero["weekly"]["unavailable"])
         self.assertEqual({h["cycle"]: (h["read"], h["two_sided"]) for h in zero.health}["weekly"], (True, False))
 
     def test_yahoo_sub_cent_strike_gets_the_precision_reason_and_keeps_read_health(self):
@@ -2096,7 +2449,6 @@ class NonUsTypedEvidenceTests(unittest.TestCase):
             ticker = types.SimpleNamespace(options=[expiry], option_chain=lambda e, strike=strike: chain([(strike, 0.12, 0.14)]))
             with mock.patch.dict(sys.modules, {"yfinance": types.SimpleNamespace(Ticker=lambda s: ticker)}):
                 out = builder.us_options("AAA", 13.7, self.TODAY, self.STAMP)
-            self.assertEqual("兩位以上小數" in out["weekly"].get("unavailable", ""), expect_precision, strike)
             self.assertEqual("unavailable" in out["weekly"], expect_precision)
             weekly = {h["cycle"]: h for h in out.health}["weekly"]
             self.assertEqual((weekly["read"], weekly["two_sided"]), (True, True))

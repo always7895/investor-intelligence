@@ -1,9 +1,5 @@
 # Public EOD options scope decision (O11/O12, DESIGN ONLY)
 
-<!-- DOCS-R1 scope -->
-> **Scope:** Design or candidate contract; existence of this file does not prove implementation, admission or rollout. Current acceptance and unresolved issues: [STATUS](../state/STATUS.md). The document itself does not authorize Production changes.
-<!-- /DOCS-R1 scope -->
-
 [Options source review](OPTIONS_SOURCE_REVIEW.md) · [Public options provider rights review](PUBLIC_OPTIONS_PROVIDER_RIGHTS_REVIEW.md) · [Public source rights review](PUBLIC_SOURCE_RIGHTS_REVIEW_20260909.md) · [Current acceptance](../state/STATUS.md)
 
 **Status: DESIGN_PROPOSED, awaiting an independent review and the operator's scope decision.** This document is not a rights decision and not an admission. It grants no rights, admits no provider or scope, enables nothing, and changes no code, catalog, validator, Worker surface or test. Public admissions stay NONE.
@@ -47,6 +43,6 @@ Option A for now: it needs nothing, loses nothing, and the 11320 evidence stays 
 
 1. Choose A or B (rights and public-output scope; this document cannot).
 2. If B: approve the mechanism amendment as a bounded implementation lane, the freshness pin, and the attribution wording after a licence-annex check.
-3. Separately, for any production display: Sonnet 5.5 go/no-go and current-session Production authorization (Worker, schedules, LINE delivery stay separate boundaries).
+3. Separately, for any production display: master GO/NO-GO and current-session Production authorization (Worker, schedules, LINE delivery stay separate boundaries).
 
 Status line for the record: O11 DESIGN_PROPOSED; O12 11320 licence evidence ALREADY_DONE (not an admission), scope decision awaiting the operator, 11321 licence review NEEDS_EXTERNAL.

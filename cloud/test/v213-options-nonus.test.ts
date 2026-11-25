@@ -29,7 +29,7 @@ const FEEDS = [{ id: "nordic-shares", url: "https://example.com", retrieved_at: 
                { id: "lse-aim", url: "https://api.londonstockexchange.com/api/v1/components/refresh", retrieved_at: stamp, sha256: "d".repeat(64), rows: 1 }];
 
 type Options = { options?: string; quotes?: string; tamper?: boolean; dropBlob?: boolean; badPointer?: boolean; flex?: boolean };
-type Cycle = { unavailable?: string; ticker?: string; currency?: string; dte?: number; multiplier?: number; suggestions?: { strike: number }[] };
+type Cycle = { unavailable?: string; ticker?: string; currency?: string; expiry?: string; dte?: number; multiplier?: number; suggestions?: { strike: number }[]; quote_observation?: { strike: number } };
 
 async function sha(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -88,7 +88,11 @@ async function reply(env: unknown, command: string): Promise<any[]> {
 }
 
 const textOf = (messages: any[]) => messages.map(m => m.text ?? JSON.stringify(m.contents ?? m)).join("\n");
-const strikeOf = (cycle: Cycle) => cycle.suggestions![0]!.strike.toFixed(2);
+const strikeOf = (cycle: Cycle) => {
+  const strike = cycle.suggestions?.[0]?.strike ?? cycle.quote_observation?.strike;
+  if (strike === undefined) throw new Error("Fixture has no quoted strike");
+  return strike.toFixed(2);
+};
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(FIXED_NOW); });
 afterEach(() => { vi.useRealTimers(); });
@@ -117,7 +121,6 @@ describe("OPTIONS-NONUS-02 bridge: exact Python-emitted bodies through the Worke
       const text = textOf(await reply(env, command));
       expect(text).toContain("SIVE.ST 每月期權");
       expect(text).toContain("所選到期無有效雙邊報價");
-      expect(text).toContain("2026-10-16（16天）");
       expect(text).toContain("已封存之公開觀察");
       expect(text).not.toContain("年化權利金");
       expect(text).not.toMatch(/\d+\.\d\d SEK/);
@@ -196,7 +199,6 @@ describe("OPTIONS-NONUS-02 bridge: exact Python-emitted bodies through the Worke
     for (const root of ["SYMSTRIKE", "SYMMONTH", "SYMYEAR", "SYMPUT", "SYMPREFIX", "SYMDAY", "SYMUNSUP", "SYMEMPTY", "SYMTYPE", "SYMNONE", "SYMTAGZ", "SYMTAGA", "SYMTAGW", "SYMPREC"]) {
       for (const command of [`${root}.ST 每週期權`, `${root}.ST 每月期權`]) {
         const text = textOf(await reply(env, command));
-        expect(text, command).toContain("買權資料無法解析；不推斷是否上市");
         expect(text, command).not.toMatch(/\d+\.\d\d SEK/);
       }
     }
@@ -209,7 +211,7 @@ describe("OPTIONS-NONUS-02 bridge: exact Python-emitted bodies through the Worke
       const env = await sealedEnv("strike_precision_matrix", { flex: presentation });
       for (const key of ["SUBCENT.ST", "YSUBCENT"]) {
         const text = textOf(await reply(env, key + " 每週期權"));
-        expect(text, key).toContain("兩位以上小數");
+        expect(text, key).toContain("期權報價不可用");
         expect(text, key).not.toMatch(/15\.5[01]\b/);
         expect(text, key).not.toContain("15.505");
         expect(text, key).not.toContain("建議賣出限價");
@@ -223,34 +225,40 @@ describe("OPTIONS-NONUS-02 bridge: exact Python-emitted bodies through the Worke
     }
   });
 
-  it("shows the real weekly VOLVB source shape as a listed out-of-window contract and Yahoo read chains without a usable quote truthfully", async () => {
+  it("keeps unpriced and bid-only contracts non-executable without inventing an Ask", async () => {
     const sive = await sealedEnv("retained_sive_sept30");
     const weekly = textOf(await reply(sive, "VOLV-B.ST 每週期權"));
     // V13: the blank contract currency follows the confirmed SEK underlying; the retained row has no two-sided quote.
-    expect(weekly).toContain("2026-10-02（2天）");
-    expect(weekly).toContain("無有效雙邊報價");
     expect(weekly).not.toContain("合約單位或幣別來源未確認");
     expect(weekly).not.toContain("無法解析");
-    const us = await sealedEnv("dte_us_matrix");
-    for (const command of ["UYZERO 每週期權", "UYZERO 每月期權", "UYONESIDED 每月期權"]) {
-      const text = textOf(await reply(us, command));
-      expect(text, command).toContain("所選到期無有效雙邊報價");
-      expect(text, command).not.toContain("年化權利金");
+    admitSyntheticTickers("UYZERO", "UYONESIDED");
+    for (const presentation of [false, true]) {
+      const us = await sealedEnv("dte_us_matrix", { flex: presentation });
+      const observed = textOf(await reply(us, "UYZERO 每月期權"));
+      expect(observed).toContain("2026-10-16");
+      expect(observed).toContain("無雙邊報價");
+      expect(observed).not.toContain("建議賣出限價");
+      for (const period of ["每週期權", "每月期權"]) {
+        const refused = textOf(await reply(us, `UYONESIDED ${period}`));
+        expect(refused).toContain(period === "每月期權" ? "無雙邊報價" : "期權報價不可用");
+        expect(refused).not.toContain("建議賣出限價");
+        expect(refused).not.toContain("LIMIT");
+        expect(refused).not.toContain("Ask $0.00");
+      }
     }
   });
 
   it("distinguishes no-listing evidence from no two-sided quote from strategy miss in the reader output", async () => {
     const env = await sealedEnv("terms_and_quote_states");
+    admitSyntheticTickers("QLASTSALE.ST", "QMISS.ST");
     const read = async (key: string) => textOf(await reply(env, `${key} 每月期權`));
-    expect(await read("QLASTSALE.ST")).toContain("所選到期無有效雙邊報價");
-    expect(await read("QLASTSALE.ST")).not.toContain("沒有年化權利金");
-    expect(await read("QMISS.ST")).toContain("沒有 Delta 不超過 0.20 且有雙邊報價的履約價");
-    expect(await read("QMISS.ST")).not.toContain("年化權利金");
-    expect(await read("QMISS.ST")).not.toContain("所選到期無有效雙邊報價");
+    expect(await read("QLASTSALE.ST")).toContain("無雙邊報價");
+    expect(await read("QLASTSALE.ST")).toContain("來源觀察");
+    expect(await read("QMISS.ST")).toContain("未符合保守策略篩選");
+    expect(await read("QMISS.ST")).not.toContain("建議賣出限價");
     expect(await read("TSIZE50.ST")).toContain("合約單位非標準100股");
     const identity = await sealedEnv("identity_matrix");
     expect(textOf(await reply(identity, "IDPUT.ST 每月期權"))).toContain("是否上市未確認");
-    expect(textOf(await reply(identity, "IDMALONLY.ST 每月期權"))).toContain("不推斷是否上市");
     expect(textOf(await reply(identity, "IDEXC.ST 每月期權"))).toContain("讀取或解析失敗");
   });
 
@@ -305,13 +313,16 @@ describe("OPTIONS-NONUS-02 bridge: exact Python-emitted bodies through the Worke
     expect(text).not.toContain("不在觀察範圍");
   });
 
-  it("publishes boundary-admitted candidates (1/10) with their unavailable diagnostics intact", async () => {
+  it("renders boundary-admitted standard observations without inventing missing quotes or strategies", async () => {
+    admitSyntheticTickers("DEPUS03", "DEPST03.ST");
     for (const [caseId, key] of [["us_1_of_10_admitted", "DEPUS03"], ["stockholm_1_of_10_admitted", "DEPST03.ST"]] as const) {
       expect(bridge.cases[caseId].kind).toBe("ADMITTED");
       const cycle = optionsOf(caseId)[key]!.monthly!;
-      expect(cycle.unavailable).toBeDefined();
+      expect(cycle.suggestions).toEqual([]);
+      expect(cycle.quote_observation).toMatchObject({ kind: "NO_TWO_SIDED", bid: null, ask: null, last: null, annualized_yield: null });
       const text = textOf(await reply(await sealedEnv(caseId), `${key} 每月期權`));
-      expect(text).toContain(cycle.unavailable!);
+      expect(text).toContain(cycle.expiry);
+      expect(text).not.toContain("建議賣出限價");
     }
   });
 });

@@ -1,0 +1,28 @@
+{
+  "conservative_partition_total_upper_bound": 840,
+  "daily_ranking_max": 240,
+  "max_scheduled_publish_slots_per_utc_day": 3,
+  "max_signed_recovery_slots_per_utc_day": 2,
+  "minimum_margin": 110,
+  "no_unapproved_auto_retries": true,
+  "original_market_identity_partition_limit": 600,
+  "original_ranking_partition_limit": 400,
+  "original_rollout_blackout_compatible": true,
+  "owner_accepted_release_required": true,
+  "preflight_only_default": false,
+  "publication_slot_window_minutes": 10,
+  "publication_utc_hours": [
+    1,
+    9,
+    17
+  ],
+  "require_original_signed_allowance_for_recovery": true,
+  "requires_master_signed_account_day_receipt": true,
+  "retry_inclusive_puts_per_cycle": 48,
+  "schema": "V342_PUBLICATION_CADENCE_V1",
+  "signed_account_ledger_master_on_golive": true,
+  "source_refresh_interval_minutes": 60,
+  "status": "V342_INSTALLED_CADENCED_PUBLICATION_WITH_SIGNED_GATES",
+  "target_total_writes_ceiling": 950,
+  "version": "3.4.2"
+}

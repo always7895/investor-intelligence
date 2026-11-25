@@ -1,5 +1,6 @@
 // Natural LINE phrasings reach the current products: bottleneck Top20 v3, its detail, the industry ranking and the
 // covered-call observations. Sealed synthetic snapshot through the real public routes; synthetic values only.
+import {standardMonthlyFixture} from "./helpers/r2a-standard-monthly";
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { parseQuery } from "../src/core";
 import { handleGlobalEquityLookup } from "../src/v213/global-equity-lookup";
@@ -11,6 +12,7 @@ import { asKv, MemoryKv } from "./fake-kv";
 import { sealUnboundReport } from "./sealed-report-migration";
 
 import { admitSyntheticTickers, resetAdmissionToReal } from "./synthetic-option-admission";
+import { syntheticCalls } from "./synthetic-coherent-options";
 
 // TESTFIX1 / OPTIONS_TEST_POLICY1: per-test sealed-ticker admission only; rights NONE remains the default.
 // Real no-mock caller coverage: v213-public-options-admission-regression.test.ts.
@@ -24,19 +26,17 @@ beforeEach(() => { resetAdmissionToReal(); });
 const RUN = "20260926T040000Z-abcdefabcde1";
 const now = Date.now();
 const stamp = new Date(now - 30 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
-const expiry = new Date(now + 21 * 86400_000).toISOString().slice(0, 10);
+const {expiry,dte} = standardMonthlyFixture(now);
 
 async function sha(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-const SIVE_MONTHLY = { ticker: "SIVE.ST", strategy: "COVERED_CALL", expiry, dte: 21, spot: 32.78, currency: "SEK", multiplier: 100,
+const SIVE_MONTHLY = { ticker: "SIVE.ST", strategy: "COVERED_CALL", expiry, dte, spot: 32.78, currency: "SEK", multiplier: 100,
   quote_basis: "delayed", timestamp: stamp, source: "Nasdaq Nordic option chain (exchange public web API, delayed)",
   provenance: "https://api.nasdaq.com/api/nordic/instruments/TX2540138/option-chain", rights_status: "candidate_local_review",
-  suggestions: [{ role: "HIGH_STRIKE", strike: 62, bid: 0.2, ask: 0.35, mid: 0.275, limit_price: 0.23, premium_per_contract: 23,
-    period_yield: 0.23 / 32.78, annualized_yield: 0.23 / 32.78 * 365 / 21, upside_to_strike: 62 / 32.78 - 1,
-    delta: 0.061, delta_basis: "QUOTE_IMPLIED", iv: 1.5658, oi: 12, volume: null, spread_pct: 0.5455 }] };
+  ...syntheticCalls(32.78, dte, 62) };
 
 async function sealedEnv(v3 = doc(now - HOUR)) {
   const kv = new MemoryKv();
@@ -84,15 +84,15 @@ describe("LINE aliases for the current products", () => {
     }
   });
 
-  it("without a fresh v3 names the unavailable product for words new to ranking; certified words keep their path", async () => {
-    const env = await sealedEnv(doc(now - 15 * HOUR));  // past the report-age bound
-    for (const text of ["瓶頸榜", "前二十", "瓶頸爆發榜"]) {
+  it("keeps dated last-good ranking facts reachable through every ranking alias", async () => {
+    const previous = doc(now - 15 * HOUR);
+    const env = await sealedEnv(previous);
+    for (const text of ["瓶頸榜", "前二十", "瓶頸爆發榜", "TOP20", "排名", "前20", "TOP20。"]) {
       const body = await answer(env, text);
-      expect(body, text).toContain("瓶頸爆發 TOP20 目前沒有已封存且在時效內的資料");
-      expect(body, text).toContain("七欄Top20");
+      expect(body, text).toContain(previous.generated_at);
+      for (const entry of previous.top) expect(body, text).toContain(entry.symbol);
+      expect(body, text).not.toContain("七欄Top20");
     }
-    const button = await answer(env, "TOP20");  // the certified Top20 path (T1-T11 contracts), unchanged
-    for (const text of ["排名", "前20", "TOP20。"]) expect(await answer(env, text), text).toBe(button);
   });
 
   it("sends industry ranking phrasings to the Leopold industry ranking, not the company Top20", async () => {
@@ -121,7 +121,7 @@ describe("LINE aliases for the current products", () => {
     for (const text of ["SIVE.ST 每月選擇權", "SIVE.ST 每月期權！", "期權SIVE.ST 每月", "選擇權 SIVE.ST 每月"]) {
       const body = await answer(env, text);
       expect(body, text).toContain("62.00 SEK");
-      expect(body, text).toContain("Delta 0.06（模型值，波動率由買賣報價反推 157%）");
+      expect(body, text).toContain("Delta 採報價隱含模型");
     }
     for (const text of ["SIVE.ST 期權", "SIVE.ST期權", "SIVE.ST 選擇權"]) {
       expect(await answer(env, text), text).toContain("無本週或下週到期的上市期權");  // no cycle word: weekly, as before

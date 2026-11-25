@@ -1,40 +1,25 @@
 # Workspace maintenance / 工作區精簡
 
-<!-- DOCS-R1 scope -->
-> **Scope:** Technical reference; verify executable behavior against code and current source-bound evidence. Current acceptance and unresolved issues: [STATUS](../state/STATUS.md). The document itself does not authorize Production changes.
-<!-- /DOCS-R1 scope -->
+## Authoritative layout and ownership
 
-## Authoritative layout
+The single project home is `D:/Investor-Intelligence-LINE-Pi`. Its installed root retains the historical **v2.1.3 package identity**; it is not automatically updated by source changes. The G1 candidate checkout is `_workspace/integ-r4/wt` on `release/v3.4.1`, with tools, dependency caches, temporary fixtures and receipts only under `_workspace/integ-r4/`. That is the executor's entire write boundary.
 
-- Single project home: `D:\Investor-Intelligence-LINE-Pi`.
-- Source: `_workspace/source` under that home; reviewable Git commits, shared validators, one R75 release pipeline.
-- Installed application: `D:\Investor-Intelligence-LINE-Pi`; changes here are not automatically source changes or qualified releases.
-- Isolated review worktrees: `_workspace/review-baseline` and `_workspace/review-source-views`; preserve unmerged work and baseline provenance until integration acceptance.
-- Audit runtime: `_workspace/audit-runtime`; pinned tools, live proofs and failed receipts, not a generic disposable temp directory.
-- Installer test cases: the tests never delete a case (`tests/installer_parse_harness.py`). The default root `_workspace/audit-runtime/w1-review-b-cases` keeps what earlier runs left, including failure receipts; clearing it is a deletion under the protocol below, never a side effect of a test. Gate runs set `V213_INSTALLER_TEST_AUDIT_ROOT` to a fresh per-run directory with a short absolute path, no longer than the default root (75 characters; the installer tests copy deep trees and a longer root exceeds the Windows path limit, `RUNTIME_INSTALL_UNEXPECTED`), for example `_workspace/audit-runtime/itr/<run>`; after its results are recorded, a run directory whose run passed may be removed as a whole under the protocol, one that failed is kept as evidence.
-- Historical backups: `_archive/history-backups`; do not rewrite old receipts to replace their historical paths.
-- The former five top-level investor directories were physically relocated and Git worktree links repaired. No old-path aliases or junctions were created. Treat `_workspace` and `_archive` as non-runtime material: never recursively include them in publication or installed-runtime packaging.
-- Runner folders: inspect registration, service state, executable paths and junction targets before deciding anything is obsolete.
-- Router/models and unrelated projects are outside routine repository cleanup.
+The accepted baseline checkout `_workspace/integ-r3/wt`, its receipts, independent reviews and `_workspace/deploy-plan-r3` are read-only inputs. Other worktrees, the installed runtime, rollback originals and unrelated projects have different owners. Do not absorb unmerged work or repair another lane without explicit authorization. The master owns promotion of accepted evidence to `_archive/rollout-v330-20261108/` and release artifacts to `_archive/release-v341/`.
 
-Prefer fewer responsibilities and reuse, not a blind reduction in file count. A compatibility wrapper, fixture, lock or historical negative test may still be an active dependency.
+`_workspace` and `_archive` remain protected non-runtime trees. Never recursively package or install the project home. Runtime destinations must still pass the product's protected-path, junction and foreign-file checks. Native unit tests may use a temporary unused DOS drive mapped exclusively to their fresh owned TEMP fixture; they verify ownership, keep all physical writes in the executor lane and remove only that mapping at teardown. This test configuration is not a runtime path bypass or a production alias.
 
-## Safe deletion protocol
+## Validation retention
 
-1. Fetch Git and record HEAD, dirty state, worktree inventory and exact proposed paths. Do not absorb another writer's work.
-2. Check tracked files, untracked data, package/build/test/installer references, running processes, scheduled actions and services. Inspect command lines only in memory; never log arguments or credential-bearing contents. Exclude the inspection process itself from process-reference counts.
-3. Refuse junctions/symlinks and ancestor escapes. An unknown/unreadable inventory is not evidence of absence.
-4. Delete only reproducible artifacts under explicit roots: e.g. untracked Python bytecode caches beneath project scripts/tests when no tests are running. Never recursively clean the drive, all temp directories, the installed application or runner workspaces while a service/job may use them.
-5. Preserve signed receipts, sealed bundles, transaction journals, rollback originals, recovery material and unmerged work. Historical Markdown can be shortened at HEAD with an immutable Git-history reference; evidence JSON must not be rewritten as a success.
-6. Record deleted file/byte counts and retained blockers. Run tests after code or dependency changes. Deletion itself is not a performance benchmark.
+Installer tests preserve their cases and failure receipts (`tests/installer_parse_harness.py`). Set `V213_INSTALLER_TEST_AUDIT_ROOT` to a new path inside the active executor lane, with a short absolute name no longer than 75 characters for the existing deep-copy Windows fixtures. Set TEMP/TMP, profile/cache roots and native module-analysis caches to owned paths. Sanitized complete logs, command exits, source/dependency hashes and classification receipts remain evidence even when a later attempt passes.
 
-## Instruction/document architecture
+Failed receipts are never rewritten into successes. Do not delete first-attempt failures, immutable recorded M4 inputs, historical sealed data, confirmation proofs, original rollback trees or transaction journals as test cleanup. A recovery entry can update current serving proof only after exact readback and must preserve the prior proof byte-for-byte in recovery history.
 
-- `AGENTS.md`: short engineering authority and boundaries.
-- `state/STATUS.md`: bounded current acceptance, blockers and next action; history stays in Git.
-- `skills/*/SKILL.md`: task routing and essential boundaries; detailed methodology in referenced files, loaded only for matching tasks.
-- `README.md`: release identity. Do not duplicate mutable version tables in other documents.
-- Contracts/code: authoritative schemas, field order and validation. Documentation links to them rather than maintaining divergent copies.
-- Dated source observations: separate receipts/reviews, never permanent ticker recommendations in an always-loaded instruction file.
+## Runner and cleanup boundary
 
-Source edits do not update the installed Pi skill or application automatically. Diff/verify installation separately; do not overwrite divergent installed instructions or activate a release merely to make the directory tree look tidy.
+All retained runner-dependent workflow jobs are disabled in v3.4.1 source. This does not prove that a runner registration, service, scheduled task or executable has been removed. Actual retirement and workspace minimization are separate operator-authorized post-acceptance steps; no source executor may change those resources merely to match documentation.
+
+Before any later deletion, record exact paths, Git HEAD/tree and dirty state, tracked/untracked inventory, ownership, process references and service/task use without exposing command-line secrets. Refuse symlinks/junctions, unknown ownership, unreadable inventories and ancestor escapes. Preserve unmerged changes and recovery material. Delete only explicitly authorized reproducible artifacts under named roots; never perform drive-wide, mixed-runtime or global TEMP cleanup. Record counts and retained blockers. Deletion is not a performance benchmark.
+
+## Documentation architecture
+
+`AGENTS.md` is the engineering authority; `state/STATUS.md` is the bounded acceptance ledger. `skills/*/SKILL.md` routes work to detailed references, [README](../README.md) identifies the source candidate, and [the index](README.md) links contracts without duplicating mutable version tables. Historical state stays in Git. Source edits do not update installed skills or runtime files; inspect divergence and installation ownership in a separately authorized phase.

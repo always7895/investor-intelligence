@@ -1,8 +1,12 @@
 # Investor Intelligence
 
-[繁體中文](README.zh-TW.md) · [Documentation](docs/README.md) · [Current source and release status](state/STATUS.md) · [Support](SUPPORT.md)
+[繁體中文](README.zh-TW.md) · [Documentation](docs/README.md) · [Changelog](CHANGELOG.md) · [Current source and release status](state/STATUS.md) · [Support](SUPPORT.md)
 
 Privacy-first public-market research with evidence-gated, indicative LINE views. It helps compare bottleneck industries, issuers, disclosed orders, historical returns and conditional revenue/price scenarios. It does **not** execute broker trades, expose a private portfolio in LINE, guarantee returns or buy paid data when a free source fails.
+
+## Source version
+
+**v3.4.1 candidate — not released or installed.** It builds on the reviewed v3.4.0 integrated source. The installed root keeps its historical **v2.1.3 package identity**, and the wire-contract `product_version` remains `2.1.3`. These identities describe different boundaries; do not relabel an installed package merely because source changed.
 
 ## What the project provides
 
@@ -26,6 +30,22 @@ python scripts/workflow_supply_chain_gate.py
 ```
 
 For the hash-locked Python test interpreter and full offline suite, use [DEPENDENCY_LOCKING](docs/DEPENDENCY_LOCKING.md). For the Worker, run `npm ci --ignore-scripts --no-audit --no-fund`, `npm run typecheck` and `npm test` **from `cloud/`**. No command here deploys, publishes snapshots, registers schedules or sends a real LINE message.
+
+## Delivery status and required follow-through
+
+Consult [current acceptance and open gates](state/STATUS.md) and [dated source changes](CHANGELOG.md); neither the checked-out source nor historical release notes prove a downloadable or deployed artifact.
+
+## Download and verify
+
+After independent acceptance and an explicitly authorized publication, use this repository's **Releases** page and select the exact accepted version. Download its ZIP, manifest and SBOM together with the source-bound release notes. **The authoritative SHA-256 values belong in those release notes**, not in this mutable README. No v3.4.1 asset is asserted to exist by this candidate document.
+
+Before extraction, compare all three files with the release-note digests:
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath $Archive, $Manifest, $Sbom
+```
+
+Require exact filename/digest agreement and matching source commit/tree and version in the manifest and SBOM. Verify the extracted file inventory and reject unexpected files, missing files or stale metadata. Stop on any mismatch; a ZIP alone is not release acceptance. A local-source export carries `release_qualified=false`; it does not become an immutable qualified release by changing its filename. See [delivery boundaries](docs/FORMAL_PRIVATE_RELEASE.md) and the [operator runbook](docs/OPERATOR_RUNBOOK.md).
 
 ## Release, safety and help
 

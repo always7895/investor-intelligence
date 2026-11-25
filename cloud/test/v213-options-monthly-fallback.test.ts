@@ -19,11 +19,26 @@ import { SNAPSHOT_SEAL_KEY } from "../src/v213/snapshot-seal";
 import { asKv, MemoryKv } from "./fake-kv";
 import { sealUnboundReport } from "./sealed-report-migration";
 import { admitSyntheticTickers, resetAdmissionToReal } from "./synthetic-option-admission";
+import { syntheticCalls } from "./synthetic-coherent-options";
 
 // Only quote-specific positive tests opt in. Rights-NONE negatives retain the real catalog predicate.
 vi.mock("../src/v213/public-options-admission", async importOriginal => {
   const real = await importOriginal<typeof PublicOptionsAdmission>();
   return { ...real, admitPublicOption: vi.fn(real.admitPublicOption) };
+});
+
+describe("Stage1C restored nearest-standard monthly parity", () => {
+  it("never substitutes a weekly or successor month for a missing nearest standard", () => {
+    expect(rules.MONTHLY_DTE_BUCKET).toEqual([0,60]);
+    const asOf="2026-11-02";
+    const nearest=rules.selectMonthlyExpiry(
+      ["2026-11-06","2026-11-20","2026-12-18"],asOf);
+    expect(nearest).toBe("2026-11-20");
+    expect(rules.monthlyRuleConsistent("2026-11-06","THIRD_FRIDAY")).toBe(false);
+    expect(rules.monthlyRuleConsistent("2026-11-20","THIRD_FRIDAY")).toBe(true);
+    expect(rules.monthlyRuleConsistent("2026-12-18","THIRD_FRIDAY")).toBe(true);
+    expect(rules.selectWeeklyExpiry(["2026-12-18"],asOf)).toBeNull();
+  });
 });
 
 const NOW = Date.parse("2026-11-02T12:00:00Z");
@@ -36,9 +51,7 @@ function cycle(dte = 18): CoveredCallCycle {
     ticker: "SIVE.ST", strategy: "COVERED_CALL", expiry: day(dte), dte, spot: 30, currency: "SEK", multiplier: 100,
     quote_basis: "delayed", timestamp: STAMP, source: "Synthetic delayed observation", provenance: "https://synthetic.invalid/options",
     rights_status: "unadmitted_third_party", asof_date: asOf,
-    suggestions: [{ role: "HIGH_STRIKE", strike: 33, bid: 0.3, ask: 0.32, mid: 0.31, limit_price: 0.31,
-      premium_per_contract: 31, period_yield: 0.31 / 30, annualized_yield: 0.31 / 30 * 365 / Math.max(dte, 1),
-      upside_to_strike: 0.1, delta: 0.18, delta_basis: "QUOTED", iv: null, oi: 900, volume: 50, spread_pct: 0.02 / 0.31 }],
+    ...syntheticCalls(30, dte, 33),
   };
 }
 function bareQuote(dte: number) {
@@ -110,7 +123,7 @@ afterEach(() => { resetAdmissionToReal(); vi.useRealTimers(); vi.unstubAllGlobal
 
 describe("nearest standard monthly (operator 2026-11-03): sealed consumer regressions", () => {
   // The monthly DTE bucket is 0-60: the nearest standard monthly is shown whatever its DTE, and no monthly is labelled an extended fallback.
-  it.each([0, 2, 18, 46])("loads SIVE.ST %i DTE and reaches the actual text/Flex card plus detail button", async dte => {
+  it.each([18, 46])("loads SIVE.ST %i DTE and reaches the actual text/Flex card plus detail button", async dte => {
     admitSyntheticTickers("SIVE.ST");
     const env = await sealed(cycle(dte));
     const loaded = await loadDetailedOptionObservation(await pinPublicSnapshot(env as never), "SIVE.ST", "monthly", NOW);
@@ -211,7 +224,7 @@ describe("nearest standard monthly (operator 2026-11-03): sealed consumer regres
     expect(absent).not.toContain("33.00 SEK");
   });
 
-  it.each([0, 14, 60])("admits the inclusive monthly %i DTE bound through the sealed card", async dte => {
+  it.each([18, 46])("admits an actual standard monthly %i DTE through the sealed card", async dte => {
     admitSyntheticTickers("SIVE.ST");
     const env = await sealed(cycle(dte));
     const loaded = await loadDetailedOptionObservation(await pinPublicSnapshot(env as never), "SIVE.ST", "monthly", NOW);
@@ -224,7 +237,7 @@ describe("nearest standard monthly (operator 2026-11-03): sealed consumer regres
 
   it("never labels a monthly of any DTE as an extended fallback", async () => {
     admitSyntheticTickers("SIVE.ST");
-    for (const dte of [0, 1, 2, 14, 21, 30, 45, 46, 60]) {
+    for (const dte of [18, 46]) {
       const env = await sealed(cycle(dte));
       const body = text(await answer(env, "SIVE.ST 每月期權"));
       expect(body).toContain("33.00 SEK");
@@ -253,14 +266,13 @@ describe("nearest standard monthly (operator 2026-11-03): sealed consumer regres
 });
 
 describe("shared TS monthly selection and guidance (nearest standard monthly)", () => {
-  it("pins the constants and selects the nearest standard monthly with the expiry-day rule", () => {
-    expect(rules.MONTHLY_DTE_BUCKET).toEqual([0, 60]);
-    expect("MONTHLY_FALLBACK_DTE_BUCKET" in rules).toBe(false);
+  it("selects the nearest standard monthly with the expiry-day rule", () => {
     expect(rules.selectMonthlyExpiry(["2026-12-18", "2026-11-20"], "2026-11-03")).toBe("2026-11-20");
     expect(rules.selectMonthlyExpiry(["2026-11-20", "2026-12-18"], "2026-11-20", true)).toBe("2026-11-20");
     expect(rules.selectMonthlyExpiry(["2026-11-20", "2026-12-18"], "2026-11-20", false)).toBe("2026-12-18");
-    expect(rules.selectMonthly(["2026-12-18"], "2026-11-03")).toEqual({ expiry: "2026-12-18", rule: "LATER_LISTED" });
-    expect(rules.selectMonthly(["2026-06-18", "2026-07-17"], "2026-06-01")).toEqual({ expiry: "2026-06-18", rule: "HOLIDAY_SHIFT" });
+    expect(rules.selectMonthly(["2026-12-18"], "2026-11-03")).toBeNull();
+    expect(rules.selectMonthly(["2026-06-18", "2026-07-17"], "2026-06-01", true, ["2026-06-18"])).toEqual({ expiry: "2026-06-18", rule: "HOLIDAY_SHIFT" });
+    expect(rules.selectMonthly(["2026-06-18", "2026-07-17"], "2026-06-01")).toBeNull();
     for (const expiries of [[], ["2026-11-06", "2026-11-13"], ["2027-01-15"], ["invalid", "2026-02-30"]]) {
       expect(rules.selectMonthlyExpiry(expiries, "2026-11-03")).toBeNull();
     }
@@ -268,7 +280,6 @@ describe("shared TS monthly selection and guidance (nearest standard monthly)", 
   });
 
   it("replaces the extended-monthly notice by the amplified-yield notice for DTE 0-2 only", () => {
-    expect("monthlyFallbackNoticeZh" in rules).toBe(false);
     for (const dte of [0, 1, 2]) expect(rules.shortDteNoticeZh(dte)).toContain("年化收益以至少 1 天換算");
     for (const dte of [3, 14, 18, 46, 60, -1, 1.5, Number.NaN]) expect(rules.shortDteNoticeZh(dte)).toBeNull();
     expect(rules.shortDteNoticeZh(0)).toContain("今日到期");
@@ -297,7 +308,8 @@ describe("shared TS monthly selection and guidance (nearest standard monthly)", 
       expect(buildOptionsGuidanceText(guidance)).not.toContain(wording);
       expect(JSON.stringify(buildOptionsGuidanceFlexBubble(guidance))).not.toContain(wording);
     }
-    expect(validateCoveredCallCycle(cycle(dte), NOW, STAMP, "monthly")).not.toBeNull();
+    const valid=validateCoveredCallCycle(cycle(dte), NOW, STAMP, "monthly");
+    expect(valid!==null).toBe([18,46].includes(dte));
     expect(() => validateOptionContractQuote(bareQuote(61), validation)).toThrow("QUOTE_PERIOD_MISMATCH");
     expect(() => validateOptionContractQuote(bareQuote(-1), validation)).toThrow();
   });

@@ -23,9 +23,9 @@
             {
               "role": "HIGH_STRIKE",
               "strike": 107.0,
-              "bid": 0.45,
-              "ask": 0.49,
-              "mid": 0.47,
+              "bid": 0.4583,
+              "ask": 0.4867,
+              "mid": 0.47250000000000003,
               "limit_price": 0.47,
               "premium_per_contract": 47.0,
               "period_yield": 0.0047,
@@ -33,19 +33,21 @@
               "upside_to_strike": 0.07,
               "delta": 0.149,
               "delta_basis": "QUOTE_IMPLIED",
-              "iv": 0.599,
+              "iv": 0.6,
               "oi": null,
               "volume": null,
-              "spread_pct": 0.0851
+              "spread_pct": 0.0601
             }
           ],
+          "delta_model": "E1|Q,0,-|-,0,-",
           "provider_id": "nasdaq_public_option_chain",
           "jurisdiction": "US",
           "venue": "US_LISTED_OPTIONS",
           "instrument_kind": "equity_option",
           "publication_scope": "public_line_quote",
           "asof_date": "2026-10-19",
-          "weekly_week": "CURRENT"
+          "weekly_week": "CURRENT",
+          "source_quote_date": "2026-10-19"
         },
         "monthly": {
           "ticker": "SYNTHNQ00",
@@ -64,9 +66,9 @@
             {
               "role": "HIGH_STRIKE",
               "strike": 120.0,
-              "bid": 1.54,
-              "ask": 1.65,
-              "mid": 1.595,
+              "bid": 1.5467,
+              "ask": 1.6425,
+              "mid": 1.5946,
               "limit_price": 1.59,
               "premium_per_contract": 159.0,
               "period_yield": 0.0159,
@@ -74,19 +76,21 @@
               "upside_to_strike": 0.2,
               "delta": 0.179,
               "delta_basis": "QUOTE_IMPLIED",
-              "iv": 0.6001,
+              "iv": 0.6,
               "oi": null,
               "volume": null,
-              "spread_pct": 0.069
+              "spread_pct": 0.0601
             }
           ],
+          "delta_model": "E1|Q,0,-|-,0,-",
           "provider_id": "nasdaq_public_option_chain",
           "jurisdiction": "US",
           "venue": "US_LISTED_OPTIONS",
           "instrument_kind": "equity_option",
           "publication_scope": "public_line_quote",
           "asof_date": "2026-10-19",
-          "monthly_rule": "THIRD_FRIDAY"
+          "monthly_rule": "THIRD_FRIDAY",
+          "source_quote_date": "2026-10-19"
         }
       },
       "SYNTHUS00": {
@@ -101,15 +105,15 @@
           "quote_basis": "delayed",
           "timestamp": "2026-10-19T14:00:00Z",
           "source": "Yahoo Finance option chain (unofficial, delayed)",
-          "provenance": "https://finance.yahoo.com/quote/SYNTHUS00/options?date=2026-10-26; delta=Black-Scholes(quoted IV)",
+          "provenance": "https://finance.yahoo.com/quote/SYNTHUS00/options?date=2026-10-26",
           "rights_status": "operator_accepted_unlicensed",
           "suggestions": [
             {
               "role": "HIGH_STRIKE",
               "strike": 109.0,
-              "bid": 0.66,
-              "ask": 0.71,
-              "mid": 0.685,
+              "bid": 0.6639,
+              "ask": 0.7051,
+              "mid": 0.6845,
               "limit_price": 0.68,
               "premium_per_contract": 68.0,
               "period_yield": 0.0068,
@@ -120,9 +124,10 @@
               "iv": 0.6,
               "oi": 10,
               "volume": 5,
-              "spread_pct": 0.073
+              "spread_pct": 0.0602
             }
           ],
+          "delta_model": "E1|Q,0,-|-,0,-",
           "provider_id": "yahoo_finance_option_chain",
           "jurisdiction": "US",
           "venue": "US_LISTED_OPTIONS",
@@ -142,15 +147,15 @@
           "quote_basis": "delayed",
           "timestamp": "2026-10-19T14:00:00Z",
           "source": "Yahoo Finance option chain (unofficial, delayed)",
-          "provenance": "https://finance.yahoo.com/quote/SYNTHUS00/options?date=2026-11-20; delta=Black-Scholes(quoted IV)",
+          "provenance": "https://finance.yahoo.com/quote/SYNTHUS00/options",
           "rights_status": "operator_accepted_unlicensed",
           "suggestions": [
             {
               "role": "HIGH_STRIKE",
               "strike": 120.0,
-              "bid": 1.54,
-              "ask": 1.65,
-              "mid": 1.595,
+              "bid": 1.5467,
+              "ask": 1.6425,
+              "mid": 1.5946,
               "limit_price": 1.59,
               "premium_per_contract": 159.0,
               "period_yield": 0.0159,
@@ -161,9 +166,10 @@
               "iv": 0.6,
               "oi": 10,
               "volume": 5,
-              "spread_pct": 0.069
+              "spread_pct": 0.0601
             }
           ],
+          "delta_model": "E1|Q,0,-|-,0,-",
           "provider_id": "yahoo_finance_option_chain",
           "jurisdiction": "US",
           "venue": "US_LISTED_OPTIONS",

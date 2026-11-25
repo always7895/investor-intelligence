@@ -1963,3 +1963,48 @@ describe("G4c MT7: the sealed zero-YTD degenerate guard on the HUMAN quarter-cla
     }
   });
 });
+
+
+describe("B30 reviewed SEC+issuer IR during explicitly typed Nasdaq public HTTP403", () => {
+  function changedWire(reason = "403"): any {
+    const v3 = makeSyntheticV3();
+    const receipt = v3.evidence.latest_release_check;
+    receipt.coverage = "SEC_IR_WIRE_HTTP403";
+    const wire = receipt.channels.find((row: any) => row.kind === "WIRE_PRESS_RELEASES");
+    wire.status = "FAILED";
+    wire.complete = false;
+    wire.checked_through = null;
+    wire.public_http_error = reason;
+    receipt.digest = computeReceiptDigest(receipt);
+    return v3;
+  }
+  it("admits only the typed 403 with both reviewed SEC/issuer IR complete, keeping wire FAILED", () => {
+    const changed = changedWire();
+    const parsed = parseOrderForecastV3(changed, REPORT_DAY, "NVDA", GENERATED);
+    expect(parsed.m6.status).toBe("AVAILABLE");
+    expect(parsed.revenueDiagnostic ?? null).toBeNull();
+    expect(parsed.latestReleaseCheck?.channels[1].status).toBe("FAILED");
+    expect(forecastLines(parsed, money).join("\n")).toContain("Nasdaq新聞稿端點403不可用");
+  });
+  it("refuses a 500 or a 403 without typed channel evidence", () => {
+    for (const variant of ["500", "missing"]) {
+      const changed = changedWire(variant);
+      if (variant === "missing") delete changed.evidence.latest_release_check.channels[1].public_http_error;
+      changed.evidence.latest_release_check.digest = computeReceiptDigest(changed.evidence.latest_release_check);
+      const parsed = parseOrderForecastV3(changed, REPORT_DAY, "NVDA", GENERATED);
+      expect(parsed.m6.status).not.toBe("AVAILABLE");
+    }
+  });
+  it("does not authenticate missing issuer IR or forged wire success", () => {
+    const missingIr = changedWire();
+    missingIr.evidence.latest_release_check.channels[2].complete = false;
+    missingIr.evidence.latest_release_check.digest = computeReceiptDigest(missingIr.evidence.latest_release_check);
+    expect(parseOrderForecastV3(missingIr, REPORT_DAY, "NVDA", GENERATED).m6.status).not.toBe("AVAILABLE");
+    const forged = changedWire();
+    forged.evidence.latest_release_check.channels[1].status = "OK";
+    forged.evidence.latest_release_check.channels[1].complete = true;
+    forged.evidence.latest_release_check.channels[1].checked_through = REPORT_DAY;
+    forged.evidence.latest_release_check.digest = computeReceiptDigest(forged.evidence.latest_release_check);
+    expect(parseOrderForecastV3(forged, REPORT_DAY, "NVDA", GENERATED).m6.status).not.toBe("AVAILABLE");
+  });
+});

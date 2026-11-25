@@ -28,6 +28,7 @@ function Invoke-V213RestorePrevious([string]$RuntimeRoot, [string]$TransactionId
     $currentState = $null
     $currentReceipt = $null
     $journalBase = $null
+    $metadataCaptured = $false
     try {
         try { $lock = New-Object IO.FileStream($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
         catch { throw 'RUNTIME_INSTALL_LOCK_BUSY' }
@@ -51,6 +52,7 @@ function Invoke-V213RestorePrevious([string]$RuntimeRoot, [string]$TransactionId
         Write-V213Journal $journalPath $journalBase 'RESTORE_INTENT'
         $currentState = Read-V213Bytes $statePath
         $currentReceipt = Read-V213Bytes $receiptPath
+        $metadataCaptured = $true
         Move-Item -LiteralPath $runtimeIdentity -Destination $replacedPath
         $swapped = $true
         Move-Item -LiteralPath $oldPath -Destination $runtimeIdentity
@@ -71,8 +73,10 @@ function Invoke-V213RestorePrevious([string]$RuntimeRoot, [string]$TransactionId
         try {
             if ($restored) { Move-Item -LiteralPath $runtimeIdentity -Destination $oldPath; $restored = $false }
             if ($swapped) { Move-Item -LiteralPath $replacedPath -Destination $runtimeIdentity; $swapped = $false }
-            if ($null -ne $currentReceipt) { Write-V213BytesAtomic $receiptPath $currentReceipt }
-            if ($null -ne $currentState) { Write-V213BytesAtomic $statePath $currentState }
+            if ($metadataCaptured) {
+                if (-not (Restore-V213Metadata $receiptPath $currentReceipt ($null -ne $currentReceipt) $receiptBytes)) { throw 'RESTORE_REVERSE_RECEIPT_UNVERIFIED' }
+                if (-not (Restore-V213Metadata $statePath $currentState ($null -ne $currentState) $stateBytes ($null -eq $stateBytes))) { throw 'RESTORE_REVERSE_STATE_UNVERIFIED' }
+            }
             if ($null -ne $journalBase) { Write-V213Journal $journalPath $journalBase 'FINALIZED' }
         }
         catch { $reverse = 'RECOVERY_REQUIRED' }

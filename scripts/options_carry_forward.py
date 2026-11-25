@@ -33,7 +33,9 @@ from validate_v213_market_products import (
     CARRIED_MAX_AGE_SECONDS,
     CARRIED_QUOTE_BASIS,
     MarketProductValidationError,
+    has_two_sided_recommendations,
     validate_covered_call_cycle,
+    validate_strategies,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,9 +53,9 @@ TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9\-]{0,15}$")  # US keys only: no dotted
 CYCLE_KEYS = frozenset({
     "ticker", "strategy", "expiry", "dte", "spot", "currency", "multiplier", "quote_basis", "timestamp", "source", "provenance",
     "rights_status", "provider_id", "jurisdiction", "venue", "instrument_kind", "publication_scope", "suggestions", "middle_suggestion",
-    "asof_date", "weekly_week", "monthly_rule", "strategies",
+    "asof_date", "weekly_week", "monthly_rule", "strategies", "source_quote_date", "historical_volatility", "delta_model",
 })
-REQUIRED_CYCLE_KEYS = CYCLE_KEYS - {"middle_suggestion", "weekly_week", "monthly_rule", "strategies"}
+REQUIRED_CYCLE_KEYS = CYCLE_KEYS - {"middle_suggestion", "weekly_week", "monthly_rule", "strategies", "source_quote_date", "historical_volatility"}
 SUGGESTION_KEYS = frozenset({
     "role", "strike", "bid", "ask", "mid", "limit_price", "premium_per_contract", "period_yield", "annualized_yield", "upside_to_strike",
     "delta", "delta_basis", "iv", "oi", "volume", "spread_pct",
@@ -106,6 +108,9 @@ def _stored_cycle_ok(ticker: str, period: str, cycle: Any, now: datetime) -> boo
         if expiry < today or (expiry == today and not rules.expiry_day_open(now, "US")):
             return False
         validate_covered_call_cycle(cycle, evaluated_at=captured, document_at=cycle["timestamp"], period=period)
+        # Recommendation usability no longer implies two-sided capture evidence.
+        if not has_two_sided_recommendations(cycle):
+            return False
         return True
     except (MarketProductValidationError, KeyError, TypeError, ValueError, AttributeError, OverflowError):
         return False
@@ -214,8 +219,29 @@ class CarryForward:
             ticker, period = item["underlying"], item["cycle"]
             per_period = options.get(ticker)
             live = per_period.get(period) if isinstance(per_period, dict) else None
-            if not (isinstance(live, dict) and set(live) == {"unavailable"} and NO_TWO_SIDED_REASON in str(live["unavailable"])):
-                continue  # a live valid cycle, or a different reason, always wins
+            if not isinstance(live,dict):
+                continue
+            ordinary_absence = set(live) == {"unavailable"} and NO_TWO_SIDED_REASON in str(live["unavailable"])
+            strategies = live.get("strategies")
+            no_live_strategy = not strategies
+            if isinstance(strategies, dict) and strategies and all(
+                    isinstance(block, dict) and "unavailable" in block for block in strategies.values()):
+                try:
+                    validate_strategies(live)
+                except MarketProductValidationError:
+                    continue  # Do not hide malformed current evidence behind a prior capture.
+                no_live_strategy = True
+            # G02 observation-only quote with no valid two-sided bid/ask: a genuinely
+            # captured, same-expiry prior-session cycle is still preferable; otherwise
+            # keep the honest live observation intact (never fabricate a recommendation).
+            observational_absence = (period == "monthly"
+                and live.get("quote_basis") == "delayed"
+                and isinstance(live.get("quote_observation"),dict)
+                and live["quote_observation"].get("kind") == "NO_TWO_SIDED"
+                and live.get("suggestions") == []
+                and no_live_strategy)
+            if not (ordinary_absence or observational_absence):
+                continue  # any valid live recommendation (including one-sided) always wins
             replacement = self._carried(ticker, period, item["expiry"], now)
             if replacement is not None:
                 per_period[period] = replacement

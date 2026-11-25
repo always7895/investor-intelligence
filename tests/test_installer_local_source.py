@@ -32,7 +32,7 @@ class LocalSourceInstallTests(unittest.TestCase):
         repo.mkdir()
         tracked = subprocess.check_output([GIT, "-C", str(ROOT), "ls-files", "-z"]).decode().split("\0")
         for extra in ("scripts/v213_runtime_install_coordinator.ps1", "scripts/v213_runtime_restore_previous.ps1",
-                      "scripts/export_local_source_checkout.ps1"):
+                      "scripts/v213_operation_lock.ps1", "scripts/export_local_source_checkout.ps1"):
             tracked.append(extra)
         for relative in tracked:
             if not relative or relative.startswith((".github/", "state/", "tests/")):
@@ -65,8 +65,8 @@ class LocalSourceInstallTests(unittest.TestCase):
         executable = dict(harness.required_hosts())[shell]
         env = harness.isolated_environment(parent, executable)
         env["PATH"] = os.pathsep.join((env["PATH"], str(Path(GIT).parent)))
-        return subprocess.run([executable, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-                               str(ROOT / "scripts/v213_runtime_install_coordinator.ps1"), *args],
+        return subprocess.run(harness.isolated_installer_command(
+                                  executable, ROOT / "scripts/v213_runtime_install_coordinator.ps1", *args),
                               cwd=str(parent), env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=300)
 
     def _install(self, shell, parent, export, repo, runtime):
@@ -206,6 +206,131 @@ class LocalSourceInstallTests(unittest.TestCase):
                 self.assertEqual(journal["state"], "RESTORED_PREVIOUS")
                 again = self._install(shell, parent, parent / "export-b", repo, runtime)
                 self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+
+
+    @staticmethod
+    def _byte_tree(root):
+        """Exact files, empty directories, and byte digests (not only the manifest)."""
+        import hashlib
+        return {p.relative_to(root).as_posix():
+                (None if p.is_dir() else hashlib.sha256(p.read_bytes()).hexdigest())
+                for p in root.rglob("*")}
+
+    def test_post_swap_metadata_write_failure_rollback_retry_and_restore(self):
+        """Native PowerShell File.Replace failure after swap must leave the entire preimage."""
+        shell, executable = next((name, path) for name, path in harness.required_hosts()
+                                 if name == "powershell.exe")
+        lock_driver = r"""
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$env:V213_TEST_MUTEX_MUST_BE_ISOLATED='1'
+function Get-ScheduledTask { throw 'SCHEDULER_QUERY_FORBIDDEN' }
+$argsMap = @{
+    ProjectRoot=$env:FIX_SOURCE; RuntimeRoot=$env:FIX_RUNTIME
+    Profile='SOURCE_DIVERSE'; PackageOrigin='LOCAL_SOURCE_CHECKOUT'
+    SourceRepository=$env:FIX_REPO
+    TaskStateProvider={ @() }; OperationMutexName=$env:FIX_MUTEX
+}
+$held=[IO.File]::Open($env:FIX_TARGET,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+try {
+    & $env:FIX_COORD @argsMap
+    throw 'UNEXPECTED_SECOND_INSTALL_SUCCESS'
+} catch {
+    if ($_.Exception.Message -notmatch '^RUNTIME_INSTALL_FAILED;failure=[A-Z0-9_]+;rollback=PASS$') {
+        throw 'ROLLBACK_WAS_NOT_VERIFIED'
+    }
+    Write-Output 'LOCKED_METADATA_ROLLBACK_PASS'
+} finally {
+    $held.Dispose()
+}
+"""
+        for target in ("v213-runtime-state.json", "v213-runtime-install-receipt.json"):
+            with self.subTest(target=target), harness.persistent_fixture("metadata-swap-fail") as directory:
+                parent = Path(directory)
+                runtime = parent / "runtime"
+                meta = parent / "local/InvestorIntelligence"
+                repo = self._repository(parent)
+                export = self._export(shell, repo, parent / "export")
+                seed = self._install(shell, parent, export, repo, runtime)
+                self.assertEqual(seed.returncode, 0, seed.stdout + seed.stderr)
+                pre_tree = self._byte_tree(runtime)
+                original_state = (meta / "v213-runtime-state.json").read_bytes()
+                original_receipt = (meta / "v213-runtime-install-receipt.json").read_bytes()
+                env = harness.isolated_environment(parent, executable)
+                env["PATH"] = os.pathsep.join((env["PATH"], str(Path(GIT).parent)))
+                env.update(FIX_TARGET=str(meta / target),
+                           FIX_COORD=str(ROOT / "scripts/v213_runtime_install_coordinator.ps1"),
+                           FIX_SOURCE=str(export), FIX_RUNTIME=str(runtime), FIX_REPO=str(repo),
+                           FIX_MUTEX="Local\\V213_Metadata_Rollback_Test_" + target.split(".")[0])
+                result = subprocess.run(
+                    [executable, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                     "-Command", lock_driver], cwd=parent, env=env,
+                    capture_output=True, encoding="utf-8", errors="replace", timeout=300)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("LOCKED_METADATA_ROLLBACK_PASS", result.stdout)
+                self.assertEqual(json.loads((meta / "v213-runtime-install.journal.json")
+                                           .read_text(encoding="utf-8"))["state"], "ROLLED_BACK")
+                self.assertEqual(self._byte_tree(runtime), pre_tree)
+                self.assertEqual((meta / "v213-runtime-state.json").read_bytes(), original_state)
+                self.assertEqual((meta / "v213-runtime-install-receipt.json").read_bytes(), original_receipt)
+                self.assertFalse(list(meta.glob("v213-previous-*.json")))
+                self.assertFalse(list(parent.glob("runtime.stage.*")))
+                self.assertFalse(list(parent.glob("runtime.old.*")))
+                retry = self._install(shell, parent, export, repo, runtime)
+                self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
+                journal = json.loads((meta / "v213-runtime-install.journal.json").read_text(encoding="utf-8"))
+                self.assertEqual(journal["state"], "FINALIZED")
+                # A verified retry may itself be undone without entering recovery.
+                restored = self._coordinator(shell, parent, "-RuntimeRoot", str(runtime),
+                                             "-RestorePrevious", journal["transaction_id"])
+                self.assertEqual(restored.returncode, 0, restored.stdout + restored.stderr)
+                self.assertEqual(self._byte_tree(runtime), pre_tree)
+                self.assertEqual((meta / "v213-runtime-state.json").read_bytes(), original_state)
+                self.assertEqual((meta / "v213-runtime-install-receipt.json").read_bytes(), original_receipt)
+                self.assertFalse(list(meta.glob("v213-previous-*.json")))
+
+    def test_post_swap_unknown_third_metadata_state_still_requires_recovery(self):
+        """A sandbox-only fault injector replaces the state with neither expected version."""
+        shell, executable = next((name, path) for name, path in harness.required_hosts()
+                                 if name == "powershell.exe")
+        with harness.persistent_fixture("metadata-third-state") as directory:
+            parent = Path(directory)
+            runtime = parent / "runtime"
+            meta = parent / "local/InvestorIntelligence"
+            repo = self._repository(parent)
+            export = self._export(shell, repo, parent / "export")
+            seed = self._install(shell, parent, export, repo, runtime)
+            self.assertEqual(seed.returncode, 0, seed.stdout + seed.stderr)
+            original = (meta / "v213-runtime-state.json").read_bytes()
+            injected = parent / "fault-injected-scripts"
+            injected.mkdir()
+            for name in ("v213_operation_lock.ps1", "v213_runtime_restore_previous.ps1"):
+                shutil.copyfile(ROOT / "scripts" / name, injected / name)
+            source = (ROOT / "scripts/v213_runtime_install_coordinator.ps1").read_text(encoding="utf-8")
+            anchor = "    Write-V213BytesAtomic $statePath $newStateBytes"
+            self.assertEqual(source.count(anchor), 1)
+            changed = source.replace(anchor,
+                "    [IO.File]::WriteAllBytes($statePath, [Text.Encoding]::UTF8.GetBytes('SYNTHETIC_THIRD_STATE'))\n"
+                "    throw 'SYNTHETIC_THIRD_STATE'\n" + anchor, 1)
+            probe = injected / "v213_runtime_install_coordinator.ps1"
+            probe.write_text(changed, encoding="utf-8", newline="\n")
+            env = harness.isolated_environment(parent, executable)
+            env["PATH"] = os.pathsep.join((env["PATH"], str(Path(GIT).parent)))
+            result = subprocess.run(harness.isolated_installer_command(
+                executable, probe, "-ProjectRoot", str(export), "-RuntimeRoot", str(runtime),
+                "-Profile", "SOURCE_DIVERSE", "-PackageOrigin", "LOCAL_SOURCE_CHECKOUT",
+                "-SourceRepository", str(repo)), cwd=parent, env=env,
+                capture_output=True, encoding="utf-8", errors="replace", timeout=300)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("rollback=RECOVERY_REQUIRED", result.stdout + result.stderr)
+            self.assertEqual(json.loads((meta / "v213-runtime-install.journal.json")
+                                        .read_text(encoding="utf-8"))["state"], "RECOVERY_REQUIRED")
+            self.assertEqual((meta / "v213-runtime-state.json").read_bytes(), b"SYNTHETIC_THIRD_STATE")
+            self.assertNotEqual((meta / "v213-runtime-state.json").read_bytes(), original)
+            retry = self._install(shell, parent, export, repo, runtime)
+            self.assertNotEqual(retry.returncode, 0)
+            self.assertIn("RUNTIME_RECOVERY_REQUIRED", retry.stdout + retry.stderr)
+
 
 
 if __name__ == "__main__":

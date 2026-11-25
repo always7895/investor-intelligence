@@ -275,6 +275,8 @@ def attempt_once(repo: Path, snapshots: Path, now: datetime | None = None,
             raise Refused("NOT_LATEST_FAILED_PRIMARY")
         outcomes = _primary_outcomes(cache)
         record = outcomes.get(run_id)
+        if record and record.get("publication_mode", "NORMAL") != "NORMAL":
+            raise Refused("ROLLOUT_REQUIRES_NEW_APPROVED_ALLOWANCE")
         if not record or (record.get("status") != "FAILED" or
                           record.get("phase") not in PHASES or
                           record.get("error_category") not in CATEGORIES or

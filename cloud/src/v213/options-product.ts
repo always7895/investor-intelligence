@@ -142,6 +142,7 @@ function clipDiagnostic(text: string, limit: number): string {
   return chars.length <= limit ? text : `${chars.slice(0, limit - 1).join("")}…`;
 }
 
+
 export function optionsUnavailableReport(
   ticker: string,
   period: "weekly" | "monthly" | null,

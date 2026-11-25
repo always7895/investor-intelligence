@@ -4,12 +4,14 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { buildCoveredCallMessages, validateCoveredCallCycle } from "../src/v213/covered-call";
 import {
-  EXPIRY_DAY_CLOSE_LOCAL_MINUTES, MIDDLE_DELTA, MIDDLE_MONEYNESS, MIN_ANNUALIZATION_DAYS, MONTHLY_DTE_BUCKET, SHORT_DTE_NOTICE_MAX,
-  WEEKLY_DTE_BUCKET, effectiveDays, exchangeDate, exchangeLocal, expiryDayOpen, limitMiddle, pickMiddle, roundTick, selectWeeklyExpiry,
+  exchangeDate, exchangeLocal, expiryDayOpen, limitMiddle, pickMiddle, roundTick, selectWeeklyExpiry,
   weekEndMs, weeklyWeekFor, weeklyWindowEndMs, dayMs, isoDay,
+  WEEKLY_DTE_BUCKET, MONTHLY_DTE_BUCKET, MIN_ANNUALIZATION_DAYS, SHORT_DTE_NOTICE_MAX,
+  MIDDLE_DELTA, MIDDLE_MONEYNESS, EXPIRY_DAY_CLOSE_LOCAL_MINUTES, effectiveDays,
 } from "../src/v213/option-recommendation-rules";
 import { generateOptionsOrderGuidance, buildOptionsGuidanceText } from "../src/v213/options-guidance";
 import { admitSyntheticTickers, resetAdmissionToReal } from "./synthetic-option-admission";
+import { syntheticCalls } from "./synthetic-coherent-options";
 
 vi.mock("../src/v213/public-options-admission", async importOriginal => {
   const real = await importOriginal<typeof import("../src/v213/public-options-admission")>();
@@ -20,13 +22,15 @@ beforeEach(() => { resetAdmissionToReal(); });
 const at = (text: string) => Date.parse(text);
 const LISTED = ["2026-10-09", "2026-10-16"];
 
-describe("shared rules: constants (parity with scripts/option_recommendation_rules.py)", () => {
-  it("pins the windows, the tiny-DTE floor and the middle-tier targets", () => {
-    expect(WEEKLY_DTE_BUCKET).toEqual([0, 14]);
-    expect(MONTHLY_DTE_BUCKET).toEqual([0, 60]);
-    expect([MIN_ANNUALIZATION_DAYS, SHORT_DTE_NOTICE_MAX, MIDDLE_DELTA, MIDDLE_MONEYNESS]).toEqual([1, 2, 0.25, 1.025]);
-    expect(EXPIRY_DAY_CLOSE_LOCAL_MINUTES).toEqual({ US: 960, STOCKHOLM: 1050, TAIFEX: 810 });
-    expect([0, 1, 2, 30].map(effectiveDays)).toEqual([1, 1, 2, 30]);
+
+describe("shared rules: constants (Stage1C Python/Worker parity)", () => {
+  it("pins expiry bounds, 1-day annualization floor and middle tier without weakening 1F delta policy", () => {
+    expect(WEEKLY_DTE_BUCKET).toEqual([0,14]);
+    expect(MONTHLY_DTE_BUCKET).toEqual([0,60]);
+    expect([MIN_ANNUALIZATION_DAYS,SHORT_DTE_NOTICE_MAX,MIDDLE_DELTA,MIDDLE_MONEYNESS])
+      .toEqual([1,2,0.25,1.025]);
+    expect(EXPIRY_DAY_CLOSE_LOCAL_MINUTES).toEqual({US:960,STOCKHOLM:1050,TAIFEX:810});
+    expect([0,1,2,30].map(effectiveDays)).toEqual([1,1,2,30]);
   });
 });
 
@@ -138,21 +142,13 @@ describe("shared rules: the middle tier and the middle of a limit range", () => 
 });
 
 // ---- the Worker validator and renderer ---------------------------------------------------------------------------------
-function tierItem(role: string, strike: number, bid: number, ask: number, delta: number, spot: number, dte: number) {
-  const mid = Number(((bid + ask) / 2).toFixed(4));
-  const limit = Number((Math.floor(mid / 0.01 + 1e-9) * 0.01).toFixed(2));
-  return { role, strike, bid, ask, mid, limit_price: limit, premium_per_contract: limit * 100, period_yield: limit / spot,
-    annualized_yield: limit / spot * 365 / Math.max(dte, 1), upside_to_strike: strike / spot - 1, delta, delta_basis: "QUOTED", iv: 0.4,
-    oi: 10, volume: 1, spread_pct: (ask - bid) / mid };
-}
 
 function tierCycle(options: { dte?: number; expiry?: string; asof?: string | null; week?: string | null; middle?: boolean } = {}, overrides: Record<string, unknown> = {}): any {
   const { dte = 2, expiry = "2026-10-09", asof = "2026-10-07", week = "CURRENT", middle = true } = options;
   const cycle: any = { ticker: "NVDA", strategy: "COVERED_CALL", expiry, dte, spot: 100, currency: "USD", multiplier: 100, quote_basis: "delayed",
     timestamp: "2026-10-07T14:00:00Z", source: "Yahoo Finance option chain (unofficial, delayed)", provenance: "https://finance.yahoo.com/quote/NVDA/options",
     rights_status: "unadmitted_third_party",
-    suggestions: [tierItem("HIGH_STRIKE", 112, 0.10, 0.12, 0.08, 100, dte), tierItem("BALANCED", 106, 0.60, 0.66, 0.28, 100, dte)] };
-  if (middle) cycle.middle_suggestion = tierItem("MIDDLE", 108, 0.35, 0.40, 0.20, 100, dte);
+    ...syntheticCalls(100, dte, 112, 106, middle ? 108 : undefined) };
   if (asof !== null) cycle.asof_date = asof;
   if (week !== null) cycle.weekly_week = week;
   return Object.assign(cycle, overrides);
@@ -173,7 +169,7 @@ describe("Worker validator: middle tier", () => {
   it("the middle must be strictly between the two strikes", () => {
     for (const strike of [112, 106, 113, 105]) {
       const cycle = tierCycle();
-      cycle.middle_suggestion = tierItem("MIDDLE", strike, 0.35, 0.40, 0.20, 100, 2);
+      Object.assign(cycle, syntheticCalls(100, 2, 112, 106, strike));
       expect(check(cycle), String(strike)).toBeNull();
     }
   });
@@ -190,7 +186,7 @@ describe("Worker validator: middle tier", () => {
     }
   });
   it("the suggestions list stays capped at the two original roles", () => {
-    const three = tierCycle({ middle: false }); three.suggestions.splice(1, 0, tierItem("MIDDLE", 108, 0.35, 0.40, 0.20, 100, 2));
+    const three = tierCycle({ middle: false }); three.suggestions.splice(1, 0, syntheticCalls(100, 2, 112, 106, 108).middle_suggestion!);
     expect(check(three)).toBeNull();
     const swapped = tierCycle({ middle: false }); swapped.suggestions[1].role = "MIDDLE";
     expect(check(swapped)).toBeNull();
@@ -240,7 +236,7 @@ describe("Worker validator: current-week weekly and tiny DTE", () => {
   it("the week marker is weekly-only and two-valued", () => {
     expect(check(tierCycle({ asof: null, week: "LATER" }))).toBeNull();
     expect(check(tierCycle({ dte: 30, expiry: "2026-11-06", asof: null, week: "CURRENT" }), "monthly")).toBeNull();
-    expect(check(tierCycle({ dte: 30, expiry: "2026-11-06", week: null }), "monthly")).not.toBeNull();
+    expect(check(tierCycle({ dte: 44, expiry: "2026-11-20", week: null }), "monthly")).not.toBeNull(); // real third Friday, >=7 days
   });
 });
 
@@ -249,7 +245,7 @@ function render(cycle: any, style: "flex" | "text" = "flex"): string {
   const valid = validateCoveredCallCycle(cycle)!;
   expect(valid).not.toBeNull();
   const messages = buildCoveredCallMessages(valid, "每週期權", style);
-  return style === "text" ? (messages[0] as { text: string }).text : JSON.stringify(messages);
+  return style === "text" ? messages.map(message => message.type === "text" ? message.text : "").join("\n") : JSON.stringify(messages);
 }
 
 describe("LINE card: three tiers, week marker, tiny-DTE notice", () => {
@@ -272,19 +268,23 @@ describe("LINE card: three tiers, week marker, tiny-DTE notice", () => {
     const only = tierCycle({ middle: false }); only.suggestions = only.suggestions.slice(0, 1);
     expect(render(only)).not.toContain("建議二");
   });
-  it("text lists the tiers in order and a 3-tier text with maximal-length fields keeps the disclaimers within 4900", () => {
+  it("text lists every tier in order and splits long provenance without truncating disclosures", () => {
     const text = render(tierCycle(), "text");
     expect(text.indexOf("建議一")).toBeLessThan(text.indexOf("建議二：中間型"));
     expect(text.indexOf("建議二：中間型")).toBeLessThan(text.indexOf("建議三：平衡型"));
     const maximal = tierCycle({}, { provenance: `https://finance.yahoo.com/quote/NVDA/options?${"a".repeat(3000)}` });
-    const long = render(maximal, "text");
-    expect(long.length).toBeLessThanOrEqual(4900);
+    admitSyntheticTickers("NVDA");
+    const messages = buildCoveredCallMessages(validateCoveredCallCycle(maximal)!, "每週期權", "text");
+    expect(messages.length).toBeLessThanOrEqual(5);
+    for (const message of messages) if (message.type === "text") expect(message.text.length).toBeLessThanOrEqual(4900);
+    const long = messages.map(message => message.type === "text" ? message.text : "").join("");
+    expect(long).toContain(maximal.provenance);
     expect(long).toContain("本服務不下單");
   });
   it("marks which calendar week the expiry is in, only for rows that carry the marker", () => {
     expect(render(tierCycle(), "text")).toContain("本週到期（以交易所當地日期 2026-10-07 判斷）");
-    expect(render(tierCycle({ dte: 9, expiry: "2026-10-16", week: "NEXT" }), "text")).toContain("本週已無剩餘週選，顯示下週最早到期日");
-    expect(render(tierCycle({ dte: 9, expiry: "2026-10-16", week: "NEXT" }))).toContain("本週已無剩餘週選，顯示下週最早到期日");
+    expect(render(tierCycle({ dte: 9, expiry: "2026-10-16", week: "NEXT" }), "text")).toContain("本週已無剩餘週選；下週最早到期日即標準月選 2026-10-16，與每月期權為同一合約");
+    expect(render(tierCycle({ dte: 9, expiry: "2026-10-16", week: "NEXT" }))).toContain("本週已無剩餘週選；下週最早到期日即標準月選 2026-10-16，與每月期權為同一合約");
     const old = render(tierCycle({ asof: null, week: null }), "text");
     expect(old).not.toContain("本週到期");
     expect(old).not.toContain("下週");

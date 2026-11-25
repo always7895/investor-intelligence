@@ -11,14 +11,12 @@ WEEKLY (calendar week, exchange local, Monday-Sunday):
   EARLIEST listed expiry of the NEXT calendar week (Monday..Sunday after). Nothing beyond the next week is ever a weekly.
 - Expiry day (DTE 0) counts only while the venue's regular session has not closed (EXPIRY_DAY_CLOSE_LOCAL_MINUTES).
 
-MONTHLY (operator 2026-11-03: list the nearest monthly, no minimum DTE, no yield floor): the NEAREST standard monthly expiry on or
-after the as-of date. A standard monthly is, per calendar month, the listed expiry on that month's third Friday; when the chain
-lists none on that day (an exchange holiday), the LATEST listed expiry of that Monday-Friday week before the Friday. As-of
-2026-11-03 therefore selects 2026-11-20 (DTE 17), and a viewer on 2026-11-20 before the close gets DTE 0. The as-of day counts only
-while its regular session is open (the weekly's expiry-day rule); afterwards, and when the current month has no listed monthly, the
-earliest later standard monthly is taken (rule LATER_LISTED). Only monthlies within MONTHLY_DTE_BUCKET (0-60 DTE) are considered
-(the validators' outer bound). No other expiry (a weekly, or any date that is not that month's standard monthly) is ever a monthly,
-and no minimum DTE is required.
+MONTHLY (operator correction, 2026-11-09): the nearest standard venue expiry
+on or after the exchange-local observation date, including expiry day until close.
+There is no minimum DTE. A missing nearest standard chain does not authorize a
+later month or a weekly. Holiday shifts require explicit source-calendar proof;
+missing Friday rows alone are not proof of a holiday. MONTHLY_DTE_BUCKET is an
+outer fetch/validation bound, not a selection target.
 
 ANNUALIZATION for tiny DTE: days = max(dte, 1) (MIN_ANNUALIZATION_DAYS). A same-day or next-day expiry therefore never
 divides by zero and is never annualized over less than one day; a cycle with dte <= SHORT_DTE_NOTICE_MAX is labelled on the
@@ -42,8 +40,8 @@ MONTHLY_DTE_BUCKET = (0, 60)     # outer bound only (validators, fetch windows);
 MONTHLY_TARGET_DTE = 30          # identifies the monthly period in a policy file; no longer a selection target
 # Which branch of the monthly rule produced the expiry (recorded in the cycle as monthly_rule; additive, old readers ignore it).
 MONTHLY_RULE_THIRD_FRIDAY = "THIRD_FRIDAY"      # the listed expiry on the third Friday of the nearest eligible month
-MONTHLY_RULE_HOLIDAY_SHIFT = "HOLIDAY_SHIFT"    # no expiry on that Friday; the latest listed expiry of that week before it
-MONTHLY_RULE_LATER_LISTED = "LATER_LISTED"      # the nearest eligible month has no listed monthly (or its day is past): a later month
+MONTHLY_RULE_HOLIDAY_SHIFT = "HOLIDAY_SHIFT"    # source-calendar-proven standard expiry shifted before the third Friday
+MONTHLY_RULE_LATER_LISTED = "LATER_LISTED"      # retained source-proven branch on older sealed rows; not a missing-chain fallback
 MONTHLY_RULES = (MONTHLY_RULE_THIRD_FRIDAY, MONTHLY_RULE_HOLIDAY_SHIFT, MONTHLY_RULE_LATER_LISTED)
 MIN_ANNUALIZATION_DAYS = 1
 SHORT_DTE_NOTICE_MAX = 2         # dte 0-2: the annualized yield is labelled as amplified
@@ -55,6 +53,9 @@ CONSERVATIVE_DELTA_BAND = (0.20, 0.30)
 PROTECTIVE_PUT_DELTA = 0.15
 PROTECTIVE_PUT_DELTA_BAND = (0.05, 0.25)
 DELTA_BAND_TOLERANCE = 0.0005    # a displayed delta is rounded to three digits; validators accept the band edge within this
+# Per-leg reliability, before ranking: equality stays quote-implied. A mixed cohort is refused.
+MAX_QUOTE_IMPLIED_SPREAD_RATIO = 0.25
+DELTA_MODEL_BASES = ("QUOTE_IMPLIED", "HISTORICAL_VOL")
 WEEK_CURRENT = "CURRENT"
 WEEK_NEXT = "NEXT"
 # Regular-session close in exchange-local minutes after midnight (expiry-day cut-off; no holiday calendar is inferred).
@@ -166,42 +167,31 @@ class MonthlyChoice:
     rule: str  # one of MONTHLY_RULES
 
 
-def _standard_monthly(listed: set[date], year: int, month: int) -> tuple[date, str] | None:
-    """The listed standard monthly of a calendar month: the third Friday, else the latest listed expiry of that week's Monday-Thursday."""
-    friday = third_friday(year, month)
-    if friday in listed:
-        return friday, MONTHLY_RULE_THIRD_FRIDAY
-    earlier = [day for day in listed if friday - timedelta(days=4) <= day < friday]
-    return (max(earlier), MONTHLY_RULE_HOLIDAY_SHIFT) if earlier else None
-
-
-def select_monthly(expiries: Iterable[date], as_of: date, *, expiry_day_open_now: bool = True) -> MonthlyChoice | None:
-    """The nearest standard monthly on or after as_of (see MONTHLY above). The expiry day (as_of itself) counts only while
-    expiry_day_open_now. None when no standard monthly within MONTHLY_DTE_BUCKET is listed."""
+def select_monthly(expiries: Iterable[date], as_of: date, *, expiry_day_open_now: bool = True,
+                   verified_monthly_expiries: Iterable[date] = ()) -> MonthlyChoice | None:
+    """Nearest standard month only; shifted dates must come from a verified source calendar."""
     listed = {day for day in expiries if isinstance(day, date) and not isinstance(day, datetime)}
-    expected: tuple[int, int] | None = None  # the first month whose nominal third Friday is still ahead
-    for offset in range(4):  # as_of plus 60 days spans at most four calendar months
+    verified = set(verified_monthly_expiries)
+    for offset in range(4):
         month_index = as_of.year * 12 + as_of.month - 1 + offset
         year, month = divmod(month_index, 12)
         month += 1
         nominal = third_friday(year, month)
-        if expected is None and (nominal > as_of or (nominal == as_of and expiry_day_open_now)):
-            expected = (year, month)
-        found = _standard_monthly(listed, year, month)
-        if found is None:
+        shifts = [day for day in verified if nominal - timedelta(days=4) <= day < nominal]
+        expected = max(shifts) if shifts else nominal
+        if expected < as_of or (expected == as_of and not expiry_day_open_now):
             continue
-        day, rule = found
-        if day < as_of or (day == as_of and not expiry_day_open_now):
-            continue
-        if not MONTHLY_DTE_BUCKET[0] <= (day - as_of).days <= MONTHLY_DTE_BUCKET[1]:
+        if (expected - as_of).days > MONTHLY_DTE_BUCKET[1] or expected not in listed:
             return None
-        return MonthlyChoice(day, rule if expected == (year, month) else MONTHLY_RULE_LATER_LISTED)
+        return MonthlyChoice(expected, MONTHLY_RULE_HOLIDAY_SHIFT if shifts else MONTHLY_RULE_THIRD_FRIDAY)
     return None
 
 
-def select_monthly_expiry(expiries: Iterable[date], as_of: date, *, expiry_day_open_now: bool = True) -> date | None:
+def select_monthly_expiry(expiries: Iterable[date], as_of: date, *, expiry_day_open_now: bool = True,
+                          verified_monthly_expiries: Iterable[date] = ()) -> date | None:
     """The expiry of select_monthly (the nearest standard monthly), or None."""
-    choice = select_monthly(expiries, as_of, expiry_day_open_now=expiry_day_open_now)
+    choice = select_monthly(expiries, as_of, expiry_day_open_now=expiry_day_open_now,
+                            verified_monthly_expiries=verified_monthly_expiries)
     return choice.expiry if choice else None
 
 

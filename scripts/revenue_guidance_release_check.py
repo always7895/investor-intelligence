@@ -29,6 +29,7 @@ import json
 import re
 import sys
 import urllib.request
+import urllib.error  # B30 typed HTTP403 source diagnostic only
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -236,6 +237,13 @@ def wire_channel(symbol: str, names: list[str], since: str, reviewed: set[str], 
                 # Complete when the feed reaches back before the guidance date (or holds nothing older at all).
                 complete = (oldest is not None and oldest < since) or ((page + 1) * WIRE_PAGE >= total and total > 0)
                 break
+    except urllib.error.HTTPError as error:
+        # B30: Preserve the real FAILED public wire, but make the exact 403 transport
+        # category available to receipt_for(). Never put the private exception/body
+        # or a fabricated successful channel into the durable receipt.
+        return {"kind": "WIRE_PRESS_RELEASES", "url": base, "status": "FAILED",
+                "checked_through": None, "complete": False,
+                **({"public_http_error": "403"} if error.code == 403 else {})}, []
     except Exception:  # noqa: BLE001
         return {"kind": "WIRE_PRESS_RELEASES", "url": base, "status": "FAILED", "checked_through": None, "complete": False}, []
     return {"kind": "WIRE_PRESS_RELEASES", "url": base, "status": "OK", "checked_through": newest, "complete": complete}, later
@@ -304,6 +312,9 @@ def receipt_for(record: Mapping[str, Any], now: datetime, sec_fetch: Callable[[s
               and isinstance(ir_title, str) and len(ir_title) > 0)
     sec, sec_later = sec_channel(channels["sec_cik"], since, anchor_end, reviewed, sec_fetch)
     wire, wire_later = wire_channel(channels.get("wire_symbol") or symbol, list(channels["wire_names"]), since, reviewed, wire_fetch)
+    # B30: transport status is local evidence, stripped before canonical hashing.
+    # "FAILED" remains FAILED in the original wire record.
+    wire_public_403 = wire.get("public_http_error") == "403"
     all_channels: list[dict] = [sec, wire]
     ir_later: list[dict] = []
     coverage = "SEC_AND_WIRE"
@@ -311,6 +322,16 @@ def receipt_for(record: Mapping[str, Any], now: datetime, sec_fetch: Callable[[s
         ir, ir_later = ir_channel(ir_spec, ir_title, since, now.date(), reviewed, ir_fetch)
         all_channels.append(ir)
         coverage = "SEC_WIRE_IR"
+    # B30 conservative substitution: only the 403 public-transport case;
+    # the *two independent reviewed* SEC and official issuer IR sources must
+    # each reach back through the guidance date. Wire remains FAILED/unknown.
+    # An incomplete IR feed, any other error, or a missing issuer IR leaves
+    # FRESHNESS_UNVERIFIED exactly as in the frozen release.
+    sec_ir_403 = (has_ir and wire_public_403 and sec["status"] == "OK" and sec["complete"] is True
+                  and ir["status"] == "OK" and ir["complete"] is True
+                  and wire["status"] == "FAILED" and wire["complete"] is False)
+    if sec_ir_403:
+        coverage = "SEC_IR_WIRE_HTTP403"
     # A channel read completely back to the guidance date is checked through the day of this check (not merely through
     # its newest item: a quiet issuer publishes nothing for weeks).
     for channel in all_channels:
@@ -321,7 +342,9 @@ def receipt_for(record: Mapping[str, Any], now: datetime, sec_fetch: Callable[[s
     # BATCH10C F8-N1 / F8-AMEND1: every listed id is in its persisted form, which is a safe id; one that is still raw
     # unsafe would be no freshness proof, and the receipt would say so itself, exactly as
     # revenue_guidance.recompute_receipt_status recomputes it.
-    if any(c["status"] != "OK" or not c["complete"] for c in all_channels) or any(
+    required_fresh = [c for c in all_channels
+                      if not (sec_ir_403 and c["kind"] == "WIRE_PRESS_RELEASES")]
+    if any(c["status"] != "OK" or not c["complete"] for c in required_fresh) or any(
             revenue_guidance.raw_unsafe_document_id(d["id"]) for d in later):
         status = "FRESHNESS_UNVERIFIED"
     elif "RESULTS_RELEASE" in dispositions:

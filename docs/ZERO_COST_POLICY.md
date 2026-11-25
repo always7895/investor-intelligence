@@ -1,10 +1,6 @@
 # Zero-Cost and No-Billing Policy
 
-<!-- DOCS-R1 scope -->
-> **Scope:** Contractual safety/evidence boundary; retain exact normative markers and validate against runtime configuration. Current acceptance and unresolved issues: [STATUS](../state/STATUS.md). The document itself does not authorize Production changes.
-<!-- /DOCS-R1 scope -->
-
-_Last reconciled: 2026-08-25 Asia/Taipei_
+_Source policy reconciled: 2026-11-11 Asia/Taipei; v3.4.1 candidate_
 
 ## Normative boundary
 
@@ -83,12 +79,20 @@ These are safety ceilings, not availability guarantees.
 
 ## GitHub policy
 
-- Private-repository validation uses the dedicated self-hosted Windows runner only.
-- GitHub-hosted labels, larger runners and hosted fallbacks are forbidden.
-- Jobs queue or fail when BARRY is offline.
-- Workflows use read-only permissions, immutable Action SHAs and locked dependencies.
-- Continuous workflow artifacts and caches are not required.
-- Final release files are created only after release acceptance.
+The project runner is retired in the v3.4.1 source policy. Every retained workflow
+has only a manual dispatch trigger and an unconditional job-level `if: ${{ false }}`.
+These files preserve reviewed commands, not an operational CI or a green-run claim.
+GitHub-hosted runners, larger runners and any automatic hosted fallback remain forbidden.
+Removing the actual runner registration or local service is a separate operator-authorized
+step after release; a source change does not prove that removal happened.
+
+Validation runs locally against one clean commit with the locked Python and Node
+dependencies. Record commands, interpreter/dependency identities, exit codes, test
+counts, complete sanitized logs and their hashes. Executor evidence stays in the
+assigned workspace lane; the master promotes accepted receipts to
+`_archive/rollout-v330-20261108/`. See [the operator runbook](OPERATOR_RUNBOOK.md).
+No workflow artifact or cache subscription is needed. A local source export is
+not a formally qualified release: `release_qualified=false` remains mandatory.
 
 ## Data-source policy
 
@@ -134,7 +138,7 @@ Examples:
 LOCAL_MODEL_OFFLINE
 FREE_DATA_SOURCE_UNAVAILABLE
 FREE_QUOTA_UNAVAILABLE
-SELF_HOSTED_RUNNER_OFFLINE
+LOCAL_VALIDATION_RECEIPT_MISSING
 CURRENT_PUBLIC_DATA_DISABLED
 STALE_PUBLIC_DATA
 ```

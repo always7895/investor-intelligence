@@ -12,6 +12,8 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
+from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -77,6 +79,74 @@ class RollbackSealedSnapshotTests(unittest.TestCase):
         self.assertTrue(res["applied"])
         self.assertEqual(self.kv.puts, ["snapshot:current"])
         self.assertEqual(self.kv.store["snapshot:current"], self.target["pointer_text"])
+
+    def test_rollout_missing_recovery_allowance_is_zero_put(self):
+        before = dict(self.kv.store)
+        with self.assertRaisesRegex(rb.RollbackError, "RECOVERY_ALLOWANCE_REQUIRED_FOR_ROLLOUT"):
+            rb.rollback(RUN, apply=True, kv_get=self.kv.get, kv_put=self.kv.put,
+                        rollout_mode=True)
+        self.assertEqual(self.kv.puts, [])
+        self.assertEqual(self.kv.store, before)
+
+    def test_rollout_mode_cannot_be_inferred_from_approval_argument(self):
+        with self.assertRaisesRegex(rb.RollbackError, "RECOVERY_ALLOWANCE_MODE_REQUIRED"):
+            rb.rollback(RUN, apply=True, kv_get=self.kv.get, kv_put=self.kv.put,
+                        approved_allowance_path=Path("not-approved.json"))
+        self.assertEqual(self.kv.puts, [])
+
+    def test_rollout_wrong_purpose_allowance_is_zero_put(self):
+        with mock.patch.object(rb.ApprovedAllowance, "load",
+                               side_effect=rb.AllowanceRejected("ALLOWANCE_PURPOSE_MISMATCH")) as load:
+            with self.assertRaisesRegex(rb.RollbackError, "RECOVERY_ALLOWANCE_PURPOSE_MISMATCH"):
+                rb.rollback(RUN, apply=True, kv_get=self.kv.get, kv_put=self.kv.put,
+                            rollout_mode=True, approved_allowance_path=Path("wrong-purpose.json"))
+        load.assert_called_once()
+        self.assertEqual(load.call_args.kwargs["purpose"], "RECOVERY")
+        self.assertEqual(self.kv.puts, [])
+
+    def test_rollout_recovery_one_use_allowance_before_pointer(self):
+        import tempfile
+        from datetime import timedelta
+        import rollback_sealed_snapshot as legacy
+        from tests.publication_admission_fixtures import raw, sha as sha_bytes, stamp
+        now = datetime(2026, 9, 16, 9, 40, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory(prefix="rollback-admitted-") as temp:
+            root = Path(temp)
+            directory = root / RUN
+            directory.mkdir()
+            object_raw = (legacy.SNAP_DIR / RUN / "objects.json").read_bytes()
+            pointer_raw = self.target["pointer_text"].encode("utf-8")
+            (directory / "objects.json").write_bytes(object_raw)
+            (directory / "pointer.raw.json").write_bytes(pointer_raw)
+            allowance = root / "recovery-budget.json"
+            allowance.write_bytes(raw({
+                "schema": "publication-allowance-v1", "purpose": "RECOVERY",
+                "utc_day": now.date().isoformat(),
+                "valid_from": stamp(now - timedelta(minutes=1)),
+                "valid_until": stamp(now + timedelta(minutes=20)),
+                "approved_b": 1, "account_allowance": 1,
+                "partition_allowance": {"ranking": 1, "market": 1},
+                "objects_sha256": sha_bytes(object_raw),
+                "pointer_sha256": sha_bytes(pointer_raw),
+            }))
+            with mock.patch.object(legacy, "SNAP_DIR", root), mock.patch.object(
+                    legacy.sync, "LEDGER", root / "ledger.json"):
+                result = legacy.rollback(
+                    RUN, apply=True, kv_get=self.kv.get, kv_put=self.kv.put,
+                    rollout_mode=True, approved_allowance_path=allowance,
+                    clock=lambda: now)
+                self.assertEqual(result["status"], "ROLLED_BACK")
+                self.assertEqual(self.kv.puts, ["snapshot:current"])
+                receipts = list((root / "approved-allowances").glob("*.consumed.json"))
+                self.assertEqual(len(receipts), 1)
+                self.assertEqual(sum(__import__("json").loads(receipts[0].read_bytes())["reserved"].values()), 1)
+                self.kv.store["snapshot:current"] = self.store["snapshot:current"]
+                with self.assertRaisesRegex(legacy.RollbackError, "RECOVERY_ALLOWANCE_ALREADY_CONSUMED"):
+                    legacy.rollback(
+                        RUN, apply=True, kv_get=self.kv.get, kv_put=self.kv.put,
+                        rollout_mode=True, approved_allowance_path=allowance,
+                        clock=lambda: now)
+                self.assertEqual(self.kv.puts, ["snapshot:current"])
 
     def test_pointer_already_target_is_noop(self):
         self.kv.store["snapshot:current"] = self.target["pointer_text"]

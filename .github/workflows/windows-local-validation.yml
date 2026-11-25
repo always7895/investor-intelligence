@@ -1,20 +1,9 @@
 name: Trusted Windows Full-Stack Reproducible Validation
 
+
+# Retired in v3.4.1: source history only; every job is unconditionally skipped.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - 'scripts/**'
-      - 'config/**'
-      - 'skills/**'
-      - 'docs/**'
-      - 'tests/**'
-      - 'cloud/**'
-      - 'requirements-ci.*'
-      - '.github/workflows/**'
-      - 'IMPLEMENTATION_STATUS.md'
 
 permissions:
   contents: read
@@ -25,6 +14,7 @@ concurrency:
 
 jobs:
   validate:
+    if: ${{ false }}
     runs-on: [self-hosted, Windows, X64, investor-intelligence]
     timeout-minutes: 60
     env:

@@ -182,6 +182,19 @@ class SealedSyncRetryTests(unittest.TestCase):
         self.assertEqual((result["status"], result["reason"]), ("FAILED", "OUTCOME_UNAVAILABLE"))
         self.assertEqual(self.attempt()["reason"], "ALREADY_ATTEMPTED")
 
+    def test_rollout_failure_cannot_restart_in_normal_mode(self):
+        for category in ("TRANSIENT_HTTP", "AUTHENTICATION_ERROR"):
+            with self.subTest(category=category):
+                record, _ = self.set_primary(RUN, category=category)
+                record["publication_mode"] = "ROLLOUT"
+                (self.cache / ("sealed-sync-" + "0" * 32 + ".json")).write_text(
+                    json.dumps(record), encoding="utf-8")
+                result = self.attempt()
+                self.assertEqual((result["status"], result["reason"], result["attempted"]),
+                                 ("SKIPPED", "ROLLOUT_REQUIRES_NEW_APPROVED_ALLOWANCE", False))
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.cache / "sealed-sync-retry-markers").exists())
+
     def test_cli_wiring_is_opt_in_and_uses_same_mutex(self):
         watchdog = (ROOT / "scripts" / "freshness_watchdog.ps1").read_text(encoding="utf-8")
         installer = (ROOT / "scripts" / "register_sealed_freshness_tasks.ps1").read_text(encoding="utf-8")

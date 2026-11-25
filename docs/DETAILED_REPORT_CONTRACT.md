@@ -1,9 +1,5 @@
 # 卡片摘要與深度報告：資料驗收要求
 
-<!-- DOCS-R1 scope -->
-> **Scope:** Technical reference; verify executable behavior against code and current source-bound evidence. Current acceptance and unresolved issues: [STATUS](../state/STATUS.md). The document itself does not authorize Production changes.
-<!-- /DOCS-R1 scope -->
-
 這是待落實的資料／介面要求，不是已完成的深度分析或新發布資格。
 
 ## 已確認的缺口
@@ -79,6 +75,14 @@
 目前 `scope=financial_evidence_only`、`complete=false`、`publication_eligible=false`、`snapshot_run_id=null`。候選 snapshot ID 不是正式 run ID；不得用這些產物、列數、不同 SHA 或段落長度宣告完整三產物完成。完整現金流調節／產能／客戶訂單／融資稀釋條款／情境估值、完整證券身分、來源新鮮度與權利，以及股票／期權／宏觀各自的完整內容仍待補齊。只有正式升版並通過封存／讀取驗收後，才能給 LINE 可用入口；禁止從候選檔偷接 direct key。
 
 ## 股票：逐欄資料與計算
+
+### 報價時鐘與顯示
+
+- 個股 `asof` 僅保存供應商實際 regular-market timestamp／交易日；來源未提供時為 `null`。`fetched_at` 另記取得時間，不能拿擷取或文件生成時點補成觀察時間。Yahoo 的 regular-market 價格與時鐘必須成對使用，不能把該時鐘套在另一筆 fast-info 價格上。
+- Worker 對 `asof` 與文件 `generated_at` 表示同一瞬間的資料採保守解讀（包含不同 ISO spelling）：不當作觀察時鐘，明列「觀察時間未揭露／擷取時間」。缺少觀察時鐘的封存價格不冠名最新觀察價；既有文件 freshness、sealed digest 與來源門檻不放寬。
+- 查詢主價／交叉比對排序只使用可確認的觀察時鐘；擷取先後不決定哪筆較新。同日 date-only 與精確時點仍採保守平手並保留上市來源優先，兩筆精確時點才比較實際瞬間。
+- Top20 交叉比對價格共用 `formatQuotePrice` 的幣別精度；只改顯示，不改封存原值、日期、幣別或差異揭露。
+- 期權另封存可選的 `source_quote_date`，綁定所選到期契約實際來源回應的日期；`timestamp` 仍是擷取時點，`asof_date` 仍是到期規則使用的交易所日期。未知不補日期；無效、矛盾、未來或逾齡日期 fail closed。Nasdaq `lastTrade` 是標的股票、`asOf` 是報價表的日期，不能宣稱是每一腿的交易時間，也不替另一來源的試算現價背書。Text/Flex 明列來源頁觀察日期與上述限制；carry 不重蓋日期。
 
 ### 公司身分
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,11 +20,20 @@ class FinalizationAcceptanceWorkflowTests(unittest.TestCase):
 
     def test_workflow_is_read_only_and_exact_finalization_branch_bound(self) -> None:
         self.assertIn("permissions:\n  contents: read", self.text)
-        self.assertIn("branches:\n      - main", self.text)
-        self.assertIn(
-            "github.event.pull_request.head.ref == 'integration/final-release-candidate-v3'",
-            self.text,
-        )
+        # Retired source cannot enqueue ANY branch, including the formerly
+        # eligible finalization branch. Preserve the exact-SHA and read-only
+        # command checks below; replace only the superseded trigger contract.
+        header = self.text.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
+        self.assertEqual(re.findall(r"^  ([a-z_]+):", header, re.M), ["workflow_dispatch"])
+        for event in ("push", "pull_request", "pull_request_target", "schedule", "workflow_run"):
+            self.assertNotIn("\n  " + event + ":", header)
+        jobs = self.text.split("\njobs:\n", 1)[1]
+        blocks = [block for block in re.split(r"(?=^  [A-Za-z_][A-Za-z0-9_-]*:\s*$)", jobs, flags=re.M) if block.strip()]
+        self.assertTrue(blocks)
+        for block in blocks:
+            self.assertEqual(re.findall(r"^    if: (.+)$", block, re.M), ["${{ false }}"])
+            self.assertRegex(block, r"(?m)^    runs-on: \[self-hosted, Windows, X64, investor-intelligence(?:-reviewed)?\]$")
+            self.assertNotRegex(block, r"(?m)^    uses:")
         self.assertIn("ref: ${{ env.TARGET_SHA }}", self.text)
         self.assertIn("fetch-depth: 0", self.text)
         self.assertIn("persist-credentials: false", self.text)
