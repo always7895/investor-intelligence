@@ -1,0 +1,60 @@
+# B37 V3.4.2 installable SEC-only Worker config. Go-live requires independent PASS and Master acceptance.
+name = "investor-intelligence-v342-sec-only"
+main = "src/v213/v342-production-worker.ts"
+compatibility_date = "2026-08-29"
+workers_dev = true
+
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
+[vars]
+V342_SEC_ONLY_MODE = "true"
+GENERAL_QA_ENABLED = "false"
+V213_COMPACT_QA_ENABLED = "false"
+# V213_LINE_ACCESS_MODE intentionally not set here; preserve the private
+# existing value (including absence); missing defaults to owner_only in Worker.
+V21_SCHEDULED_PUSH_ENABLED = "false" # Preserve prior production switch; Master may set true only if previously enabled
+V213_ACTIVATION_COMMIT_ENABLED = "false"
+FREE_RELAY_ENABLED = "false"
+V213_FIELD_LOCALE = "bilingual"
+MEMORY_FEATURE_AVAILABLE = "false"
+CURRENT_PUBLIC_DATA_ENABLED = "false"
+V21_TOP20_MAX_AGE_SECONDS = "7200"
+V21_MAX_WEBHOOK_BODY_BYTES = "262144"
+V21_MAX_SYNC_BODY_BYTES = "5000000"
+V21_MAX_SYNC_AGE_SECONDS = "300"
+
+[[kv_namespaces]]
+binding = "PUBLIC_CACHE"
+id = "__V342_PUBLIC_CACHE_ID__"
+
+[[kv_namespaces]]
+binding = "TENANT_PRIVATE_CACHE"
+id = "__V342_TENANT_PRIVATE_CACHE_ID__"
+
+[[kv_namespaces]]
+binding = "EPHEMERAL_SECURITY_CACHE"
+id = "__V342_EPHEMERAL_SECURITY_CACHE_ID__"
+
+[triggers]
+crons = ["0 2 * * *", "0 10 * * *", "0 18 * * *"]
+
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "V213_BROADCAST_DEDUPE"
+class_name = "V213BroadcastDedupe"
+
+[[migrations]]
+tag = "v213-r75-broadcast-dedupe-v1"
+new_sqlite_classes = ["V213BroadcastDedupe"]
+
+# Original B8.2 friend gate; required only when preserving all_friends.
+[[durable_objects.bindings]]
+name = "V213_FRIEND_QA_GATE"
+class_name = "V213FriendQaGate"
+
+[[migrations]]
+tag = "v213-friend-qa-gate-v1"
+new_sqlite_classes = ["V213FriendQaGate"]
