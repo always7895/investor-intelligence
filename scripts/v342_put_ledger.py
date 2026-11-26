@@ -30,7 +30,7 @@ import v342_clock as clock
 
 LEDGER_SCHEMA = "V342_UTC_DAY_PUT_LEDGER_V1"
 ENABLE_SCHEMA = "V342_PUBLICATION_ENABLE_V1"
-DAY_CAP = 240                      # ranking partition: (3 scheduled + 2 recovery) x 48
+DAY_CAP = cadence.PUT_LEDGER_CAP   # 240: 3 scheduled slots x 60 PUTs (ranking 48 + option blobs 12) = 180 (recovery disabled)
 STATE_DIRNAME = "V342State"
 LEDGER_NAME = "put-ledger.json"
 ENABLE_NAME = "publication-enabled.json"

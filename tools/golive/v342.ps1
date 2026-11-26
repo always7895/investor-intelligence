@@ -226,7 +226,7 @@ function Get-ZipInfo {
   $zip = [IO.Path]::GetFullPath($PackageZip)
   Assert-NoReparse $zip
   if ((Sha-File $zip) -cne $ExpectedSha256) { Fail 'V342W_PACKAGE_SHA_MISMATCH' }
-  $manifest = Join-Path (Split-Path -Parent $zip) 'investor-intelligence-3.4.2.manifest.json'
+  $manifest = Join-Path (Split-Path -Parent $zip) 'investor-intelligence-3.4.3.manifest.json'
   if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { Fail 'V342W_MANIFEST_MISSING' }
   [pscustomobject]@{ Zip = $zip; Manifest = $manifest; ManifestSha = (Sha-File $manifest) }
 }
@@ -572,6 +572,8 @@ function Do-Verify {
       $ok = $false
       foreach ($a in $ALLOWED_RUNTIME_EXTRAS) { if ($rel.StartsWith($a, [StringComparison]::Ordinal)) { $ok = $true } }
       if ((-not $IsProductionKv) -and $rel -ceq 'cloud/.env') { $ok = $true }
+      # wrangler (also via kv_snapshot.py --wrangler-cloud) writes its account cache here; exactly this subtree, nothing else under node_modules
+      if ($rel.StartsWith('cloud/node_modules/.cache/wrangler/', [StringComparison]::Ordinal)) { $ok = $true }
       if (-not $ok) { $extra++; if ($extra -le 10) { Out-Line ('V342GOLIVE UNEXPECTED_FILE ' + $rel) } }
     }
     Chk 'no_unexpected_runtime_files' ($extra -eq 0)

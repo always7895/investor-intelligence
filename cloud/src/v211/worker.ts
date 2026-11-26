@@ -15,6 +15,7 @@ import {
 import { manualOptionQuoteAnswer } from "../manual-options";
 import { handleGlobalEquityLookup } from "../v213/global-equity-lookup";
 import { v342LegacyOptionsAnswer } from "../v213/v342-options-legacy";
+import { V342_HELP_TEXT, V342_NO_FREE_FORM_REPLY } from "../v213/v342-sec-growth";
 import { guardedV342FriendDeletion } from "../v213/v342-friend-write-budget";
 import {
   deterministicAnswer,
@@ -459,7 +460,7 @@ export async function processAuthorizedLineEvent(
   // The cryptographically sealed SEC-only reader runs before every legacy lookup.
   if (env.V342_SEC_ONLY_MODE === "true") {
     if (query.intent === "help" || /^(?:說明|帮助|help)$/i.test(query.normalized)) {
-      await replyText(env, event.replyToken, "SEC 財報：Top20｜Top20 公司 股票代碼｜說明｜期權。已停用自由問答；SEC 成長率與股價來源分離，原有期權維持 B8.2 規則。");
+      await replyText(env, event.replyToken, V342_HELP_TEXT);
       return;
     }
     const sec = await env[V342_SEC_CORE]?.(env, query);
@@ -474,7 +475,7 @@ export async function processAuthorizedLineEvent(
       else await replyMessages(env, event.replyToken, options);
       return;
     }
-    await replyText(env, event.replyToken, "自由問答已停用。請輸入「Top20」或「Top20 公司 股票代碼」查看 SEC 年度財報；原有期權仍受來源時效與權利限制。");
+    await replyText(env, event.replyToken, V342_NO_FREE_FORM_REPLY);
     return;
   }
 

@@ -31,6 +31,8 @@ Unknown text never maps to an owner-only handler: only the exact `取消配對`,
 
 Alpha Vantage derived values are owner-only (operator 2026-10-11, `OPERATOR-DECISION-S1-AND-ALPHAVANTAGE-FRIENDS-20261011.txt`, Q2): every viewer whose owner state is not `owner` (a failed owner lookup included) reads the sealed quotes and options objects through `cloud/src/v213/alpha-vantage-viewer.ts`, which withholds the quote row whose `source_url` host is exactly `www.alphavantage.co` (or whose source label or family is the producer's exact Alpha Vantage name) and turns the covered-call cycles built on that spot into the unavailable state 「現價暫不可用」; the rule runs after the snapshot digest check on the parsed copy only, the owner and `owner_only` mode are unchanged, and a row of unknown provenance stays as today.
 
+v3.4.3 exception (operator 2026-11-26, `OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126.txt`, D0 "所有好友", asked with Alpha Vantage named and redistribution stated): for option cards the 2026-10-11 owner-only line no longer holds. The v3.4.3 publisher never seals `v213:quotes:v1`, so the viewer has no quote row to identify an Alpha Vantage underlying by and its restricted set is empty: an Alpha Vantage derived spot and the yields built on it reach every friend in the sealed option cards. The viewer itself is unchanged and still withholds those rows for any seal that carries `quotes:v1`; `cloud/test/v343-cards.test.ts` ("Alpha Vantage rows and the friend view") pins both behaviours.
+
 ## Friend lane and limits
 
 All friend counters live in the Durable Object; friend traffic performs no KV writes except the two writes of a parked slow job and the KV writes of the user's own data commands.

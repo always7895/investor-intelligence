@@ -31,11 +31,11 @@ def main(argv=None)->int:
   run=matches[-1]
  objects=read_json(run/"objects.json")
  pointer=read_json(run/"pointer.raw.json")
- if len(objects)!=15:raise PlanDenied("OBJECT_SET_INVALID")
+ if len(objects) not in (15,17,18,19):raise PlanDenied("OBJECT_SET_INVALID")
  sealed=products.parts(objects,pointer)
  selected=products.write_plan(objects,pointer,{},datetime.now(timezone.utc),attempts=3)
- attempts=sum(selected["counts"].values())
- if attempts>cadence.PUTS_PER_CYCLE or attempts<=0:raise PlanDenied("KV_ATTEMPTS_EXCEED_CADENCE")
+ attempts=selected["counts"]["ranking"]
+ if attempts>cadence.RANKING_PUTS_PER_CYCLE or attempts<=0 or selected["counts"]["market"]>cadence.MARKET_PUTS_PER_CYCLE:raise PlanDenied("KV_ATTEMPTS_EXCEED_CADENCE")
  proof=cadence.proof()
  assert proof["ranking_max_attempts_day"]==240 and proof["deterministic_partition_worst_case_daily"]==840
  outcome={"schema":"V342_INSTALLED_ZERO_PUT_PLAN_V1","sealed_verified":True,

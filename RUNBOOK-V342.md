@@ -1,5 +1,9 @@
 # RUNBOOK-V342 (v3.4.2 go-live; replaces the retired B39..B51 ceremony kit)
 
+> v3.4.3 (cards restored, candidate): package and manifest names read `investor-intelligence-3.4.3.*`. The publication run also builds option observations (best effort, no SEC guard for that one step) and seals up to 19 objects (option rows in up to three bodies of at most 100 KB plus the coverage object; 20 PUTs; 60 retry-inclusive per cycle, 180 per day; day cap 240 unchanged). If the option blobs cannot be uploaded the 15-object SEC seal is published; a missing option key shows the Worker's honest refusal. Install/verify/rollback steps below are unchanged except the two v3.4.3 order rules in the next paragraph (a sharded seal needs the new Worker; the old Worker rejects it).
+>
+> **v3.4.3 order rules (mandatory).** (1) Worker first, deployed alone: the 3.4.3 Worker (section 2.3) is deployed and read back at 100 percent BEFORE the publisher is allowed to run a slot (the first natural slot is 01:00Z; the 00:57Z abort rule of section 3 stays the gate); it is deployed by itself, with no other change in the same step, and the publisher publishes shards only at the NEXT slot after that readback. A v3.4.2 Worker REJECTS a seal that lists `v213:options:v2:s1` or `:s2` (the whole seal, so Top20 is unavailable), so a publisher slot must never run against an old Worker. (2) No Worker-only rollback while a shard seal is live: roll back the pointer first (the KV pre-image restore, sections 3 c) and 7.2, or let a 15-object SEC-only seal be published), confirm the pointer readback names a seal WITHOUT shard keys, and only then roll the Worker back (sections 3 b) and 7.3). The existing order in sections 3 and 7 (contain, KV, Worker, runtime) already is that order; do not shorten it.
+
 One wrapper, one backup, one rule: **not green by 00:57Z means the new task stays disabled and the old runtime keeps running.**
 Wrapper: `tools\golive\v342.ps1` (Windows PowerShell 5.1). Modes: Quiesce, Install, Verify, Rollback, Uninstall, Contain.
 Every command below is run from a fresh clone of the release branch in `powershell.exe` (not `pwsh`). The `L1`/`L3` tag after a command names the harness case that runs the same command against a sandbox.
@@ -23,8 +27,8 @@ python <clone>\tools\golive\kv_snapshot.py livecheck --wrangler-cloud <live runt
 # P2: the live Worker's deployment list (the new version does not exist yet). Only the newest deployment's version ids and percentages are printed: no author, no e-mail, no raw JSON.
 Push-Location <live runtime>\cloud
 try {
-  $d = node node_modules\wrangler\bin\wrangler.js deployments list --name <live worker name> --json | ConvertFrom-Json
-  @($d)[-1].versions | ForEach-Object { 'version ' + $_.version_id + ' percentage ' + $_.percentage }
+  $d = @(node node_modules\wrangler\bin\wrangler.js deployments list --name <live worker name> --json | ConvertFrom-Json)   # @() forces an array (PS 5.1 flattens a parsed array), so [-1] is the newest deployment
+  $d[-1].versions | ForEach-Object { 'version ' + $_.version_id + ' percentage ' + $_.percentage }
 } finally { Pop-Location }
 #   expected: one or more lines `version <uuid> percentage <n>` adding up to 100; no deploy, no write
 # P3: clock check, skew against an HTTP Date header must be <= 5 s (repeat it at every readback in sections 4 and 7)
@@ -82,6 +86,8 @@ try {
   node node_modules\wrangler\bin\wrangler.js deploy -c wrangler.v342.production.toml                # L3 (same bundle as the template dry run)
   node node_modules\wrangler\bin\wrangler.js deployments list -c wrangler.v342.production.toml      # readback BEFORE 00:57Z: the new version must serve 100 percent
 } finally { Pop-Location }       # leave the runtime folder BEFORE 2.4 and any Rollback
+# 2.3a v3.4.3 order rule: this deploy and its readback are the gate. Do not enable or leave enabled the publisher for any slot before the new Worker serves 100 percent;
+#      if 2.3 is not green and read back by 00:57Z follow section 3 (a: contain removes the enable file) so no shard seal can meet an old Worker.
 # 2.4 final green check
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Verify -LogonType Interactive -InstallRoot $Base -PackageZip $Pkg -ExpectedSha256 $Sha -WorkerConfig $Cfg                   # L1 c04
 ```
@@ -185,6 +191,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Rollback -Logon
 # optional, once, after 7.4 printed ROLLBACK PASS: run the old writer once so its data is fresh before its next :12 run
 Start-ScheduledTask -TaskName InvestorIntelligenceSealedFreshness
 ```
+v3.4.3 shard rule: while the live pointer names a seal with `v213:options:v2:s1` or `:s2`, a Worker-only rollback (7.3 without 7.2) is an outage (the old Worker rejects the whole seal). Always 7.2 first, read the pointer back (no shard key in its seal), then 7.3. After a Worker-only mistake the repair is a fast forward: deploy the 3.4.3 Worker again, or restore the pointer (7.2).
+
 The Worker and KV rollback matter because the v3.3.0 Worker cannot show a v3.4.2 Top20 and the v3.4.2 Worker shows "unavailable" on old KV until the first v342 publish (L3). A rollback day may exceed 950 KV writes (old runtime resumes hourly); the free plan only refuses writes beyond 1000.
 Rollback also restores `V342State\publication-enabled.json` to its backed-up state and removes the `V342.*` copies this install left in `$Base`; the PUT ledger (`<install base>\V342State\put-ledger.json`) is never touched by Contain, Rollback, Uninstall or a reinstall (L1 c20, c21, c30, c32). `cadence-state.json` lives in the runtime tree and is restored/removed with it.
 

@@ -48,7 +48,7 @@ function runtime(store:Record<string,string>,push=true){
  return {env,publicKv,privateKv,securityKv};
 }
 const humanText=(msg:any):string => typeof msg==="string"?msg:Array.isArray(msg)?
-  msg.map(x=>x.text??"").join("\n"):"";
+  msg.map(x=>x.text??JSON.stringify(x)).join("\n"):"";
 beforeEach(()=>{vi.useFakeTimers({toFake:["Date"]});vi.setSystemTime(new Date(ref1.generated_at));});
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();});
 describe("B37 installable v342 two real SEC sealed versions -> owner-only local LINE sink",()=>{
@@ -81,7 +81,7 @@ describe("B37 installable v342 two real SEC sealed versions -> owner-only local 
   const deliveries:string[]=[];
   const post=vi.fn(async (_input:RequestInfo|URL,init?:RequestInit)=>{
    const body=JSON.parse(String(init?.body??""));
-   const visible=(body.messages??[]).map((x:any)=>x.text??"").join("\n");
+   const visible=(body.messages??[]).map((x:any)=>x.text??JSON.stringify(x)).join("\n");
    deliveries.push(visible);
    return new Response("{}",{status:200});
   });

@@ -46,7 +46,8 @@ def product(logical: str) -> str | None:
         return "identity"
     if logical.startswith("v213:prices:v1:"):
         return "prices"
-    if logical in {"v213:quotes:v1", "v213:options:v1", "v213:options:v2", "v213:options-coverage:v1"}:
+    if logical in {"v213:quotes:v1", "v213:options:v1", "v213:options:v2", "v213:options:v2:s1",
+                   "v213:options:v2:s2", "v213:options-coverage:v1"}:
         return "market"
     return None
 

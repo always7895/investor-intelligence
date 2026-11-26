@@ -38,7 +38,7 @@ class C2CycleRunnerTests(unittest.TestCase):
    self.calls.append("sync")
    return {"status":"PUBLISHED_READBACK_CONFIRMED","pointer_state":"READBACK_CONFIRMED","real_sync":True}
   patches=[patch.object(cycle,"runtime_root",return_value=self.root),patch.object(cycle,"config",return_value={}),
-   patch.object(cycle,"real_refresh",refresh),patch.object(cycle,"real_assemble",assemble),
+   patch.object(cycle,"real_refresh",refresh),patch.object(cycle,"real_options",lambda _,**kw:False),patch.object(cycle,"real_assemble",assemble),
    patch.object(cycle,"valid_plan",return_value=({},"synthetic",plan)),
    patch.object(cycle,"actual_sync",sync or fake_sync)]
   patches.append(patch.object(cycle.clock,"now",side_effect=clock_values) if clock_values is not None
@@ -54,7 +54,7 @@ class C2CycleRunnerTests(unittest.TestCase):
   self.assertEqual(response["status"],"PUBLISHED_READBACK_CONFIRMED")
   self.assertTrue(response["publication_attempted"])
   self.assertEqual(self.calls,["refresh","assemble","sync"])
-  self.assertEqual(self.reserved(),48)
+  self.assertEqual(self.reserved(),60)
  def test_missing_enable_file_means_zero_work_and_no_slot_spent(self):
   self.ready(enable=False)
   with self.assertRaisesRegex(cycle.CycleDenied,"V342_PUBLICATION_NOT_ENABLED"):self.run_cycle()
@@ -98,20 +98,20 @@ class C2CycleRunnerTests(unittest.TestCase):
        patch.object(cycle,"real_refresh",side_effect=RuntimeError("TEST_SYNTHETIC_SOURCE_CRASH")):
    with self.assertRaisesRegex(RuntimeError,"TEST_SYNTHETIC_SOURCE_CRASH"):
     cycle.cycle(root=self.root,now=self.now)
-  self.assertEqual(self.reserved(),48)
+  self.assertEqual(self.reserved(),60)
   self.assertEqual(self.run_cycle()["status"],"DUPLICATE_SCHEDULED_SLOT")
   self.assertEqual(self.calls,[])
  def test_unconfirmed_pointer_consumes_slot_and_refuses_success(self):
   self.ready()
   with self.assertRaises(cycle.CycleDenied):
    self.run_cycle(sync=lambda *_:{"status":"PUBLISHED_READBACK_CONFIRMED","pointer_state":"UNCONFIRMED"})
-  self.assertEqual(self.reserved(),48)
+  self.assertEqual(self.reserved(),60)
  def test_retry_inclusive_plan_over_48_fail_closed(self):
   self.ready()
   def forbidden(*_):raise AssertionError("OVER_CAP_REMOTE")
   with self.assertRaisesRegex(cycle.CycleDenied,"V342_PLAN_OVER_CADENCE_PER_CYCLE"):
    self.run_cycle(plan=49,sync=forbidden)
-  self.assertEqual(self.reserved(),48)
+  self.assertEqual(self.reserved(),60)
  def test_utc_rollover_between_slot_and_put_is_refused(self):
   self.ready()
   def forbidden(*_):raise AssertionError("PUT_AFTER_ROLLOVER")

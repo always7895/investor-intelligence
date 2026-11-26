@@ -18,13 +18,24 @@ EAGER_KEYS=14                              # 13 core + macro
 SEAL_KEYS=1
 POINTER_KEYS=1
 RETRY_ATTEMPTS=3
-PUTS_PER_CYCLE=(EAGER_KEYS+SEAL_KEYS+POINTER_KEYS)*RETRY_ATTEMPTS
-RANKING_WORST=(SCHEDULED_MAX+RECOVERY_MAX)*PUTS_PER_CYCLE
+OPTION_BLOBS=4                             # up to three options shards plus the coverage object (market partition)
+# ONE constant source for every per-cycle PUT figure (V343-R2): ranking 16 objects x 3 tries = 48, option blobs
+# 4 x 3 tries = 12 (market partition), 60 retry-inclusive launches per cycle in total.
+RANKING_PUTS_PER_CYCLE=(EAGER_KEYS+SEAL_KEYS+POINTER_KEYS)*RETRY_ATTEMPTS
+MARKET_PUTS_PER_CYCLE=OPTION_BLOBS*RETRY_ATTEMPTS
+PUTS_PER_CYCLE=RANKING_PUTS_PER_CYCLE+MARKET_PUTS_PER_CYCLE
+RANKING_WORST=(SCHEDULED_MAX+RECOVERY_MAX)*RANKING_PUTS_PER_CYCLE   # ranking partition only
+RESERVED_WORST=(SCHEDULED_MAX+RECOVERY_MAX)*PUTS_PER_CYCLE           # reserved_tries ceiling (all partitions)
+PUT_LEDGER_CAP=240                         # UTC-day PUT ledger cap (v342_put_ledger.DAY_CAP); recovery is disabled
 OTHER_PARTITIONS_WORST=600                 # unchanged B8.2 cap
 ACCOUNT_WORST=RANKING_WORST+OTHER_PARTITIONS_WORST
 ACCOUNT_CEILING=950
 MARGIN=ACCOUNT_CEILING-ACCOUNT_WORST
-assert PUTS_PER_CYCLE==48 and RANKING_WORST==240 and ACCOUNT_WORST==840 and MARGIN==110
+assert (RANKING_PUTS_PER_CYCLE,MARKET_PUTS_PER_CYCLE,PUTS_PER_CYCLE)==(48,12,60)
+assert RANKING_WORST==240 and ACCOUNT_WORST==840 and MARGIN==110 and RESERVED_WORST==300
+# Only the three scheduled slots can spend (recovery is disabled): 3 x 60 = 180 <= ledger cap 240. Re-enabling
+# recovery would need 5 x 60 = 300, so the ledger cap must be raised together with it.
+assert SCHEDULED_MAX*PUTS_PER_CYCLE<=PUT_LEDGER_CAP
 assert RANKING_WORST<=400                # original B8.2 ranking partition
 
 class CadenceDenied(ValueError):pass
@@ -51,9 +62,13 @@ def read_state(path:Path,now:datetime)->dict:
   assert isinstance(x["scheduled_slots"],list) and all(type(i)==int and i in UTC_SLOTS for i in x["scheduled_slots"])
   assert x["scheduled_slots"]==sorted(set(x["scheduled_slots"]))
   assert type(x["recovery_count"])==int and 0<=x["recovery_count"]<=RECOVERY_MAX
-  assert type(x["reserved_tries"])==int and x["reserved_tries"]==(
-   len(x["scheduled_slots"])+x["recovery_count"])*PUTS_PER_CYCLE
   assert len(x["scheduled_slots"])<=SCHEDULED_MAX
+  if x["utc_day"]==today:
+   spent=len(x["scheduled_slots"])+x["recovery_count"]
+   assert type(x["reserved_tries"])==int
+   # A same-day state written by v3.4.2 reserved 48 per slot; it is lifted to the 60 now spent per slot.
+   assert x["reserved_tries"] in (spent*PUTS_PER_CYCLE,spent*RANKING_PUTS_PER_CYCLE)
+   x["reserved_tries"]=spent*PUTS_PER_CYCLE
  except (ValueError,TypeError,KeyError,AssertionError,OverflowError):
   raise CadenceDenied("CADENCE_LEDGER_INVALID") from None
  return empty(today) if x["utc_day"]<today else x
@@ -73,9 +88,10 @@ def evaluate(state:dict,now:datetime,mode:Literal["scheduled","recovery"],*,sign
   result["recovery_count"]+=1
  else:raise CadenceDenied("MODE_INVALID")
  result["reserved_tries"]+=PUTS_PER_CYCLE
- if result["reserved_tries"]>RANKING_WORST or result["reserved_tries"]>400:
+ if result["reserved_tries"]>RESERVED_WORST or result["reserved_tries"]>400:
   raise CadenceDenied("RANKING_CADENCE_OVER_BUDGET")
- if result["reserved_tries"]+OTHER_PARTITIONS_WORST>ACCOUNT_CEILING-MARGIN:
+ spent=len(result["scheduled_slots"])+result["recovery_count"]
+ if spent*RANKING_PUTS_PER_CYCLE+OTHER_PARTITIONS_WORST>ACCOUNT_CEILING-MARGIN:
   raise CadenceDenied("ACCOUNT_CADENCE_OVER_BUDGET")
  return "ADMITTED_RESERVED",result
 def write_atomic(path:Path,state:dict)->None:
@@ -114,12 +130,13 @@ def proof()->dict:
   "eager_objects":EAGER_KEYS,"seal_objects":SEAL_KEYS,"pointer_objects":POINTER_KEYS,
   "objects_per_cycle":EAGER_KEYS+SEAL_KEYS+POINTER_KEYS,"retry_attempts":RETRY_ATTEMPTS,
   "retry_inclusive_puts_per_cycle":PUTS_PER_CYCLE,
+  "ranking_puts_per_cycle":RANKING_PUTS_PER_CYCLE,"market_option_blob_puts_per_cycle":MARKET_PUTS_PER_CYCLE,
   "ranking_max_attempts_day":RANKING_WORST,
   "unchanged_ranking_partition_limit":400,
   "unchanged_other_products_partition_limit":OTHER_PARTITIONS_WORST,
   "deterministic_partition_worst_case_daily":ACCOUNT_WORST,
   "account_target":ACCOUNT_CEILING,"headroom_margin":MARGIN,
-  "put_ledger":"V342_UTC_DAY_PUT_LEDGER_V1_RESERVED_BEFORE_EVERY_PUT","put_ledger_cap":RANKING_WORST,
+  "put_ledger":"V342_UTC_DAY_PUT_LEDGER_V1_RESERVED_BEFORE_EVERY_PUT","put_ledger_cap":PUT_LEDGER_CAP,
   "signed_allowance":"NOT_USED_V342_UNSIGNED_SCHEDULED_MODE","recovery_mode":"DISABLED",
   "cadence_state_nonrefundable":True,
   "real_cloudflare_kv_puts":0}

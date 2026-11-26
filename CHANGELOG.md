@@ -2,13 +2,23 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
-## v3.4.2 — SEC-core, AI-free (cutover planned 2026-11-26; result in STATUS)
+## v3.4.3 — cards restored: company Flex card, bare tickers, option cards (candidate, not released)
+
+- Company answers are LINE Flex cards (NO_QUOTE, SEC filing dates, not-investment-advice line kept; text stays as the fallback). A bare ticker (`AAOI`, `sive`) returns that card plus the option card when option data exists; a token is accepted only if it is in the 61-name SEC universe or in the sealed option data, with a stoplist and a 4-character minimum for lowercase. Anything else keeps the free-form refusal.
+- Option cards return: the 01/09/17Z publication run now also runs `build_market_quotes_options.py` as a best-effort step (Yahoo, Nasdaq Nordic and Nasdaq US chains and the Alpha Vantage quote fallback, for option cards only; rights status `operator_accepted_unlicensed`, not a licence). `v213:options:v2` (plus shards `v213:options:v2:s1` and `:s2` when the rows exceed 100 KB; every body is at most 100 KB) and `v213:options-coverage:v1` are sealed as blobs (up to 19 objects, 20 PUTs, retry-inclusive 60 per cycle, 180 per day, UTC-day PUT cap 240 unchanged); `v213:quotes:v1` is never sealed. The Worker reads shards when the seal lists them and still reads the older single-key seal, so it can be deployed first. A company without an option row this round gets its card plus a text "本輪期權資料未收錄" with the option data time. The blobs are uploaded first; if that fails or the builder fails, the 15-object SEC-only seal is published instead and Top20 is never blocked.
+- The SEC network guard stays on for every SEC step; the option builder is a separate process.
+- Worker: the v342 option path accepts observations up to 8 h 30 min old (frozen v213 default stays 6 h elsewhere); stale text no longer claims PAUSED.
+- Harness: no case may start from :50 to :05 of any hour. Package and installer names move to 3.4.3.
+- Review round R2: an option-caused plan rejection or a spent slot time budget publishes the 15-object SEC-only seal in the same slot; per-cycle PUT figures come from one constant source (ranking 48 + option blobs 12 = 60, ledger cap 240); the coverage object counts every option shard; the option age limit is a per-call argument (no module global); live help and fallback texts come from one source and name bare tickers; routing precedence has a table test; the RUNBOOK states Worker first and no Worker-only rollback while a shard seal is live; Alpha Vantage rows are no longer owner-only for option cards (operator 2026-11-26, documented and tested).
+
+## v3.4.2: SEC-core, AI-free (live 2026-11-26 08:39Z)
 
 - Top20 is the SEC accession-bound 13-layer Serenity/Leopold/bottleneck screen, re-ranked unattended with no AI or local model. NO_QUOTE (no approved prices), Sweden PAUSED and guidance NOT_VERIFIED are explicit states, not zeroes.
-- Publication at UTC 01/09/17 only: 16 objects per cycle (13 core, macro, seal, pointer last, readback; up to 3 attempts each), a UTC-day PUT ledger (cap 240) and an enable file; the hourly task `InvestorIntelligenceSealedFreshness` skips safely outside the slots; a busy operation lock exits 75 with one `V342_SCHEDULED_REFRESH_FAILED` line and spends no slot. A busy operation lock in scheduled mode exits 75 with one `V342_SCHEDULED_REFRESH_FAILED` line and spends no slot. KV account ceiling 950/day.
-- LINE: Top20 and company cards for the owner and friends; free-form Q&A removed; scheduled push stays disabled. The Worker serves reports up to 14 h old.
+- Publication at UTC 01/09/17 only: 16 PUTs per cycle (pointer last, readback), a UTC-day PUT ledger (cap 240) and an enable file. The hourly task `InvestorIntelligenceSealedFreshness` skips safely outside the slots; a busy operation lock exits 75 and spends no slot. KV account ceiling 950/day.
+- LINE: Top20 and company text for the owner and friends; free-form Q&A removed; scheduled push stays disabled. The Worker serves reports up to 14 h old.
 - Go-live kit: `tools/golive/v342.ps1` (Quiesce, Install, Verify, Rollback, Uninstall, Contain), `RUNBOOK-V342.md`, `kv_snapshot.py`, `render_worker_config.py`, harness `tests/golive`.
-- Package sha256: see its manifest and SHA256SUMS. Deferred to v3.5: global options cards, TAIFEX EOD options, 13F and LITE/MRVL tracking, local-model enrichment.
+- Package sha256 `b2ae53369c55893834460c7bd5ae5d487411abe534f93a80a03577fed3fa570f`. Option cards, the company card and bare tickers return in v3.4.3; the rest of the restore is planned as v3.5.
+- Older entries (v3.4.1 and v3.4.0 candidates) were folded into this release; see Git history.
 
 ## v3.4.1 and v3.4.0 — folded into v3.4.2
 

@@ -105,6 +105,7 @@ class Sandbox:
             "PSModulePath": ";".join([home + r"\Documents\WindowsPowerShell\Modules",
                                       r"C:\Program Files\WindowsPowerShell\Modules",
                                       SYSROOT + r"\system32\WindowsPowerShell\v1.0\Modules"]),
+            "V343_OPTIONS_DISABLED": "1",   # V343: the harness never reaches an option source (the cycle skips its builder step)
             "PYTHONUTF8": "1", "WRANGLER_SEND_METRICS": "false", "NO_UPDATE_NOTIFIER": "1",
         }
         if extra:
@@ -282,6 +283,9 @@ def window_unsafe_reason(minute_of_day: float, old_writer_enabled: bool, v342_re
         return "user_V342_CLOCK_UTC_set"
     m = minute_of_day % 60.0
     hold_min = hold_s / 60.0
+    # V343: the live v3.4.2 schedule fires at :00 every hour; no case may start from :50 to :05 of any hour.
+    if m >= 50.0 or m <= 5.0:
+        return "hourly_task_start_window"
     if old_writer_enabled and (LIVE_WRITER_START_MIN - (hold_min + 3.0)) <= m <= (LIVE_WRITER_START_MIN + 15.0):
         return "old_writer_hourly_window"
     if v342_registered:

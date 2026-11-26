@@ -18,7 +18,7 @@ function envFrom(data:Record<string,string>=stored){
  return {PUBLIC_CACHE:asKv(kv),V342_OFFLINE_PREVIEW_ONLY:"false",V21_SCHEDULED_PUSH_ENABLED:"false"} as any;
 }
 function textOf(result:any):string{
- return typeof result==="string"?result:Array.isArray(result)?result.map(x=>x.text??"").join("\n"):"";
+ return typeof result==="string"?result:Array.isArray(result)?result.map(x=>x.text??JSON.stringify(x)).join("\n"):"";
 }
 beforeEach(()=>{
  vi.useFakeTimers({toFake:["Date"]});

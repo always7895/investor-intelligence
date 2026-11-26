@@ -1198,7 +1198,8 @@ COVERAGE_NOTE_CODES = ["CATALOG_COUNT_IS_NOT_INDEPENDENT_CONFIRMATION", "DECLARE
                        "NO_RAW_QUOTES_IN_THIS_OBJECT", "ORIGIN_LINEAGE_UNKNOWN_NO_CORROBORATION_METRIC", "UNCATALOGUED_JURISDICTIONS_ARE_NOT_COVERAGE"]
 
 
-def _coverage_observed(options_body: "str | None", policy: "object", now: datetime) -> "tuple[list[dict], dict | None]":
+def _coverage_observed(options_body: "str | None", policy: "object", now: datetime,
+                       extra_bodies: "tuple[str, ...]" = ()) -> "tuple[list[dict], dict | None]":
     """Admitted-row counts and the quote as-of ONLY from this publisher's own `v213:options:v2` body (the exact string the seal will carry),
     under the SAME rules as the real public loader (loadDetailedOptionObservation), re-applied here so a standalone call does not rely on an
     earlier caller: v2 shape, a canonical document clock at most 5 minutes in the future and 6 hours old, ONLY the weekly and monthly period
@@ -1215,6 +1216,13 @@ def _coverage_observed(options_body: "str | None", policy: "object", now: dateti
     if (not isinstance(document, dict) or document.get("schema") != "v213-options-v2" or not isinstance(document.get("options"), dict)
             or not coverage_instant(document.get("generated_at"))):
         return [], None
+    # V343-R2: shards 1 and 2 (extra_bodies) are counted too; the link still binds shard 0 and each extra shard is bound by the seal itself.
+    for extra_body in extra_bodies:
+        extra = json.loads(extra_body)
+        if (not isinstance(extra, dict) or extra.get("schema") != "v213-options-v2" or not isinstance(extra.get("options"), dict)
+                or extra.get("generated_at") != document["generated_at"]):
+            return [], None
+        document["options"] = {**extra["options"], **document["options"]}
     now_utc = now.astimezone(timezone.utc)
     age = (now_utc - datetime.strptime(document["generated_at"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)).total_seconds()
     if age < -300 or age > 6 * 3600:
@@ -1253,7 +1261,7 @@ def _coverage_observed(options_body: "str | None", policy: "object", now: dateti
     return rows, link
 
 
-def lazy_options_coverage_body(options_body: "str | None", now: datetime) -> "dict[str, str]":
+def lazy_options_coverage_body(options_body: "str | None", now: datetime, extra_bodies: "tuple[str, ...]" = ()) -> "dict[str, str]":
     """The PUBLIC, METADATA-ONLY global options source/gap object (G1A) for the existing sealed R75 snapshot: catalog-DECLARED providers and
     jurisdictions derived from the unchanged canonical catalog (never a hand-kept country map, never a second approval list), the local
     covered-call routing scope from config/option-adr-map-v1.json, and observed admitted counts/as-of computed from the SAME publisher's
@@ -1289,7 +1297,7 @@ def lazy_options_coverage_body(options_body: "str | None", now: datetime) -> "di
         routing = json.loads((ROOT / "config" / "option-adr-map-v1.json").read_text(encoding="utf-8"))
         local = [{"market": market, "capability": "COVERED_CALL_DELAYED_LOCAL_CANDIDATE", "status": "LOCAL_UNADMITTED_NO_CATALOG_IDENTITY"}
                  for market in sorted(routing["covered_markets"])]
-        observed, link = _coverage_observed(options_body, policy, now)
+        observed, link = _coverage_observed(options_body, policy, now, tuple(extra_bodies))
         document = {
             "schema": "v213-options-coverage-v2", "catalog_version": catalog_version,
             "generated_at": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

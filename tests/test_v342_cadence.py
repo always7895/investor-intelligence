@@ -15,7 +15,9 @@ class V342CadenceTests(TestCase):
  def test_math_exact(self):
   p=c.proof()
   self.assertEqual(p["objects_per_cycle"],16)
-  self.assertEqual(p["retry_inclusive_puts_per_cycle"],48)
+  self.assertEqual(p["retry_inclusive_puts_per_cycle"],60)
+  self.assertEqual((p["ranking_puts_per_cycle"],p["market_option_blob_puts_per_cycle"]),(48,12))
+  self.assertEqual(p["put_ledger_cap"],240)
   self.assertEqual(p["ranking_max_attempts_day"],240)
   self.assertEqual(p["deterministic_partition_worst_case_daily"],840)
   self.assertEqual(p["headroom_margin"],110)
@@ -28,7 +30,7 @@ class V342CadenceTests(TestCase):
    self.assertEqual(decision,"ADMITTED_RESERVED")
    repeated,_=c.evaluate(state,at(h,1),"scheduled")
    self.assertEqual(repeated,"DUPLICATE_SCHEDULED_SLOT")
-  self.assertEqual(state["reserved_tries"],144)
+  self.assertEqual(state["reserved_tries"],180)
   denial,_=c.evaluate(state,at(8),"scheduled")
   self.assertEqual(denial,"OUTSIDE_PUBLICATION_WINDOW")
  def test_two_recovery_approved_only(self):
@@ -38,24 +40,49 @@ class V342CadenceTests(TestCase):
    decision,state=c.evaluate(state,at(5),"recovery",signed_allowance=True)
    self.assertEqual(decision,"ADMITTED_RESERVED")
   self.assertEqual(c.evaluate(state,at(5),"recovery",signed_allowance=True)[0],"RECOVERY_DAILY_LIMIT")
-  self.assertEqual(state["reserved_tries"],96)
+  self.assertEqual(state["reserved_tries"],120)
  def test_full_five_slots_within_840_and_sixth_refused(self):
   state=c.empty("2026-11-23")
   for h in (1,9,17):
    _,state=c.evaluate(state,at(h),"scheduled")
   for _ in range(2):
    _,state=c.evaluate(state,at(11),"recovery",signed_allowance=True)
-  self.assertEqual(state["reserved_tries"],240)
-  self.assertEqual(state["reserved_tries"]+600,840)
+  self.assertEqual(state["reserved_tries"],300)
+  self.assertEqual(c.RANKING_WORST+600,840)   # ranking partition 5 x 48; the 12 option-blob PUTs per slot sit inside the market 600
   self.assertEqual(c.evaluate(state,at(11),"recovery",signed_allowance=True)[0],"RECOVERY_DAILY_LIMIT")
  def test_persistent_no_refund_and_rollover(self):
   with TemporaryDirectory() as tmp:
    ledger=Path(tmp)/"cadence.json"
    self.assertEqual(c.admit(ledger,at(1),"scheduled",commit=True)[0],"ADMITTED_RESERVED")
    self.assertEqual(c.admit(ledger,at(1),"scheduled",commit=True)[0],"DUPLICATE_SCHEDULED_SLOT")
-   self.assertEqual(json.loads(ledger.read_text())["reserved_tries"],48)
+   self.assertEqual(json.loads(ledger.read_text())["reserved_tries"],60)
    self.assertEqual(c.admit(ledger,at(1,day=24),"scheduled",commit=True)[0],"ADMITTED_RESERVED")
    self.assertEqual(json.loads(ledger.read_text())["utc_day"],"2026-11-24")
+ def test_single_constant_source_for_per_cycle_puts(self):
+  self.assertEqual((c.RANKING_PUTS_PER_CYCLE,c.MARKET_PUTS_PER_CYCLE,c.PUTS_PER_CYCLE),(48,12,60))
+  self.assertEqual(c.PUTS_PER_CYCLE,c.RANKING_PUTS_PER_CYCLE+c.MARKET_PUTS_PER_CYCLE)
+  cfg=json.loads((Path(__file__).resolve().parents[1]/"config/v342-publication-cadence.json").read_text(encoding="utf-8"))
+  self.assertEqual(cfg["retry_inclusive_puts_per_cycle"],c.PUTS_PER_CYCLE)
+  self.assertEqual(cfg["utc_day_put_ledger_cap"],c.PUT_LEDGER_CAP)
+  import v342_put_ledger as pl,v342_cycle as cy,v342_offline_publish_plan as plan_mod
+  self.assertEqual(pl.DAY_CAP,c.PUT_LEDGER_CAP)
+  self.assertEqual(cy.MARKET_PUTS_MAX,c.MARKET_PUTS_PER_CYCLE)
+  self.assertLessEqual(c.SCHEDULED_MAX*c.PUTS_PER_CYCLE,c.PUT_LEDGER_CAP)       # 3 x 60 = 180 <= 240
+  for source in ("scripts/v342_cycle.py","scripts/v342_offline_publish_plan.py"):
+   text=(Path(__file__).resolve().parents[1]/source).read_text(encoding="utf-8")
+   self.assertNotIn("4*cadence.RETRY_ATTEMPTS",text)
+   self.assertNotIn("add at most 6",text)
+ def test_same_day_state_from_v342_is_lifted_and_an_old_day_never_blocks(self):
+  with TemporaryDirectory() as tmp:
+   ledger=Path(tmp)/"cadence.json"
+   ledger.write_text(json.dumps({**c.empty("2026-11-23"),"scheduled_slots":[1],"reserved_tries":48}),encoding="utf-8")
+   self.assertEqual(c.read_state(ledger,at(9))["reserved_tries"],60)
+   self.assertEqual(c.admit(ledger,at(9),"scheduled",commit=True)[0],"ADMITTED_RESERVED")
+   self.assertEqual(json.loads(ledger.read_text())["reserved_tries"],120)
+   ledger.write_text(json.dumps({**c.empty("2026-11-22"),"scheduled_slots":[1,9],"reserved_tries":96}),encoding="utf-8")
+   self.assertEqual(c.read_state(ledger,at(1))["scheduled_slots"],[])
+   ledger.write_text(json.dumps({**c.empty("2026-11-23"),"scheduled_slots":[1],"reserved_tries":7}),encoding="utf-8")
+   with self.assertRaises(c.CadenceDenied):c.read_state(ledger,at(9))
  def test_corrupt_or_future_state_fails_closed(self):
   with TemporaryDirectory() as tmp:
    ledger=Path(tmp)/"ledger.json"
@@ -72,7 +99,7 @@ class V342CadenceTests(TestCase):
    with ThreadPoolExecutor(max_workers=8) as pool:
     outcomes=list(pool.map(claim,range(12)))
    self.assertEqual(outcomes.count("ADMITTED_RESERVED"),1)
-   self.assertEqual(json.loads(ledger.read_text())["reserved_tries"],48)
+   self.assertEqual(json.loads(ledger.read_text())["reserved_tries"],60)
  def test_utc_window_and_naive_clock_reject(self):
   self.assertIsNone(c.slot(at(9,10)))
   self.assertEqual(c.slot(at(9,9)),9)

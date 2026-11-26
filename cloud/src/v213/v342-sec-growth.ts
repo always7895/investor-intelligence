@@ -6,6 +6,8 @@ import type { ParsedQuery } from "../core";
 import type { LineOutboundMessage } from "../line-messages";
 import type { StorageEnv } from "../storage";
 import { hasSealedManifestObject, pinPublicSnapshot } from "./public-snapshot";
+import { buildV342CompanyMessages } from "./v342-company-card";
+import { v342OptionCardFor, v342OptionNotCoveredMessage } from "./v342-options-legacy";
 
 export type V342UniverseState =
   | "SEC_10K_TWO_YEAR_BOUND"
@@ -75,8 +77,8 @@ function instant(x:unknown):x is string{
 // The signed publication/allowance gate is at the writer; a verified sealed published=true
 // report is admitted here without a privileged preview switch.
 const MISSING_TEXT="SEC 財報候選資料尚未取得有效封存或已逾有效時效，未以舊報價或未核實資料替代。";
-export const V342_NO_FREE_FORM_REPLY="LINE 自由問答已停用。可使用「Top20」或「Top20 公司 股票代碼」查詢已核驗 SEC 年度營收，價格 NO_QUOTE；原有期權另依封存來源與時效檢查。";
-export const V342_HELP_TEXT="SEC 年度財報：Top20｜Top20 公司 股票代碼｜說明｜通知狀態；期權功能維持原 B8.2 封存來源限制，沒有模型問答、預測股價或下單。";
+export const V342_NO_FREE_FORM_REPLY="LINE 自由問答已停用。可使用「Top20」、「Top20 公司 股票代碼」或直接輸入股票代碼（例如 AAOI）查詢已核驗 SEC 年度營收，價格 NO_QUOTE；期權卡片另依封存來源與時效檢查。";
+export const V342_HELP_TEXT="SEC 年度財報：Top20｜Top20 公司 股票代碼｜直接輸入股票代碼｜說明｜通知狀態；期權卡片維持 B8.2 封存來源與時效限制，沒有模型問答、預測股價或下單。";
 export const V342_RICH_MENU_ACTIONS=Object.freeze([
  {label:"SEC 成長 Top20",text:"Top20"},
  {label:"公司 SEC 分析",text:"Top20 公司 股票代碼"},
@@ -223,11 +225,28 @@ export function formatV342Company(report:V342GrowthReport,raw:string):string{
  lines.push("不包含本期權利金／歷史價格；原期權卡片仍依 B8.2 封存來源與時效獨立判斷。");
  return lines.join("\n");
 }
-export function v342QueryKind(query:ParsedQuery):{kind:"top20"|"company";ticker?:string}|null{
+// Ordinary words and command words that must never be read as a bare ticker (checked in every case).
+const BARE_STOPLIST=new Set(["HELP","MENU","STATUS","HEALTH","TEST","HELLO","HI","THANKS","THANK","THANKS","PLEASE","OK","OKAY","YES","NO",
+ "WHAT","WHEN","WHERE","WHICH","WHO","WHY","HOW","THAT","THIS","WITH","FROM","HAVE","WILL","YOUR","ABOUT","PRICE","STOCK","NEWS","TODAY",
+ "TOP","TOP20","OPTION","OPTIONS","CALL","CALLS","PUT","PUTS","WEEKLY","MONTHLY","COVERED","COMPANY","REPORT","RANKING","SCORE","BUY","SELL",
+ "DELETE","CLEAR","MEMORY","START","STOP","HEY","BOT","LINE","AI","GPT","CHAT"]);
+const BARE_SHAPE=/^[A-Za-z][A-Za-z0-9.-]{0,14}$/;
+/** A single ticker-shaped token that may be a symbol. Uppercase as typed: any length. Otherwise at least 4 characters.
+ * Shape alone never answers: the caller also requires membership in the SEC universe or the sealed option data. */
+export function v342BareTickerToken(text:string):string|null{
+ if(!BARE_SHAPE.test(text))return null;
+ const up=text.toUpperCase();
+ if(BARE_STOPLIST.has(up))return null;
+ if(text!==up&&text.length<4)return null;
+ return up;
+}
+export function v342QueryKind(query:ParsedQuery):{kind:"top20"|"company"|"bare";ticker?:string}|null{
  const t=query.normalized.trim();
  if(/^(?:top\s*20|每日\s*top\s*20\s*榜單)(?:\s*(?:文字|text))?$/i.test(t))return {kind:"top20"};
  const m=/^(?:(?:top\s*20\s*)?公司|top\s*20\s*個股|company)\s+([A-Z0-9][A-Z0-9.-]{0,14})$/i.exec(t);
- return m?{kind:"company",ticker:m[1]!.toUpperCase()}:null;
+ if(m)return {kind:"company",ticker:m[1]!.toUpperCase()};
+ const bare=v342BareTickerToken(t);
+ return bare?{kind:"bare",ticker:bare}:null;
 }
 export async function readV342Sealed(env:Env):Promise<V342GrowthReport|null>{
  const view=await pinPublicSnapshot(env);
@@ -235,12 +254,29 @@ export async function readV342Sealed(env:Env):Promise<V342GrowthReport|null>{
    !hasSealedManifestObject(view,"v213:top20-report:latest"))return null;
  return parseV342SecGrowth(await view.json(["v213:top20-report:latest"]));
 }
+async function v342BareTickerAnswer(env:Env,ticker:string):Promise<LineOutboundMessage[]|null>{
+ const doc=await readV342Sealed(env);
+ const now=Date.now();
+ const fresh=doc!=null&&Date.parse(doc.generated_at)<=now+300000&&Date.parse(doc.generated_at)>=now-14*3600000;
+ const inUniverse=fresh&&doc!.universe.some(x=>x.ticker===ticker);
+ let options:LineOutboundMessage[]|null=null;
+ try{options=await v342OptionCardFor(env,ticker);}catch{options=null;}
+ if(!inUniverse&&!options)return null;
+ const company=inUniverse?buildV342CompanyMessages(doc!,ticker,{hasOptionCard:options!=null}):null;
+ let notCovered:LineOutboundMessage|null=null;
+ if(inUniverse&&!options){try{notCovered=await v342OptionNotCoveredMessage(env,ticker);}catch{notCovered=null;}}
+ const messages=[...(company??[]),...(options??[]),...(notCovered?[notCovered]:[])];
+ return messages.length>0&&messages.length<=5?messages:messages.slice(0,5);
+}
 export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineOutboundMessage[]|string|null>{
  const action=v342QueryKind(query);
  if(!action)return null;
+ if(action.kind==="bare")return v342BareTickerAnswer(env,action.ticker!);
  const doc=await readV342Sealed(env);
  if(!doc)return MISSING_TEXT;
  const now=Date.now(),generated=Date.parse(doc.generated_at);
  if(generated>now+300000||generated<now-14*3600000)return MISSING_TEXT;
- return action.kind==="top20"?buildV342Top20Messages(doc):formatV342Company(doc,action.ticker!);
+ if(action.kind==="top20")return buildV342Top20Messages(doc);
+ const options=await v342OptionCardFor(env,action.ticker!).catch(()=>null);
+ return buildV342CompanyMessages(doc,action.ticker!,{hasOptionCard:options!=null})??formatV342Company(doc,action.ticker!);
 }

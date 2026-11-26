@@ -5,11 +5,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import h_common as h
 
 
+def hourly(minute_in_hour):
+    return minute_in_hour >= 50 or minute_in_hour <= 5
+
+
 def oracle_old(minute_in_hour, hold_s):
-    return (12 - (hold_s / 60 + 3)) <= minute_in_hour <= 27
+    return hourly(minute_in_hour) or (12 - (hold_s / 60 + 3)) <= minute_in_hour <= 27
 
 
 def oracle_v342(minute_of_day, hold_s):
+    if hourly(minute_of_day % 60):
+        return True
     for slot in (60, 540, 1020):
         if slot - 30 - hold_s / 60 <= minute_of_day <= slot + 30:
             return True
@@ -41,15 +47,20 @@ class T(unittest.TestCase):
             u = self.sweep(False, True, lambda m: oracle_v342(m, hold), hold)
             self.assertGreater(len(u), 0)
         self.assertIsNotNone(h.window_unsafe_reason(60, False, True, "free", False, 150))
-        self.assertIsNone(h.window_unsafe_reason(120, False, True, "free", False, 150))
+        self.assertIsNone(h.window_unsafe_reason(130, False, True, "free", False, 150))
         self.assertIsNotNone(h.window_unsafe_reason(1020 - 33, False, True, "free", False, 330))   # 16:27 with a 5.5 min hold
 
     def test_neither_mode_is_always_safe_except_mutex_and_clock(self):
         for m in range(1440):
-            self.assertIsNone(h.window_unsafe_reason(m, False, False, "free", False, 330))
+            why = h.window_unsafe_reason(m, False, False, "free", False, 330)
+            self.assertEqual(why, "hourly_task_start_window" if hourly(m % 60) else None, m)
         self.assertEqual(h.window_unsafe_reason(300, False, False, "held", False, 0), "production_operation_mutex_held")
-        self.assertEqual(h.window_unsafe_reason(300, False, False, "free", True, 0), "user_V342_CLOCK_UTC_set")
-        self.assertIsNone(h.window_unsafe_reason(300, False, False, "absent", False, 0))
+        self.assertEqual(h.window_unsafe_reason(310, False, False, "free", True, 0), "user_V342_CLOCK_UTC_set")
+        self.assertIsNone(h.window_unsafe_reason(310, False, False, "absent", False, 0))
+        for m in (50, 55, 59, 0, 3, 5):
+            self.assertEqual(h.window_unsafe_reason(600 + m, False, False, "free", False, 0), "hourly_task_start_window")
+        for m in (6, 30, 49):
+            self.assertIsNone(h.window_unsafe_reason(600 + m, False, False, "free", False, 0))
 
     def test_both_modes_union(self):
         for m in range(1440):

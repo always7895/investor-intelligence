@@ -7,6 +7,7 @@ import { assertLineMessages, type LineOutboundMessage } from "../line-messages";
 import { splitLineText } from "../core";
 import { sourceZh } from "./source-labels";
 import { formatVisibleMoment } from "./line-formatters";
+import { OPTIONS_MAX_AGE_DEFAULT_MS } from "./options-max-age";
 import {
   effectiveDays, dayMs, exchangeDate, expiryDayOpen, MONTHLY_DTE_BUCKET, monthlyRuleConsistent, shortDteNoticeZh, SHORT_DTE_NOTICE_MAX, usRegularSessionOpen, WEEKLY_DTE_BUCKET, weeklyWeekFor,
   DELTA_MODEL_BASES, type MonthlyRule, type WeeklyWeek,
@@ -191,7 +192,7 @@ function validMonthlyQuoteObservation(raw: unknown, cycle: Record<string, any>):
  * carried row is a USD (US-listed) capture taken inside a regular US session within four days, with its asof_date, whose contract
  * is still listed on the New York date of `now` (its dte and asof_date describe the capture, so the live dte rule does not apply). */
 export function validateCoveredCallCycle(raw: unknown, now?: number, documentGeneratedAt?: string, period?: "weekly" | "monthly",
-  options?: { readonly allowPreviousSession?: boolean; readonly sharedHistory?: unknown }): CoveredCallCycle | null {
+  options?: { readonly allowPreviousSession?: boolean; readonly sharedHistory?: unknown; readonly maxAgeMs?: number }): CoveredCallCycle | null {
   if (!raw || typeof raw !== "object") return null;
   const original = raw as Record<string, any>;
   // The Stage1E sealed transport stores the same 11 authenticated historical
@@ -222,7 +223,7 @@ export function validateCoveredCallCycle(raw: unknown, now?: number, documentGen
   const rowTime = Date.parse(cycle.timestamp);
   if (typeof now === "number" && Number.isFinite(now)) {
     // Worker 6h maximum observation age (a carried row: its own four-day bound, and the capture must lie inside a regular US session)
-    if (now - rowTime > (carried ? PREVIOUS_SESSION_MAX_AGE_MS : 6 * 3600_000)) return null;
+    if (now - rowTime > (carried ? PREVIOUS_SESSION_MAX_AGE_MS : (options?.maxAgeMs ?? OPTIONS_MAX_AGE_DEFAULT_MS))) return null;
     // Worker <=5min clock tolerance into future
     if (rowTime - now > 300_000) return null;
     if (carried && !usRegularSessionOpen(rowTime)) return null;

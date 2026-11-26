@@ -30,7 +30,7 @@ describe("B37 actual v211 LINE event branch with offline stub-only replies",()=>
       if(url!=="https://api.line.me/v2/bot/message/reply")throw new Error("NETWORK_FORBIDDEN");
       externalCalls++;
       const body=JSON.parse(String(init?.body)) as {messages:{text:string}[]};
-      sent.push(body.messages.map(x=>x.text).join("\n"));
+      sent.push(body.messages.map(x=>x.text??JSON.stringify(x)).join("\n"));
       return new Response("{}",{status:200});
     });
     const env={

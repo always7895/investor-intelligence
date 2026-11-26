@@ -9,9 +9,13 @@ import type { LineOutboundMessage } from "../line-messages";
 import { v213PublicLineAnswer } from "./rich-menu";
 import { pinPublicSnapshot } from "./public-snapshot";
 import type { StorageEnv } from "../storage";
+import { V342_OPTIONS_MAX_AGE_MS } from "./options-max-age";
+import { parseQuery } from "../core";
+import { OPTIONS_SHARD_KEYS, optionTickerKeys } from "./market-observations";
 
 type Env=StorageEnv&{V213_LINE_PRESENTATION?:string};
-const MAX_OPTIONS_AGE_MS=6*60*60*1000;
+// V343: the SEC-only Worker publishes every 8 h, so the v342 option path accepts data up to 8 h 30 min old.
+const MAX_OPTIONS_AGE_MS=V342_OPTIONS_MAX_AGE_MS;
 export function v342IsLegacyOptionRequest(query:ParsedQuery):boolean{
  const t=query.normalized;
  return /期權|期权|選擇權|选择权|covered\s*call|options?|option\s*data|全球期權/.test(t.toLowerCase());
@@ -43,8 +47,49 @@ export async function v342LegacyOptionsAnswer(env:Env,query:ParsedQuery):
  if(!state.fresh){
   const at=state.as_of ? "已觀測來源時間："+state.as_of+"；" : "來源日期：UNKNOWN；";
   return "原有 B8.2 期權卡片來源目前 "+state.reason+"。"+at+
-    "已暫停新的權利金／Delta／策略行情展示。來源名錄不是實際可用覆蓋率，且瑞典市場缺核准最新報價則 PAUSED。";
+    "已暫停新的權利金／Delta／策略行情展示；下一輪封存發布（台北 09:00／17:00／01:00）後恢復。來源名錄不是實際可用覆蓋率。";
  }
- // Original v213 options cards, validators, policies and data keys are NOT modified.
- return v213PublicLineAnswer(env as Parameters<typeof v213PublicLineAnswer>[0],query);
+ // Original v213 options cards, validators, policies and data keys are used as is; only the age limit is widened for this call.
+ return v213PublicLineAnswer(env as Parameters<typeof v213PublicLineAnswer>[0],query,{optionsMaxAgeMs:V342_OPTIONS_MAX_AGE_MS});
+}
+/** Option card messages for one ticker, or null when none exists or the source is stale/absent (a bare-ticker lookup
+ * never shows a refusal string). Uses the same fresh-source check and card renderer as the "T 期權" command. */
+export async function v342OptionCardFor(env:Env,ticker:string):Promise<LineOutboundMessage[]|null>{
+ if(!/^[A-Za-z0-9][A-Za-z0-9.\-]{0,14}$/.test(ticker))return null;
+ // Membership first: only a symbol that really has a live weekly cycle in the fresh sealed options document gets a card
+ // (the renderer would otherwise answer an unknown symbol with an "unavailable" Flex card).
+ const view=await pinPublicSnapshot(env);
+ if(view.integrity!=="sealed")return null;
+ const body=await view.json<unknown>(["v213:options:v2"]);
+ if(!v342OriginalOptionsSourceStatus(body).fresh)return null;
+ const keys=optionTickerKeys(ticker.toUpperCase());
+ let weekly:unknown;
+ for(const shardKey of OPTIONS_SHARD_KEYS){
+  let doc:unknown=body;
+  if(shardKey!==OPTIONS_SHARD_KEYS[0]){
+   if(typeof view.hasSealedObject!=="function"||!view.hasSealedObject(shardKey))continue;
+   doc=await view.json<unknown>([shardKey]);
+  }
+  const options=object(doc)?doc.options:undefined;
+  if(!object(options))continue;
+  weekly=keys.map(k=>options[k]).find(entry=>object(entry)&&object(entry.weekly)&&!("unavailable" in entry.weekly));
+  if(weekly)break;
+ }
+ if(!weekly)return null;
+ const answer=await v342LegacyOptionsAnswer(env,parseQuery("期權 "+ticker.toUpperCase()));
+ if(!Array.isArray(answer))return null;
+ return answer.some(m=>m.type==="flex")?answer:null;
+}
+
+/** Bare-ticker fallback for a company that has no option row in this round's sealed option bodies (cap, source error or an
+ * unavailable cycle): a short reasoned text with the option data time, never a blank. null when the option source itself is absent
+ * or stale (then nothing option-related is claimed, exactly as before). */
+export async function v342OptionNotCoveredMessage(env:Env,ticker:string):Promise<LineOutboundMessage|null>{
+ if(!/^[A-Za-z0-9][A-Za-z0-9.\-]{0,14}$/.test(ticker))return null;
+ const view=await pinPublicSnapshot(env);
+ if(view.integrity!=="sealed")return null;
+ const body=await view.json<unknown>(["v213:options:v2"]);
+ const state=v342OriginalOptionsSourceStatus(body);
+ if(!state.fresh||!state.as_of)return null;
+ return {type:"text",text:"本輪期權資料未收錄 "+ticker.toUpperCase()+"（期權資料時間 "+state.as_of+"）；公司卡片仍依 SEC 申報提供，下一輪封存發布後再查。"} as LineOutboundMessage;
 }

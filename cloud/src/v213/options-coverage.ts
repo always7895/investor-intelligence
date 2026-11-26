@@ -27,13 +27,13 @@ import { assertLineMessages, type LineOutboundMessage } from "../line-messages";
 import { statusLabelZh } from "./status-labels";
 import { formatTaipeiTimestamp, formatVisibleMoment } from "./line-formatters";
 import { isValidUtcIsoInstant, validateCoveredCallCycle } from "./covered-call";
-import { OPTIONS_KEY } from "./market-observations";
+import { OPTIONS_KEY, OPTIONS_SHARD_KEYS } from "./market-observations";
+import { OPTIONS_MAX_AGE_DEFAULT_MS, optionsMaxAgeHoursText } from "./options-max-age";
 import { admitPublicOption } from "./public-options-admission";
 import type { PublicSnapshotView } from "./public-snapshot";
 
 export const OPTIONS_COVERAGE_KEY = "v213:options-coverage:v1";
 const MAX_BODY_BYTES = 200_000;
-const MAX_AGE_MS = 6 * 3600_000;
 const FUTURE_SKEW_MS = 300_000;
 const MAX_PROVIDERS = 32;
 const MAX_JURISDICTIONS = 32;
@@ -278,7 +278,7 @@ async function sha256Hex(text: string): Promise<{ hex: string; bytes: number }> 
 const rowKey = (row: CoverageObserved) => [row.provider_id, row.jurisdiction, row.venue, row.instrument_kind, row.quote_basis, row.publication_scope].join("|");
 
 /** Worker recomputation of the admitted rows under the SAME rules as the real public loader. null = cannot be proven (UNKNOWN). */
-async function recomputeObserved(view: PublicSnapshotView, link: NonNullable<ValidatedBody["link"]>, now: number):
+async function recomputeObserved(view: PublicSnapshotView, link: NonNullable<ValidatedBody["link"]>, now: number, maxAgeMs: number):
 Promise<{ rows: CoverageObserved[]; validUntil: number } | null> {
   const text = await view.text([OPTIONS_KEY]);
   if (text === null) return null;
@@ -295,10 +295,24 @@ Promise<{ rows: CoverageObserved[]; validUntil: number } | null> {
   try { doc = JSON.parse(text); } catch { return null; }
   if (!isRecord(doc) || doc.schema !== "v213-options-v2" || !isRecord(doc.options) || !isValidUtcIsoInstant(doc.generated_at)) return null;
   const docTime = Date.parse(doc.generated_at);
-  if (docTime - now > FUTURE_SKEW_MS || now - docTime > MAX_AGE_MS) return null;  // a future-invalid or stale document counts nothing
-  let validUntil = docTime + MAX_AGE_MS;
+  if (docTime - now > FUTURE_SKEW_MS || now - docTime > maxAgeMs) return null;  // a future-invalid or stale document counts nothing
+  // V343-R2: option shards 1 and 2 are counted as well (only when the seal lists them). Each is bound by the seal itself (view.text returns only
+  // bytes matching their sealed digest) and must carry the same generated_at; the link above still binds shard 0.
+  let allOptions: Record<string, unknown> = doc.options;
+  if (typeof view.hasSealedObject === "function") {
+    for (const shardKey of OPTIONS_SHARD_KEYS.slice(1)) {
+      if (!view.hasSealedObject(shardKey)) continue;
+      const shardText = await view.text([shardKey]);
+      if (shardText === null) return null;
+      let shard: unknown;
+      try { shard = JSON.parse(shardText); } catch { return null; }
+      if (!isRecord(shard) || shard.schema !== "v213-options-v2" || !isRecord(shard.options) || shard.generated_at !== doc.generated_at) return null;
+      allOptions = { ...shard.options, ...allOptions };
+    }
+  }
+  let validUntil = docTime + maxAgeMs;
   const groups = new Map<string, { row: CoverageObserved; tickers: Set<string>; asOf: number }>();
-  for (const [ticker, cycles] of Object.entries(doc.options)) {
+  for (const [ticker, cycles] of Object.entries(allOptions)) {
     if (!isRecord(cycles)) return null;  // a corrupt ticker entry makes the whole document unprovable
     if (!TICKER_KEY_RE.test(ticker)) continue;
     for (const period of ["weekly", "monthly"] as const) {  // no arbitrary period keys are interpreted
@@ -306,7 +320,7 @@ Promise<{ rows: CoverageObserved[]; validUntil: number } | null> {
       const entry = cycles[period];
       if (isRecord(entry) && typeof entry.unavailable === "string") continue;  // producer-declared unavailable stays unavailable
       const cycle = validateCoveredCallCycle(entry, now, doc.generated_at, period,
-        { sharedHistory: cycles._hv });
+        { sharedHistory: cycles._hv, maxAgeMs });
       if (!cycle || cycle.ticker !== ticker || !validInstant(cycle.timestamp) ||
           !admitPublicOption(cycle, now).ok) continue;  // strict ticker-key parity with Python coverage
       const base: CoverageObserved = { provider_id: cycle.provider_id as string, jurisdiction: cycle.jurisdiction as string, venue: cycle.venue as string,
@@ -319,7 +333,7 @@ Promise<{ rows: CoverageObserved[]; validUntil: number } | null> {
       group.tickers.add(ticker);
       if (stamp > group.asOf) { group.asOf = stamp; group.row.quote_as_of_max = cycle.timestamp; }
       groups.set(key, group);
-      validUntil = Math.min(validUntil, stamp + MAX_AGE_MS);
+      validUntil = Math.min(validUntil, stamp + maxAgeMs);
     }
   }
   const rows = [...groups.values()].map(group => ({ ...group.row, ticker_key_count: group.tickers.size })).sort((a, b) => codepointCompare(rowKey(a), rowKey(b)));
@@ -334,7 +348,7 @@ function sameObserved(left: readonly CoverageObserved[], right: readonly Coverag
 }
 
 /** Typed loader over the existing sealed lazy reader. Never reads an unsealed or cached value. */
-export async function loadOptionsCoverage(view: PublicSnapshotView, now: number = Date.now()): Promise<OptionsCoverageResult> {
+export async function loadOptionsCoverage(view: PublicSnapshotView, now: number = Date.now(), maxAgeMs: number = OPTIONS_MAX_AGE_DEFAULT_MS): Promise<OptionsCoverageResult> {
   if (view.integrity !== "sealed") return plain("SNAPSHOT_UNAVAILABLE");
   if (typeof view.hasSealedObject !== "function" || !view.hasSealedObject(OPTIONS_COVERAGE_KEY)) return plain("COVERAGE_ABSENT");
   const text = await view.text([OPTIONS_COVERAGE_KEY]);
@@ -356,15 +370,15 @@ export async function loadOptionsCoverage(view: PublicSnapshotView, now: number 
   if (!derived) return plain("COVERAGE_SCHEMA_INVALID");
   const generated = Date.parse(valid.generated_at);
   if (generated - now > FUTURE_SKEW_MS) return plain("COVERAGE_SCHEMA_INVALID");
-  if (now - generated > MAX_AGE_MS) return plain("COVERAGE_STALE", valid.generated_at);
+  if (now - generated > maxAgeMs) return plain("COVERAGE_STALE", valid.generated_at);
   let observedState: ObservedState;
   let observed: CoverageObserved[] | null;
-  let observedValidUntil = generated + MAX_AGE_MS;
+  let observedValidUntil = generated + maxAgeMs;
   if (valid.link === null) {
     observedState = "UNKNOWN_NO_OPTIONS_BODY";
     observed = null;
   } else {
-    const recomputed = await recomputeObserved(view, valid.link, now);
+    const recomputed = await recomputeObserved(view, valid.link, now, maxAgeMs);
     if (recomputed === null || !sameObserved(recomputed.rows, valid.observed)) {
       observedState = "UNKNOWN_LINK_OR_COUNT_MISMATCH";
       observed = null;
@@ -376,7 +390,7 @@ export async function loadOptionsCoverage(view: PublicSnapshotView, now: number 
   }
   const wrapper = plain("OK", valid.generated_at);
   ISSUED.set(wrapper, deepFreeze({
-    generated_at: valid.generated_at, issued_at: now, valid_until: generated + MAX_AGE_MS,
+    generated_at: valid.generated_at, issued_at: now, valid_until: generated + maxAgeMs,
     providers: derived.providers, jurisdictions: derived.jurisdictions, local_markets: derived.local_markets,
     observed_state: observedState, observed, observed_valid_until: observedValidUntil,
   }));
@@ -411,22 +425,22 @@ function paginate(lines: readonly string[]): string[][] | null {
   return pages.length <= MAX_PAGES ? pages : null;
 }
 
-function unavailable(status: string, generatedAt?: unknown): LineOutboundMessage[] {
+function unavailable(status: string, generatedAt?: unknown, maxAgeMs: number = OPTIONS_MAX_AGE_DEFAULT_MS): LineOutboundMessage[] {
   const known = status === "SNAPSHOT_UNAVAILABLE" || status === "COVERAGE_ABSENT" || status === "COVERAGE_STALE" ? status : "COVERAGE_SCHEMA_INVALID";
   const reason = known === "SNAPSHOT_UNAVAILABLE" ? "目前沒有已封存驗收的公開快照。"
     : known === "COVERAGE_ABSENT" ? "當輪已封存快照不含來源與缺口物件。"
-      : known === "COVERAGE_STALE" ? `來源與缺口物件已逾時（產生於 ${validInstant(generatedAt) ? generatedAt : "未知"}，超過 6 小時有效上限）。`
+      : known === "COVERAGE_STALE" ? `來源與缺口物件已逾時（產生於 ${validInstant(generatedAt) ? generatedAt : "未知"}，超過 ${optionsMaxAgeHoursText(maxAgeMs)} 小時有效上限）。`
         : "來源與缺口物件未通過驗證、與目錄不符或不是由本模組驗證簽發，已拒絕顯示。";
   return toMessages([[TITLE, `【注意】來源與缺口資訊暫不可用（${statusLabelZh(known)}）：${reason}`, "不以舊資料、快取或推測代替；沒有任何報價因此被視為可用。"]]);
 }
 
 /** Text presentation (both LINE modes). Only the module-private verified projection is printed, never a caller-held field. */
-export function buildOptionsCoverageMessages(result: OptionsCoverageResult, _isText = true): LineOutboundMessage[] {
+export function buildOptionsCoverageMessages(result: OptionsCoverageResult, _isText = true, maxAgeMs: number = OPTIONS_MAX_AGE_DEFAULT_MS): LineOutboundMessage[] {
   if (result === null || typeof result !== "object") return unavailable("COVERAGE_SCHEMA_INVALID");
   const projection = ISSUED.get(result);
-  if (!projection) return unavailable(result.status === "OK" ? "COVERAGE_SCHEMA_INVALID" : String(result.status), result.generated_at);
+  if (!projection) return unavailable(result.status === "OK" ? "COVERAGE_SCHEMA_INVALID" : String(result.status), result.generated_at, maxAgeMs);
   const now = Date.now();  // the real current clock, never a payload time
-  if (now > projection.valid_until || now < projection.issued_at - FUTURE_SKEW_MS) return unavailable("COVERAGE_STALE", projection.generated_at);
+  if (now > projection.valid_until || now < projection.issued_at - FUTURE_SKEW_MS) return unavailable("COVERAGE_STALE", projection.generated_at, maxAgeMs);
   let observed = projection.observed;
   let observedState = projection.observed_state;
   if (observed !== null && observed.length > 0

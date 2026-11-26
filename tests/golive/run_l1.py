@@ -404,7 +404,7 @@ def c00_setup():
     X["real_tasks"] = real_task_names()
     X["real_before"] = real_digest()
     X["clone_before"] = tree_hashes(X["clone"])
-    X["pkgdir_before"] = {p.name: sha_file(p) for p in X["zip"].parent.glob("investor-intelligence-3.4.2.*")}
+    X["pkgdir_before"] = {p.name: sha_file(p) for p in X["zip"].parent.glob("investor-intelligence-3.4.3.*")}
     check("package_sha", sha_file(X["zip"]) == X["sha"])
     # KV snapshot of the seeded fake (the rollback fixture)
     snap = S / "snap0"
@@ -516,7 +516,7 @@ def c03_install_main():
     if r["rc"] != 0:
         raise RuntimeError("install failed; later cases impossible")
     R = base / "V213Runtime"
-    man = json.loads((X["zip"].parent / "investor-intelligence-3.4.2.manifest.json").read_text(encoding="utf-8"))
+    man = json.loads((X["zip"].parent / "investor-intelligence-3.4.3.manifest.json").read_text(encoding="utf-8"))
     th = tree_hashes(R)
     bad = [f["path"] for f in man["files"] if th.get(f["path"]) != f["sha256"]]
     check("harness_independent_manifest_equal", not bad, bad[:3])
@@ -560,6 +560,18 @@ def c04_verify_is_readonly_and_detects_tampering():
     r = wrapper("Verify", base, T, pkg=False)
     check("verify_fails_on_unexpected_file", r["rc"] != 0 and "no_unexpected_runtime_files" in r["text"])
     stray.unlink()
+    # V343: wrangler's account cache subtree is exempt from the unexpected-file check, and nothing else under node_modules is
+    wcache = R / "cloud" / "node_modules" / ".cache" / "wrangler"
+    wcache.mkdir(parents=True, exist_ok=True)
+    (wcache / "wrangler-account.json").write_text("{}")
+    r = wrapper("Verify", base, T, pkg=False)
+    check("verify_allows_wrangler_cache_subtree", r["rc"] == 0 and "VERIFY PASS" in r["text"], r["text"][-300:])
+    other = R / "cloud" / "node_modules" / ".cache" / "other-stray.json"
+    other.write_text("{}")
+    r = wrapper("Verify", base, T, pkg=False)
+    check("verify_still_fails_on_other_node_modules_file", r["rc"] != 0 and "no_unexpected_runtime_files" in r["text"])
+    other.unlink()
+    shutil.rmtree(R / "cloud" / "node_modules" / ".cache", ignore_errors=True)
     ef = base / "V342State" / "publication-enabled.json"
     keep = ef.read_bytes()
     ef.write_bytes(keep.replace(b"runtime_root_sha256", b"runtime_root_sha257"))
@@ -689,7 +701,7 @@ def c06_first_cycle_from_empty_data():
     lg = ledger(base)
     check("c1_ledger_day_rolled_and_counts_launches", lg["utc_day"] == D1.isoformat() and lg["used"] == len(r["puts"]), lg)
     cd = cadence(base)
-    check("c1_cadence_slot_1_spent", cd and cd["scheduled_slots"] == [1] and cd["reserved_tries"] == 48, cd)
+    check("c1_cadence_slot_1_spent", cd and cd["scheduled_slots"] == [1] and cd["reserved_tries"] == 60, cd)
     # the objects of the new run are all present and self-consistent with the pointer
     d = kv.dump()["keys"]
     objs = [k for k in d if k.startswith("snapshot:%s:" % new)]
@@ -762,7 +774,7 @@ def c10_utc_rollover():
     (base / "V342State" / "put-ledger.json").write_text(json.dumps({"cap": 240, "schema": "V342_UTC_DAY_PUT_LEDGER_V1", "used": 240, "utc_day": prev}, sort_keys=True, separators=(",", ":")), encoding="ascii")
     cp = base / "V213Runtime/data/v342-publication/cadence-state.json"
     cp.parent.mkdir(parents=True, exist_ok=True)
-    cp.write_text(json.dumps({"recovery_count": 0, "reserved_tries": 144, "scheduled_slots": [1, 9, 17], "schema": "V342_SEC_CADENCE_V1", "utc_day": prev}, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+    cp.write_text(json.dumps({"recovery_count": 0, "reserved_tries": 180, "scheduled_slots": [1, 9, 17], "schema": "V342_SEC_CADENCE_V1", "utc_day": prev}, sort_keys=True, separators=(",", ":")), encoding="utf-8")
     r = cycle(base, clk(D2, "01:04"))
     new = base_cycle_checks(r, X["prior_run"], kv, "roll")
     lg = ledger(base)
@@ -815,7 +827,7 @@ def c12_persistent_5xx_fails_closed():
     check("5xx_pointer_not_written", not any(e["key"] == "snapshot:current" for e in r["puts"]) and pointer_run(kv) == X["prior_run"])
     lg = ledger(base)
     check("5xx_ledger_counts_all_launches", lg["used"] - u0 == len(r["puts"]), (lg["used"] - u0, len(r["puts"])))
-    check("5xx_bounded_by_cycle_cap", len(r["puts"]) <= 48, len(r["puts"]))
+    check("5xx_bounded_by_cycle_cap", len(r["puts"]) <= 60, len(r["puts"]))
 
 
 @case
@@ -925,7 +937,7 @@ def audit(tag):
     bad = [p for p in created if not any(re.match(a, p) for a in allowed)]
     check("audit_%s_all_created_files_in_declared_dirs" % tag, not bad, bad[:5])
     check("audit_%s_clone_unchanged" % tag, tree_hashes(X["clone"]) == X["clone_before"])
-    check("audit_%s_package_dir_unchanged" % tag, {p.name: sha_file(p) for p in X["zip"].parent.glob("investor-intelligence-3.4.2.*")} == X["pkgdir_before"])
+    check("audit_%s_package_dir_unchanged" % tag, {p.name: sha_file(p) for p in X["zip"].parent.glob("investor-intelligence-3.4.3.*")} == X["pkgdir_before"])
     real_after = real_digest()
     check("audit_%s_real_tasks_and_live_runtime_untouched" % tag, real_after == X["real_before"], real_after)
     # directories that production code may write inside the runtime: report them (informational in the evidence)

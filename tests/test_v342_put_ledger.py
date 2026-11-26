@@ -103,12 +103,12 @@ class InstallDayInitTests(LedgerBase):
   cadence_file=self.root/"data/v342-publication/cadence-state.json"
   cadence_file.parent.mkdir(parents=True)
   cadence_file.write_text(json.dumps({"schema":"V342_SEC_CADENCE_V1","utc_day":"2026-11-24","scheduled_slots":[1],
-   "recovery_count":0,"reserved_tries":48},sort_keys=True,separators=(",",":")),encoding="utf-8")
-  self.assertEqual(pl.cadence_seed(self.root,NOW),48)
+   "recovery_count":0,"reserved_tries":60},sort_keys=True,separators=(",",":")),encoding="utf-8")
+  self.assertEqual(pl.cadence_seed(self.root,NOW),60)
   with patch.dict(os.environ,{clock.ENV:"2026-11-24T01:02:00Z"}):
    self.path.unlink(missing_ok=True)
    self.assertEqual(pl.main(["init","--runtime-root",str(self.root)]),0)
-   self.assertEqual(self.used(),48)
+   self.assertEqual(self.used(),60)
  def test_cli_enable_requires_a_ledger_and_status_reports(self):
   with patch.dict(os.environ,{clock.ENV:"2026-11-24T01:02:00Z"}):
    self.assertEqual(pl.main(["enable","--runtime-root",str(self.root)]),1)

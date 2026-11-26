@@ -7,10 +7,14 @@ import { validateCoveredCallCycle, isValidUtcIsoInstant, type CoveredCallCycle }
 import { admitPublicOption, OPTION_RIGHTS_NOT_ADMITTED_ZH } from "./public-options-admission";
 import { withheldOptionCycles } from "./alpha-vantage-viewer";
 import { parseObjectMember, sealedHeader } from "./sealed-slice";
+import { OPTIONS_MAX_AGE_DEFAULT_MS } from "./options-max-age";
 
 export const QUOTES_KEY = "v213:quotes:v1";
 export const OPTIONS_KEY = "v213:options:v2";
-const MAX_AGE_MS = 6 * 3600_000;
+/** V3.4.3 option shards: the publisher splits the options document into at most three sealed bodies of <= 100 KB, all of schema
+ * v213-options-v2 with the same generated_at. OPTIONS_KEY (shard 0) always exists when options exist; a seal without the other two
+ * keys (every older seal) is read exactly as before. */
+export const OPTIONS_SHARD_KEYS = [OPTIONS_KEY, "v213:options:v2:s1", "v213:options:v2:s2"] as const;
 
 export interface DelayedQuote {
   symbol: string; price: number; previous_close: number | null; change_pct: number | null; currency: string | null;
@@ -23,7 +27,7 @@ export interface DelayedQuote {
 
 function fresh(generated: unknown, now: number): boolean {
   const time = typeof generated === "string" ? Date.parse(generated) : NaN;
-  return Number.isFinite(time) && now - time <= MAX_AGE_MS && time - now <= 300_000;
+  return Number.isFinite(time) && now - time <= OPTIONS_MAX_AGE_DEFAULT_MS && time - now <= 300_000;
 }
 
 /** The Yahoo Finance symbol for a listing in the identity directory. */
@@ -153,13 +157,13 @@ type OptionsDocument = { schema?: unknown; generated_at?: unknown; options?: Rec
  * (the full document is 1-2 MB; one question needs one entry; the member index of sealed-slice.ts is built once per isolate and digest). `undefined` = not decidable this way: the caller runs the unchanged
  * full-parse path, which stays the authority for every invalid, unusual or ambiguous shape. A non-owner view withholds an Alpha Vantage
  * derived underlying exactly as its json() does (alpha-vantage-viewer.ts). */
-async function optionsDocumentForKeys(view: PublicSnapshotView, keys: readonly string[]): Promise<OptionsDocument | undefined> {
+async function optionsDocumentForKeys(view: PublicSnapshotView, keys: readonly string[], storeKey: string = OPTIONS_KEY): Promise<OptionsDocument | undefined> {
   try {
-    const text = await view.text([OPTIONS_KEY]);
+    const text = await view.text([storeKey]);
     if (text === null) return undefined;
     const header = sealedHeader(text, "v213-options-v2", "options");
     if (header === undefined) return undefined;
-    const sealedSha256 = typeof view.sealedDigest === "function" ? view.sealedDigest(OPTIONS_KEY)?.sha256 : undefined;
+    const sealedSha256 = typeof view.sealedDigest === "function" ? view.sealedDigest(storeKey)?.sha256 : undefined;
     const options: Record<string, Record<string, unknown>> = {};
     for (const key of keys) {
       const member = parseObjectMember(text, header, key, sealedSha256);
@@ -180,6 +184,7 @@ export async function loadDetailedOptionObservation(
   candidateKeys: string | readonly string[],
   period: "weekly" | "monthly",
   now = Date.now(),
+  maxAgeMs: number = OPTIONS_MAX_AGE_DEFAULT_MS,
 ): Promise<DetailedOptionObservation> {
   if (view.integrity !== "sealed") {
     return { status: "SNAPSHOT_UNAVAILABLE", period };
@@ -205,15 +210,27 @@ export async function loadDetailedOptionObservation(
   if (docTime - now > 300_000) {
     return { status: "DOCUMENT_INVALID_OR_UNREADABLE", docGeneratedAt, period };
   }
-  if (now - docTime > MAX_AGE_MS) {
+  if (now - docTime > maxAgeMs) {
     return { status: "DOCUMENT_STALE", docGeneratedAt, period };
   }
   const keys = typeof candidateKeys === "string" ? [candidateKeys] : candidateKeys;
-  const matchedKey = keys.find(k => Object.hasOwn(doc.options!, k));
+  let source: NonNullable<OptionsDocument["options"]> = doc.options;
+  let matchedKey = keys.find(k => Object.hasOwn(source, k));
+  if (matchedKey === undefined && typeof view.hasSealedObject === "function") {
+    // Option shards (V3.4.3): only when the seal lists them; an older single-key seal never reaches this loop.
+    for (const shardKey of OPTIONS_SHARD_KEYS.slice(1)) {
+      if (!view.hasSealedObject(shardKey)) continue;
+      const shard = (await optionsDocumentForKeys(view, wanted, shardKey)) ?? await view.json<OptionsDocument>([shardKey]);
+      if (!shard || typeof shard !== "object" || shard.schema !== "v213-options-v2" || !shard.options || typeof shard.options !== "object"
+        || Array.isArray(shard.options) || shard.generated_at !== doc.generated_at) continue;
+      const hit = keys.find(k => Object.hasOwn(shard.options!, k));
+      if (hit !== undefined) { matchedKey = hit; source = shard.options; break; }
+    }
+  }
   if (matchedKey === undefined) {
     return { status: "TICKER_NOT_IN_SNAPSHOT", docGeneratedAt, period };
   }
-  const cycles = doc.options[matchedKey];
+  const cycles = source[matchedKey];
   if (!cycles || typeof cycles !== "object" || Array.isArray(cycles)) {
     // A present ticker whose value is not a cycle record is a corrupt document, not a missing period.
     return { status: "DOCUMENT_INVALID_OR_UNREADABLE", docGeneratedAt, period };
@@ -241,7 +258,7 @@ export async function loadDetailedOptionObservation(
   // The only caller that opts into the previous-session carry-forward basis (its own age, session and expiry rules live in the
   // validator); the coverage page and every format-only caller keep refusing it.
   const cycle = validateCoveredCallCycle(entry, now, docGeneratedAt, period,
-    { allowPreviousSession: true, sharedHistory: cycles._hv });
+    { allowPreviousSession: true, sharedHistory: cycles._hv, maxAgeMs });
   // OPTIONBIND1: the cycle must belong to the key it was selected under (exact string equality; no trim, case folding or alias
   // repair). A foreign cycle under this key is an invalid row, decided before rights admission, with no fallback to another key.
   if (!cycle || cycle.ticker !== matchedKey) {

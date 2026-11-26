@@ -14,6 +14,10 @@ TAIFEX government dataset 11320 is free with attribution only for daily end-of-d
 
 For the coverage-page transition, deploy the new Worker first, then synchronize the installed catalog and publish the next sealed snapshot. The new Worker accepts only the exact displayed projection of its current bundled catalog or the pinned `4065fbe` predecessor; observed quote admission remains governed by the current catalog. An old Worker with the new catalog is unsupported, so reversing this order can make the page unavailable. This ordering is a deployment requirement, not authorization to deploy.
 
+## 2026-11-26 v3.4.3: option sources restored for option cards only
+
+Operator decision `R/OPERATOR-DECISION-CARDS-V343-KEEP-V342-20261126.txt`: the three sources already admitted above (Yahoo Finance option chains, Nasdaq Nordic, Nasdaq US fallback) and the Alpha Vantage quote fallback of the builder run again in the 01/09/17Z publication run of v3.4.2/v3.4.3, only for the sealed option cards. Their catalog rows are unchanged (`operator_accepted_unlicensed`, no licence, no rights review claim); `v213:quotes:v1` stays unsealed and Top20 stays SEC-only with price NO_QUOTE. The Worker shows option cards up to 8 h 30 min after the observation.
+
 ## Mandatory admission conditions
 
 A production public option BID/ASK provider must satisfy all of the following at the same reviewed revision:

@@ -6,6 +6,7 @@ import {
 import { loadDetailedOptionObservation, loadOptionObservation, observationSymbol, optionStockholmQuery, optionTickerKeys } from "./market-observations";
 import { adrNote, adrRoute, GLOBAL_SOURCE_STATUS_COMMAND, isGlobalSourceStatusCommand, marketHasOptions, uncoveredReason } from "./option-routes";
 import { buildOptionsCoverageMessages, loadOptionsCoverage } from "./options-coverage";
+import { OPTIONS_MAX_AGE_DEFAULT_MS, optionsMaxAgeHoursText } from "./options-max-age";
 import { findUsIdentityConflict, parseIdentityRequest, resolveGlobalIdentity, type GlobalIdentityCatalog, type GlobalIdentityRecord } from "./global-identity";
 import { loadIdentityCatalogForQuery } from "./identity-shards";
 import { buildCoveredCallMessages, validateCoveredCallCycle } from "./covered-call";
@@ -227,7 +228,9 @@ function optionsUnsupportedStrategyHelp(ticker: string, strategy: string, isText
  * in the same request-pinned public view as Top20. No model or private fallback.
  * The primary macro home routes to TOP5 overview or shortfall report.
  */
-export async function v213PublicLineAnswer(env: Env, query: ParsedQuery): Promise<LineOutboundMessage[] | string | null> {
+export async function v213PublicLineAnswer(env: Env, query: ParsedQuery, answerOptions?: { readonly optionsMaxAgeMs?: number }): Promise<LineOutboundMessage[] | string | null> {
+  // The option-observation age limit is a per-call argument (6 h unless the caller, the v3.4.3 option path, passes its own).
+  const optionsMaxAgeMs = answerOptions?.optionsMaxAgeMs ?? OPTIONS_MAX_AGE_DEFAULT_MS;
   const isEnvText = env.V213_LINE_PRESENTATION === "text";
   // Trailing punctuation never changes a command ("TOP20。", "NVDA 每月期權！"; NFKC already folded full-width forms).
   const command = query.normalized.replace(/[\s。.!?~～]+$/u, "");
@@ -439,7 +442,7 @@ export async function v213PublicLineAnswer(env: Env, query: ParsedQuery): Promis
   // row from the sealed options body of the same snapshot; the formatter prints only that verified result. It adds no market support.
   if (isGlobalSourceStatusCommand(command)) {
     const view = await pinPublicSnapshot(env);
-    return buildOptionsCoverageMessages(await loadOptionsCoverage(view, Date.now()), true);
+    return buildOptionsCoverageMessages(await loadOptionsCoverage(view, Date.now(), optionsMaxAgeMs), true, optionsMaxAgeMs);
   }
 
   // --- Primary Options Entry: 期權 / 期權與個股快查 ---
@@ -638,8 +641,9 @@ export async function v213PublicLineAnswer(env: Env, query: ParsedQuery): Promis
         const label = period === "weekly" ? (isAlias && !periodRaw ? "每週期權（預設）" : "每週期權") : "每月期權";
         // Sealed delayed observations of the watch universe (US options and Nasdaq Stockholm options); a note (the ADR
         // route) is shown above the suggestion.
+        let notInSnapshotAt = "";
         const answer = async (keys: string[], shown: string, note: string | null): Promise<{ handled: boolean; messages: LineOutboundMessage[] | null }> => {
-          const detailed = await loadDetailedOptionObservation(view, keys, period, now);
+          const detailed = await loadDetailedOptionObservation(view, keys, period, now, optionsMaxAgeMs);
           if (detailed.status === "FOUND") {
             // CALLER-B2: the identity target is ONLY the exact matched key the FOUND loader guarantees (quote + matchedKey): no case
             // folding, no separator rewriting, no invented alias, no fallback to the typed or shown text.
@@ -717,7 +721,7 @@ export async function v213PublicLineAnswer(env: Env, query: ParsedQuery): Promis
             return { handled: true, messages: optionsUnavailableReport(displayTicker, period, reason, isText) };
           }
           if (detailed.status === "DOCUMENT_STALE") {
-            return { handled: true, messages: optionsUnavailableReport(shown, period, `期權快照已逾時（產生於 ${detailed.docGeneratedAt}，超過 6 小時有效上限）；已拒絕顯示過期報價。`, isText) };
+            return { handled: true, messages: optionsUnavailableReport(shown, period, `期權快照已逾時（產生於 ${detailed.docGeneratedAt}，超過 ${optionsMaxAgeHoursText(optionsMaxAgeMs)} 小時有效上限）；已拒絕顯示過期報價。`, isText) };
           }
           if (detailed.status === "DOCUMENT_INVALID_OR_UNREADABLE") {
             return { handled: true, messages: optionsUnavailableReport(shown, period, "封存期權物件無法驗證或讀取，已拒絕顯示。", isText) };
@@ -729,6 +733,7 @@ export async function v213PublicLineAnswer(env: Env, query: ParsedQuery): Promis
             return { handled: true, messages: optionsUnavailableReport(shown, period, "目前無已封存驗收之公開期權快照（OPTION_DATA_UNAVAILABLE）；殘留鍵不構成可用報價。", isText) };
           }
           // TICKER_NOT_IN_SNAPSHOT
+          if (typeof detailed.docGeneratedAt === "string") notInSnapshotAt = detailed.docGeneratedAt;
           return { handled: false, messages: null };
         };
 
@@ -768,7 +773,7 @@ export async function v213PublicLineAnswer(env: Env, query: ParsedQuery): Promis
           return viaSymbol.handled ? viaSymbol.messages
             : optionsUnavailableReport(ticker, period, `${symbol}（${record.venue}）：本輪封存資料沒有此掛牌的期權觀察。`, isText);
         }
-        return optionsUnavailableReport(ticker, period, `本輪封存快照未包含 ${ticker} 之期權觀察；不推估無報價標的。`, isText);
+        return optionsUnavailableReport(ticker, period, `本輪封存快照未包含 ${ticker} 之期權觀察（本輪期權資料未收錄${notInSnapshotAt ? `；期權資料時間 ${notInSnapshotAt}` : ""}）；不推估無報價標的。`, isText);
       }
       return optionsUnavailableReport(
         ticker,

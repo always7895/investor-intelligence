@@ -136,7 +136,7 @@ export async function lineFixture(options: FixtureOptions = {}) {
       return model.handler();
     }
     if (url.origin === "https://api.line.me" && url.pathname === "/v2/bot/message/reply") {
-      replies.push({ token: String(body.replyToken), text: (body.messages as Array<{ text: string }>).map((m) => m.text).join("\n") });
+      replies.push({ token: String(body.replyToken), text: (body.messages as Array<{ text?: string }>).map((m) => m.text ?? JSON.stringify(m)).join("\n") });
       return new Response("{}");
     }
     throw new Error("UNEXPECTED_SYNTHETIC_FRIEND_TRANSPORT");

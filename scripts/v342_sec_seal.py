@@ -9,21 +9,73 @@ OUT=SCRATCH/"data/v342-sec-core/output"
 import publish_sealed_snapshot as pub
 def sha(data:bytes):return hashlib.sha256(data).hexdigest()
 def jd(x):return json.dumps(x,ensure_ascii=False,separators=(",",":"),allow_nan=False)
-def main():
-    source=OUT/"v342-sec-growth-report.json"
-    report=json.loads(source.read_text(encoding="utf-8"))
-    if report["schema"]!="V342_SEC_GROWTH_TOP20_V2" or report.get("published") is not True or len(report["ranks"])!=20 or report.get("records")!=report["ranks"]:
-        raise ValueError("SEC_REPORT_INVALID")
-    # ASSEMBLY clock is independent of immutable annual filing/as-of evidence
-    utc=datetime.now(timezone.utc).replace(microsecond=0)
-    now=utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+OPTIONS_FILE=SCRATCH/"data/v342-options/market_quotes_options.json"
+OPTIONS_FILTERED=OUT/"v342-options-filtered.json"
+OPTION_KEYS=("v213:options:v2","v213:options-coverage:v1")
+def option_scope(report):
+    """Option keys kept in the sealed document: the 61 SEC cohort tickers, every Stockholm (.ST) key and the ADR map."""
+    keep={row["ticker"].upper() for row in report["universe"]}
+    try:
+        keep|={str(row["adr"]).upper() for row in json.loads((SCRATCH/"config/option-adr-map-v1.json").read_text(encoding="utf-8"))["listings"].values()}
+    except (OSError,ValueError,KeyError,TypeError):pass
+    return keep
+OPTION_BLOB_MAX_BYTES=100_000          # V343: each sealed option blob body stays at or below 100 KB
+def option_priority(report,keys):
+    """Stockholm (.ST) keys first, then the Top20 ranks in order, then the rest of the cohort and the ADR names."""
+    order={row["ticker"].upper():i for i,row in enumerate(report["ranks"])}
+    def rank(key):
+        up=str(key).upper()
+        return (0,0) if up.endswith(".ST") else (1,order[up]) if up in order else (2,0)
+    return sorted(keys,key=lambda k:(rank(k),str(k)))
+OPTION_SHARD_KEYS=("v213:options:v2","v213:options:v2:s1","v213:options:v2:s2")
+def option_lazy(report,now):
+    """{logical key: body} for the option keys, or {} (never raises: Top20 must not depend on options).
+
+    v213:quotes:v1 is deliberately NOT sealed (price stays NO_QUOTE). Observations older than 5 h or failing the
+    shared validators/rights admission yield no body (publish_sealed_snapshot.lazy_market_bodies). The options document
+    is split in priority order into at most three shards (v213:options:v2, :s1, :s2), each body <= OPTION_BLOB_MAX_BYTES; a
+    ticker that fits no shard is dropped (the Worker answers it with a reasoned "not covered this round" message). The coverage
+    object links shard 0 and counts the observed rows of every shard. No shard 0 = no option keys."""
+    try:
+        doc=json.loads(OPTIONS_FILE.read_text(encoding="utf-8"))
+        keep=option_scope(report)
+        all_options={k:v for k,v in doc["options"].items() if str(k).upper() in keep or str(k).upper().endswith(".ST")}
+        remaining=option_priority(report,all_options)
+        OUT.mkdir(parents=True,exist_ok=True)
+        lazy={}
+        for index,shard_key in enumerate(OPTION_SHARD_KEYS):
+            keys=list(remaining)
+            body=None
+            for _ in range(24):
+                if not keys:break
+                doc["options"]={k:all_options[k] for k in keys}
+                OPTIONS_FILTERED.write_text(jd(doc),encoding="utf-8")
+                body=pub.lazy_market_bodies(OPTIONS_FILTERED,now).get("v213:options:v2")
+                if not body:break
+                if len(body.encode("utf-8"))<=OPTION_BLOB_MAX_BYTES:break
+                body=None
+                keys=keys[:max(0,len(keys)-max(1,len(keys)//8))]
+            if not body:
+                if index==0:return {}
+                break
+            lazy[shard_key]=body
+            kept=set(json.loads(body)["options"])
+            remaining=[k for k in remaining if k not in kept]
+            if not remaining:break
+        lazy.update(pub.lazy_options_coverage_body(lazy["v213:options:v2"],now,tuple(lazy[k] for k in OPTION_SHARD_KEYS[1:] if k in lazy)))
+        coverage=lazy.get("v213:options-coverage:v1")
+        if coverage is None or len(coverage.encode("utf-8"))>OPTION_BLOB_MAX_BYTES or any(len(b.encode("utf-8"))>OPTION_BLOB_MAX_BYTES for b in lazy.values()):return {}
+        return lazy
+    except Exception:
+        return {}
+def write_run(report,source_bytes,now_dt,lazy,salt=""):
+    now=now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     pub.GENERATED_AT=now
     pub.PUBLISHED_DATA_AS_OF=now
     pub.PROMOTED_AT=now
     pub.CLAIMED_AT=now
-    token=sha(source.read_bytes())
-    suffix=token[:12]
-    run_id=utc.strftime("%Y%m%dT%H%M%SZ")+"-"+suffix
+    token=sha(source_bytes+salt.encode())
+    run_id=now_dt.strftime("%Y%m%dT%H%M%SZ")+"-"+token[:12]
     tx=token[:32]
     hold={"status":"INSUFFICIENT_EVIDENCE","reason":"NO_QUALIFIED_LEGACY_PRICE_DATA"}
     bodies={
@@ -46,27 +98,42 @@ def main():
            "claimed_at":now}
     bodies["v213:activation-claim"]=jd(claim)
     metadata={"run_id":run_id,"transaction_id":tx}
-    seal,sealdigest=pub.build_seal(bodies,metadata)
+    seal,sealdigest=pub.build_seal(bodies,metadata,lazy or None)
     pointer=pub.pointer_text(metadata,sealdigest)
     prefix="snapshot:"+run_id+":"
-    objects={prefix+key:bodies[key] for key in [*pub.OBJECT_KEYS,pub.MACRO_KEY]}
+    # Option blobs FIRST: the cycle uploads them before any eager object and may drop them.
+    objects={"blob:v1:"+pub._sha(body):body for body in (lazy or {}).values()}
+    objects.update({prefix+key:bodies[key] for key in [*pub.OBJECT_KEYS,pub.MACRO_KEY]})
     objects[prefix+pub.SEAL_KEY]=seal
-    # The original sync reads immutable objects and pointer separately;
-    # snapshot:current is uploaded LAST by the original signed syncer.
     directory=SCRATCH/"data/v342-snapshots"/run_id
     if directory.exists():raise RuntimeError("RUN_DIRECTORY_COLLISION")
     directory.mkdir(parents=True)
     (directory/"objects.json").write_text(jd(objects),encoding="utf-8")
     (directory/"pointer.raw.json").write_text(pointer,encoding="utf-8")
     summary={"schema":"V342_SEC_INSTALLED_SEAL_V1","run_id":run_id,"object_count":len(objects),
-             "eager_object_count":len(pub.OBJECT_KEYS)+1,"seal_sha256":sealdigest,
-             "report_sha256":sha(source.read_bytes()),"real_kv_puts":0,
+             "eager_object_count":len(pub.OBJECT_KEYS)+1,"option_blob_count":len(lazy or {}),"seal_sha256":sealdigest,
+             "report_sha256":sha(source_bytes),"real_kv_puts":0,
              "real_cloudflare_calls":0,"publish_authorized":False,
              "required_runtime_checks":"CADENCE_AND_ORIGINAL_SIGNED_ALLOWANCE_ACCOUNT_PUT_CAP"}
-    (directory/"summary.json").write_text(jd(summary)+"\n",encoding="utf-8")
+    (directory/"summary.json").write_text(jd(summary)+chr(10),encoding="utf-8")
+    return directory,len(objects)
+def main():
+    source=OUT/"v342-sec-growth-report.json"
+    report=json.loads(source.read_text(encoding="utf-8"))
+    if report["schema"]!="V342_SEC_GROWTH_TOP20_V2" or report.get("published") is not True or len(report["ranks"])!=20 or report.get("records")!=report["ranks"]:
+        raise ValueError("SEC_REPORT_INVALID")
+    # ASSEMBLY clock is independent of immutable annual filing/as-of evidence
+    utc=datetime.now(timezone.utc).replace(microsecond=0)
+    data=source.read_bytes()
+    lazy=option_lazy(report,utc)
+    primary,count=write_run(report,data,utc,lazy)
+    latest={"local_seal_relative":str(primary.relative_to(SCRATCH)),"local_object_count":count,"real_puts":0}
+    if lazy:
+        # SEC-only fallback seal (15 objects) used when the option blobs cannot be uploaded; own run id.
+        fallback,_=write_run(report,data,utc,{},salt="V343-NO-OPTIONS")
+        latest["fallback_seal_relative"]=str(fallback.relative_to(SCRATCH))
     OUT.mkdir(parents=True,exist_ok=True)
-    (OUT/"v342-seal-latest.json").write_text(jd({"local_seal_relative":str(directory.relative_to(SCRATCH)),
-                    "local_object_count":len(objects),"real_puts":0})+"\n",encoding="utf-8")
+    (OUT/"v342-seal-latest.json").write_text(jd(latest)+chr(10),encoding="utf-8")
     print(json.dumps({"status":"SEALED_OFFLINE_HOLD","eager":len(pub.OBJECT_KEYS)+1,
-                      "local_objects":len(objects),"real_puts":0}))
+                      "local_objects":count,"option_keys":len(lazy),"real_puts":0}))
 if __name__=="__main__":main()

@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,9 +36,21 @@ import v342_cadence as cadence
 import v342_clock as clock
 import v342_put_ledger as put_ledger
 import sync_sealed_snapshot_kv as sync
+import time
 
 ROOT=Path(__file__).resolve().parents[1]
 RUN_ID=re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{12}$")
+OPTION_BLOBS_MAX=cadence.OPTION_BLOBS            # up to three options shards plus the coverage object
+MARKET_PUTS_MAX=cadence.MARKET_PUTS_PER_CYCLE     # four option blobs, retry inclusive (market partition)
+OPTIONS_STEP_SECONDS=1320
+# Hard slot time budget (V343-R2). The scheduled task limit is 55 min (3300 s); refresh (600 s) + options (1320 s) +
+# assemble (90 s) alone is 2010 s, so the budget bounds the optional work: the options step gets only what is left
+# after reserving TAIL_RESERVE_SECONDS for assemble, blob upload and the sync with its retries, and option blobs are
+# uploaded only while the elapsed time is below OPTIONS_PUBLISH_DEADLINE_SECONDS (else the SEC-only seal is published).
+SLOT_BUDGET_SECONDS=3000
+TAIL_RESERVE_SECONDS=1000
+OPTIONS_MIN_SECONDS=120
+OPTIONS_PUBLISH_DEADLINE_SECONDS=2300
 class CycleDenied(RuntimeError):pass
 
 def runtime_root(root:Path|None=None)->Path:
@@ -62,7 +75,7 @@ def config(root:Path)->dict:
         x.get("publication_utc_hours")!=list(cadence.UTC_SLOTS) or
         x.get("max_scheduled_publish_slots_per_utc_day")!=3 or
         x.get("max_signed_recovery_slots_per_utc_day")!=2 or
-        x.get("retry_inclusive_puts_per_cycle")!=48 or
+        x.get("retry_inclusive_puts_per_cycle")!=cadence.PUTS_PER_CYCLE or
         x.get("conservative_partition_total_upper_bound")!=840 or
         x.get("minimum_margin")!=110 or
         proof["deterministic_partition_worst_case_daily"]!=840):
@@ -123,6 +136,75 @@ def real_refresh(root:Path)->None:
              "-File",str(root/"scripts/run_v342_sec_refresh.ps1")]
     invoke_step(command,root,seconds=600)
 
+def real_options(root:Path,*,seconds:int=OPTIONS_STEP_SECONDS)->bool:
+    """V343 best-effort option observations (Yahoo, Nasdaq Nordic/US, Alpha Vantage fallback) for option cards only.
+
+    Runs only inside the publication slot, as a separate process WITHOUT the SEC network guard (the guard stays on
+    for every SEC step). Any failure is swallowed: Top20 never depends on it. No stream, key or path is exposed."""
+    # The only environment switch besides the clock, and it can only TIGHTEN (skip the step): the offline
+    # test harness sets it so no test ever reaches an option source. Production never sets it.
+    if os.environ.get("V343_OPTIONS_DISABLED")=="1":return False
+    target=root/"data/v342-options/market_quotes_options.json"
+    try:
+        target.parent.mkdir(parents=True,exist_ok=True)
+        target.unlink(missing_ok=True)
+        invoke_step([sys.executable,"-B",str(root/"scripts/build_market_quotes_options.py"),
+                     "--output",str(target),"--if-older-than-hours","0"],root,seconds=max(1,min(OPTIONS_STEP_SECONDS,int(seconds))))
+        return target.is_file()
+    except (CycleDenied,subprocess.TimeoutExpired,OSError,ValueError):
+        return False
+
+def run_object_count(run:Path)->int:
+    try:return len(json.loads((run/"objects.json").read_text(encoding="utf-8")))
+    except (OSError,ValueError):return 0
+
+def fallback_run(root:Path,run:Path)->Path|None:
+    """SEC-only 15-object sibling seal written next to a 17-to-19-object seal, or None."""
+    try:
+        info=json.loads((root/"data/v342-sec-core/output/v342-seal-latest.json").read_text(encoding="utf-8"))
+        relative=info.get("fallback_seal_relative")
+        if relative is None:return None
+        other=(root/relative).resolve()
+        if root not in other.parents or not RUN_ID.fullmatch(other.name) or other==run:return None
+        return other if other.is_dir() else None
+    except (OSError,ValueError,TypeError,KeyError):
+        return None
+
+def upload_option_blobs(root:Path,run:Path)->bool:
+    """Blob-first: PUT and read back the option blobs under the market partition only, record them in the blob
+    ledger so the main sync reuses them (still read back live). False = nothing was relied upon; drop them."""
+    objects=json.loads((run/"objects.json").read_text(encoding="utf-8"))
+    blobs=[(k,v) for k,v in objects.items() if k.startswith(sync.BLOB_PREFIX)]
+    if not blobs:return True
+    budget=write_policy.PublicationWriteBudget(sync.LEDGER.with_name("ranking-kv-write-budget.json"))
+    reservation=write_policy.PublicationWriteReservation(budget,{"market":MARKET_PUTS_MAX})
+    staged=run/".kv-stage-blobs"
+    gate=put_ledger.PutGate(root)
+    sync.ACTIVE_PUT_GATE=gate
+    sync.ACTIVE_WRITE_BUDGET=budget
+    sync.ACTIVE_WRITE_RESERVATION=reservation
+    try:
+        if not reservation.authorize(datetime.now(timezone.utc)):return False
+        reservation.select("market")
+        staged.mkdir(exist_ok=True)
+        ledger=sync.load_ledger()
+        for index,(key,body) in enumerate(blobs):
+            fp=staged/("blob-%d.bin"%index)
+            fp.write_bytes(body.encode("utf-8"))
+            if not sync.client_put(key,fp,sync.BLOB_TTL_SECONDS):return False
+            live=sync.client_get(key)
+            if live is None or sync.sha(live)!=sync.sha(body):return False
+            ledger[key[len(sync.BLOB_PREFIX):]]=time.time()
+        sync.save_ledger(ledger)
+        return True
+    except (OSError,ValueError,KeyError,TypeError,sync.WriteBudgetUnavailable):
+        return False
+    finally:
+        sync.ACTIVE_PUT_GATE=None
+        sync.ACTIVE_WRITE_RESERVATION=None
+        sync.ACTIVE_WRITE_BUDGET=None
+        shutil.rmtree(staged,ignore_errors=True)
+
 def real_assemble(root:Path)->Path:
     invoke_step([sys.executable,"-B",str(root/"scripts/v342_sec_universe.py")],root,seconds=45)
     invoke_step([sys.executable,"-B",str(root/"scripts/v342_sec_seal.py")],root,seconds=45)
@@ -143,7 +225,7 @@ def valid_plan(run:Path)->tuple[dict,str,int]:
         objects=json.loads((run/"objects.json").read_text(encoding="utf-8"))
         ptr=(run/"pointer.raw.json").read_text(encoding="utf-8")
         pointer=json.loads(ptr)
-        if not RUN_ID.fullmatch(str(pointer.get("run_id",""))) or len(objects)!=15:
+        if not RUN_ID.fullmatch(str(pointer.get("run_id",""))) or len(objects) not in (15,17,18,19):
             raise ValueError()
         parts=products.parts(objects,pointer)
         rank=carry.ranking_from_objects(objects,pointer)
@@ -161,12 +243,20 @@ def valid_plan(run:Path)->tuple[dict,str,int]:
             source=datetime.fromisoformat(meta[key].replace("Z","+00:00"))
             if not 0 <= (age-source).total_seconds() <= 90*60:raise ValueError()
         plan=products.write_plan(objects,pointer,{},datetime.now(timezone.utc),attempts=3)
-        attempts=sum(plan["counts"].values())
-        if attempts<=0 or attempts>cadence.PUTS_PER_CYCLE:
+        # Partitions are checked separately: ranking keeps the v3.4.2 bound; the option blobs (market) add at most 12 retry-inclusive PUTs.
+        ranking,market=plan["counts"]["ranking"],plan["counts"]["market"]
+        if (ranking<=0 or ranking>cadence.RANKING_PUTS_PER_CYCLE or market>MARKET_PUTS_MAX or
+            (len(objects)==15 and market!=0) or (len(objects)>15 and market!=(len(objects)-15)*cadence.RETRY_ATTEMPTS)):
             raise ValueError()
-        return objects,ptr,attempts
+        return objects,ptr,ranking
     except (ValueError,KeyError,TypeError,OSError,OverflowError):
         raise CycleDenied("V342_SNAPSHOT_PLAN_INVALID") from None
+
+def checked_plan(run:Path)->int:
+    _,_,attempts=valid_plan(run)
+    if attempts>cadence.RANKING_PUTS_PER_CYCLE:
+        raise CycleDenied("V342_PLAN_OVER_CADENCE_PER_CYCLE")
+    return attempts
 
 def actual_sync(root:Path,run:Path)->dict:
     # IN-PROCESS unchanged sync; its PUT launches are gated by the enable file and
@@ -227,23 +317,43 @@ def cycle(root:Path|None=None,*,mode:str="scheduled",now:datetime|None=None)->di
         raise CycleDenied("V342_CADENCE_ADMISSION_REFUSED") from None
     if decision!="ADMITTED_RESERVED":
         raise CycleDenied("V342_CADENCE_ALREADY_SPENT")
+    started=time.monotonic()
     real_refresh(root)
+    left=SLOT_BUDGET_SECONDS-TAIL_RESERVE_SECONDS-(time.monotonic()-started)
+    if left>=OPTIONS_MIN_SECONDS:real_options(root,seconds=int(left))
     run=real_assemble(root)
     if not run.is_dir() or root not in run.resolve().parents:
         raise CycleDenied("V342_STAGED_RUN_OUT_OF_ROOT")
-    _,_,attempts=valid_plan(run)
+    # An option-caused rejection (object set, counts, cadence bound) must not spend the slot while a valid
+    # 15-object SEC-only fallback seal exists: Top20 never depends on the options.
+    try:
+        attempts=checked_plan(run)
+    except CycleDenied:
+        other=fallback_run(root,run) if run_object_count(run)>15 else None
+        if other is None:raise
+        run=other
+        attempts=checked_plan(run)
     # Never cross a UTC-day boundary between slot reservation and PUTs.
     if cadence.utc(clock.now()).date()!=now.date():
         raise CycleDenied("V342_SLOT_DAY_CHANGED")
-    if attempts>cadence.PUTS_PER_CYCLE:
-        raise CycleDenied("V342_PLAN_OVER_CADENCE_PER_CYCLE")
+    # Option blobs first (market partition). If they cannot be uploaded (or the time budget is spent), publish the
+    # SEC-only 15-object seal.
+    options_published=False
+    if run_object_count(run)>15:
+        if time.monotonic()-started<=OPTIONS_PUBLISH_DEADLINE_SECONDS and upload_option_blobs(root,run):
+            options_published=True
+        else:
+            other=fallback_run(root,run)
+            if other is None:raise CycleDenied("V342_OPTION_FALLBACK_UNAVAILABLE")
+            run=other
+            attempts=checked_plan(run)
     # Slot is already durably reserved. Every PUT launch re-checks the enable
     # file and reserves the UTC-day PUT ledger; partition budgets are unchanged.
     response=actual_sync(root,run)
     if response.get("status")!="PUBLISHED_READBACK_CONFIRMED" or response.get("pointer_state")!="READBACK_CONFIRMED":
         raise CycleDenied("V342_POINTER_UNCONFIRMED")
     return {"status":"PUBLISHED_READBACK_CONFIRMED","publication_attempted":True,
-            "kv_plan_max":attempts,"pointer_state":"READBACK_CONFIRMED","source":"SEC_ACC_BOUND",
+            "kv_plan_max":attempts,"pointer_state":"READBACK_CONFIRMED","source":"SEC_ACC_BOUND","options_published":options_published,
             "real_sync":bool(response.get("real_sync",False))}
 
 def main(argv=None)->int:

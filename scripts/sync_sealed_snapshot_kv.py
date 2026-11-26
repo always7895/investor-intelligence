@@ -242,6 +242,22 @@ def _error_summary(p: subprocess.CompletedProcess) -> str:
     return classify_cli_error(p.stdout, p.stderr)
 
 
+CRLF = chr(13) + chr(10)
+
+
+def _blob_already_present(args: list[str]) -> bool:
+    """True only for a blob:v1: key whose live value equals the staged file (a GET, never a PUT; any doubt = False)."""
+    try:
+        key = args[3]
+        if not key.startswith(BLOB_PREFIX) or "--path" not in args:
+            return False
+        want = Path(args[args.index("--path") + 1]).read_bytes().decode("utf-8")
+        got = _run_cli(["kv", "key", "get", key, "--namespace-id", NS, REMOTE])
+        return got.returncode == 0 and got.stdout.rstrip(CRLF) == want.rstrip(CRLF)
+    except (OSError, ValueError, IndexError, UnicodeError, CliUnavailable, WriteBudgetUnavailable, AllowanceRejected, subprocess.SubprocessError):
+        return False
+
+
 def _run_with_retry(args: list[str]) -> subprocess.CompletedProcess:
     global TOTAL_ATTEMPTS, PUT_ATTEMPTS, LAST_ADMISSION_REASON
     launched = 0
@@ -284,6 +300,13 @@ def _run_with_retry(args: list[str]) -> subprocess.CompletedProcess:
         if p.returncode == 0:
             break
         LAST_ERROR[:] = [category]
+        # V343: a blob PUT that ended in a transient answer (504, code 7009, timeout, network) may still have landed.
+        # Read the key back BEFORE any retry: identical bytes there mean done, and no second PUT is launched.
+        if is_put and category in TRANSIENT_CATEGORIES and _blob_already_present(args):
+            p = subprocess.CompletedProcess(args, 0, "", "")
+            LAST_CALL.update(attempts=launched, exit_code=0, error_category="NONE")
+            LAST_ERROR.clear()
+            break
         # Quota/UNKNOWN/local launch failures are terminal. A named transient and a
         # rejected credential (AUTH_RETRY_SECONDS) get bounded retries; there is no credential/account fallback.
         rejected = _credential_rejected(category, p)
