@@ -68,6 +68,29 @@ def option_lazy(report,now):
         return lazy
     except Exception:
         return {}
+def macro_file():
+    """Industry rotation document written by v342_cycle.real_macro (BLS PPI + SEC XBRL + TWSE/TPEx), inside the runtime root."""
+    return SCRATCH/"data/v342-macro/industry_rotation_latest.json"
+MACRO_BODY_MAX_BYTES=100_000           # V344: the sealed macro industry body stays at or below 100 KB
+def macro_body(now_stamp):
+    """Real macro industry body (the v3.4.0 builder over the fresh rotation file), or None. NEVER raises: the SEC core must not
+    depend on it, and None seals the honest hold object instead (the Worker then shows the honest macro card).
+
+    The rotation's company ranking is left out (the v3.4.0 potential ranking is a later wave), so no potential_ranking is sealed.
+    A body above the limit first drops the deep analyses; still above = None. Same object key, so the eager count stays 14."""
+    try:
+        builder=pub.macro_builder
+        candidates,deep,rotation=builder.load_rotation_candidates(macro_file())
+        if rotation is None:return None
+        scoped={k:v for k,v in rotation.items() if k!="company_ranking"}
+        qualified,disqualified=builder.evaluate_candidates(candidates)
+        for analyses in (deep,{}):
+            doc=builder.build_macro_overview_output(qualified,disqualified,deep_analyses=analyses,rotation=scoped,generated_at=now_stamp)
+            body=jd(doc)
+            if len(body.encode("utf-8"))<=MACRO_BODY_MAX_BYTES:return body
+        return None
+    except Exception:
+        return None
 def write_run(report,source_bytes,now_dt,lazy,salt=""):
     now=now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     pub.GENERATED_AT=now
@@ -78,6 +101,7 @@ def write_run(report,source_bytes,now_dt,lazy,salt=""):
     run_id=now_dt.strftime("%Y%m%dT%H%M%SZ")+"-"+token[:12]
     tx=token[:32]
     hold={"status":"INSUFFICIENT_EVIDENCE","reason":"NO_QUALIFIED_LEGACY_PRICE_DATA"}
+    macro=macro_body(now)
     bodies={
         "v21:top20:latest":"[]",
         "scores:latest":"{}",
@@ -91,7 +115,7 @@ def write_run(report,source_bytes,now_dt,lazy,salt=""):
         "v213:top20-report:latest":jd(report),
         "v213:source-federation:latest":jd(hold),
         "v213:source-independence:latest":jd(hold),
-        pub.MACRO_KEY:jd(hold)}
+        pub.MACRO_KEY:macro if macro is not None else jd(hold)}
     assert all(key in bodies for key in pub.OBJECT_KEYS if key!="v213:activation-claim")
     claim={"schema_version":1,"transaction_id":tx,"run_id":run_id,
            "payload_digests":{name:pub._sha(bodies[pub.PAYLOAD_OBJECT[name]]) for name in pub.PAYLOAD_NAMES},
@@ -112,6 +136,7 @@ def write_run(report,source_bytes,now_dt,lazy,salt=""):
     (directory/"pointer.raw.json").write_text(pointer,encoding="utf-8")
     summary={"schema":"V342_SEC_INSTALLED_SEAL_V1","run_id":run_id,"object_count":len(objects),
              "eager_object_count":len(pub.OBJECT_KEYS)+1,"option_blob_count":len(lazy or {}),"seal_sha256":sealdigest,
+             "macro_body_sealed":macro is not None,"macro_body_bytes":len(macro.encode("utf-8")) if macro is not None else 0,
              "report_sha256":sha(source_bytes),"real_kv_puts":0,
              "real_cloudflare_calls":0,"publish_authorized":False,
              "required_runtime_checks":"CADENCE_AND_ORIGINAL_SIGNED_ALLOWANCE_ACCOUNT_PUT_CAP"}

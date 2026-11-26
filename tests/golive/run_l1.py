@@ -404,7 +404,7 @@ def c00_setup():
     X["real_tasks"] = real_task_names()
     X["real_before"] = real_digest()
     X["clone_before"] = tree_hashes(X["clone"])
-    X["pkgdir_before"] = {p.name: sha_file(p) for p in X["zip"].parent.glob("investor-intelligence-3.4.3.*")}
+    X["pkgdir_before"] = {p.name: sha_file(p) for p in X["zip"].parent.glob("investor-intelligence-3.4.4.*")}
     check("package_sha", sha_file(X["zip"]) == X["sha"])
     # KV snapshot of the seeded fake (the rollback fixture)
     snap = S / "snap0"
@@ -516,7 +516,7 @@ def c03_install_main():
     if r["rc"] != 0:
         raise RuntimeError("install failed; later cases impossible")
     R = base / "V213Runtime"
-    man = json.loads((X["zip"].parent / "investor-intelligence-3.4.3.manifest.json").read_text(encoding="utf-8"))
+    man = json.loads((X["zip"].parent / "investor-intelligence-3.4.4.manifest.json").read_text(encoding="utf-8"))
     th = tree_hashes(R)
     bad = [f["path"] for f in man["files"] if th.get(f["path"]) != f["sha256"]]
     check("harness_independent_manifest_equal", not bad, bad[:3])
@@ -937,7 +937,7 @@ def audit(tag):
     bad = [p for p in created if not any(re.match(a, p) for a in allowed)]
     check("audit_%s_all_created_files_in_declared_dirs" % tag, not bad, bad[:5])
     check("audit_%s_clone_unchanged" % tag, tree_hashes(X["clone"]) == X["clone_before"])
-    check("audit_%s_package_dir_unchanged" % tag, {p.name: sha_file(p) for p in X["zip"].parent.glob("investor-intelligence-3.4.3.*")} == X["pkgdir_before"])
+    check("audit_%s_package_dir_unchanged" % tag, {p.name: sha_file(p) for p in X["zip"].parent.glob("investor-intelligence-3.4.4.*")} == X["pkgdir_before"])
     real_after = real_digest()
     check("audit_%s_real_tasks_and_live_runtime_untouched" % tag, real_after == X["real_before"], real_after)
     # directories that production code may write inside the runtime: report them (informational in the evidence)

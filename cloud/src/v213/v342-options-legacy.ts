@@ -12,10 +12,13 @@ import type { StorageEnv } from "../storage";
 import { V342_OPTIONS_MAX_AGE_MS } from "./options-max-age";
 import { parseQuery } from "../core";
 import { OPTIONS_SHARD_KEYS, optionTickerKeys } from "./market-observations";
+import { GLOBAL_SOURCE_STATUS_COMMAND, isGlobalSourceStatusCommand } from "./option-routes";
 
 type Env=StorageEnv&{V213_LINE_PRESENTATION?:string};
 // V343: the SEC-only Worker publishes every 8 h, so the v342 option path accepts data up to 8 h 30 min old.
 const MAX_OPTIONS_AGE_MS=V342_OPTIONS_MAX_AGE_MS;
+const OPTION_EDUCATION=/^(?:期權教學|期權策略教學|期權教學範例|期權策略範例)(?:\s+[a-zA-Z0-9_\u4e00-\u9fa5]+)?(?:\s*文字)?$/i;
+const GLOBAL_STATUS_ALIAS=/^(?:全球期權來源狀態|全球期权来源状态)(?:\s*文字)?$/;
 export function v342IsLegacyOptionRequest(query:ParsedQuery):boolean{
  const t=query.normalized;
  return /期權|期权|選擇權|选择权|covered\s*call|options?|option\s*data|全球期權/.test(t.toLowerCase());
@@ -39,6 +42,14 @@ export function v342OriginalOptionsSourceStatus(body:unknown,now=Date.now()):{
 export async function v342LegacyOptionsAnswer(env:Env,query:ParsedQuery):
  Promise<LineOutboundMessage[]|string|null>{
  if(!v342IsLegacyOptionRequest(query))return null;
+ const command=query.normalized.replace(/[\s。.!?~～]+$/u,"");
+ // Static educational cards and the metadata-only global coverage status work even when option observations are absent or stale.
+ if(OPTION_EDUCATION.test(command)||isGlobalSourceStatusCommand(command)||GLOBAL_STATUS_ALIAS.test(command)){
+  const mapped=GLOBAL_STATUS_ALIAS.test(command)
+   ? {...query,normalized:GLOBAL_SOURCE_STATUS_COMMAND+(/文字\s*$/i.test(command)?" 文字":"")}
+   : query;
+  return v213PublicLineAnswer(env as Parameters<typeof v213PublicLineAnswer>[0],mapped,{optionsMaxAgeMs:V342_OPTIONS_MAX_AGE_MS});
+ }
  const view=await pinPublicSnapshot(env);
  if(view.integrity!=="sealed")
   return "原有期權資料未取得有效封存，報價與覆蓋率不可驗證；不把舊資料冒充當輪資訊。";

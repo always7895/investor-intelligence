@@ -1,27 +1,29 @@
-# Current source and release status / 目前狀態
+# Current State / 目前狀態 (handoff)
 
-Rewritten each task; history lives in Git and receipts.
+Facts only; history lives in Git and receipts.
 
-## Source
+## Live & Candidate
+- Live: **v3.4.3** Worker `7ccfdbba` (deployed 2026-11-26 15:13Z; prior `1f16e7c5`; backup `D:\golive-backup\20261126T1520Z-v343`). Task `InvestorIntelligenceSealedFreshness` publishes UTC 01/09/17 (PUT ledger cap 240/day). Push off; all friends keep access.
+- Branches: `v3.4.2` and `v3.4.3` (2aeb8db) are local, unpushed; `main` is still v3.3.0. Push/merge/tag/release wait for a passing owner LINE test.
+- Candidate: **v3.4.4** (T01 UI restore 1, scratch-V344, not deployed). Package `investor-intelligence-3.4.4.zip` sha256 in sibling `SHA256SUMS`.
 
-- Product **v3.4.2** live; **v3.4.3** is a candidate on branch `v3.4.3` (not deployed). v3.4.2: AI-free SEC-core Top20, re-ranked unattended. Branch `v3.4.2` (local, not yet pushed); `main` is still v3.3.0 (merge, tags and releases need an explicit operator ask).
-- v3.4.2 (live) package ZIP sha256 `b2ae53369c55893834460c7bd5ae5d487411abe534f93a80a03577fed3fa570f`; the v3.4.3 package hash is in the `SHA256SUMS` next to its ZIP, not in the tree. Installed runtime `%LOCALAPPDATA%/InvestorIntelligence/V213Runtime`; wire `product_version` unchanged.
-- Acceptance: master plus independent reviewer on the same snapshot; receipts live outside Git. Earlier candidate status: `git show 38860e7:state/STATUS.md`.
+## Works on LINE
+- Live v3.4.3: company Flex card (`Top20 公司 <T>`), bare tickers (`AAOI`, `sive.st`), US/Stockholm option cards (8 h 30 min window), manual option calculator, Top20 text, notification status, friend access.
+- Added in v3.4.4 candidate: Top20 Flex carousels (NO_QUOTE, honest `未提供`), macro industry Flex cards (`宏觀產業分析`, `TOP5產業總覽`, `宏觀產業卡片 <id>`, `宏觀產業深度化分析 <id>`, `當輪產業分布`, `宏觀資料說明`, `產業爆發榜`; honest `本輪資料未收錄` card when absent/stale), rich-menu routes (`選單`, `功能導覽`, `期權教學`, `全球期權來源狀態`, `系統狀態`, `瓶頸詳情 <T>`, `<T> 詳情`), dynamic `/health` `sweden` flag.
 
-## Live
+## Missing (restored in T02–T17)
+- T02: cadence re-partition, PUT-ledger cap migration, wider lazy-key limits, off-slot collector runner, provider rights pins.
+- T03–T05: quarterly SEC revenue, non-US fundamentals (TW/KR/JP/EU), Yahoo daily prices/returns + ECB FX + ADR ratios.
+- T06–T08: revenue, order (RPO/claims), and price-growth estimate ladders (zero blank numbers).
+- T09–T13: survivorship-safe Serenity rules, Leopold 13F-HR, full SEC-listed universe (~10,400) auto-rotation, deep company cards, global identity shards/zh names/reports/潛力榜.
+- T14–T17: owner-only failure push, minimal docs cleanup, estimate scorecard, global options & TAIFEX on LINE.
 
-- v3.4.2 live since 2026-11-26 08:39Z. 24 h soak (three slots) in progress; result goes here when read.
-- Task `InvestorIntelligenceSealedFreshness` runs hourly and publishes only at 01/09/17 UTC: 16 KV PUTs per cycle, daily PUT ledger cap 240, KV account ceiling 950/day. The Worker answers reports up to 14 h old.
-- LINE: Top20 and company text for the owner and friends (access mode carried from live). Free-form Q&A removed; push disabled. Known gap: option cards, company card and bare ticker are absent (the v3.4.2 seal carries no option blobs).
-- Tasks kept: `InvestorDailyBriefing`, `TaifexOptionsEod`. The v3.3.0 runtime is the rollback backup.
+## Next Subtask
+- **T02 (v3.4.5 Platform capacity)** per `_workspace/work/out/PLAN-V35-RESTORE-V3.md`: after T01 (v3.4.4) L1 + Carbon review + Worker-first deploy + passing owner LINE test.
 
-## In progress
-
-- **v3.4.3 (candidate; not deployed)** (operator 2026-11-26, v3.4.2 stays live meanwhile): option cards for US, Swedish and HV options (Yahoo US options, Nasdaq Nordic, Alpha Vantage quote fallback, option cards only), company Flex card, bare ticker returns the card. Path: executor, tests, Carbon review, master acceptance, Worker-first deploy.
-- **v3.5 restore** (`PLAN-V35-RESTORE-V3`, outside Git): waves W0 (budget and audience gate), W1 (= v3.4.3), W2a (13F, revenue trend, RPO, Flex, reports), W2b (industry rotation), W2c (Serenity/Leopold rule engine, AI-free, point-in-time validated), W3 (prices, consensus, non-US names), W4 (global options, TAIFEX), W5 (optional second source).
-
-## Next action
-
-Owner LINE check after v3.4.3 deploy; operator decision on merge to `main`, tag and release after a clean soak.
-
-Safety: public-only LINE, no IBKR to Worker/LINE/KV, no paid fallback, no secrets or ids in logs, no forced push.
+## How Another Model Resumes
+1. Read control-plane `AGENTS.md` (Live state, roles, safety boundaries).
+2. Read this `state/STATUS.md` and newest receipts in `_archive/rollout-v330-20261108/` (sorted by time).
+3. Read `_workspace/work/out/PLAN-V35-RESTORE-V3.md` and continue at the first unfinished `T` (T02 next).
+4. Per release: executor builds in scratch -> master L1 -> Carbon review -> Worker-first deploy (`RUNBOOK-V342.md`) -> owner LINE check.
+5. Safety: no IBKR to Worker/LINE/KV, no secrets/IDs in logs, no unapproved production writes/merge/tag/release.

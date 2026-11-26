@@ -459,7 +459,8 @@ export async function processAuthorizedLineEvent(
   // B36 R1: SEC-only Top20 replaces old seven-field price-return; existing option data/renderer remains original.
   // The cryptographically sealed SEC-only reader runs before every legacy lookup.
   if (env.V342_SEC_ONLY_MODE === "true") {
-    if (query.intent === "help" || /^(?:說明|帮助|help)$/i.test(query.normalized)) {
+    // 選單/menu answers with the v342 function-menu card (through V342_SEC_CORE); every other help word keeps the help text.
+    if ((query.intent === "help" || /^(?:說明|帮助|help)$/i.test(query.normalized)) && !/^(?:選單|菜单|menu)$/i.test(query.normalized)) {
       await replyText(env, event.replyToken, V342_HELP_TEXT);
       return;
     }

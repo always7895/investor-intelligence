@@ -14,6 +14,9 @@ import type { FreeRelayEnv } from "./free-relay";
 import type { VersionEnv } from "./readiness";
 import { v342SecLineAnswer } from "./v342-sec-growth";
 import { broadcastV342Sec, scheduledV342Sec } from "./v342-broadcast";
+import { pinPublicSnapshot } from "./public-snapshot";
+import { OPTIONS_SHARD_KEYS } from "./market-observations";
+import { v342OriginalOptionsSourceStatus } from "./v342-options-legacy";
 // Preserve every B8.2 private Durable Object binding across the v342 entrypoint.
 // The two legacy classes are re-exported unchanged; SEC-only disables free-form
 // Q&A in the Worker, NOT the friend admission/rate-limit Durable Object.
@@ -68,18 +71,40 @@ async function authenticatedV342TestPush(request:Request,env:V342Env):Promise<Re
     return json({ok:false,code},validationStatus(code));
   }
 }
+async function swedenHealthFlag(env:V342Env):Promise<string>{
+  try{
+    const view=await pinPublicSnapshot(safeEnv(env));
+    if(view.integrity!=="sealed")return "PAUSED";
+    const body=await view.json<unknown>(["v213:options:v2"]);
+    if(!v342OriginalOptionsSourceStatus(body).fresh)return "PAUSED";
+    for(const key of OPTIONS_SHARD_KEYS){
+      let doc:unknown=body;
+      if(key!==OPTIONS_SHARD_KEYS[0]){
+        if(typeof view.hasSealedObject!=="function"||!view.hasSealedObject(key))continue;
+        doc=await view.json<unknown>([key]);
+      }
+      const opts=doc&&typeof doc==="object"&&!Array.isArray(doc)?(doc as Record<string,unknown>).options:null;
+      if(opts&&typeof opts==="object"&&!Array.isArray(opts)&&Object.keys(opts).some(k=>k.toUpperCase().endsWith(".ST"))){
+        return "OPTIONS_SEALED_QUOTES_PAUSED";
+      }
+    }
+    return "OPTIONS_SEALED_NO_SWEDEN_ROWS";
+  }catch{
+    return "PAUSED";
+  }
+}
 export default {
   async fetch(request:Request,env:V342Env,ctx:ExecutionContext):Promise<Response>{
     const url=new URL(request.url);
     if(url.pathname==="/health"&&request.method==="GET")return json({
       ok:true,service:"investor-intelligence-v342-sec-only",
-      product_version:"3.4.3",owner_only:lineAccessMode(env)==="owner_only",
+      product_version:"3.4.4",owner_only:lineAccessMode(env)==="owner_only",
       line_access_mode:lineAccessMode(env),friend_queue_configured:friendGateConfigured(env),ai_required:false,
       free_form_qa_enabled:false,source_method:"SEC_10K_ACC_BOUND_NO_QUOTE",
       sec_screened_universe:"FROZEN_13_LAYER_SEC_COHORT",
       options_card_code:"FROZEN_B8_2_UNCHANGED",
       options_source_staleness:"CHECKED_ON_EACH_QUERY",
-      sweden:"PAUSED",broadcast_enabled:["1","true","yes","on"].includes(String(env.V21_SCHEDULED_PUSH_ENABLED??"").toLowerCase()),
+      sweden:await swedenHealthFlag(env),broadcast_enabled:["1","true","yes","on"].includes(String(env.V21_SCHEDULED_PUSH_ENABLED??"").toLowerCase()),
       runtime_publication_supported:true,release_requires_separate_operator_acceptance:true,
     });
     // Disabled routes are side-effect-free; no auth nonce is consumed.

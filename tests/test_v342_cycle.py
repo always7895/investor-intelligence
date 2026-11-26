@@ -38,7 +38,7 @@ class C2CycleRunnerTests(unittest.TestCase):
    self.calls.append("sync")
    return {"status":"PUBLISHED_READBACK_CONFIRMED","pointer_state":"READBACK_CONFIRMED","real_sync":True}
   patches=[patch.object(cycle,"runtime_root",return_value=self.root),patch.object(cycle,"config",return_value={}),
-   patch.object(cycle,"real_refresh",refresh),patch.object(cycle,"real_options",lambda _,**kw:False),patch.object(cycle,"real_assemble",assemble),
+   patch.object(cycle,"real_refresh",refresh),patch.object(cycle,"real_options",lambda _,**kw:False),patch.object(cycle,"real_macro",lambda _,**kw:False),patch.object(cycle,"real_assemble",assemble),
    patch.object(cycle,"valid_plan",return_value=({},"synthetic",plan)),
    patch.object(cycle,"actual_sync",sync or fake_sync)]
   patches.append(patch.object(cycle.clock,"now",side_effect=clock_values) if clock_values is not None

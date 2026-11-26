@@ -2,6 +2,13 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v3.4.4 — UI restore 1: Top20 Flex, macro industry product, rich-menu contract (candidate, not released)
+
+- Top20 Flex restored: `Top20` / `每日TOP20榜單` answers with the v3.4.0 Flex visual design (`v342-top20-card.ts`: summary bubble + 20 company bubbles packed into 5 carousels, validated by `assertLineMessages`, honest `NO_QUOTE` / `未提供` fields, zero fabricated price/return/forecast). Plain text remains only for `Top20 文字`, `V213_LINE_PRESENTATION=text`, or fallback on Flex build failure. Removed the stale header claim that options are paused/out of scope.
+- Macro industry product restored: `v342_cycle.py` runs `industry_rotation.py --refresh --if-older-than-hours 20` as a best-effort subprocess (skipped when cached file is fresh or `V343_OPTIONS_DISABLED=1`/`V344_MACRO_DISABLED=1`; failures never block the SEC seal; slot time budget intact). `v342_sec_seal.py` builds the v3.4.0 macro product via `build_v213_macro_industry_research.py` and seals it into the existing eager key `v213:macro-industry:latest` (<= 100 KB; PUT bounds 48 ranking + 12 market = 60/cycle, cap 240 unchanged). Worker (`v342-macro.ts`) routes `宏觀產業分析`, `TOP5產業總覽`, `宏觀產業卡片 <id>`, `宏觀產業深度化分析 <id>`, `當輪產業分布`, `宏觀資料說明`, `產業爆發榜` (showing cached rotation `as_of`); absent/stale/invalid answers with an honest macro card (`本輪資料未收錄` + as-of), never the free-form refusal.
+- Rich-menu & command contract (`v342-menu.ts`): single source for `V342_RICH_MENU_ACTIONS` and `V342_HELP_TEXT`; every rich-menu button text and `選單`, `功能導覽`, `期權教學`, `全球期權來源狀態`, `系統狀態`, `瓶頸詳情 <T>`, `<T> 詳情` resolves on the v342 path without silent refusal.
+- `/health` reports `product_version: "3.4.4"` and derives `sweden` from the sealed options snapshot (never hardcoded `PAUSED` when options are sealed). Package and installer names move to `3.4.4`.
+
 ## v3.4.3 — cards restored: company Flex card, bare tickers, option cards (candidate, not released)
 
 - Company answers are LINE Flex cards (NO_QUOTE, SEC filing dates, not-investment-advice line kept; text stays as the fallback). A bare ticker (`AAOI`, `sive`) returns that card plus the option card when option data exists; a token is accepted only if it is in the 61-name SEC universe or in the sealed option data, with a stoplist and a 4-character minimum for lowercase. Anything else keeps the free-form refusal.

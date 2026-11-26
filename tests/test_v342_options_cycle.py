@@ -313,6 +313,7 @@ class BlobUploadAndCycleTests(unittest.TestCase):
         enabled = [patch.object(cycle, "runtime_root", return_value=self.root), patch.object(cycle, "config", return_value={}),
                    patch.object(cycle, "real_refresh", lambda _: calls.append("refresh")),
                    patch.object(cycle, "real_options", lambda _, **kw: calls.append("options") or options),
+                   patch.object(cycle, "real_macro", lambda _, **kw: False),
                    patch.object(cycle, "real_assemble", lambda _: calls.append("assemble") or self.primary),
                    patch.object(cycle, "valid_plan", **({"side_effect": valid} if valid else {"return_value": ({}, "p", 48)})),
                    patch.object(cycle, "upload_option_blobs", lambda r, run: calls.append("blobs") or upload),
@@ -418,7 +419,8 @@ class BlobUploadAndCycleTests(unittest.TestCase):
             clock["t"] += assemble
             return self.primary
         return seen, [patch.object(cycle, "time", fake_time), patch.object(cycle, "real_refresh", do_refresh),
-                      patch.object(cycle, "real_options", do_options), patch.object(cycle, "real_assemble", do_assemble)]
+                      patch.object(cycle, "real_options", do_options), patch.object(cycle, "real_macro", lambda _, **kw: False),
+                      patch.object(cycle, "real_assemble", do_assemble)]
 
     def test_slot_time_budget_gives_the_options_step_only_what_is_left(self):
         seen, patches = self.timed(refresh=500)

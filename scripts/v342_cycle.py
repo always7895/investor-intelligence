@@ -51,6 +51,11 @@ SLOT_BUDGET_SECONDS=3000
 TAIL_RESERVE_SECONDS=1000
 OPTIONS_MIN_SECONDS=120
 OPTIONS_PUBLISH_DEADLINE_SECONDS=2300
+# V344: the macro industry rotation runs before the options step inside the same slot budget. It only ever shortens the options
+# step (options get what is left), and a missing or failed rotation seals the honest hold body (never blocks the SEC seal).
+MACRO_STEP_SECONDS=600
+MACRO_MIN_SECONDS=120
+MACRO_REFRESH_HOURS=20
 class CycleDenied(RuntimeError):pass
 
 def runtime_root(root:Path|None=None)->Path:
@@ -124,10 +129,11 @@ def verify_worker_binding(root:Path)->None:
     except (OSError,ValueError,KeyError,TypeError):
         raise CycleDenied("V342_DEPLOYED_WORKER_CONFIG_INVALID") from None
 
-def invoke_step(cmd:list[str],cwd:Path,*,seconds:int)->None:
+def invoke_step(cmd:list[str],cwd:Path,*,seconds:int,env:dict|None=None)->None:
     # No raw stderr, stdout, system/user path or source data is exposed.
+    extra={} if env is None else {"env":env}
     result=subprocess.run(cmd,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-                          encoding="utf-8",errors="replace",timeout=seconds)
+                          encoding="utf-8",errors="replace",timeout=seconds,**extra)
     if result.returncode:
         raise CycleDenied("V342_CHILD_STEP_FAILED")
 
@@ -135,6 +141,41 @@ def real_refresh(root:Path)->None:
     command=["powershell.exe","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass",
              "-File",str(root/"scripts/run_v342_sec_refresh.ps1")]
     invoke_step(command,root,seconds=600)
+
+def macro_env()->dict:
+    """Environment of the macro step: the SEC contact variables fall back to the Windows user scope (the SEC refresh script
+    does the same); the SEC network guard stays confined to the SEC refresh PowerShell child process."""
+    env=dict(os.environ)
+    env["PYTHONUTF8"]="1"
+    for name in ("SEC_CONTACT_EMAIL","SEC_CORE_USER_AGENT"):
+        if not env.get(name):
+            try:
+                import winreg
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER,"Environment") as key:
+                    value,_=winreg.QueryValueEx(key,name)
+                if isinstance(value,str) and value:env[name]=value
+            except (ImportError,OSError,ValueError):pass
+    return env
+
+def real_macro(root:Path,*,seconds:int=MACRO_STEP_SECONDS)->bool:
+    """V344 best-effort macro industry rotation (BLS PPI + SEC XBRL frames + TWSE/TPEx monthly revenue) for the macro product.
+
+    Runs only inside the publication slot, as its own subprocess WITHOUT the SEC network guard (BLS and TWSE are not guarded
+    hosts), with a hard timeout. The rotation file is refreshed at most every MACRO_REFRESH_HOURS (public-data fair access);
+    a failed refresh keeps the last good file (the seal step ignores a file older than the rotation limit). Any failure is
+    swallowed: the SEC seal never depends on it. No stream, key or path is exposed."""
+    # The only switches besides the clock; both can only TIGHTEN (skip the step). The offline harness sets
+    # V343_OPTIONS_DISABLED so no test ever reaches a network source; production sets neither.
+    if os.environ.get("V343_OPTIONS_DISABLED")=="1" or os.environ.get("V344_MACRO_DISABLED")=="1":return False
+    target=root/"data/v342-macro/industry_rotation_latest.json"
+    try:
+        target.parent.mkdir(parents=True,exist_ok=True)
+        invoke_step([sys.executable,"-B",str(root/"scripts/industry_rotation.py"),"--refresh",
+                     "--if-older-than-hours",str(MACRO_REFRESH_HOURS),"--output",str(target)],root,
+                    seconds=max(1,min(MACRO_STEP_SECONDS,int(seconds))),env=macro_env())
+        return target.is_file()
+    except (CycleDenied,subprocess.TimeoutExpired,OSError,ValueError):
+        return False
 
 def real_options(root:Path,*,seconds:int=OPTIONS_STEP_SECONDS)->bool:
     """V343 best-effort option observations (Yahoo, Nasdaq Nordic/US, Alpha Vantage fallback) for option cards only.
@@ -319,6 +360,10 @@ def cycle(root:Path|None=None,*,mode:str="scheduled",now:datetime|None=None)->di
         raise CycleDenied("V342_CADENCE_ALREADY_SPENT")
     started=time.monotonic()
     real_refresh(root)
+    left=SLOT_BUDGET_SECONDS-TAIL_RESERVE_SECONDS-(time.monotonic()-started)
+    if left>=MACRO_MIN_SECONDS:
+        try:real_macro(root,seconds=min(MACRO_STEP_SECONDS,int(left)))
+        except Exception:pass      # best effort by contract: no macro failure can block the SEC seal
     left=SLOT_BUDGET_SECONDS-TAIL_RESERVE_SECONDS-(time.monotonic()-started)
     if left>=OPTIONS_MIN_SECONDS:real_options(root,seconds=int(left))
     run=real_assemble(root)
