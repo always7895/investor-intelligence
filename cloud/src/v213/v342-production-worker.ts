@@ -13,6 +13,7 @@ import { friendGateConfigured } from "./friend-qa-gate";
 import type { FreeRelayEnv } from "./free-relay";
 import type { VersionEnv } from "./readiness";
 import { v342SecLineAnswer } from "./v342-sec-growth";
+import { renderCheckV346 } from "./v346-render-check";
 import { broadcastV342Sec, scheduledV342Sec } from "./v342-broadcast";
 import { pinPublicSnapshot } from "./public-snapshot";
 import { OPTIONS_SHARD_KEYS } from "./market-observations";
@@ -71,6 +72,16 @@ async function authenticatedV342TestPush(request:Request,env:V342Env):Promise<Re
     return json({ok:false,code},validationStatus(code));
   }
 }
+/** Same auth order as test-push (HMAC/time/nonce first); renders every menu route, never calls LINE. */
+async function authenticatedRenderCheck(request:Request,env:V342Env):Promise<Response>{
+  try{
+    await authenticateV21AdminRequest(request,env);
+  }catch(error){
+    return json({ok:false,code:errorCode(error,"V213_AUTH_FAILED")},401);
+  }
+  const safe=safeEnv(env);
+  return json(await renderCheckV346(safe));
+}
 async function swedenHealthFlag(env:V342Env):Promise<string>{
   try{
     const view=await pinPublicSnapshot(safeEnv(env));
@@ -115,6 +126,7 @@ export default {
     ].includes(url.pathname)){
       return authenticatedV342TestPush(request,env);
     }
+    if(request.method==="POST"&&url.pathname==="/v213/admin/render-check")return authenticatedRenderCheck(request,env);
     // All remaining administrative and webhook handlers are unchanged in
     // v213/v211: original signed auth, LINE webhook HMAC and owner gates.
     return legacyV213.fetch(request,safeEnv(env),ctx);

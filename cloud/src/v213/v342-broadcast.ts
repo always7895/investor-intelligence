@@ -47,11 +47,35 @@ export async function broadcastV342Sec(
   return {status:result.status,slot,run_id:runId,format:"v342_sec_growth_no_quote",
     sent:result.status==="sent"?messages.length:0,model_calls:0};
 }
+/** T14: statuses that mean a scheduled slot published nothing because the pipeline failed (not a switch or pairing state). */
+const SLOT_FAILURES=new Set(["sealed_source_unavailable","qualified_sec_report_unavailable","stale","dedupe_unavailable","delivery_unknown"]);
+/** Owner-only failure alert, at most one per date+slot (DO claim); friends are never touched; no ids in the text or result. */
+export async function alertOwnerSlotFailure(
+ env:V342BroadcastEnv,slot:V213BroadcastSlot,reason:string,now=Date.now(),
+):Promise<string>{
+ try{
+  const owner=await getOwnerPushTarget(env);
+  if(!owner||!env.V213_BROADCAST_DEDUPE)return "alert_skipped";
+  const text="【排程失敗】"+slot+" 時段未送出："+reason+"。請查看 state/STATUS.md。";
+  const r=await runV213BroadcastOnce(env.V213_BROADCAST_DEDUPE,"v346:slot-fail:"+localDate(now)+":"+slot,
+   ()=>pushMessages(env,owner.lineUserId,[{type:"text",text}]));
+  return r.status==="sent"?"alert_sent":"alert_"+r.status;
+ }catch{return "alert_error";}
+}
 /** Dispatch one hour after UTC 01/09/17 sealed publication. */
 export async function scheduledV342Sec(
  env:V342BroadcastEnv,cron:string,now:number
 ):Promise<Record<string,unknown>>{
  const slot:V213BroadcastSlot|undefined=cron==="0 2 * * *"?"morning":
    (cron==="0 10 * * *"||cron==="0 18 * * *")?"evening":undefined;
- return slot?broadcastV342Sec(env,slot,now):{status:"unsupported_cron",sent:0};
+ if(!slot)return {status:"unsupported_cron",sent:0};
+ let result:Record<string,unknown>;
+ try{result=await broadcastV342Sec(env,slot,now);}
+ catch(error){
+  result={status:"slot_error",sent:0,reason:error instanceof Error?error.message.slice(0,60):"UNKNOWN"};
+ }
+ const status=String(result.status);
+ if(status==="slot_error"||SLOT_FAILURES.has(status))
+  result.alert=await alertOwnerSlotFailure(env,slot,String(result.reason??status),now);
+ return result;
 }
