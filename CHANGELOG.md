@@ -2,6 +2,13 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v3.5.0 — estimate scorecard, heartbeat cron prep, minimal docs (candidate, not released)
+
+- `/health` reports `product_version: "3.5.0"`; package and installer names move to `3.5.0`.
+- 15 (T16): `scripts/estimate_scorecard.py` appends every sealed estimate (ticker, method, 6M or 12M horizon, value, band, as_of, seal run) to the local ledger `data/cache/estimate_scorecard/ledger.jsonl` (append-only, one row per ticker, method, horizon and anchor quarter or month) and scores it when the actual arrives (quarterly revenue from companyfacts, weekly closes from the price cache); `scored.json` rides in the existing blobs: `sc` inside the card's `estimate_ladders` block and one `sc` line on the Top20 view model (`cloud/src/v213/v350-scorecard.ts`). No new blob; a v3.4.9 Worker ignores `sc` (`cloud/test/v350-scorecard.test.ts`). The scoring step runs at the end of the hourly off-slot collector run.
+- C: `tests/test_v350_heartbeat_cron.py` renders the 4-cron and the 3-cron Worker config offline and passes both through `verify_worker_binding`.
+- 16 (T15): Markdown reduced to README (index), AGENTS, CLAUDE, SECURITY (carries the boundary markers), CHANGELOG, RUNBOOK-V342, STATE/STATUS, the protected docs and the skills; the documentation gates read them; unreferenced scripts and 5 retired workflows removed.
+
 ## v3.4.9 — deep company card, M&A, ATM, order news, options (candidate, not released)
 
 - `/health` reports `product_version: "3.4.9"`; package and installer names move to `3.4.9`. The Worker template lists a 4th cron, `40 * * * *` (heartbeat: one owner push per stale sealed pointer, DO key = run id + the UTC hour it first went stale; a KV read failure is its own status, one push per UTC day). `v342_cycle.verify_worker_binding` accepts the 3 slot crons or the 3 plus the heartbeat cron, so a rendered 3-cron config stays valid for a v3.4.8 rollback; the account's cron count is checked before deploy (free plan: 5 per account).
