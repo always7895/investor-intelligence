@@ -123,6 +123,16 @@ class Badges(unittest.TestCase):
         self.assertTrue(all("bd" not in r for r in after["rows"][1:]))
         self.assertEqual([{k: v for k, v in r.items() if k != "bd"} for r in after["rows"]], before["rows"])
 
+    def test_a_row_marker_is_dropped_when_the_company_cards_were_sealed_without_dc(self):
+        top = [r["ticker"] for r in REPORT["ranks"]]
+        kw = dict(report_body=json.dumps(REPORT), option_lazy={}, badges={top[0]: ["13F"]})
+        kept = vm.build_view_model_lazy(REPORT, deep={top[0]: {"f13": ["2026-09-30", "ADD", 0.1, 1]}}, **kw)
+        self.assertIn('"dc":', kept[vm.VM_COMPANY_KEY])
+        self.assertEqual(json.loads(kept[vm.VM_TOP20_KEY])["rows"][0]["bd"], ["13F"])
+        dropped = vm.build_view_model_lazy(REPORT, deep={top[0]: {"pad": "x" * 120_000}}, **kw)   # the card cannot take dc inside the limits: sealed without it
+        self.assertNotIn('"dc":', "".join(dropped.values()))
+        self.assertTrue(all("bd" not in r for r in json.loads(dropped[vm.VM_TOP20_KEY])["rows"]))
+
 
 def cycle(expiry="2026-12-18", dte=20, iv=0.5, delta=0.3, basis="QUOTED_IV", roles=("CONSERVATIVE", "BALANCED")):
     return {"expiry": expiry, "dte": dte, "suggestions": [{"role": r, "iv": None if iv is None else iv + i / 100, "delta": delta + i / 100, "delta_basis": basis} for i, r in enumerate(roles)]}

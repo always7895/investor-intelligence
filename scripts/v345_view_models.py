@@ -337,6 +337,20 @@ def build_view_model_lazy(
     try:
         report_sha = _sha256(report_body)
         opt_index = option_shard_index(option_lazy)
+        company_blobs = build_company_view_models(
+            report,
+            report_sha256=report_sha,
+            option_index=opt_index,
+            zh_names=zh_names,
+            ladders=ladders,
+            quotes=quotes,
+            lookup=lookup,
+            deep=deep,
+        )
+        if not company_blobs:
+            return {}
+        if deep and not any('"dc":' in body for body in company_blobs.values()):
+            badges = None   # the company cards were sealed without dc: a Top20 marker must not point at a line the card does not have
         top20_body = ""
         for rows_ladders, rows_extras, rows_quotes, rows_badges in ((ladders, extras, quotes, badges), (ladders, None, quotes, badges), (ladders, None, quotes, None),
                                                                     (None, None, quotes, None), (None, None, None, None)):  # extras go first, then the row estimates, quotes last; the row badges (v3.4.9) are small and go after the extras
@@ -352,18 +366,6 @@ def build_view_model_lazy(
             if len(top20_body.encode("utf-8")) <= VM_BLOB_MAX_BYTES:
                 break
         else:
-            return {}
-        company_blobs = build_company_view_models(
-            report,
-            report_sha256=report_sha,
-            option_index=opt_index,
-            zh_names=zh_names,
-            ladders=ladders,
-            quotes=quotes,
-            lookup=lookup,
-            deep=deep,
-        )
-        if not company_blobs:
             return {}
         return {VM_TOP20_KEY: top20_body, **company_blobs}
     except Exception:
