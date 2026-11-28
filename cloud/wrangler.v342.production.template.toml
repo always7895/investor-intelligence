@@ -37,7 +37,7 @@ binding = "EPHEMERAL_SECURITY_CACHE"
 id = "__V342_EPHEMERAL_SECURITY_CACHE_ID__"
 
 [triggers]
-crons = ["0 2 * * *", "0 10 * * *", "0 18 * * *"]
+crons = ["0 2 * * *", "0 10 * * *", "0 18 * * *", "40 * * * *"]
 
 [observability]
 enabled = false
