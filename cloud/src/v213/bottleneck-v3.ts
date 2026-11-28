@@ -728,7 +728,7 @@ export function parseBottleneckV3(raw: unknown, now = Date.now(), options: Bottl
   const deep = doc.deep_reports && typeof doc.deep_reports === "object" && !Array.isArray(doc.deep_reports) ? doc.deep_reports : {};
   const reportDay = doc.generated_at.slice(0, 10);
   const top = doc.top.map((entry: BottleneckEntry) => {
-    const trend = validTrend((entry as any).revenue_trend, entry.fundamentals, reportDay);
+    const trend = validTrend((entry as any).revenue_trend, entry.fundamentals, reportDay, (entry as any).revenue_trend_basis);
     return { ...entry, market: closeLongTerm(entry.market, reportDay),
       forecast: parseOutlookForecast(entry.outlook, reportDay, entry.symbol, doc.generated_at, options), ...(trend ? { trend } : {}) };
   });

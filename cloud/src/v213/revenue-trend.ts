@@ -27,6 +27,14 @@ export interface TrendForecastView {
   revenueDiagnostic?: string | null; m6: { status: string; basis?: string | null }; m12: { status: string; basis?: string | null };
 }
 export interface TrendFundamentals { source?: string; source_url?: string; quarter_end?: string; revenue_yoy?: number | null; revenue_yoy_prev?: number | null }
+export interface TrendBasisFact { start: string; end: string; filed: string; val: number; unit: string }
+export interface TrendBasis {
+  quarter_end: string; yoy: number | null; yoy_prev: number | null;
+  revenue_quarters: { end: string; revenue: number }[];
+  operands: TrendBasisFact[][];
+  source_sha256: string;
+  currency: string;
+}
 
 export const TREND_METHOD = "TREND_YOY_V1";
 export const TREND_SCHEMA = "revenue-trend-v1";
@@ -37,6 +45,9 @@ export const TREND_PRICE_TAG = "趨勢推估；P/S與股數不變；非目標價
 const TREND_MAX_ANCHOR_DAYS = 200;
 const QUARTER_GAP = [76, 106] as const;
 const DAY_MS = 86_400_000;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+const Q4_GUARD_MIN = 0.5;
+const Q4_GUARD_MAX = 2.0;
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isDay = (v: unknown): v is string => typeof v === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v)
   && new Date(Date.parse(`${v}T00:00:00Z`)).toISOString().slice(0, 10) === v && Number(v.slice(0, 4)) >= 1990 && Number(v.slice(0, 4)) <= 2100;
@@ -66,14 +77,84 @@ const middle = (values: number[]) => {
   return n % 2 === 1 ? sorted[(n - 1) / 2]! : (sorted[n / 2 - 1]! + sorted[n / 2]!) / 2;
 };
 
+/** Validates the separate sealed `revenue_trend_basis` object (T03 / SPIKE-F13 option B): exact shape, contiguous
+ * quarters, operand date spans, Q4 subtraction + neighbour guard, single currency and SHA-256 binding. */
+export function validTrendBasis(raw: unknown, reportDay: string): TrendBasis | null {
+  const b = raw as any;
+  if (!isDay(reportDay)) return null;
+  if (!exactKeys(b, ["quarter_end", "yoy", "yoy_prev", "revenue_quarters", "operands", "source_sha256"])) return null;
+  if (!isDay(b.quarter_end) || typeof b.source_sha256 !== "string" || !SHA256_RE.test(b.source_sha256)) return null;
+  if (!(b.yoy === null || isNum(b.yoy)) || !(b.yoy_prev === null || isNum(b.yoy_prev))) return null;
+  if (!Array.isArray(b.revenue_quarters) || b.revenue_quarters.length !== 4) return null;
+  if (!Array.isArray(b.operands) || b.operands.length !== 4) return null;
+  const quarters: { end: string; revenue: number }[] = [];
+  for (const row of b.revenue_quarters) {
+    if (!exactKeys(row, ["end", "revenue"]) || !isDay(row.end) || !isNum(row.revenue) || !(row.revenue > 0)) return null;
+    quarters.push({ end: row.end, revenue: row.revenue });
+  }
+  if (quarters[3]!.end !== b.quarter_end) return null;
+  for (let i = 1; i < 4; i++) {
+    const gap = between(quarters[i - 1]!.end, quarters[i]!.end);
+    if (gap < QUARTER_GAP[0] || gap > QUARTER_GAP[1]) return null;
+  }
+  let currency: string | null = null;
+  const operands: TrendBasisFact[][] = [];
+  for (let i = 0; i < 4; i++) {
+    const q = quarters[i]!;
+    const rawFacts = b.operands[i];
+    if (!Array.isArray(rawFacts) || rawFacts.length < 1 || rawFacts.length > 2) return null;
+    const facts: TrendBasisFact[] = [];
+    for (const f of rawFacts) {
+      if (!exactKeys(f, ["start", "end", "filed", "val", "unit"])) return null;
+      if (!isDay(f.start) || !isDay(f.end) || !isDay(f.filed) || !isNum(f.val)) return null;
+      if (f.start > f.end || f.filed < f.end || f.filed > reportDay) return null;
+      if (typeof f.unit !== "string" || !/^[A-Z]{3}$/.test(f.unit)) return null;
+      if (currency === null) currency = f.unit;
+      else if (f.unit !== currency) return null;
+      facts.push({ start: f.start, end: f.end, filed: f.filed, val: f.val, unit: f.unit });
+    }
+    if (facts.length === 1) {
+      const f0 = facts[0]!;
+      const span = between(f0.start, f0.end);
+      if (f0.end !== q.end || span < 80 || span > 100 || !near(f0.val, q.revenue)) return null;
+    } else {
+      const fy = facts[0]!, ytd = facts[1]!;
+      const fySpan = between(fy.start, fy.end);
+      const ytdSpan = between(ytd.start, ytd.end);
+      const q4Span = between(ytd.end, fy.end);
+      if (fy.start !== ytd.start || fy.end !== q.end || fySpan < 350 || fySpan > 380
+        || ytdSpan < 260 || ytdSpan > 285 || q4Span < 80 || q4Span > 100) return null;
+      const computed = fy.val - ytd.val;
+      if (!Number.isFinite(computed) || !(computed > 0) || !near(computed, q.revenue)) return null;
+      if (i > 0) {
+        const neighbours = [quarters[i - 1]!.revenue, ...(i + 1 < 4 ? [quarters[i + 1]!.revenue] : [])];
+        if (neighbours.every(nb => computed < Q4_GUARD_MIN * nb || computed > Q4_GUARD_MAX * nb)) return null;
+      }
+    }
+    operands.push(facts);
+  }
+  if (currency === null) return null;
+  return {
+    quarter_end: b.quarter_end, yoy: b.yoy, yoy_prev: b.yoy_prev,
+    revenue_quarters: quarters, operands, source_sha256: b.source_sha256, currency,
+  };
+}
+
 /** The sealed `revenue_trend` object when it is exactly the producer's shape AND every figure recomputes from its own
- * quarters and the sealed fundamentals; otherwise null (never a partial or approximate acceptance). */
-export function validTrend(raw: unknown, fund: TrendFundamentals | null | undefined, reportDay: string): TrendEstimate | null {
+ * quarters and the sealed `revenue_trend_basis` (when present) or sealed fundamentals; otherwise null (never partial). */
+export function validTrend(raw: unknown, fund: TrendFundamentals | null | undefined, reportDay: string, rawBasis?: unknown): TrendEstimate | null {
   const t = raw as any;
   if (!exactKeys(t, ["schema", "method", "currency", "anchor", "tier", "quarters", "rates", "growth_raw", "growth", "capped",
     "tier_b_reason", "baseline", "m6", "m12", "source", "source_url"])) return null;
   if (t.schema !== TREND_SCHEMA || t.method !== TREND_METHOD || !fund || !isDay(reportDay)) return null;
-  if (typeof t.currency !== "string" || !/^[A-Z]{3}$/.test(t.currency) || !isDay(t.anchor) || t.anchor !== fund.quarter_end) return null;
+  let basis: TrendBasis | null = null;
+  if (rawBasis !== undefined && rawBasis !== null) {
+    basis = validTrendBasis(rawBasis, reportDay);
+    if (!basis) return null;
+  }
+  const expectedAnchor = basis ? basis.quarter_end : fund.quarter_end;
+  if (typeof t.currency !== "string" || !/^[A-Z]{3}$/.test(t.currency) || !isDay(t.anchor) || t.anchor !== expectedAnchor) return null;
+  if (basis && t.currency !== basis.currency) return null;
   const age = between(t.anchor, reportDay);
   if (age < 0 || age > TREND_MAX_ANCHOR_DAYS) return null;
   if (typeof t.source !== "string" || t.source !== fund.source || typeof t.source_url !== "string" || t.source_url !== fund.source_url) return null;
@@ -85,10 +166,18 @@ export function validTrend(raw: unknown, fund: TrendFundamentals | null | undefi
     const gap = between(q[i - 1]!.end, q[i]!.end);
     if (gap < QUARTER_GAP[0] || gap > QUARTER_GAP[1]) return null;
   }
-  // The rates are the sealed fundamentals' own rates for the anchor quarter, nothing else.
+  if (basis) {
+    for (let i = 0; i < 4; i++) {
+      if (q[i]!.end !== basis.revenue_quarters[i]!.end || !near(q[i]!.revenue, basis.revenue_quarters[i]!.revenue)) return null;
+    }
+  }
+  // When a separate sealed basis is present, rates come from basis (keeping annual fundamentals score fields untouched);
+  // otherwise rates are the sealed fundamentals' own rates for the anchor quarter.
   const expectedRates: TrendEstimate["rates"] = [];
-  if (isNum(fund.revenue_yoy)) expectedRates.push({ label: "latest", value: fund.revenue_yoy });
-  if (isNum(fund.revenue_yoy_prev)) expectedRates.push({ label: "previous", value: fund.revenue_yoy_prev });
+  const yoyVal = basis ? basis.yoy : fund.revenue_yoy;
+  const yoyPrevVal = basis ? basis.yoy_prev : fund.revenue_yoy_prev;
+  if (isNum(yoyVal)) expectedRates.push({ label: "latest", value: yoyVal });
+  if (isNum(yoyPrevVal)) expectedRates.push({ label: "previous", value: yoyPrevVal });
   if (!Array.isArray(t.rates) || t.rates.length !== expectedRates.length) return null;
   for (const [i, rate] of (t.rates as any[]).entries()) {
     if (!exactKeys(rate, ["label", "value"]) || rate.label !== expectedRates[i]!.label || !near(rate.value, expectedRates[i]!.value)) return null;

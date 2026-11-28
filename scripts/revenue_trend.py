@@ -36,6 +36,10 @@ MAX_ANCHOR_DAYS = 200
 QUARTER_GAP_DAYS = (76, 106)
 QUARTERS = 4
 CURRENCY = re.compile(r"^[A-Z]{3}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+BASIS_KEYS = frozenset(("quarter_end", "yoy", "yoy_prev", "revenue_quarters", "operands", "source_sha256"))
+FACT_KEYS = frozenset(("start", "end", "filed", "val", "unit"))
+Q4_NEIGHBOUR_BOUNDS = (0.5, 2.0)
 
 
 def _day(value: Any) -> date | None:
@@ -94,12 +98,127 @@ def _middle(values: list[float]) -> float:
     return ordered[(n - 1) // 2] if n % 2 else (ordered[n // 2 - 1] + ordered[n // 2]) / 2
 
 
-def build(fund: Mapping[str, Any] | None, report_day: date) -> dict[str, Any] | None:
-    """The sealed `revenue_trend` object for one entry, or None when the inputs are not all present and valid."""
+def validate_basis(basis: Any, report_day: date | None = None) -> dict[str, Any] | None:
+    """Validate a sealed `revenue_trend_basis` object; returns a clean copy or None (fail closed)."""
+    if not isinstance(basis, Mapping) or set(basis.keys()) != BASIS_KEYS:
+        return None
+    anchor_text = basis.get("quarter_end")
+    anchor = _day(anchor_text)
+    sha256 = basis.get("source_sha256")
+    if anchor is None or not isinstance(sha256, str) or not SHA256_RE.fullmatch(sha256):
+        return None
+    yoy_raw, yoy_prev_raw = basis.get("yoy"), basis.get("yoy_prev")
+    yoy = None if yoy_raw is None else _num(yoy_raw)
+    yoy_prev = None if yoy_prev_raw is None else _num(yoy_prev_raw)
+    if (yoy_raw is not None and yoy is None) or (yoy_prev_raw is not None and yoy_prev is None):
+        return None
+    raw_quarters = basis.get("revenue_quarters")
+    raw_operands = basis.get("operands")
+    if not isinstance(raw_quarters, list) or len(raw_quarters) != QUARTERS:
+        return None
+    if not isinstance(raw_operands, list) or len(raw_operands) != QUARTERS:
+        return None
+    quarters: list[dict[str, Any]] = []
+    for row in raw_quarters:
+        if not isinstance(row, Mapping) or set(row.keys()) != {"end", "revenue"} or _day(row.get("end")) is None:
+            return None
+        revenue = _num(row.get("revenue"))
+        if revenue is None or revenue <= 0:
+            return None
+        quarters.append({"end": row["end"], "revenue": revenue})
+    ends = [_day(q["end"]) for q in quarters]
+    if ends[-1] != anchor or any(not QUARTER_GAP_DAYS[0] <= (b - a).days <= QUARTER_GAP_DAYS[1] for a, b in zip(ends, ends[1:])):
+        return None
+    currency: str | None = None
+    operands: list[list[dict[str, Any]]] = []
+    for index, (quarter, op_rows) in enumerate(zip(quarters, raw_operands)):
+        if not isinstance(op_rows, list) or not 1 <= len(op_rows) <= 2:
+            return None
+        clean_facts: list[dict[str, Any]] = []
+        for fact in op_rows:
+            if not isinstance(fact, Mapping) or set(fact.keys()) != FACT_KEYS:
+                return None
+            f_start, f_end, f_filed = _day(fact.get("start")), _day(fact.get("end")), _day(fact.get("filed"))
+            f_val = _num(fact.get("val"))
+            f_unit = fact.get("unit")
+            if (f_start is None or f_end is None or f_filed is None or f_val is None
+                    or f_start > f_end or f_filed < f_end
+                    or (report_day is not None and f_filed > report_day)
+                    or not isinstance(f_unit, str) or not CURRENCY.fullmatch(f_unit)):
+                return None
+            if currency is None:
+                currency = f_unit
+            elif f_unit != currency:
+                return None
+            clean_facts.append({"start": fact["start"], "end": fact["end"], "filed": fact["filed"], "val": f_val, "unit": f_unit})
+        if len(clean_facts) == 1:
+            f0 = clean_facts[0]
+            if (f0["end"] != quarter["end"]
+                    or not 80 <= (_day(f0["end"]) - _day(f0["start"])).days <= 100
+                    or not math.isclose(f0["val"], quarter["revenue"], rel_tol=1e-9, abs_tol=1e-6)):
+                return None
+        else:
+            fy, ytd = clean_facts[0], clean_facts[1]
+            if (fy["start"] != ytd["start"] or fy["end"] != quarter["end"]
+                    or not 350 <= (_day(fy["end"]) - _day(fy["start"])).days <= 380
+                    or not 260 <= (_day(ytd["end"]) - _day(ytd["start"])).days <= 285
+                    or not 80 <= (_day(fy["end"]) - _day(ytd["end"])).days <= 100):
+                return None
+            computed = fy["val"] - ytd["val"]
+            if not math.isfinite(computed) or computed <= 0 or not math.isclose(computed, quarter["revenue"], rel_tol=1e-9, abs_tol=1e-6):
+                return None
+            # Q4 guard: reject derived Q4 outside [0.5x, 2x] of all visible neighbours in the window
+            # (indices 1, 2 have both neighbours; index 3 is latest so only prev exists).
+            if index > 0:
+                neighbours = [quarters[index - 1]["revenue"]] + ([quarters[index + 1]["revenue"]] if index + 1 < QUARTERS else [])
+                lo, hi = Q4_NEIGHBOUR_BOUNDS
+                if all(not (lo * nb <= computed <= hi * nb) for nb in neighbours):
+                    return None
+        operands.append(clean_facts)
+    if currency is None:
+        return None
+    return {
+        "quarter_end": anchor_text,
+        "yoy": yoy,
+        "yoy_prev": yoy_prev,
+        "revenue_quarters": quarters,
+        "operands": operands,
+        "source_sha256": sha256,
+    }
+
+
+def basis_currency(basis: Mapping[str, Any] | None) -> str | None:
+    """Currency unit carried by a validated `revenue_trend_basis`."""
+    if not isinstance(basis, Mapping):
+        return None
+    ops = basis.get("operands")
+    if isinstance(ops, list) and ops and isinstance(ops[0], list) and ops[0] and isinstance(ops[0][0], Mapping):
+        unit = ops[0][0].get("unit")
+        if isinstance(unit, str) and CURRENCY.fullmatch(unit):
+            return unit
+    return None
+
+
+def build(fund: Mapping[str, Any] | None, report_day: date, basis: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
+    """The sealed `revenue_trend` object for one entry, or None when the inputs are not all present and valid.
+
+    When `basis` (or `fund["revenue_trend_basis"]`) is supplied, anchor, quarters, currency and YoY rates come from the
+    separate sealed `revenue_trend_basis` so score fields on `fund` stay untouched (SPIKE-F13 option B)."""
     if not isinstance(fund, Mapping):
         return None
-    raw = fund.get("revenue_quarters")
-    currency, anchor_text = fund.get("revenue_unit"), fund.get("quarter_end")
+    raw_basis = basis if basis is not None else fund.get("revenue_trend_basis")
+    if raw_basis is not None:
+        clean = validate_basis(raw_basis, report_day)
+        if clean is None:
+            return None
+        raw = clean["revenue_quarters"]
+        currency = basis_currency(clean)
+        anchor_text = clean["quarter_end"]
+        rate_inputs = (("latest", clean["yoy"]), ("previous", clean["yoy_prev"]))
+    else:
+        raw = fund.get("revenue_quarters")
+        currency, anchor_text = fund.get("revenue_unit"), fund.get("quarter_end")
+        rate_inputs = (("latest", fund.get("revenue_yoy")), ("previous", fund.get("revenue_yoy_prev")))
     anchor = _day(anchor_text)
     if not isinstance(raw, list) or len(raw) != QUARTERS or anchor is None or not isinstance(currency, str) or not CURRENCY.match(currency):
         return None
@@ -122,8 +241,8 @@ def build(fund: Mapping[str, Any] | None, report_day: date) -> dict[str, Any] | 
             or not source_url.startswith("https://") or len(source_url) > 400:
         return None
     rates = []
-    for label, key in (("latest", "revenue_yoy"), ("previous", "revenue_yoy_prev")):
-        rate = _num(fund.get(key))
+    for label, raw_rate in rate_inputs:
+        rate = _num(raw_rate)
         if rate is not None:
             rates.append({"label": label, "value": rate})
     growth_raw = growth = capped = tier_b_reason = None

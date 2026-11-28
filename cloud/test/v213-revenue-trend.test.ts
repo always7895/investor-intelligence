@@ -4,7 +4,7 @@ import { bubblesOf, type Node } from "./flex-density-fixtures";
 import { doc } from "./bottleneck-v3-fixture";
 import { buildBottleneckDetail, buildBottleneckTop20Messages, outlookForecast, parseBottleneckV3 } from "../src/v213/bottleneck-v3";
 import {
-  TREND_CHIP, TREND_LABEL, trendBlockLines, trendEligible, trendHorizonFor, validTrend, type TrendForecastView,
+  TREND_CHIP, TREND_LABEL, trendBlockLines, trendEligible, trendHorizonFor, validTrend, validTrendBasis, type TrendForecastView,
 } from "../src/v213/revenue-trend";
 
 // V33b: TREND_YOY_V1. The Python producer is scripts/revenue_trend.py; the vectors are shared with tests/test_revenue_trend.py.
@@ -244,5 +244,114 @@ describe("TREND_YOY_V1 never overrides an existing basis or a suspended path", (
     expect(kr.entry.forecast?.revenueReason).toBe("NOT_DISCLOSED");
     expect(kr.rendered).toContain(TREND_CHIP);
     expect(kr.rendered).toContain("約半年趨勢推估");
+  });
+});
+
+describe("T03 separate sealed revenue_trend_basis (SPIKE-F13 option B)", () => {
+  const SHA = "a".repeat(64);
+  const REPORT = "2026-11-26";
+  const annualFund = {
+    source: "SEC_EDGAR_ACC_BOUND_10K",
+    source_url: "https://data.sec.gov/api/xbrl/companyfacts/CIK0001045810.json",
+    quarter_end: "2025-12-31",
+    revenue_yoy: 0.65,
+    revenue_yoy_prev: null,
+  };
+  const nvdaBasis = {
+    quarter_end: "2026-07-26",
+    yoy: 96221000000 / 46743000000 - 1,
+    yoy_prev: 81615000000 / 44062000000 - 1,
+    revenue_quarters: [
+      { end: "2025-10-26", revenue: 57006000000 },
+      { end: "2026-01-25", revenue: 68127000000 },
+      { end: "2026-04-26", revenue: 81615000000 },
+      { end: "2026-07-26", revenue: 96221000000 },
+    ],
+    operands: [
+      [{ start: "2025-07-28", end: "2025-10-26", filed: "2025-11-19", val: 57006000000, unit: "USD" }],
+      [
+        { start: "2025-01-27", end: "2026-01-25", filed: "2026-02-25", val: 215938000000, unit: "USD" },
+        { start: "2025-01-27", end: "2025-10-26", filed: "2025-11-19", val: 147811000000, unit: "USD" },
+      ],
+      [{ start: "2026-01-26", end: "2026-04-26", filed: "2026-05-20", val: 81615000000, unit: "USD" }],
+      [{ start: "2026-04-27", end: "2026-07-26", filed: "2026-08-26", val: 96221000000, unit: "USD" }],
+    ],
+    source_sha256: SHA,
+  };
+  const g = (nvdaBasis.yoy + nvdaBasis.yoy_prev) / 2;
+  const baseline = 57006000000 + 68127000000 + 81615000000 + 96221000000;
+  const amount6 = (57006000000 + 68127000000) * (1 + g);
+  const amount12 = baseline * (1 + g);
+  const nvdaTrend = {
+    schema: "revenue-trend-v1", method: "TREND_YOY_V1", currency: "USD", anchor: "2026-07-26", tier: "A",
+    quarters: nvdaBasis.revenue_quarters,
+    rates: [{ label: "latest", value: nvdaBasis.yoy }, { label: "previous", value: nvdaBasis.yoy_prev }],
+    growth_raw: g, growth: g, capped: null, tier_b_reason: null, baseline,
+    m6: { start: "2026-07-27", end: "2027-01-26", amount: amount6, change: (81615000000 + 96221000000 + amount6) / baseline - 1 },
+    m12: { start: "2026-07-27", end: "2027-07-26", amount: amount12, change: amount12 / baseline - 1 },
+    source: annualFund.source, source_url: annualFund.source_url,
+  };
+
+  it("anchors validTrend to basis.quarter_end and basis rates while leaving annual fundamentals untouched", () => {
+    expect(validTrendBasis(nvdaBasis, REPORT)?.currency).toBe("USD");
+    // Without basis, annualFund.quarter_end !== nvdaTrend.anchor -> rejected
+    expect(validTrend(nvdaTrend, annualFund, REPORT)).toBeNull();
+    // With basis, validTrend accepts and recomputes from basis
+    const parsed = validTrend(nvdaTrend, annualFund, REPORT, nvdaBasis);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.anchor).toBe("2026-07-26");
+    expect(parsed!.m6.amount).toBeCloseTo(244684303184, -1);
+    expect(parsed!.m12.amount).toBeCloseTo(592423730362, -1);
+  });
+
+  it("validates 53-week 98-day derived Q4 at index 3 (MU) and rejects Q4 guard violations or tampering", () => {
+    const muBasis = {
+      quarter_end: "2026-09-03",
+      yoy: 3.7926646, yoy_prev: 3.4571551,
+      revenue_quarters: [
+        { end: "2025-11-27", revenue: 13643e6 }, { end: "2026-02-26", revenue: 23860e6 },
+        { end: "2026-05-28", revenue: 41456e6 }, { end: "2026-09-03", revenue: 54229e6 },
+      ],
+      operands: [
+        [{ start: "2025-08-29", end: "2025-11-27", filed: "2025-12-18", val: 13643e6, unit: "USD" }],
+        [{ start: "2025-11-28", end: "2026-02-26", filed: "2026-03-19", val: 23860e6, unit: "USD" }],
+        [{ start: "2026-02-27", end: "2026-05-28", filed: "2026-06-25", val: 41456e6, unit: "USD" }],
+        [
+          { start: "2025-08-29", end: "2026-09-03", filed: "2026-10-09", val: 133188e6, unit: "USD" },
+          { start: "2025-08-29", end: "2026-05-28", filed: "2026-06-25", val: 78959e6, unit: "USD" },
+        ],
+      ],
+      source_sha256: SHA,
+    };
+    expect(validTrendBasis(muBasis, REPORT)).not.toBeNull();
+
+    const tampered: Record<string, (b: any) => void> = {
+      "bad sha": b => { b.source_sha256 = "xyz"; },
+      "q4 subtraction wrong": b => { b.operands[1][0].val += 1e9; },
+      "negative q4": b => { b.operands[1][1].val = b.operands[1][0].val + 1e6; b.revenue_quarters[1].revenue = -1e6; },
+      "q4 guard outlier": b => { b.operands[1][0].val = 347811e6; b.revenue_quarters[1].revenue = 200000e6; },
+      "future filed": b => { b.operands[3][0].filed = "2026-12-01"; },
+      "currency mismatch": b => { b.operands[0][0].unit = "EUR"; },
+      "extra key": b => { b.extra = 1; },
+      "yoy mismatch": b => { b.yoy = 0.5; },
+    };
+    for (const [name, mutate] of Object.entries(tampered)) {
+      const b = clone(nvdaBasis);
+      mutate(b);
+      expect(validTrend(nvdaTrend, annualFund, REPORT, b), name).toBeNull();
+    }
+  });
+
+  it("parseBottleneckV3 consumes entry.revenue_trend_basis alongside annual fundamentals", () => {
+    const raw = doc(Date.parse("2026-11-26T12:00:00Z"));
+    const entry: any = raw.top[1]!;
+    entry.symbol = "NVDA";
+    entry.fundamentals = { ...entry.fundamentals, ...annualFund };
+    entry.revenue_trend_basis = clone(nvdaBasis);
+    entry.revenue_trend = clone(nvdaTrend);
+    const parsed = parseBottleneckV3(raw, Date.parse("2026-11-26T13:00:00Z"))!;
+    expect(parsed.top[1]!.fundamentals?.quarter_end).toBe("2025-12-31");
+    expect(parsed.top[1]!.fundamentals?.revenue_yoy).toBe(0.65);
+    expect(parsed.top[1]!.trend?.anchor).toBe("2026-07-26");
   });
 });

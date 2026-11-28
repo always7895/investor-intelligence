@@ -7,7 +7,7 @@ Installed-runtime SEC-only producer. No model, public SEC/NasdaqTrader allowlist
 """
 from __future__ import annotations
 import contextlib
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import math
@@ -21,6 +21,7 @@ import sec_core_b32 as s
 import serenity_signals as serenity
 import leopold_positions as leopold
 import bottleneck_top20_v3 as rank
+import revenue_trend
 
 CANDIDATE = Path(__file__).resolve().parents[1]
 HERE = CANDIDATE
@@ -35,6 +36,8 @@ SERENITY_OUT = s.RUN / "serenity_signals_latest.json"
 LEOPOLD_OUT = s.RUN / "leopold_positions_latest.json"
 
 ANNUAL_FORMS = frozenset(("10-K", "10-K/A"))
+FPI_FORMS = frozenset(("20-F", "20-F/A", "40-F", "40-F/A", "6-K", "6-K/A"))
+Q4_GUARD_BOUNDS = (0.5, 2.0)
 ACCESSION = re.compile(r"^\d{10}-\d{2}-\d{6}$")
 HISTORY_NAME = re.compile(r"^CIK\d{10}-submissions-\d+\.json$")
 REVENUE = tuple(s.REVENUE_CONCEPTS)
@@ -141,6 +144,267 @@ def annual_variants(facts):
             grouped[concept]=sorted(output.values(),key=lambda v:(v["period_end"],v["filed"],v["accession"]),reverse=True)
     return grouped
 
+
+def _is_ifrs_or_fpi(facts):
+    """True when companyfacts uses ifrs-full or files revenue solely via foreign-private-issuer forms."""
+    fact_root = facts.get("facts", {}) if isinstance(facts, dict) else {}
+    if isinstance(fact_root.get("ifrs-full"), dict) and fact_root["ifrs-full"]:
+        return True
+    forms = set()
+    for taxonomy, tag in rank.REVENUE_TAGS:
+        units = (fact_root.get(taxonomy) or {}).get(tag, {}).get("units", {})
+        if not isinstance(units, dict):
+            continue
+        for rows in units.values():
+            for row in rows if isinstance(rows, list) else []:
+                if isinstance(row, dict) and isinstance(row.get("form"), str):
+                    forms.add(row["form"])
+    return bool(forms) and forms.issubset(FPI_FORMS)
+
+
+def _neighbour_row(series, target_end, direction):
+    """Nearest direct quarter in `series` lying 76-106 days before (`-1`) or after (`+1`) `target_end`."""
+    t_date = date.fromisoformat(target_end)
+    best = None
+    best_dist = None
+    for end, row in series.items():
+        if row.get("derived") == "annual_minus_9m":
+            continue
+        delta = (date.fromisoformat(end) - t_date).days * direction
+        if revenue_trend.QUARTER_GAP_DAYS[0] <= delta <= revenue_trend.QUARTER_GAP_DAYS[1]:
+            dist = abs(delta - 91)
+            if best is None or dist < best_dist:
+                best, best_dist = row, dist
+    return best
+
+
+def _extract_quarter_series_guarded(facts):
+    """Build quarterly revenue series using bottleneck_top20_v3 `_quarter_series` rules plus Q4 guard.
+
+    80-100 d direct rows; Q4 = FY (350-380 d) - 9M (260-285 d) by END date, never fy/fp.
+    Q4 guard rejects derived Q4 <= 0 or outside [0.5x, 2x] of all available neighbours, preserving both `filed` dates.
+    """
+    best_5 = ("", None, None, {}, [])
+    best_4 = ("", None, None, {}, [])
+    best_any = (-1, "", None, None, {}, [])
+    fact_root = facts.get("facts", {}) if isinstance(facts, dict) else {}
+    for taxonomy, tag in rank.REVENUE_TAGS:
+        units = (fact_root.get(taxonomy) or {}).get(tag, {}).get("units", {})
+        if not isinstance(units, dict):
+            continue
+        for unit, rows in units.items():
+            if not isinstance(rows, list) or not isinstance(unit, str) or not revenue_trend.CURRENCY.fullmatch(unit):
+                continue
+            series = {}
+            nine_month = {}
+            annual = []
+            conflicted_ends = set()
+            for row in rank._latest_facts(rows, duration=True, conflicted_ends=conflicted_ends):
+                try:
+                    end, start = row["end"], row["start"]
+                    if not (rank._canonical_day(end) and rank._canonical_day(start)):
+                        continue
+                    days = (date.fromisoformat(end) - date.fromisoformat(start)).days
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if row.get("val") is None:
+                    continue
+                if 80 <= days <= 100:
+                    previous = series.get(end)
+                    if previous is None or rank._fact_revision_key(row) > rank._fact_revision_key(previous):
+                        series[end] = {**row, "unit": unit}
+                elif 260 <= days <= 285:
+                    nine_month[(start, end)] = row
+                elif 350 <= days <= 380:
+                    annual.append(row)
+            derived_candidates = {}
+            for year in sorted(annual, key=rank._fact_revision_key):
+                candidates = [
+                    row for row in nine_month.values()
+                    if row["start"] == year["start"]
+                    and 80 <= (date.fromisoformat(year["end"]) - date.fromisoformat(row["end"])).days <= 100
+                ]
+                ytd = max(candidates, key=rank._fact_revision_key) if candidates else None
+                if (ytd and year["end"] not in conflicted_ends
+                        and (year["end"] not in series or series[year["end"]].get("derived") == "annual_minus_9m")):
+                    derived_val = year["val"] - ytd["val"]
+                    if not rank._valid_filed_fact({**year, "val": derived_val}):
+                        continue
+                    derived_candidates[year["end"]] = {
+                        **year,
+                        "val": derived_val,
+                        "unit": unit,
+                        "derived": "annual_minus_9m",
+                        "start": (date.fromisoformat(ytd["end"]) + timedelta(days=1)).isoformat(),
+                        "filed": max(year["filed"], ytd["filed"]),
+                        "operands": [rank._fact_operand(year, unit), rank._fact_operand(ytd, unit)],
+                    }
+            rejections = []
+            lo, hi = Q4_GUARD_BOUNDS
+            for end, q4_row in sorted(derived_candidates.items()):
+                val = q4_row["val"]
+                prev_row = _neighbour_row(series, end, -1)
+                next_row = _neighbour_row(series, end, 1)
+                prev_val = prev_row["val"] if prev_row is not None else None
+                next_val = next_row["val"] if next_row is not None else None
+                reason = None
+                if val < 0:
+                    reason = "Q4_GUARD_NEGATIVE"
+                elif val == 0:
+                    reason = "Q4_GUARD_NONPOSITIVE"
+                else:
+                    neighbours = [v for v in (prev_val, next_val) if v is not None and v > 0]
+                    if neighbours and all(not (lo * nb <= val <= hi * nb) for nb in neighbours):
+                        reason = "Q4_GUARD_OUTLIER"
+                if reason is not None:
+                    rejections.append({
+                        "end": end, "val": float(val), "unit": unit, "reason": reason,
+                        "operands": q4_row["operands"],
+                        "prev_val": float(prev_val) if prev_val is not None else None,
+                        "next_val": float(next_val) if next_val is not None else None,
+                    })
+                else:
+                    series[end] = q4_row
+            label = f"{taxonomy}:{tag}"
+            if len(series) >= 5 and max(series) > best_5[0]:
+                best_5 = (max(series), label, unit, series, rejections)
+            elif len(series) == 4 and max(series) > best_4[0]:
+                best_4 = (max(series), label, unit, series, rejections)
+            if series or rejections:
+                top_end = max([*series.keys(), *(r["end"] for r in rejections)])
+                score_key = (len(series) + len(rejections), top_end)
+                if score_key > (best_any[0], best_any[1]):
+                    best_any = (score_key[0], score_key[1], label, unit, series, rejections)
+    if best_5[1] is not None:
+        return best_5[1], best_5[2], best_5[3], best_5[4]
+    if best_4[1] is not None:
+        return best_4[1], best_4[2], best_4[3], best_4[4]
+    if best_any[2] is not None:
+        return best_any[2], best_any[3], best_any[4], best_any[5]
+    return None, None, {}, []
+
+
+def derive_quarterly_revenue(facts, source_sha256, *, report_day=None):
+    """Derive quarterly revenue block + sealed `revenue_trend_basis` from pinned companyfacts (no new request)."""
+    today = report_day or s.utcnow().date()
+    tag, unit, series, rejections = _extract_quarter_series_guarded(facts)
+    if not series:
+        if rejections:
+            latest_rej = max(rejections, key=lambda r: r["end"])
+            return {"status": "UNAVAILABLE", "reason": latest_rej["reason"], "revenue_tag": tag,
+                    "quarter_end": None, "revenue_unit": unit, "quarter_count": 0,
+                    "q4_rejections": rejections, "revenue_trend_basis": None}
+        reason = "NO_SERIES_IFRS" if _is_ifrs_or_fpi(facts) else "NO_SERIES_GAAP"
+        return {"status": "UNAVAILABLE", "reason": reason, "revenue_tag": None,
+                "quarter_end": None, "revenue_unit": None, "quarter_count": 0,
+                "q4_rejections": [], "revenue_trend_basis": None}
+    latest = max(series)
+    latest_date = date.fromisoformat(latest)
+    # Fail closed if the most recent period itself was a derived Q4 rejected by the Q4 guard.
+    newer_rejections = [r for r in rejections if r["end"] > latest]
+    if newer_rejections:
+        rej = max(newer_rejections, key=lambda r: r["end"])
+        return {"status": "UNAVAILABLE", "reason": rej["reason"], "revenue_tag": tag,
+                "quarter_end": latest, "revenue_unit": unit, "quarter_count": len(series),
+                "q4_rejections": rejections, "revenue_trend_basis": None}
+    quarters = revenue_trend.quarters_of({end: row["val"] for end, row in series.items() if row.get("unit") == unit}, latest)
+    if not quarters:
+        window_rejections = [
+            r for r in rejections
+            if 0 <= (latest_date - date.fromisoformat(r["end"])).days <= 310
+        ]
+        if window_rejections:
+            reason = max(window_rejections, key=lambda r: r["end"])["reason"]
+        elif len(series) < revenue_trend.QUARTERS:
+            reason = "NO_SERIES_IFRS" if _is_ifrs_or_fpi(facts) else "TOO_FEW_QUARTERS"
+        else:
+            reason = "GAP"
+        return {"status": "UNAVAILABLE", "reason": reason, "revenue_tag": tag,
+                "quarter_end": latest, "revenue_unit": unit, "quarter_count": len(series),
+                "q4_rejections": rejections, "revenue_trend_basis": None}
+    if any(not isinstance(q["revenue"], (int, float)) or not math.isfinite(q["revenue"]) or q["revenue"] <= 0 for q in quarters):
+        return {"status": "UNAVAILABLE", "reason": "NON_POSITIVE_QUARTER", "revenue_tag": tag,
+                "quarter_end": latest, "revenue_unit": unit, "quarter_count": len(series),
+                "q4_rejections": rejections, "revenue_trend_basis": None}
+    current = series[latest]
+    year_ago = rank._near(series, latest, 364)
+    yoy = (current["val"] / year_ago["val"] - 1) if (
+        year_ago and year_ago.get("unit") == unit and year_ago["val"] and year_ago["val"] > 0
+    ) else None
+    previous = rank._near(series, latest, 91)
+    previous_year_ago = rank._near(series, previous["end"], 364) if previous else None
+    yoy_prev = (previous["val"] / previous_year_ago["val"] - 1) if (
+        previous and previous_year_ago and previous.get("unit") == unit
+        and previous_year_ago.get("unit") == unit
+        and previous_year_ago["val"] and previous_year_ago["val"] > 0
+    ) else None
+    operands = [
+        series[q["end"]].get("operands") or [rank._fact_operand(series[q["end"]], unit)]
+        for q in quarters
+    ]
+    basis = {
+        "quarter_end": latest,
+        "yoy": float(yoy) if yoy is not None and math.isfinite(yoy) else None,
+        "yoy_prev": float(yoy_prev) if yoy_prev is not None and math.isfinite(yoy_prev) else None,
+        "revenue_quarters": quarters,
+        "operands": operands,
+        "source_sha256": source_sha256,
+    }
+    clean_basis = revenue_trend.validate_basis(basis, today)
+    if clean_basis is None:
+        return {"status": "UNAVAILABLE", "reason": "BASIS_VALIDATION_FAILED", "revenue_tag": tag,
+                "quarter_end": latest, "revenue_unit": unit, "quarter_count": len(series),
+                "q4_rejections": rejections, "revenue_trend_basis": None}
+    age = (today - latest_date).days
+    if age < 0 or age > revenue_trend.MAX_ANCHOR_DAYS:
+        return {"status": "UNAVAILABLE", "reason": "STALE_ANCHOR", "revenue_tag": tag,
+                "quarter_end": latest, "revenue_unit": unit, "quarter_count": len(series),
+                "q4_rejections": rejections, "revenue_trend_basis": None}
+    return {
+        "status": "OK",
+        "reason": None,
+        "revenue_tag": tag,
+        "quarter_end": latest,
+        "revenue_unit": unit,
+        "quarter_count": len(series),
+        "q4_rejections": rejections,
+        "revenue_trend_basis": clean_basis,
+    }
+
+
+def summarize_quarterly_coverage(layer_symbols, sec_selected_tickers, quarterly_by_ticker):
+    """Coverage n/N across SEC-identified and full layer capturers, with a named reason per missing issuer."""
+    all_symbols = sorted(set(layer_symbols))
+    sec_set = set(sec_selected_tickers)
+    covered = []
+    missing_reasons = {}
+    for ticker in all_symbols:
+        if ticker not in sec_set:
+            missing_reasons[ticker] = "NO_SEC_IDENTITY"
+            continue
+        block = quarterly_by_ticker.get(ticker)
+        if isinstance(block, dict) and block.get("status") == "OK" and block.get("revenue_trend_basis") is not None:
+            covered.append(ticker)
+        else:
+            missing_reasons[ticker] = (block.get("reason") if isinstance(block, dict) and block.get("reason") else "NO_COMPANYFACTS")
+    sec_missing = {t: r for t, r in missing_reasons.items() if t in sec_set}
+    reason_counts = {}
+    for reason in missing_reasons.values():
+        reason_counts[reason] = reason_counts.get(reason, 0) + 1
+    sec_n = len(sec_set)
+    tot_n = len(all_symbols)
+    cov_n = len(covered)
+    return {
+        "covered": cov_n,
+        "sec_identified": sec_n,
+        "total": tot_n,
+        "ratio": f"{cov_n}/{sec_n}",
+        "total_ratio": f"{cov_n}/{tot_n}",
+        "missing_reasons": missing_reasons,
+        "sec_missing_reasons": sec_missing,
+        "reason_counts": dict(sorted(reason_counts.items())),
+    }
+
 def no_approved_serenity():
     # An empty explicit archive is NOT an X mirror and is never presented as
     # a fresh author post. It allows the unmodified original parser to run its
@@ -165,28 +429,41 @@ def no_approved_serenity():
 def step_serenity_signals():
     ensure_original_modules()
     identity=s.load_json(s.RUN/"identity.json")
+    layer_members={c["symbol"] for layer in original_layers() for c in layer["capturers"]}
     qualified=[]
+    quarterly_by_ticker={}
+    sec_only_quarterly={}
     fetched={"PUBLIC_GET":0,"VERIFIED_CACHE":0}
     for member in identity["selected"]:
         cik,ticker=member["cik"],member["ticker"]
         url=f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
         facts,meta=s.from_sec_json(url,ttl_hours=.75,allow_404=True)
-        if facts is None:continue
+        if facts is None:
+            quarterly_by_ticker[ticker]={"status":"UNAVAILABLE","reason":"NO_COMPANYFACTS","revenue_tag":None,
+                "quarter_end":None,"revenue_unit":None,"quarter_count":0,"q4_rejections":[],"revenue_trend_basis":None}
+            continue
         if not isinstance(facts,dict) or int(facts.get("cik",-1))!=cik:
             raise s.SourceFailure("SEC_FACTS_CIK_MISMATCH")
+        quarterly=derive_quarterly_revenue(facts,meta["sha256"])
+        quarterly_by_ticker[ticker]=quarterly
         gathered=annual_variants(facts)
-        if not gathered:continue
+        if not gathered:
+            sec_only_quarterly[ticker]=quarterly
+            continue
         qualified.append({"cik":cik,"ticker":ticker,"exchange":member["exchange"],
            "source_sha256":meta["sha256"],"source_acquired_at":meta["retrieved_at"],
-           "revenue_variants":gathered})
+           "revenue_variants":gathered,"quarterly":quarterly})
         fetched[meta["fetch_mode"]]=fetched.get(meta["fetch_mode"],0)+1
     if len(qualified)<20:raise s.SourceFailure("SEC_ANNUAL_CANDIDATES_BELOW_20")
+    coverage=summarize_quarterly_coverage(layer_members,[m["ticker"] for m in identity["selected"]],quarterly_by_ticker)
     s.store_json(s.RUN/"fundamentals.json",{"schema":"B33_SEC_ANNUAL_UNBOUND_V1",
        "generated_at":s.iso(),"real_SEC_candidates":len(qualified),
-       "fetch_modes":fetched,"items":qualified})
+       "fetch_modes":fetched,"quarterly_coverage":coverage,
+       "sec_only_quarterly":sec_only_quarterly,"items":qualified})
     state=no_approved_serenity()
     return {"status":"OK","reason":"ORIGINAL_SERENITY_EXECUTED_ABSENT_POST_SOURCE",
-            "count":len(qualified),"source_status":state["source_status"],
+            "count":len(qualified),"quarterly_coverage":coverage["ratio"],
+            "source_status":state["source_status"],
             "original_serenity_build_executed":True,"rights":"SEC_FACTS_ONLY_NO_SOCIAL_LEADS"}
 
 def submissions_rows(part):
@@ -351,6 +628,8 @@ def step_company_reports():
             raise s.SourceFailure("SEC_COMPANYFACTS_CHANGED_MID_RUN")
         margin=strict_net_margin(companyfacts,current)
         score,factors,excluded,growth=s.financial_factors(current["revenue"],prior["revenue"],margin)
+        qblock=source.get("quarterly") if isinstance(source.get("quarterly"),dict) else None
+        qbasis=qblock.get("revenue_trend_basis") if qblock and qblock.get("status")=="OK" else None
         eligible={"ticker":source["ticker"],"cik":source["cik"],
           "exchange":source["exchange"],"revenue_concept":current["concept"],
           "revenue_usd":current["revenue"],"prior_revenue_usd":prior["revenue"],
@@ -366,7 +645,9 @@ def step_company_reports():
           "source_acquired_at":source["source_acquired_at"],
           "accession_crosschecked":True,"both_revenue_operands_sec_bound":True,
           "score":score,"factor_scores":factors,"excluded_factors":excluded,
-          "scoring_version":"B33_ANNUAL_ACC_BOUND_ORIGINAL_LAYER_SCORE_NEXT"}
+          "scoring_version":"B33_ANNUAL_ACC_BOUND_ORIGINAL_LAYER_SCORE_NEXT",
+          **({"revenue_trend_basis":qbasis} if qbasis is not None else {}),
+          **({"quarterly_reason":qblock.get("reason")} if qblock and qblock.get("reason") else {})}
         chosen.append(eligible)
     if len(chosen)<20:
         raise s.SourceFailure("B33_STRICT_ANNUAL_ACC_QUALIFIED_BELOW_20")
@@ -375,6 +656,7 @@ def step_company_reports():
       "rejected_unbound_count":rejected,
       "verified_history_page_facts":history_hits,
       "SEC_submissions_history_pages_checked":len(history_cache),
+      **({"quarterly_coverage":fundamentals["quarterly_coverage"]} if "quarterly_coverage" in fundamentals else {}),
       "items":chosen})
     return {"status":"OK","reason":"TWO_ANNUAL_FACTS_EXACT_SEC_ACCESSION_BOUND",
        "count":len(chosen),"history_hits":history_hits,"history_pages":len(history_cache),
@@ -463,6 +745,7 @@ def strict_ranked_fund(ticker,cik,eligible):
         return None
     # Acquisition adapter emits annual-only, accession-bound original input keys.
     # The original original capture_score and layer/currency/lead math remain unmodified.
+    # Separate `revenue_trend_basis` (SPIKE-F13 option B) rides beside score fields without touching them.
     return {"source":"SEC_EDGAR_ACC_BOUND_10K","source_url":f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json",
        "form":row["form"],"filed":row["filed"],"accession":row["accession"],
        "revenue":row["revenue_usd"],"revenue_unit":"USD",
@@ -470,7 +753,8 @@ def strict_ranked_fund(ticker,cik,eligible):
        "revenue_yoy_prev":row.get("revenue_yoy_prev"),
        "gross_margin_change":None,"rpo_yoy":None,"shares_yoy":None,
        "rpo":None,"evidence_sha256":row["source_sha256"],
-       "both_annual_acc_bound":True}
+       "both_annual_acc_bound":True,
+       **({"revenue_trend_basis":row["revenue_trend_basis"]} if row.get("revenue_trend_basis") is not None else {})}
 
 def allowed_market_stub(symbol,eligible):
     # No price, fake zero price, guessed market cap, temporal price return or
@@ -596,6 +880,7 @@ def step_bottleneck_v3():
       "original_excluded_count":len(ranked["excluded"]),
       "original_layer_max_per_layer":rank.MAX_PER_LAYER,
       "ranking_order_sha256":sha(s.canon([r["ticker"] for r in result])),
+      **({"quarterly_coverage":expected["quarterly_coverage"]} if "quarterly_coverage" in expected else {}),
       "ranks":result}
     s.store_json(s.RUN/"original_bottleneck.json",ranked)
     s.store_json(s.RUN/"original_method-calls.json",{

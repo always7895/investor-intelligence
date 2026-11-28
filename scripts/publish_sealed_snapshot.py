@@ -965,6 +965,13 @@ def captured_bottleneck_v3_body(raw: bytes, now: datetime, effective_inputs=None
                 if "revenue_yoy_prev_basis" in fund:  # older builds carry neither field and keep their legacy meaning
                     sealed_fund["revenue_yoy_prev_basis"] = basis
                     sealed_fund["revenue_yoy_prev_source"] = source
+            raw_trend_basis = fund.get("revenue_trend_basis") if isinstance(fund, dict) else None
+            sealed_trend_basis = (revenue_trend.validate_basis(raw_trend_basis, generated.date())
+                                  if sealed_fund and raw_trend_basis is not None else None)
+            sealed_trend = (
+                revenue_trend.build(fund, generated.date(), basis=sealed_trend_basis) if sealed_trend_basis is not None
+                else (None if raw_trend_basis is not None else revenue_trend.build(fund, generated.date()))
+            ) if sealed_fund else None
             top.append({
                 "rank": entry["rank"], "symbol": entry["symbol"], "name": str(entry.get("name") or entry["symbol"])[:160],
                 "name_zh": zh[entry["symbol"]][0] if entry["symbol"] in zh else None,
@@ -980,10 +987,10 @@ def captured_bottleneck_v3_body(raw: bytes, now: datetime, effective_inputs=None
                     machine_inputs=machine_inputs, consumption=consumption),
                 "parts": {key: round(float(parts[key]), 2) for key in ("layer_heat", "capture", "lead", "confirmation", "size", "penalty")},
                 "fundamentals": sealed_fund,
-                # V33b: the optional TREND_YOY_V1 estimate (scripts/revenue_trend.py), only when the collector kept four
-                # contiguous quarters beside the sealed fundamentals; the Worker re-validates it and applies it only where
-                # no revenue basis exists. Absent otherwise, so older inputs seal byte-identically.
-                **({"revenue_trend": trend} if sealed_fund and (trend := revenue_trend.build(fund, generated.date())) else {}),
+                # V33b / T03: optional TREND_YOY_V1 estimate (scripts/revenue_trend.py), plus separate sealed
+                # `revenue_trend_basis` when supplied (SPIKE-F13 option B; annual score fields and lineage stay untouched).
+                **({"revenue_trend_basis": sealed_trend_basis} if sealed_trend_basis and sealed_trend else {}),
+                **({"revenue_trend": sealed_trend} if sealed_trend else {}),
                 # The long-term fields travel validated and consistent (scripts/listing_lineage.py); malformed ones fail closed.
                 "market": {**pick(entry["market"], ("source", "source_url", "asof", "ret_6m", "ret_1y", "history_start", "currency")),
                            **listing_lineage.clean_market_lineage(entry["market"], generated.date()),

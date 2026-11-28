@@ -65,6 +65,22 @@ def main():
  latest_filed=max(x["filed"] for x in annual.values())
  last_period=max(x["period_end"] for x in annual.values())
  retrieved=identity["retrieved_at"];annual_retrieved=eligible["retrieved_at"]
+ REPORT_MAX_BYTES=100_000
+ trend_bases={}
+ for ticker,row in sorted(annual.items()):
+  if isinstance(row.get("revenue_trend_basis"),dict):
+   trend_bases[ticker]=row["revenue_trend_basis"]
+ q_cov=eligible.get("quarterly_coverage")
+ if (RUN/"fundamentals.json").is_file():
+  try:
+   fund_doc=read(RUN/"fundamentals.json")
+   if q_cov is None and isinstance(fund_doc.get("quarterly_coverage"),dict):
+    q_cov=fund_doc["quarterly_coverage"]
+   for ticker,qblock in sorted((fund_doc.get("sec_only_quarterly") or {}).items()):
+    if ticker not in trend_bases and isinstance(qblock,dict) and qblock.get("status")=="OK" and isinstance(qblock.get("revenue_trend_basis"),dict):
+     trend_bases[ticker]=qblock["revenue_trend_basis"]
+  except (OSError,ValueError,KeyError,TypeError):
+   pass
  report={"schema":"V342_SEC_GROWTH_TOP20_V2",
    "method":"B34_SEC_ONLY_EXPLICIT_NO_QUOTE_V1",
    "source":"V342_INSTALLED_SEC_REFRESH",
@@ -90,6 +106,17 @@ def main():
      "freshness_semantics":"SEC_ANNUAL_FILING_DATE_NOT_MARKET_QUOTE",
      "swedish_status":"PAUSED_WITH_NO_APPROVED_PRICE"},
    "universe":states,"ranks":rank_rows,"records":rank_rows}
+ if isinstance(q_cov,dict):
+  report["quarterly_coverage"]=q_cov
+ if trend_bases:
+  candidate={**report,"revenue_trend_basis":trend_bases}
+  if len(canon(candidate).encode("utf-8"))<=REPORT_MAX_BYTES:
+   report=candidate
+  else:
+   ranked_bases={r["ticker"]:trend_bases[r["ticker"]] for r in rank_rows if r["ticker"] in trend_bases}
+   candidate={**report,"revenue_trend_basis":ranked_bases}
+   if len(canon(candidate).encode("utf-8"))<=REPORT_MAX_BYTES:
+    report=candidate
  assert len({x["ticker"] for x in rank_rows})==20
  OUT.mkdir(parents=True,exist_ok=True)
  path=OUT/"v342-sec-growth-report.json"

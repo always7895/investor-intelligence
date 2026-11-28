@@ -1,0 +1,51 @@
+{
+  "schema": "nonus-revenue-rights-v1",
+  "owner_decision": "OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126 (D3 non-US, D6 TWSE/TPEx)",
+  "reviewed_at": "2026-11-27",
+  "sources": [
+    {
+      "source_id": "sec_edgar_fpi_6k_20f_40f",
+      "display_name": "SEC EDGAR Foreign Private Issuer companyfacts (ifrs-full) & 6-K exhibits",
+      "allowed_hosts": ["data.sec.gov", "www.sec.gov"],
+      "endpoints": [
+        "https://data.sec.gov/api/xbrl/companyfacts/",
+        "https://data.sec.gov/submissions/",
+        "https://www.sec.gov/Archives/edgar/data/"
+      ],
+      "license": "US public regulatory filings (SEC EDGAR fair access <= 8 req/s, declared User-Agent contact)",
+      "trust_tier": "T0_PRIMARY_REGULATOR",
+      "terms_review_status": "approved",
+      "payment_required": false,
+      "attribution_required": true,
+      "scope": "NO_SERIES_IFRS_FPI_QUARTERLY_REVENUE"
+    },
+    {
+      "source_id": "twse_monthly_revenue_openapi",
+      "display_name": "TWSE OpenAPI listed company monthly revenue (t187ap05_L)",
+      "allowed_hosts": ["openapi.twse.com.tw"],
+      "endpoints": [
+        "https://openapi.twse.com.tw/v1/opendata/t187ap05_L"
+      ],
+      "license": "Taiwan Open Government Data License v1 (政府資料開放授權條款第1版)",
+      "trust_tier": "T1_PRIMARY_OFFICIAL",
+      "terms_review_status": "approved",
+      "payment_required": false,
+      "attribution_required": true,
+      "scope": "TWSE_MONTHLY_REVENUE_QUARTER_AGGREGATION"
+    },
+    {
+      "source_id": "tpex_monthly_revenue_openapi",
+      "display_name": "TPEx OpenAPI OTC company monthly revenue (mopsfin_t187ap05_O)",
+      "allowed_hosts": ["www.tpex.org.tw"],
+      "endpoints": [
+        "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O"
+      ],
+      "license": "Taiwan Open Government Data License v1 (政府資料開放授權條款第1版)",
+      "trust_tier": "T1_PRIMARY_OFFICIAL",
+      "terms_review_status": "approved",
+      "payment_required": false,
+      "attribution_required": true,
+      "scope": "TPEX_MONTHLY_REVENUE_QUARTER_AGGREGATION"
+    }
+  ]
+}
