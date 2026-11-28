@@ -50,6 +50,7 @@ class IdentityDegradeTests(unittest.TestCase):
                     code = shards.main(["--output", str(out)])
                 summary = json.loads(buf.getvalue())
                 self.assertEqual((code, summary["status"], summary["degraded_feeds"]), (2, "DEGRADED_FEEDS", [f"{DOWN}:HTTPError"]))
+                self.assertEqual(summary["records"], json.loads(out.read_text(encoding="utf-8"))["records"])   # the summary keeps its record count
                 self.assertIn("degraded_feeds", json.loads(out.read_text(encoding="utf-8")))
             finally:
                 shards.build = orig
@@ -66,6 +67,19 @@ class IdentityDegradeTests(unittest.TestCase):
 
             res = offslot.collect_identity_shards(root, NOW, runner=runner, force=True)
             self.assertEqual((res["status"], res["reason"]), ("DEGRADED_FEEDS", f"{DOWN}:HTTPError"))
+
+    def test_collector_status_names_both_reasons_when_the_us_fallback_is_on_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "rt"
+            (root / "scripts").mkdir(parents=True)
+
+            def runner(cmd, cwd, timeout, env):
+                native = Path(cmd[cmd.index("--output") + 1])
+                native.write_text(json.dumps({"schema": "x", "records": 5, "degraded_feeds": [f"{DOWN}:HTTPError"], "feeds": [{"id": "sec", "fallback_for": ["nasdaq-listed"]}]}), encoding="utf-8")
+                return 2
+
+            res = offslot.collect_identity_shards(root, NOW, runner=runner, force=True)
+            self.assertEqual((res["status"], res["reason"]), ("DEGRADED_US_FALLBACK+DEGRADED_FEEDS", f"{DOWN}:HTTPError"))
             cached = offslot.load_fresh_cache(root, "identity_shards", NOW)
             self.assertTrue(cached["payload"]["degraded"])
             # a degraded cache is retried after 24h, not after the weekly 168h

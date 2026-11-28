@@ -582,7 +582,7 @@ def main(argv: list[str] | None = None) -> int:
     temp.replace(args.output)
     fallback = [feed for feed in document["feeds"] if feed.get("fallback_for")]
     degraded_feeds = document.get("degraded_feeds") or []
-    summary = {"status": "DEGRADED_US_FALLBACK" if fallback else ("DEGRADED_FEEDS" if degraded_feeds else "OK"), "records": document["records"],
+    summary = {"status": "+".join(name for name, on in (("DEGRADED_US_FALLBACK", fallback), ("DEGRADED_FEEDS", degraded_feeds)) if on) or "OK", "records": document["records"],  # status names both reasons when both hold
                "symbol_shards": len(document["symbol_shards"]), "name_shards": len(document["name_shards"]),
                "token_shards": len(document.get("token_shards", {})), "largest_shard_bytes": largest, "feeds": {feed["id"]: feed["rows"] for feed in document["feeds"]}}
     if fallback:  # partial NASDAQ/NYSE REVIEW_REQUIRED rows from the local SEC cache, written like a normal build

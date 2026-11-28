@@ -553,7 +553,9 @@ def collect_identity_shards(
     if code != 2:
         return {"collector": "identity_shards", "status": "OK"}
     if meta_payload["degraded_feeds"]:   # a non-SEC feed (e.g. nasdaq-stockholm-main HTTPError) is down: degrade with the named reason, never fail the job
-        return {"collector": "identity_shards", "status": "DEGRADED_FEEDS", "reason": ",".join(meta_payload["degraded_feeds"])}
+        both = any(feed.get("fallback_for") for feed in doc.get("feeds", []))   # the US fallback is on as well: the status names both
+        return {"collector": "identity_shards", "status": "DEGRADED_US_FALLBACK+DEGRADED_FEEDS" if both else "DEGRADED_FEEDS",
+                "reason": ",".join(meta_payload["degraded_feeds"])}
     return {"collector": "identity_shards", "status": "DEGRADED_US_FALLBACK"}
 
 
