@@ -7,6 +7,7 @@ Facts only; history lives in Git and receipts.
 - Branches: `v3.4.2` and `v3.4.3` (2aeb8db) are local, unpushed; `main` is still v3.3.0. Push/merge/tag/release wait for a passing owner LINE test.
 - Candidate: **v3.4.4** (T01 UI restore 1, scratch-V344, not deployed). Package `investor-intelligence-3.4.4.zip` sha256 in sibling `SHA256SUMS`.
 - Candidate: **v3.4.6** (T03-T08, T14: non-US and TW revenue ledgers, price/FX collector jobs, estimate ladders in the seal, collector task enabled by default, 93 tries per cycle; scratch-V346 R2, not deployed, L1 on the v3.4.6 package not yet run). Package `investor-intelligence-3.4.6.zip`.
+- Candidate: **v3.4.7** (T09-T10: frozen Serenity r4 rules + backtest receipt, Leopold 13F history/panel, stale-seal banner; scratch-V347 branch v3.4.7-r1 on v3.4.6-r1, local commits only, not deployed, L1 on the v3.4.7 package not yet run). T11 (all-SEC universe, rotation) moves to v3.4.8.
 - Candidate: **v3.4.5** (T02 platform capacity: ledger cap 600 with rollback downgrade, lazy keys 128, off-slot collector disabled by default, view models, rights pins; scratch-T02, not deployed, L1 on the v3.4.5 package not yet run). Package `investor-intelligence-3.4.5.zip`.
 
 ## Works on LINE

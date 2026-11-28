@@ -176,6 +176,8 @@ Start with `Set-Location <clone root>` and the location check of section 0.
 
 **v3.4.6 flags (order rule).** `V346_SEAL_LADDERS` and `V346_SEAL_PRICES` default ON (one constant source: `v342_cadence.v346_flag`); the Worker v3.4.6 is deployed and read back first, and only the next slot seals prices and ladders (a v3.4.5 Worker refuses a CANADA price shard). There is no production switch for the flags (the scheduled task environment is not managed), so the rollback order is: 7.1 Contain (disables the slot and collector tasks and removes the enable file, so no further slot can seal prices), 7.2 restore the KV pre-image and verify it (the pointer is back on the pre-install seal, which v3.4.5 can read), then 7.3 the Worker rollback. Never roll the Worker back before 7.2 passed. The flag env vars (`=0`) exist only for local runs and the L1 harness.
 
+**v3.4.7 rule (T09, T10).** The seal gains no lazy key and no blob: the `l13f` block sits inside `v213:vm:top20:v1` (additive; the v3.4.6 Worker ignores it: `cloud/test/v347-payload-contract.test.ts`), and `qoq`/`panel` are extra fields of the sealed bottleneck `leopold` object. So a v3.4.6 Worker reads a v3.4.7 seal and the reverse; the 7.2 -> 7.3 order below is unchanged and no seal rewrite is needed. `V347_SEAL_EXTRAS=0` (same `v342_cadence.v346_flag` source) stops sealing the block.
+
 ```powershell
 # 7.1 CONTAIN: removes the enable file, disables the new task, reads both back; zero PUTs afterwards (L1 c16)
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Contain -InstallRoot $Base
