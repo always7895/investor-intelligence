@@ -61,7 +61,13 @@ export interface V345Top20ViewModelRow {
   name_zh: [string, string] | null;
   /** v3.4.6 (2c): one-line estimate of the row ([level, ccy, 12M] / [variant, base 12M %]; null = no estimate); absent on v3.4.5 seals. */
   est?: Top20Estimate;
+  /** v3.4.8 (8a): sealed T05 daily-close quote, or the named reason there is none; both absent on v3.4.7 seals (NO_QUOTE as before). */
+  q?: V345Quote;
+  nq?: string;
 }
+
+/** price (local currency), currency, quote date, market cap in USD, 6M and 1Y return in percent (T05 daily closes, never real time). */
+export interface V345Quote { p: number; c: string; d: string; mc?: number; r6?: number; r1?: number }
 
 export interface Top20Estimate {
   rev: [number, string, number] | null; ord: [number, string, number] | null; px: ["QUOTED" | "無報價情境", number] | null;
@@ -97,6 +103,8 @@ export interface V345CompanyCardViewModel {
   original_layer: string | null;
   annual_revenue_usd: number | null;
   prior_annual_revenue_usd: number | null;
+  q?: V345Quote;
+  nq?: string;
   exchange?: string;
   revenue_yoy?: number;
   net_income_margin?: number | null;
@@ -148,6 +156,14 @@ const isValidZh = (v: unknown): v is [string, string] | null =>
     && v[0].length > 0 && v[0].length <= 40 && v[1].length > 0 && v[1].length <= 24);
 const isOptionShard = (v: unknown): v is string | null =>
   v === null || (typeof v === "string" && OPTION_SHARD_SET.has(v));
+const isPct = (v: unknown) => v === undefined || (isFiniteNum(v) && v > -100 && v < 100_000);
+const validQuote = (q: unknown): q is V345Quote => isObj(q) && isFiniteNum(q.p) && q.p > 0 && typeof q.c === "string" && /^[A-Z]{3}$/.test(q.c)
+  && isDay(q.d) && (q.mc === undefined || (isFiniteNum(q.mc) && q.mc > 0)) && isPct(q.r6) && isPct(q.r1);
+/** A bad quote is dropped, never fatal: the sealed SEC facts stay readable and the row shows NO_QUOTE. */
+function cleanQuote(x: { q?: unknown; nq?: unknown }): void {
+  if (x.q !== undefined && !validQuote(x.q)) delete x.q;
+  if (x.nq !== undefined && (typeof x.nq !== "string" || x.nq.length === 0 || x.nq.length > 40 || x.q !== undefined)) delete x.nq;
+}
 
 export async function sha256Hex(raw: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", ENCODER.encode(raw));
@@ -215,6 +231,7 @@ export function parseV345Top20ViewModel(
     ) return null;
     // an invalid estimate is dropped, never fatal: the sealed SEC row stays readable
     if (row.est !== undefined && !validTop20Est(row.est)) delete row.est;
+    cleanQuote(row);
     seen.add(row.ticker);
   }
   return input as unknown as V345Top20ViewModel;
@@ -265,6 +282,7 @@ export function parseV345CompanyViewModel(
     ) return null;
     // an invalid estimate block is dropped, never fatal: the sealed SEC facts stay readable
     if (card.estimate_ladders !== undefined && parseEstimateLadders(card.estimate_ladders) === null) delete card.estimate_ladders;
+    cleanQuote(card);
     if (card.state === "SEC_10K_TWO_YEAR_BOUND") {
       if (
         !isFiniteNum(card.revenue_yoy)
@@ -353,12 +371,28 @@ export function top20EstimateLine(e: Top20Estimate): string {
   return `12M預估｜營收 ${part(e.rev, REV_TAG)}｜訂單 ${part(e.ord, ORD_TAG)}｜股價成長 ${px}`;
 }
 
+/** v3.4.8 (8a): the quote lines of a row or card; the reason (or the old NO_QUOTE line) when nothing is sealed. */
+export function quoteLines(x: { q?: V345Quote; nq?: string }, fallback: string): unknown[] {
+  const q = x.q;
+  if (!q) return [labelValue("股價／報酬／市值", x.nq ? `NO_QUOTE（${x.nq}）` : fallback)];
+  const ret = (v: number | undefined) => (v === undefined ? "未提供" : pctS(v));
+  return [
+    labelValue("收盤價", `${q.c} ${q.p}（${q.d}）`, { weight: "bold" }),
+    labelValue("市值", q.mc === undefined ? "未提供" : amt(q.mc, "USD")),
+    labelValue("報酬 6M／1Y", `${ret(q.r6)}／${ret(q.r1)}`),
+    footnote("日收盤價，非即時；報酬依還原收盤計算；來源為非官方日線"),
+  ];
+}
+const QUOTE_DISCLOSURE = "價格／報酬／市值：日收盤（非即時，非官方來源）";
+const withQuoteDisclosure = (lines: string[], quoted: boolean) => lines.map(d => quoted && d === DISCLOSURE[0] ? QUOTE_DISCLOSURE : d);
+
 const pctSigned = (v: number) => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
 const pctPlain = (v: number) => (v * 100).toFixed(1) + "%";
 const usd = (v: number) => "US$" + Math.round(v).toLocaleString("en-US");
 
 export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboundMessage[] {
   const c = vm.coverage;
+  const anyQuote = vm.rows.some(r => r.q !== undefined);
   const summary = {
     type: "bubble", size: "mega",
     header: uiBox([
@@ -367,7 +401,7 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
       uiText("SEC 財報成長 Top20", "xxl", T.headerText, { weight: "bold" }),
       uiText(`本輪計算 ${vm.generated_at}`, "xs", T.headerSubtle),
       uiText(dataTimeText(vm.generated_at), "xs", T.headerSubtle, { wrap: true }),
-      uiText("價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
+      uiText(anyQuote ? "價格：各列日收盤（非即時）｜非投資建議" : "價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
     ], { ...headerStyle, spacing: "md" }),
     body: uiBox([
       uiBox([
@@ -386,7 +420,7 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
       detailsButton("Top20 文字版", "Top20 文字"),
       detailsButton("宏觀產業分析", "宏觀產業分析"),
       menuAction("回功能選單", "選單"),
-      disclosureLine(["SEC 申報日不是行情日；方法：SEC-only NO_QUOTE", ...DISCLOSURE]),
+      disclosureLine([anyQuote ? "SEC 申報日不是行情日；報價為各列日收盤" : "SEC 申報日不是行情日；方法：SEC-only NO_QUOTE", ...withQuoteDisclosure(DISCLOSURE, anyQuote)]),
     ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
   };
 
@@ -396,10 +430,10 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
       type: "bubble", size: "mega",
       header: uiBox([
         uiBox([chip(`#${x.rank}`), uiText("SEC 財報成長 Top20", "xs", T.headerMuted, { gravity: "center", flex: 1 }),
-          chip("NO_QUOTE", T.cycleCaution, T.cycleCautionText)], { layout: "horizontal", spacing: "md" }),
+          x.q ? chip(`收盤 ${x.q.d}`) : chip("NO_QUOTE", T.cycleCaution, T.cycleCautionText)], { layout: "horizontal", spacing: "md" }),
         uiText(title, "xxl", T.headerText, { weight: "bold" }),
         uiText(`原篩選層：${x.original_layer}`, "xs", T.headerSubtle),
-        uiText("價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
+        uiText(x.q ? "日收盤價（非即時）｜非投資建議" : "價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
       ], { ...headerStyle, spacing: "md" }),
       body: uiBox([
         uiBox([
@@ -412,7 +446,7 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
         divider(),
         labelValue("10-K 申報日", x.filed),
         labelValue("財務期間終點", x.period_end),
-        labelValue("股價／報酬／市值", x.est ? "NO_QUOTE（無已核准即時報價；預估用日收盤 P/S）" : "NO_QUOTE（無已核准來源）"),
+        ...quoteLines(x, x.est ? "NO_QUOTE（無已核准即時報價；預估用日收盤 P/S）" : "NO_QUOTE（無已核准來源）"),
         ...(x.net_income_margin === null ? [footnote("淨利率：未取得相符 SEC 分子")] : []),
         ...(x.est ? [footnote(top20EstimateLine(x.est))] : []),
       ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
@@ -420,14 +454,15 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
         ...(x.has_option_card ? [detailsButton(`${x.ticker} 期權`, `${x.ticker} 期權`)] : []),
         detailsButton(`${x.ticker} 公司分析`, `Top20 公司 ${x.ticker}`),
         disclosureLine([`資料基準 ${c.sec_annual_retrieved_at}（擷取時間，非行情日期）`,
-          ...(x.est ? DISCLOSURE.map(d => d === "不提供目標價或預測" ? "預估為方法推估，非實績，不提供目標價" : d) : DISCLOSURE)]),
+          ...withQuoteDisclosure(x.est ? DISCLOSURE.map(d => d === "不提供目標價或預測" ? "預估為方法推估，非實績，不提供目標價" : d) : DISCLOSURE, x.q !== undefined)]),
       ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
     };
   });
 
+  const priceTag = anyQuote ? "日收盤" : "NO_QUOTE";
   const messages = packCarousels([summary, ...rowBubbles], (index) => index === 0
-    ? "SEC 財報成長 Top20 總覽｜NO_QUOTE｜非投資建議"
-    : `SEC 財報成長 Top20 接續 ${index}｜NO_QUOTE｜非投資建議`, vm.generated_at);
+    ? `SEC 財報成長 Top20 總覽｜${priceTag}｜非投資建議`
+    : `SEC 財報成長 Top20 接續 ${index}｜${priceTag}｜非投資建議`, vm.generated_at);
   assertLineMessages(messages);
   return messages;
 }
@@ -458,10 +493,10 @@ export function buildCompanyCardFromViewModel(
     uiText(title, "xxl", T.headerText, { weight: "bold" }),
     ...(card.exchange ? [uiText(card.exchange, "xs", T.headerSubtle)] : []),
     uiText(dataTimeText(shard.generated_at), "xs", T.headerSubtle, { wrap: true }),
-    uiText("價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
+    uiText(card.q ? "日收盤價（非即時）｜非投資建議" : "價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
   ], { ...headerStyle, spacing: "md" });
 
-  const body: unknown[] = [uiText("研究狀態：" + stateText, "xs", T.muted)];
+  const body: unknown[] = [uiText("研究狀態：" + stateText, "xs", T.muted), ...(card.q || card.nq ? [divider(), ...quoteLines(card, "")] : [])];
   if (bound) {
     body.push(uiBox([
       kpiTile("年度營收 YoY", pctPlain(card.revenue_yoy!)),
@@ -497,7 +532,7 @@ export function buildCompanyCardFromViewModel(
     detailsButton("Top20 排行", "Top20"),
     disclosureLine([
       `資料基準 ${shard.sec_annual_retrieved_at}（擷取時間，非行情日期）`,
-      "股價／已實現報酬：NO_QUOTE",
+      card.q ? QUOTE_DISCLOSURE : card.nq ? `股價／已實現報酬：NO_QUOTE（${card.nq}）` : "股價／已實現報酬：NO_QUOTE",
       card.estimate_ladders ? "預估為方法推估，非實績，不提供目標價" : "不提供目標價或預測",
       "公開研究，非投資建議",
     ]),
@@ -510,7 +545,7 @@ export function buildCompanyCardFromViewModel(
   };
   const messages: LineOutboundMessage[] = [{
     type: "flex",
-    altText: shortAltText(`SEC 公司分析 ${symbol}｜${stateChip}｜NO_QUOTE｜非投資建議`, shard.generated_at),
+    altText: shortAltText(`SEC 公司分析 ${symbol}｜${stateChip}｜${card.q ? "日收盤" : "NO_QUOTE"}｜非投資建議`, shard.generated_at),
     contents: { type: "carousel", contents: [bubble] },
   }];
   assertLineMessages(messages);

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 VM_TOP20_KEY = "v213:vm:top20:v1"
@@ -97,6 +98,42 @@ def compact_estimate(block: dict[str, Any]) -> dict[str, Any]:
         return None   # one malformed block loses only its own row estimate, never the whole view model (R1-F13)
 
 
+def compact_quote(row: Any) -> dict[str, Any] | None:
+    """v3.4.8 (8a): [price, ccy, quote date, market cap USD, 6M and 1Y return in percent] of one QUOTED T05 symbol row; None when it is not quoted."""
+    try:
+        if row.get("price_state") != "QUOTED":
+            return None
+        quote: dict[str, Any] = {"p": float(f"{float(row['price']):.6g}"), "c": str(row["currency"]), "d": str(row["asof"])}
+        for key, field in (("mc", "market_cap_usd"), ("r6", "ret_6m"), ("r1", "ret_1y")):
+            value = row.get(field)
+            if isinstance(value, (int, float)) and value == value and abs(value) != float("inf"):
+                quote[key] = round(value) if key == "mc" else round(value * 100, 1)
+        return quote if quote["p"] > 0 else None
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+QUOTE_MAX_AGE = timedelta(days=4)   # the same limit as the sealed price shards (build_t05_prices_fx.MAX_CACHE_AGE)
+
+
+def quote_map(price_doc: dict[str, Any] | None, tickers: list[str], now: datetime) -> dict[str, dict[str, Any]] | None:
+    """{TICKER: {"q": quote} or {"nq": named reason}} from the T05 price cache document; None without a fresh document (rows keep the v3.4.7 shape)."""
+    if not isinstance(price_doc, dict) or not isinstance(price_doc.get("symbols"), dict):
+        return None
+    try:
+        age = now - datetime.strptime(str(price_doc["generated_at"]), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (KeyError, ValueError):
+        return None
+    if not timedelta(minutes=-5) <= age <= QUOTE_MAX_AGE:
+        return None
+    out: dict[str, dict[str, Any]] = {}
+    for ticker in tickers:
+        row = price_doc["symbols"].get(ticker.upper())
+        quote = compact_quote(row)
+        out[ticker.upper()] = {"q": quote} if quote else {"nq": (str(row.get("reason") or row.get("status") or "NO_QUOTE") if isinstance(row, dict) else "NOT_IN_PRICE_CACHE")[:40]}
+    return out
+
+
 def build_top20_view_model(
     report: dict[str, Any],
     *,
@@ -104,6 +141,7 @@ def build_top20_view_model(
     option_index: dict[str, str],
     zh_names: dict[str, list[str]] | None = None,
     ladders: dict[str, Any] | None = None,
+    quotes: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     cov = report["coverage"]
     zh_map = zh_names or {}
@@ -126,6 +164,7 @@ def build_top20_view_model(
             "has_option_card": shard is not None,
             "option_shard": shard,
             "name_zh": _clean_zh(zh_map.get(ticker)),
+            **(quotes or {}).get(ticker, {}),
             **({"est": est} if isinstance((ladders or {}).get(ticker), dict) and (est := compact_estimate(ladders[ticker])) is not None else {}),
         })
     return {
@@ -152,6 +191,7 @@ def _company_card_entry(
     rank_row: dict[str, Any] | None,
     option_index: dict[str, str],
     zh_map: dict[str, list[str]],
+    quotes: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     ticker = str(row["ticker"]).upper()
     shard = option_index.get(ticker)
@@ -167,6 +207,7 @@ def _company_card_entry(
         "original_layer": str(rank_row["original_layer"]) if rank_row is not None else None,
         "annual_revenue_usd": float(rank_row["annual_revenue_usd"]) if rank_row is not None else None,
         "prior_annual_revenue_usd": float(rank_row["prior_annual_revenue_usd"]) if rank_row is not None else None,
+        **(quotes or {}).get(ticker, {}),
     }
     if row.get("exchange"):
         card["exchange"] = str(row["exchange"])
@@ -185,17 +226,19 @@ def build_company_view_models(
     option_index: dict[str, str],
     zh_names: dict[str, list[str]] | None = None,
     ladders: dict[str, Any] | None = None,
+    quotes: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, str]:
     """Pack pre-joined company cards into <= 100 KB shard(s) keyed by uppercase ticker.
 
-    `ladders` (v3.4.6 2b: ticker -> estimate_ladders block) rides inside the same cards; it is kept only when it adds no blob
-    (the PUT budget counts these blobs), otherwise the cards are sealed without it."""
+    `ladders` (v3.4.6 2b: ticker -> estimate_ladders block) and `quotes` (v3.4.8 8a) ride inside the same cards; each is kept only when it adds
+    no blob (the PUT budget counts these blobs), otherwise the cards are sealed without it (quotes drop first)."""
     kwargs = dict(report_sha256=report_sha256, option_index=option_index, zh_names=zh_names)
     plain = _company_blobs(report, **kwargs)
-    if ladders:
-        rich = _company_blobs(report, **kwargs, ladders=ladders)
-        if rich and len(rich) <= len(plain):
-            return rich
+    for rich_ladders, rich_quotes in ((ladders, quotes), (ladders, None), (None, quotes)):
+        if rich_ladders or rich_quotes:
+            rich = _company_blobs(report, **kwargs, ladders=rich_ladders, quotes=rich_quotes)
+            if rich and len(rich) <= len(plain):
+                return rich
     return plain
 
 
@@ -206,12 +249,13 @@ def _company_blobs(
     option_index: dict[str, str],
     zh_names: dict[str, list[str]] | None = None,
     ladders: dict[str, Any] | None = None,
+    quotes: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, str]:
     zh_map = zh_names or {}
     ranks_by_ticker = {str(r["ticker"]).upper(): r for r in report["ranks"]}
     ordered = sorted(report["universe"], key=lambda item: str(item["ticker"]).upper())
     all_cards = {
-        str(row["ticker"]).upper(): _company_card_entry(row, ranks_by_ticker.get(str(row["ticker"]).upper()), option_index, zh_map)
+        str(row["ticker"]).upper(): _company_card_entry(row, ranks_by_ticker.get(str(row["ticker"]).upper()), option_index, zh_map, quotes)
         for row in ordered
     }
     for ticker, block in (ladders or {}).items():
@@ -264,6 +308,7 @@ def build_view_model_lazy(
     zh_names: dict[str, list[str]] | None = None,
     ladders: dict[str, Any] | None = None,
     extras: dict[str, Any] | None = None,
+    quotes: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, str]:
     """Build all seal-time pre-joined view models (<= 100 KB each), or {} on any error. `extras` (v3.4.7: l13f) are additive top-level
     blocks of the Top20 view model, dropped before the row estimates are when the blob would exceed the limit."""
@@ -271,13 +316,14 @@ def build_view_model_lazy(
         report_sha = _sha256(report_body)
         opt_index = option_shard_index(option_lazy)
         top20_body = ""
-        for rows_ladders, rows_extras in ((ladders, extras), (ladders, None), (None, None)):  # extras go first, then the row estimates
+        for rows_ladders, rows_extras, rows_quotes in ((ladders, extras, quotes), (ladders, None, quotes), (None, None, quotes), (None, None, None)):  # extras go first, then the row estimates, quotes last
             top20_body = _jd({**build_top20_view_model(
                 report,
                 report_sha256=report_sha,
                 option_index=opt_index,
                 zh_names=zh_names,
                 ladders=rows_ladders,
+                quotes=rows_quotes,
             ), **(rows_extras or {})})
             if len(top20_body.encode("utf-8")) <= VM_BLOB_MAX_BYTES:
                 break
@@ -289,6 +335,7 @@ def build_view_model_lazy(
             option_index=opt_index,
             zh_names=zh_names,
             ladders=ladders,
+            quotes=quotes,
         )
         if not company_blobs:
             return {}

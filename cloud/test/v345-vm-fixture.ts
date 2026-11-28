@@ -20,7 +20,7 @@ function freshReport(): Doc {
   return r;
 }
 
-function buildVmBodies(report: Doc, reportSha: string) {
+function buildVmBodies(report: Doc, reportSha: string, quotes: Record<string, Doc> = {}) {
   const top20 = {
     schema: VM_TOP20_SCHEMA,
     generated_at: report.generated_at,
@@ -51,6 +51,7 @@ function buildVmBodies(report: Doc, reportSha: string) {
       has_option_card: row.ticker === "AAOI",
       option_shard: row.ticker === "AAOI" ? "v213:options:v2" : null,
       name_zh: row.ticker === "AAOI" ? ["應用光電", "ZHWIKI"] : null,
+      ...(quotes[row.ticker] ?? {}),
     })),
   };
   const rankMap = new Map<string, Doc>(report.ranks.map((r: Doc) => [r.ticker, r]));
@@ -69,6 +70,7 @@ function buildVmBodies(report: Doc, reportSha: string) {
       original_layer: rk ? rk.original_layer : null,
       annual_revenue_usd: rk ? rk.annual_revenue_usd : null,
       prior_annual_revenue_usd: rk ? rk.prior_annual_revenue_usd : null,
+      ...(quotes[row.ticker] ?? {}),
       ...(row.exchange ? { exchange: row.exchange } : {}),
       ...(row.state === "SEC_10K_TWO_YEAR_BOUND"
         ? { revenue_yoy: row.revenue_yoy, net_income_margin: row.net_income_margin, filed: row.filed, period_end: row.period_end }
@@ -88,17 +90,17 @@ function buildVmBodies(report: Doc, reportSha: string) {
   return { top20: JSON.stringify(top20), company: JSON.stringify(company) };
 }
 
-export async function sealedEnvWithViewModels(opts: { tamperSha?: boolean; omitVm?: boolean } = {}) {
+export async function sealedEnvWithViewModels(opts: { tamperSha?: boolean; omitVm?: boolean; quotes?: Record<string, Doc>; real?: { report: string; top20: string; company: string } } = {}) {
   const kv = new MemoryKv();
-  const reportObj = freshReport();
-  const reportText = JSON.stringify(reportObj);
+  const reportObj = opts.real ? JSON.parse(opts.real.report) as Doc : freshReport();
+  const reportText = opts.real ? opts.real.report : JSON.stringify(reportObj);
   kv.values.set("v213:top20-report:latest", reportText);
-  kv.values.set("last_successful_pipeline_timestamp", GENERATED);
+  kv.values.set("last_successful_pipeline_timestamp", reportObj.generated_at);
   await sealUnboundReport(kv, RUN);
 
   if (!opts.omitVm) {
     const reportSha = opts.tamperSha ? "0".repeat(64) : await sha256Hex(reportText);
-    const { top20, company } = buildVmBodies(reportObj, reportSha);
+    const { top20, company } = opts.real ?? buildVmBodies(reportObj, reportSha, opts.quotes);
     const sealKey = `snapshot:${RUN}:${SNAPSHOT_SEAL_KEY}`;
     const seal = JSON.parse(kv.values.get(sealKey)!);
     for (const [logical, body] of [[VM_TOP20_KEY, top20], [VM_COMPANY_KEY, company]] as const) {

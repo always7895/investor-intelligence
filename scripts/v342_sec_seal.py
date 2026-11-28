@@ -138,7 +138,7 @@ def ladder_blocks(report,now,prices=None):
         return ladders.build_all(ladder_inputs.build_inputs(report,SCRATCH,now,prices),now.date())["blocks"]
     except Exception:
         return {}
-def view_model_lazy(report,option_bodies,ladders=None,extras=None):
+def view_model_lazy(report,option_bodies,ladders=None,extras=None,quotes=None):
     """Seal-time pre-joined Top20 + company card view models (<= 100 KB each), or {} (never blocks SEC core)."""
     try:
         zh={}
@@ -159,6 +159,7 @@ def view_model_lazy(report,option_bodies,ladders=None,extras=None):
             zh_names=zh,
             ladders=ladders,
             extras=extras,
+            quotes=quotes,
         )
     except Exception:
         return {}
@@ -226,7 +227,8 @@ def main():
     prices=price_doc(utc)
     l13f,l13f_reason=blocks347.l13f(SCRATCH,utc) if cadence.v346_flag("V347_SEAL_EXTRAS") else (None,"FLAG_OFF")   # v3.4.7: additive 13F block inside the Top20 view model (no new blob); never raises
     extras={} if l13f is None else {"l13f":l13f}
-    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices),extras)
+    quotes=vm_builder.quote_map(prices,[str(row["ticker"]) for row in report["universe"]],utc) if cadence.v346_flag("V346_SEAL_PRICES") else None   # v3.4.8: sealed T05 quote per Top20 row and company card (additive; a v3.4.7 Worker ignores it and shows NO_QUOTE)
+    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices),extras,quotes)
     price_blobs=price_lazy(utc,doc=prices) if cadence.v346_flag("V346_SEAL_PRICES") else {}
     lazy={**opt_lazy,**vm_lazy,**price_blobs}
     primary,count=write_run(report,data,utc,lazy)
