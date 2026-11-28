@@ -975,7 +975,8 @@ def c16_containment_and_missing_ledger():
     r = cycle(base, clk(D4, "01:03"), timeout=600, direct=True)
     check("contained_cycle_zero_puts", not r["puts"] and r["rc"] != 0, (r["rc"], r["code"]))
     # resume = a plain reinstall (enable file is only ever written by the installer); proven in c05/c21
-    ps_text(X["sb"], "Enable-ScheduledTask -TaskName '%s' | Out-Null" % T, "en2.ps1")
+    # Contain also disables the collector task (Do-Contain, by design); put both back to the install record's enabled state so c18 Verify compares like with like
+    ps_text(X["sb"], "Enable-ScheduledTask -TaskName '%s' | Out-Null; if(Get-ScheduledTask -TaskName '%s-collect' -ErrorAction SilentlyContinue){ Enable-ScheduledTask -TaskName '%s-collect' | Out-Null }" % (T, T, T), "en2.ps1")
     ef.write_bytes(keep)
 
 
