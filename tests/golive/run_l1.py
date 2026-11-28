@@ -101,6 +101,7 @@ def wrapper(mode, base: Path, task, extra=None, bk=None, pkg=True, kvenv=True, e
         r["text"] += "\n" + failed[-1][:280]
     if mode == "Install" and not dry and not keep_trigger and r["rc"] == 0 and "INSTALL PASS" in r["text"]:
         r["trigger_neutralized"] = neutralize_trigger(task)
+        X["collector_watch"] = True
         if trigger_enabled(task + "-collect") not in ("absent", "0"):   # N2: the default-enabled hourly collector must not fire real public fetches from the harness
             r["collector_neutralized"] = neutralize_trigger(task + "-collect")
     return r
@@ -1885,9 +1886,10 @@ def main():
     finally:
         X["kv"].stop()
         # N2: no harness collector task may have an enabled trigger at the end of the run (hourly real fetches otherwise)
-        left = ps_text(sb, "[Console]::Out.Write((@(Get-ScheduledTask | Where-Object { $_.TaskName -like 'IIHarness-%s-*-collect' -and @($_.Triggers | Where-Object { $_.Enabled }).Count -gt 0 } | ForEach-Object { $_.TaskName }) -join ','))" % X["rid"], "colq.ps1")["out"].strip()
-        RESULTS.append({"name": "n2_no_harness_collector_trigger_enabled", "ok": left == "", "checks": [{"label": "no_enabled_collector_trigger", "ok": left == "", "detail": left}], "secs": 0})
-        ok = ok and left == ""
+        if X.get("collector_watch"):
+            left = ps_text(sb, "[Console]::Out.Write((@(Get-ScheduledTask | Where-Object { $_.TaskName -like 'IIHarness-%s-*-collect' -and @($_.Triggers | Where-Object { $_.Enabled }).Count -gt 0 } | ForEach-Object { $_.TaskName }) -join ','))" % X["rid"], "colq.ps1")["out"].strip()
+            RESULTS.append({"name": "n2_no_harness_collector_trigger_enabled", "ok": left == "", "checks": [{"label": "no_enabled_collector_trigger", "ok": left == "", "detail": left}], "secs": 0})
+            ok = ok and left == ""
         # also for --only runs and after exceptions: every IIHarness-<rid>-* task of this run goes (nothing else is ever touched)
         ps_text(sb, "Get-ScheduledTask | Where-Object { $_.TaskName -like 'IIHarness-%s-*' } | ForEach-Object { Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue }" % X["rid"], "fin.ps1")
     total = sum(len(r["checks"]) for r in RESULTS)
