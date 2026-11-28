@@ -182,7 +182,8 @@ _ORDER = re.compile(
 _NOT_ORDER = re.compile(
     r"financ|credit|\bloans?\b|\bnotes?\b|indenture|debenture|convertible|revolv|underwrit|\boffering|prospectus|registration|\bATM\b|at[\s-]the[\s-]market|"
     r"equity\s+distribution|sales\s+agreement|\bleas(?:e|es|ed|ing)\b|litigation|lawsuit|plaintiff|\bcourt\b|settlement|arbitration|"
-    r"securities\s+purchase|stock\s+purchase|share\s+purchase|asset\s+purchase|equity\s+purchase|purchase\s+price|repurchase|merger|acquisition|dividend", re.I)
+    r"securities\s+purchase|stock\s+purchase|share\s+purchase|asset\s+purchase|equity\s+purchase|purchase\s+price|repurchase|merger|acquisition|dividend|"
+    r"restricted\s+stock|equity\s+awards?|stock\s+units?|\bRSUs?\b|grants?\s+of|options?\s+to\s+purchase|outlook|guidance|terminat|non-binding|\bMOU\b|memorand|letter\s+of\s+intent", re.I)
 _CUSTOMER = re.compile(r"\b(?:from|with|by|for|to)\s+((?:[A-Z][\w&.'-]*\s+){0,3}(?:Inc\.?|Corp\.?|Corporation|Co\.|Company|LLC|Ltd\.?|Limited|plc|AG|GmbH|S\.A\.|N\.V\.|B\.V\.|Holdings|Technologies|Systems))\b")
 _AMOUNT = re.compile(r"(?:US)?\$\s?(\d[\d,]*(?:\.\d+)?)\s*(million|billion)?", re.I)
 

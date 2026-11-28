@@ -248,6 +248,12 @@ NEGATIVE = [
     "The board declared a dividend of $0.10 per share and backlog remains strong at $3 billion.",
     "The Company entered into a sales agreement with Cantor Fitzgerald & Co. to sell shares through an ATM program; the supply agreement backlog is unchanged at $1 billion.",
     "Results of operations for the quarter were in line with the outlook.",
+    "Three executives were awarded restricted stock units with a grant value of $4.5 million under the 2026 equity plan, and the supply agreement backlog is unchanged.",
+    "The Company grants of units under its equity award program were awarded to employees; backlog compensation totaled $2 million.",
+    "The Company expects its backlog to grow and issued an outlook of $1.2 billion for the next fiscal year.",
+    "The supply agreement with Dell Technologies Inc. valued at $300 million was terminated by mutual consent.",
+    "The Company signed a non-binding memorandum of understanding with Gamma Technologies Inc. for a supply agreement worth up to $900 million.",
+    "The parties signed a letter of intent for a supply agreement with Delta Systems Inc. valued at $50 million.",
 ]
 POSITIVE = [
     "Micron was awarded a multi-year supply agreement by Dell Technologies Inc. valued at approximately $1.2 billion.",
