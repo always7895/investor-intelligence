@@ -16,15 +16,19 @@ from typing import Any
 MOVES_SHOWN = 8
 
 
-def l13f_block(root: Path, now: datetime, path: Path | None = None) -> dict[str, Any] | None:
+def l13f(root: Path, now: datetime, path: Path | None = None) -> tuple[dict[str, Any] | None, str]:
+    """(block, reason): the block or None, and "OK" or the named reason it is absent. Never raises: the SEC core seal never depends on this block."""
     try:
         import leopold_positions as lp
-        doc = json.loads((path or root / "data" / "cache" / "leopold_13f_t10_latest.json").read_bytes().decode("utf-8"))
+        source = path or root / "data" / "cache" / "leopold_13f_t10_latest.json"
+        if not source.is_file():
+            return None, "CACHE_MISSING"
+        doc = json.loads(source.read_bytes().decode("utf-8"))
         if doc.get("refresh_status") != "COMPLETE" or "history" not in doc:
-            return None
+            return None, "CACHE_NOT_COMPLETE"
         period = doc["filing"]["period"]
         if lp.stale_quarter(period, now)["status"] == "STALE_QUARTER":   # aged on the filing period, so a re-generated old filing never lingers
-            return None
+            return None, "STALE_QUARTER"
         change = lambda r: abs(r.get("value_after_usd", 0) + r.get("call_after_usd", 0) - r.get("value_before_usd", 0) - r.get("call_before_usd", 0))  # noqa: E731
         rows = {r["key"]: r for r in doc["exits"] + [p["qoq"] for p in doc["positions"] if p.get("qoq")] if r["ticker"]}   # one row per key
         moves = sorted(rows.values(), key=lambda r: -change(r))[:MOVES_SHOWN]
@@ -37,9 +41,13 @@ def l13f_block(root: Path, now: datetime, path: Path | None = None) -> dict[str,
                 "cusip_map_complete": doc["history"]["cusip_coverage"]["map_complete"],
                 "moves": [[m["ticker"], m["action"], m["shares_change_pct"]] for m in moves],
                 "panel": {"ok": panel.get("filers_ok"), "total": panel.get("filers_total")}, "recon": recon,
-                "regime_review": (doc.get("regime") or {}).get("review_overdue")}
-    except (OSError, ValueError, KeyError, TypeError, ImportError):
-        return None
+                "regime_review": (doc.get("regime") or {}).get("review_overdue")}, "OK"
+    except Exception as error:  # a cache that parses to anything unexpected is no block, named by its exception
+        return None, f"CACHE_INVALID:{type(error).__name__}"
+
+
+def l13f_block(root: Path, now: datetime, path: Path | None = None) -> dict[str, Any] | None:
+    return l13f(root, now, path)[0]
 
 
 def extras(root: Path, now: datetime) -> dict[str, Any]:

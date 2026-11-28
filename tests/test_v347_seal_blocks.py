@@ -43,6 +43,19 @@ class BlockTests(unittest.TestCase):
             self.assertIsNone(blocks.l13f_block(Path(tmp), NOW, path))
             self.assertIsNone(blocks.l13f_block(Path(tmp), NOW, Path(tmp) / "absent.json"))
 
+    def test_an_unexpected_cache_is_a_named_absence_never_a_raise(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "leopold.json"
+            reason = lambda: blocks.l13f(Path(tmp), NOW, path)   # noqa: E731
+            self.assertEqual(reason(), (None, "CACHE_MISSING"))
+            for raw, expected in (("[]", "CACHE_INVALID:AttributeError"), ("{broken", "CACHE_INVALID:JSONDecodeError"), ('{"refresh_status": "PARTIAL"}', "CACHE_NOT_COMPLETE")):
+                path.write_text(raw, encoding="utf-8")
+                self.assertEqual(reason(), (None, expected), raw)
+            path.write_text(json.dumps({**LEOPOLD, "filing": {**LEOPOLD["filing"], "period": "2026-03-31"}}), encoding="utf-8")
+            self.assertEqual(reason(), (None, "STALE_QUARTER"))
+            path.write_text(json.dumps(LEOPOLD), encoding="utf-8")
+            self.assertEqual(reason()[1], "OK")
+
     def test_the_block_ages_on_the_filing_period_not_on_generation(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "leopold.json"
