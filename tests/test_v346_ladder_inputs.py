@@ -113,6 +113,18 @@ class Inputs(unittest.TestCase):
         self.assertIsNone(block["rev"]["lv"])
         self.assertTrue(block["ord"]["reason"] and block["px"]["reason"])
 
+    def test_ifrs_annual_pair_uses_two_different_years_and_the_stale_reason_reaches_all_three_estimates(self):
+        def row(tag_end, val, filed):
+            y = int(tag_end[:4])
+            return {"start": f"{y}-01-01", "end": tag_end, "val": val, "filed": filed, "form": "20-F", "accn": "a" + tag_end}
+        ifrs = {"cik": 1046179, "facts": {"ifrs-full": {
+            "Revenue": {"units": {"TWD": [row("2024-12-31", 3e12, "2025-04-15"), row("2023-12-31", 2e12, "2024-04-15")]}},
+            "RevenueFromContractsWithCustomers": {"units": {"TWD": [row("2024-12-31", 3e12, "2025-04-15")]}}}}}
+        inp = li._revenue(ifrs, "x", date(2026, 11, 28))
+        self.assertEqual(inp["annual"], {"end": "2024-12-31", "revenue": 3e12, "prior": 2e12})
+        block = el.build_all({"TSM": {"symbol": "TSM", **inp}}, NOW.date())["blocks"]["TSM"]
+        self.assertEqual([block[k]["reason"] for k in ("rev", "ord", "px")], ["ANCHOR_STALE"] * 3)
+
 
 class SealWiring(unittest.TestCase):
     def test_flags_default_on_and_env_zero_disables(self):

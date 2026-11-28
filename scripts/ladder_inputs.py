@@ -82,8 +82,9 @@ def _revenue(facts: dict[str, Any], sha: str, as_of: date) -> dict[str, Any]:
         return {"quarters": q["revenue_trend_basis"]["revenue_quarters"], "rev_ccy": q["revenue_unit"], "quarters_kind": "FILING"}
     ccy = ifrs.get("primary_currency")
     rows = [r for r in ifrs["annual_rows"] if r["unit"] == ccy]
-    if len(rows) >= 2:
-        return {"annual": {"end": rows[0]["end"], "revenue": rows[0]["val"], "prior": rows[1]["val"]}, "rev_ccy": ccy}
+    prior = next((r for r in rows if (date.fromisoformat(rows[0]["end"]) - date.fromisoformat(r["end"])).days >= 330), None)  # a different year, not a second tag of the same one
+    if prior:
+        return {"annual": {"end": rows[0]["end"], "revenue": rows[0]["val"], "prior": prior["val"]}, "rev_ccy": ccy}
     return {"why_no_data": q.get("reason") or "NO_SERIES_IFRS"}
 
 

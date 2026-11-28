@@ -355,7 +355,7 @@ def order_ladder(name: str, inp: Mapping[str, Any], rev: Mapping[str, Any], as_o
             res = (5, rev["m12"], rev["m6"], "", rev["as_of"], "")
         else:
             tried.append("L5:NO_REVENUE_BASE")
-            return {"lv": None, "reason": str(inp.get("why_no_data") or "NO_REVENUE_BASE"), "tried": tried}
+            return {"lv": None, "reason": str(rev.get("reason") or "NO_REVENUE_BASE"), "tried": tried}
     lv, v12, v6, note, day, scope = res
     b = ({"pct": None, "n": 0, "scope": None, "h": "1Q", "why": "NO_ORDER_BACKTEST_HISTORY"} if lv < 4
          else {"pct": None, "n": 0, "scope": None, "h": "1Q", "why": "FLOOR_NOT_A_FORECAST"} if lv == 4 else rev["band"])
@@ -412,7 +412,7 @@ def _pct(xs: list[float], q: float) -> float:
 def price_growth(inp: Mapping[str, Any], rev: Mapping[str, Any]) -> dict[str, Any]:
     """implied change % = (rev_est/TTM) x (PS_band/current_PS) x (S_basic_now/S_diluted_latest) - 1, bear/base/bull = P/S 25/50/75th pct."""
     if not rev.get("lv"):
-        return {"v": None, "reason": str(inp.get("why_no_data") or "NO_REVENUE_BASE")}
+        return {"v": None, "reason": str(rev.get("reason") or "NO_REVENUE_BASE")}  # the revenue reason (ANCHOR_STALE, ...) carries through
     base, f = rev["_base"], rev["_f"]
     ttm = sum(base)
     ratio = {6: (base[2] + base[3] + f[0] + f[1]) / ttm, 12: sum(f) / ttm}
