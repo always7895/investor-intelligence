@@ -138,7 +138,7 @@ class Orders(unittest.TestCase):
         self.assertEqual((o["lv"], o["m12"]), (3, 400.0))  # median of 0.3 / 0.4 / 0.5 x 1000
         liab = {"amount": 60.0, "as_of": "2026-09-30"}
         o = run(one(contract_liability=liab))["ord"]
-        self.assertEqual((o["lv"], o["label"]), (4, "合約負債下限(非完整訂單)"))
+        self.assertEqual((o["lv"], o["label"]), (4, "預收款/合約負債(不是訂單)"))
         old = run(one(contract_liability={**liab, "as_of": "2025-06-30"}))["ord"]  # a liability older than the anchor age limit is no floor (F9)
         self.assertEqual(old["lv"], 5)
         small = run(one(contract_liability={**liab, "amount": 5.0}))["ord"]  # 5 / 500 < 0.05
@@ -149,7 +149,7 @@ class Orders(unittest.TestCase):
         self.assertEqual((o["lv"], o["reason"]), (None, "JP_EDINET_KEY_MISSING"))
 
     def test_l4_l5_labels_say_order_only_in_the_mandated_negation(self):
-        self.assertEqual(el.ORD_LABELS[4], "合約負債下限(非完整訂單)")
+        self.assertEqual(el.ORD_LABELS[4], "預收款/合約負債(不是訂單)")
         self.assertEqual(el.ORD_LABELS[5], "營收推估需求量(非已簽約訂單)")
         self.assertTrue(all("訂單" not in v for v in el.REV_LABELS.values()))
         seen = set()
@@ -158,7 +158,7 @@ class Orders(unittest.TestCase):
             if o["lv"] in (4, 5):
                 seen.add(o["lv"])
                 self.assertEqual(o["label"], el.ORD_LABELS[o["lv"]])
-                self.assertEqual(o["label"].replace("(非完整訂單)", "").replace("(非已簽約訂單)", "").count("訂單"), 0)
+                self.assertEqual(o["label"].replace("(不是訂單)", "").replace("(非已簽約訂單)", "").count("訂單"), 0)
             self.assertNotIn("訂單", b["rev"].get("label", ""))
         self.assertEqual(seen, {4, 5})
 

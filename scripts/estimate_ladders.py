@@ -45,7 +45,7 @@ REV_LABELS = {
 }
 ORD_LABELS = {
     1: "RPO乘公司揭露認列比例", 2: "公司揭露年度新增訂單指引", 3: "RPO乘同層12個月認列比例",
-    4: "合約負債下限(非完整訂單)", 5: "營收推估需求量(非已簽約訂單)",   # L4/L5 wording is mandated by the plan
+    4: "預收款/合約負債(不是訂單)", 5: "營收推估需求量(非已簽約訂單)",   # L4/L5 wording is mandated by the plan
 }
 HALVED = "線性折半推估"
 

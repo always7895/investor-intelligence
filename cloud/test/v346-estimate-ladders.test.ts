@@ -63,6 +63,15 @@ describe("estimate_ladders block", () => {
     expect(parseEstimateLadders(unordered)).toBeNull();
   });
 
+  it("v3.4.9 (11): L4 carries the 預收款/合約負債(不是訂單) label; a v3.4.8 seal's old L4 wording still parses; an order claim does not", () => {
+    for (const label of ["預收款/合約負債(不是訂單)", "合約負債下限(非完整訂單)"]) {
+      const b = clone(blocks.MU); b.ord = { ...b.ord, lv: 4, label };
+      expect(parseEstimateLadders(b)).not.toBeNull();
+    }
+    const bad = clone(blocks.MU); bad.ord = { ...bad.ord, lv: 4, label: "預收款訂單" };
+    expect(parseEstimateLadders(bad)).toBeNull();
+  });
+
   it("renders method, as-of, band, n/N and percent only; never a $ or a price target", () => {
     const parsed = parseV345CompanyViewModel(shardWith(blocks.MU), SHA, NOW)!;
     expect(parsed.cards.MU!.estimate_ladders).toBeDefined();

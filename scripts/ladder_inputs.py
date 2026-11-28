@@ -47,8 +47,8 @@ def collector_bases(root: Path, now: datetime) -> dict[str, Any]:
     return {str(s).upper(): b for s, b in (collector_cache(root, now).get("bases") or {}).items() if isinstance(b, dict)}
 
 
-def _instants(facts: dict[str, Any], tag: str, unit: str = "USD", instant: bool = True) -> list[dict[str, Any]]:
-    rows = ((((facts.get("facts") or {}).get("us-gaap") or {}).get(tag) or {}).get("units") or {}).get(unit) or []
+def _instants(facts: dict[str, Any], tag: str, unit: str = "USD", instant: bool = True, taxonomy: str = "us-gaap") -> list[dict[str, Any]]:
+    rows = ((((facts.get("facts") or {}).get(taxonomy) or {}).get(tag) or {}).get("units") or {}).get(unit) or []
     best: dict[str, dict[str, Any]] = {}
     for r in rows:
         if isinstance(r, dict) and r.get("end") and ("start" not in r) == instant and isinstance(r.get("val"), (int, float)) and r["val"] > 0:
@@ -57,11 +57,34 @@ def _instants(facts: dict[str, Any], tag: str, unit: str = "USD", instant: bool 
     return [best[k] for k in sorted(best)]
 
 
-def _stock(facts: dict[str, Any], tag: str) -> dict[str, Any] | None:
-    rows = _instants(facts, tag)
+def _stock(facts: dict[str, Any], tag: str, unit: str = "USD", taxonomy: str = "us-gaap") -> dict[str, Any] | None:
+    rows = _instants(facts, tag, unit, taxonomy=taxonomy)
     if not rows:
         return None
     return {"amount": rows[-1]["val"], "as_of": rows[-1]["end"], **({"prior": rows[-2]["val"]} if len(rows) > 1 else {})}
+
+
+def prepayments(facts: dict[str, Any], unit: str) -> dict[str, Any] | None:
+    """v3.4.9 (11): contract liability plus customer deposits at ONE balance date (the newest one any part reports), never mixing dates.
+    us-gaap: ContractWithCustomerLiability (else its current + noncurrent parts) + CustomerDepositsCurrent + CustomerDepositsNoncurrent;
+    ifrs-full: ContractLiabilities, in the reporting unit. shortcut: a filer that reports the deposits inside the contract liability is
+    counted once only when it uses the total tag; upgrade when a double-count case is found. The result is a floor, never an order book."""
+    parts: dict[str, dict[str, Any]] = {}
+    for tax, tags in (("us-gaap", ("ContractWithCustomerLiability", "ContractWithCustomerLiabilityCurrent", "ContractWithCustomerLiabilityNoncurrent",
+                                   "CustomerDepositsCurrent", "CustomerDepositsNoncurrent")), ("ifrs-full", ("ContractLiabilities",))):
+        for tag in tags:
+            row = _stock(facts, tag, unit, tax)
+            if row:
+                parts[tag] = row
+    if not parts:
+        return None
+    day = max(r["as_of"] for r in parts.values())
+    at = {tag: r["amount"] for tag, r in parts.items() if r["as_of"] == day}
+    total = at.get("ContractWithCustomerLiability") or at.get("ContractLiabilities")
+    if total is None:
+        total = at.get("ContractWithCustomerLiabilityCurrent", 0) + at.get("ContractWithCustomerLiabilityNoncurrent", 0)
+    deposits = at.get("CustomerDepositsCurrent", 0) + at.get("CustomerDepositsNoncurrent", 0)
+    return {"amount": total + deposits, "as_of": day, "deposits": deposits} if total + deposits > 0 else None
 
 
 def _timing(root: Path, cik: str) -> tuple[float | None, float | None]:
@@ -139,9 +162,9 @@ def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: d
                 if st:
                     s12, s6 = _timing(root, cik)
                     inp["orders"] = {"kind": "RPO", "scope_kind": "COMPANY", **st, **({"share12": s12} if s12 else {}), **({"share6": s6} if s6 else {})}
-                cl = (_stock(facts, "ContractWithCustomerLiability") or _stock(facts, "ContractWithCustomerLiabilityCurrent")) if inp.get("rev_ccy") == "USD" else None
+                cl = prepayments(facts, inp["rev_ccy"]) if inp.get("rev_ccy") else None   # 11: same unit as the revenue it is compared with (USD or the IFRS currency)
                 if cl:
-                    inp["contract_liability"] = {"amount": cl["amount"], "as_of": cl["as_of"]}
+                    inp["contract_liability"] = {"amount": cl["amount"], "as_of": cl["as_of"], **({"deposits": cl["deposits"]} if cl["deposits"] else {})}
                 dil = _instants(facts, "WeightedAverageNumberOfDilutedSharesOutstanding", "shares", instant=False)
                 dei = t05.extract_sec_dei_shares(facts)
                 if dei and dil:

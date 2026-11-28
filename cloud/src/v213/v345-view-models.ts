@@ -313,7 +313,8 @@ export function parseV345CompanyViewModel(
   return input as unknown as V345CompanyViewModelShard;
 }
 
-const ORDER_FLOOR_LABEL = "合約負債下限(非完整訂單)";
+const ORDER_FLOOR_LABEL = "預收款/合約負債(不是訂單)";
+const ORDER_FLOOR_LABEL_V348 = "合約負債下限(非完整訂單)";   // a v3.4.8 seal still carries this L4 wording
 const ORDER_DEMAND_LABEL = "營收推估需求量(非已簽約訂單)";
 const isBand = (b: unknown): b is EstimateBand => isObj(b) && (b.pct === null || isFiniteNum(b.pct)) && Number.isSafeInteger(b.n)
   && (b.scope === null || typeof b.scope === "string") && typeof b.h === "string";
@@ -329,7 +330,7 @@ function validPart(p: unknown, order: boolean): p is EstimatePart {
   if (typeof label !== "string" || label.length === 0 || label.length > 40) return false;
   // L4/L5 order labels carry 訂單 only inside the mandated negation; revenue labels never carry it
   if (!order && label.includes("訂單")) return false;
-  if (order && p.lv === 4 && label !== ORDER_FLOOR_LABEL) return false;
+  if (order && p.lv === 4 && label !== ORDER_FLOOR_LABEL && label !== ORDER_FLOOR_LABEL_V348) return false;
   if (order && p.lv === 5 && label !== ORDER_DEMAND_LABEL) return false;
   return typeof p.ccy === "string" && /^[A-Z]{3}$/.test(p.ccy) && isFiniteNum(p.m12) && p.m12 > 0 && isFiniteNum(p.m6) && p.m6 > 0
     && (order || isFiniteNum(p.g12)) && isDay(p.as_of) && isBand(p.band);
