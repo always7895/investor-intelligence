@@ -106,6 +106,9 @@
   "V346_SEAL_PRICES": {
    "class": "optional_step_skip"
   },
+  "V347_SEAL_EXTRAS": {
+   "class": "optional_step_skip"
+  },
   "II_ROLLOUT_LAUNCH_PROOF": {
    "class": "dead_in_v342"
   }

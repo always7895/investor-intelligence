@@ -59,6 +59,13 @@ class KvBudget(unittest.TestCase):
     def test_canada_price_market_is_counted(self):
         self.assertIn("CANADA", pub.PRICE_MARKETS)
 
+    def test_v347_stays_below_550_puts_a_day_with_no_extra_blob(self):
+        # v3.4.7 (T10) seals its block inside the existing Top20 view model: the per-cycle blob limit and every PUT figure are unchanged
+        self.assertLess(project_day(prices=True, weekly_identity=True), 550)
+        self.assertEqual((cycle.CYCLE_BLOBS_MAX, c.PUTS_PER_CYCLE), (15, 93))
+        seal_ts = (Path(__file__).resolve().parents[1] / "cloud/src/v213/snapshot-seal.ts").read_text(encoding="utf-8")
+        self.assertNotIn("universe", seal_ts)   # no new lazy key was whitelisted: the blocks live inside v213:vm:top20:v1
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -263,20 +263,22 @@ def build_view_model_lazy(
     option_lazy: dict[str, str] | None = None,
     zh_names: dict[str, list[str]] | None = None,
     ladders: dict[str, Any] | None = None,
+    extras: dict[str, Any] | None = None,
 ) -> dict[str, str]:
-    """Build all seal-time pre-joined view models (<= 100 KB each), or {} on any error."""
+    """Build all seal-time pre-joined view models (<= 100 KB each), or {} on any error. `extras` (v3.4.7: l13f) are additive top-level
+    blocks of the Top20 view model, dropped before the row estimates are when the blob would exceed the limit."""
     try:
         report_sha = _sha256(report_body)
         opt_index = option_shard_index(option_lazy)
         top20_body = ""
-        for rows_ladders in (ladders, None):  # the row estimates are kept only when the blob stays within the limit
-            top20_body = _jd(build_top20_view_model(
+        for rows_ladders, rows_extras in ((ladders, extras), (ladders, None), (None, None)):  # extras go first, then the row estimates
+            top20_body = _jd({**build_top20_view_model(
                 report,
                 report_sha256=report_sha,
                 option_index=opt_index,
                 zh_names=zh_names,
                 ladders=rows_ladders,
-            ))
+            ), **(rows_extras or {})})
             if len(top20_body.encode("utf-8")) <= VM_BLOB_MAX_BYTES:
                 break
         else:

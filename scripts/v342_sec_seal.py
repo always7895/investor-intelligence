@@ -10,6 +10,7 @@ import publish_sealed_snapshot as pub
 import v345_collect as offslot
 import v345_view_models as vm_builder
 import v342_cadence as cadence
+import v347_seal_blocks as blocks347
 def sha(data:bytes):return hashlib.sha256(data).hexdigest()
 def jd(x):return json.dumps(x,ensure_ascii=False,separators=(",",":"),allow_nan=False)
 OPTIONS_FILE=SCRATCH/"data/v342-options/market_quotes_options.json"
@@ -137,7 +138,7 @@ def ladder_blocks(report,now,prices=None):
         return ladders.build_all(ladder_inputs.build_inputs(report,SCRATCH,now,prices),now.date())["blocks"]
     except Exception:
         return {}
-def view_model_lazy(report,option_bodies,ladders=None):
+def view_model_lazy(report,option_bodies,ladders=None,extras=None):
     """Seal-time pre-joined Top20 + company card view models (<= 100 KB each), or {} (never blocks SEC core)."""
     try:
         zh={}
@@ -157,6 +158,7 @@ def view_model_lazy(report,option_bodies,ladders=None):
             option_lazy=option_bodies,
             zh_names=zh,
             ladders=ladders,
+            extras=extras,
         )
     except Exception:
         return {}
@@ -222,7 +224,8 @@ def main():
     data=source.read_bytes()
     opt_lazy=option_lazy(report,utc)
     prices=price_doc(utc)
-    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices))
+    extras=blocks347.extras(SCRATCH,utc) if cadence.v346_flag("V347_SEAL_EXTRAS") else {}   # v3.4.7: additive 13F block inside the Top20 view model (no new blob)
+    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices),extras)
     price_blobs=price_lazy(utc,doc=prices) if cadence.v346_flag("V346_SEAL_PRICES") else {}
     lazy={**opt_lazy,**vm_lazy,**price_blobs}
     primary,count=write_run(report,data,utc,lazy)
