@@ -114,6 +114,7 @@ def compact_quote(row: Any) -> dict[str, Any] | None:
 
 
 QUOTE_MAX_AGE = timedelta(days=4)   # the same limit as the sealed price shards (build_t05_prices_fx.MAX_CACHE_AGE)
+QUOTE_ROW_MAX_AGE = timedelta(days=7)   # R1 F04: a symbol whose last bar is older (halted, delisted) is not shown as a current quote
 
 
 def quote_map(price_doc: dict[str, Any] | None, tickers: list[str], now: datetime) -> dict[str, dict[str, Any]] | None:
@@ -130,6 +131,12 @@ def quote_map(price_doc: dict[str, Any] | None, tickers: list[str], now: datetim
     for ticker in tickers:
         row = price_doc["symbols"].get(ticker.upper())
         quote = compact_quote(row)
+        try:
+            if quote and now - datetime.strptime(quote["d"], "%Y-%m-%d").replace(tzinfo=timezone.utc) > QUOTE_ROW_MAX_AGE:
+                out[ticker.upper()] = {"nq": "QUOTE_STALE"}
+                continue
+        except ValueError:
+            quote = None   # an unreadable quote date is not a quote
         out[ticker.upper()] = {"q": quote} if quote else {"nq": (str(row.get("reason") or row.get("status") or "NO_QUOTE") if isinstance(row, dict) else "NOT_IN_PRICE_CACHE")[:40]}
     return out
 

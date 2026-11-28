@@ -43,6 +43,12 @@ class QuoteMap(unittest.TestCase):
         for stale in (doc(symbols, timedelta(days=4, minutes=1)), doc(symbols, timedelta(hours=-1)), {"symbols": symbols}, None, {"generated_at": "x", "symbols": {}}):
             self.assertIsNone(vm.quote_map(stale, ["AAA"], NOW))
 
+    def test_a_symbol_whose_last_bar_is_older_than_7_days_is_not_a_current_quote(self):   # R1 F04 (the age counts from midnight of the bar date)
+        out = vm.quote_map(doc({"AAA": quoted(asof="2026-11-22"), "BBB": quoted(asof="2026-11-21"), "CCC": quoted(asof="bad")}), ["AAA", "BBB", "CCC"], NOW)
+        self.assertEqual(out["AAA"]["q"]["d"], "2026-11-22")
+        self.assertEqual(out["BBB"], {"nq": "QUOTE_STALE"})
+        self.assertEqual(out["CCC"], {"nq": "NO_QUOTE"})
+
 
 class Sealed(unittest.TestCase):
     def lazy(self, quotes):
