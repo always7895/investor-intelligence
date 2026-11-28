@@ -23,6 +23,8 @@ export interface V349Deep {
   ca?: [string, string, string | null, string, string | null];
   ma?: Array<[string, string, string]>;
   atm?: V349Atm;
+  /** [filed, the company's own sentence, amount USD | null, customer | null, EDGAR path]: 8-K Item 1.01 / 7.01 / 8.01 and Ex.99 excerpts about an order, supply agreement, backlog or award. */
+  on?: Array<[string, string, number | null, string | null, string]>;
 }
 /** Shelf (S-3 / S-3ASR, registered ceiling), newest 424B5 (ATM flag, program size), 10-Q disclosed ATM sale and the thesis_phase block reason. */
 export interface V349Atm {
@@ -48,6 +50,8 @@ const valid: Record<string, (v: unknown) => boolean> = {
   f13: v => arr(v, 4, 4) && isDay(v[0]) && typeof v[1] === "string" && F13_ACTIONS.has(v[1]) && (v[2] === null || (isNum(v[2]) && v[2] >= -1 && v[2] <= 1000)) && isNum(v[3]) && v[3] >= 0,
   ev: v => arr(v, 1, 2) && v.every(e => arr(e, 4, 4) && isDay(e[0]) && txt(e[1], 40) && path(e[2]) && (e[3] === 0 || e[3] === 1)),
   atm: v => isObj(v) && cleanKeys(v, validAtm) > 0,
+  on: v => arr(v, 1, 2) && v.every(e => arr(e, 5, 5) && isDay(e[0]) && txt(e[1], 260) && posOrNull(e[2]) && (e[3] === null || txt(e[3], 60))
+    && (e[2] !== null || e[3] !== null) && typeof e[4] === "string" && SEC_PATH.test(e[4])),
   ma: v => arr(v, 1, 2) && v.every(e => arr(e, 3, 3) && typeof e[0] === "string" && MA_FORMS.has(e[0]) && isDay(e[1]) && typeof e[2] === "string" && SEC_PATH.test(e[2])),
   ca: v => arr(v, 5, 5) && txt(v[0], 20) && txt(v[1], 20) && (v[2] === null || txt(v[2], 40)) && txt(v[3], 15) && path(v[4]),
 };
@@ -85,6 +89,14 @@ export function deepLines(dc: V349Deep | undefined): unknown[] {
     out.push(labelValue("併購相關申報", `${form}｜${filed}`, { weight: "bold" }));
     out.push(secLink("申報原文（申報不等於交易成立）", p));
   }
+  if (dc.on) {
+    for (const [filed, sentence, amount, customer, p] of dc.on) {
+      out.push(labelValue("最新訂單消息", `${filed}${amount === null ? "" : `｜US$ ${short(amount)}`}${customer === null ? "" : `｜客戶 ${customer}`}`, { weight: "bold" }));
+      out.push(footnote(`公司公告摘錄：${sentence}`));
+      out.push(secLink("公告原文", p));
+    }
+    out.push(footnote("公司公告摘錄，不是訂單總額，也不代表財測"));
+  }
   if (dc.atm) out.push(...atmLines(dc.atm));
   if (dc.f13) {
     const [period, action, pct, value] = dc.f13;
@@ -118,7 +130,7 @@ function atmLines(a: V349Atm): unknown[] {
   }
   if (a.q) {
     const [filed, sentence, amount, via, p] = a.q;
-    out.push(labelValue("10-Q 揭露 ATM 銷售", via === "tag" ? `${filed}｜XBRL 標記金額 US$ ${short(amount!)}` : `${filed}｜公司文件摘錄`));
+    out.push(labelValue("10-Q 揭露 ATM 銷售", via === "tag" ? `${filed}｜XBRL 標記金額 US$ ${short(amount!)}` : `${filed}｜公司文件摘錄${amount === null ? "" : `｜US$ ${short(amount)}`}`));
     if (sentence) out.push(footnote(sentence));
     if (p) out.push(secLink("10-Q 原文", p));
   }

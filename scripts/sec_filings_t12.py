@@ -7,6 +7,7 @@ alone. A merger form is a filing, not a completed deal; a prospectus is not a sa
 """
 from __future__ import annotations
 
+import html
 import re
 from datetime import date
 from typing import Any
@@ -16,6 +17,19 @@ import corporate_actions as ca
 EDGAR = "https://www.sec.gov/Archives/edgar/data/"
 MA_WINDOW_DAYS = 30        # the same window as corporate_actions.discover_filings
 MA_PER_NAME = 2
+PARSER_VERSION = 1         # a stored record from another parser version is never reused (its documents are read again)
+
+
+def _read(get: Any, url: str) -> bytes | None:
+    """The bytes of one filing document, or None when this one document cannot be read (HTTP error, bad payload): the company keeps its other facts and the
+    document is tried again next run. A busy SEC lock and an exhausted request budget still stop the company (they are not a bad document)."""
+    import v345_sec_lock as sec_lock
+    try:
+        return get(url)
+    except (sec_lock.SecLockBusy, TimeoutError):
+        raise
+    except (OSError, ValueError):
+        return None
 
 
 def rel_path(cik: int, accession: str, document: str) -> str | None:
@@ -55,6 +69,7 @@ SHELF_WINDOW_DAYS = 3 * 365         # a shelf registration statement is effectiv
 PROSPECTUS_WINDOW_DAYS = 365
 QUARTERLY_WINDOW_DAYS = 135         # the current-state window of config/thesis-phase-policy-v1.json
 TEXT_MAX_CHARS = 6_000_000
+ATM_HEAD_CHARS = 8_000     # shortcut: an ATM program is recognised only when its words sit in the first 8,000 characters (the cover), where a real supplement states it; upgrade if a supplement is found that states it later
 _COVER = re.compile(r"(?:aggregate\s+(?:initial\s+)?offering\s+price|aggregate\s+amount)\s+(?:of\s+)?(?:up\s+to\s+)?(?:approximately\s+)?\$\s?([\d,]+(?:\.\d+)?)\s*(million|billion)?", re.I)
 _SOLD = re.compile(r"\b(?:sold|issued|received|raised|generated|sales\s+of)\b", re.I)
 _MONEY = re.compile(r"\$\s?([\d,]+(?:\.\d+)?)\s*(million|billion)?", re.I)
@@ -64,7 +79,7 @@ _TAG = re.compile(r"AtTheMarket|AtMarket|ATMOffering|AtmOffering|ATMProgram|AtmP
 def plain(raw: bytes | str) -> str:
     """Tag-stripped, whitespace-collapsed text of one filing document (bounded)."""
     text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text[:TEXT_MAX_CHARS * 3])).strip()[:TEXT_MAX_CHARS]
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text[:TEXT_MAX_CHARS * 3]))).strip()[:TEXT_MAX_CHARS]
 
 
 def _usd(amount: str, unit: str | None) -> float:
@@ -88,18 +103,20 @@ def shelf_and_prospectus(recent: Any, cik: int, today: date, get: Any, prev: dic
     S-3ASR states no ceiling (automatic shelf), so its cap stays None. A document already read for the same path is not read again (prev)."""
     import serenity_data_t09a as t09a
     out: dict[str, Any] = {}
-    prior = (prev or {}).get("atm") or {}
+    prior = ((prev or {}).get("atm") or {}) if (prev or {}).get("pv") == PARSER_VERSION else {}
     row = _newest(recent, SHELF_FORMS, today, SHELF_WINDOW_DAYS)
     if row and (path := rel_path(cik, row[2], row[3])):
         old = prior.get("sh")
-        out["sh"] = old if old and old[2] == path else [row[0], row[1], path, shelf_cap(get(EDGAR + path)) if row[0] == "S-3" else None]
+        raw = _read(get, EDGAR + path) if not (old and old[2] == path) and row[0] == "S-3" else b""
+        if raw is not None:
+            out["sh"] = old if old and old[2] == path else [row[0], row[1], path, shelf_cap(raw) if row[0] == "S-3" else None]
     row = _newest(recent, ("424B5",), today, PROSPECTUS_WINDOW_DAYS)
     if row and (path := rel_path(cik, row[2], row[3])):
         old = prior.get("p")
         if old and old[1] == path:
             out["p"] = old
-        else:
-            parsed = t09a.parse_offering_text(plain(get(EDGAR + path)), "424B5")
+        elif (raw := _read(get, EDGAR + path)) is not None:
+            parsed = t09a.parse_offering_text(plain(raw)[:ATM_HEAD_CHARS], "424B5")
             out["p"] = [row[1], path, 1 if parsed["atm"] else 0, parsed["capacity_usd"]]
     return out
 
@@ -141,27 +158,117 @@ def quarterly_atm_sales(recent: Any, cik: int, today: date, facts: Any, get: Any
     if tagged:
         return tagged
     path = rel_path(cik, row[2], row[3])
-    old = ((prev or {}).get("atm") or {}).get("q")
+    old = ((prev or {}).get("atm") or {}).get("q") if (prev or {}).get("pv") == PARSER_VERSION else None
     if not path:
         return None
     if old and old[4] == path:
         return old
-    hit = atm_sales_sentence(get(EDGAR + path))
+    raw = _read(get, EDGAR + path)
+    hit = atm_sales_sentence(raw) if raw is not None else None
     return [row[1], hit[0], hit[1], "text", path] if hit else None
 
 
-def company_record(recent: Any, cik: int, today: date, get: Any, facts: Any = None, prev: dict[str, Any] | None = None) -> dict[str, Any]:
+# ---------------------------------------------------------------------------------------------- order announcements (item 12)
+ORDER_ITEMS = ("1.01", "7.01", "8.01")
+NEWS_WINDOW_DAYS = 60
+NEWS_FILINGS_MAX = 4        # 8-Ks opened per company per run (newest first)
+NEWS_PER_NAME = 2
+SENTENCE_MAX = 240
+# A sentence must say the company got an order, a supply agreement, a backlog or an award ...
+_ORDER = re.compile(
+    r"\b(?:purchase\s+orders?|(?:new|follow[- ]on|repeat|production|volume)\s+orders?|orders?\s+(?:from|worth|valued|totall?ing)|order\s+backlog|backlog"
+    r"|supply\s+(?:agreements?|contracts?)|(?:was|were|been|being|has|have)\s+awarded|contract\s+awards?|awarded\s+(?:a\s+|an\s+)?(?:\w+\s+){0,3}?(?:contract|order|agreement))", re.I)
+# ... and say nothing about money raised, credit, property, a court or a share sale (any one of these words drops the sentence)
+_NOT_ORDER = re.compile(
+    r"financ|credit|\bloans?\b|\bnotes?\b|indenture|debenture|convertible|revolv|underwrit|\boffering|prospectus|registration|\bATM\b|at[\s-]the[\s-]market|"
+    r"equity\s+distribution|sales\s+agreement|\bleas(?:e|es|ed|ing)\b|litigation|lawsuit|plaintiff|\bcourt\b|settlement|arbitration|"
+    r"securities\s+purchase|stock\s+purchase|share\s+purchase|asset\s+purchase|equity\s+purchase|purchase\s+price|repurchase|merger|acquisition|dividend", re.I)
+_CUSTOMER = re.compile(r"\b(?:from|with|by|for|to)\s+((?:[A-Z][\w&.'-]*\s+){0,3}(?:Inc\.?|Corp\.?|Corporation|Co\.|Company|LLC|Ltd\.?|Limited|plc|AG|GmbH|S\.A\.|N\.V\.|B\.V\.|Holdings|Technologies|Systems))\b")
+_AMOUNT = re.compile(r"(?:US)?\$\s?(\d[\d,]*(?:\.\d+)?)\s*(million|billion)?", re.I)
+
+
+def order_sentences(text: str, registrant: str = "") -> list[tuple[str, float | None, str | None]]:
+    """[(sentence, amount USD | None, customer | None)] of the sentences that report an order, supply agreement, backlog or award, carry an amount or a named
+    customer, and contain none of the financing / credit / loan / notes / underwriting / ATM / lease / litigation words. The registrant itself is never the customer."""
+    out = []
+    for raw in re.split(r"(?<=[.;!?])\s+(?=[A-Z\"(])", plain(text)):
+        if len(raw) > 700 or not _ORDER.search(raw) or _NOT_ORDER.search(raw):
+            continue
+        if raw.count("$") > 3 or len(re.findall(r"[A-Za-z]{3,}", raw)) < 8:   # a table row or a figure list is no sentence
+            continue
+        money = _AMOUNT.search(raw)
+        amount = _usd(money[1], money[2]) if money else None
+        who = next((m[1].strip() for m in _CUSTOMER.finditer(raw) if registrant[:12].lower() not in m[1].lower() or not registrant), None)
+        if amount is None and who is None:
+            continue
+        out.append((raw if len(raw) <= SENTENCE_MAX else raw[:SENTENCE_MAX].rsplit(" ", 1)[0] + "…", amount, who[:60] if who else None))
+    return out
+
+
+def _exhibit(index_json: bytes) -> str | None:
+    """The first Ex.99 file name of a filing's index.json, or None."""
+    import json
+    try:
+        names = [str(i.get("name", "")) for i in json.loads(index_json.decode("utf-8"))["directory"]["item"]]
+    except (ValueError, KeyError, TypeError, UnicodeError):
+        return None
+    return next((n for n in sorted(names) if re.search(r"ex[-_.]?99", n, re.I) and re.fullmatch(r"[A-Za-z0-9_.-]{1,120}\.(?:htm|html|txt)", n)), None)
+
+
+def order_news(recent: Any, cik: int, today: date, get: Any, registrant: str = "", prev: dict[str, Any] | None = None) -> tuple[list[list[Any]], list[str]]:
+    """([[filed, sentence, amount|None, customer|None, path]] newest first (at most 2), processed accession18 list): the 8-Ks of the last 60 days with
+    Item 1.01 / 7.01 / 8.01, their primary document and Ex.99. An accession read before is not read again (prev["nx"]); its kept sentences carry over."""
+    same = (prev or {}).get("pv") == PARSER_VERSION
+    done = set((prev or {}).get("nx") or []) if same else set()
+    kept = [r for r in ((prev or {}).get("on") or []) if same and isinstance(r, list) and len(r) == 5]
+    rows = sorted((r for r in _rows(recent) if r[0] in ("8-K", "8-K/A") and any(i.strip() in ORDER_ITEMS for i in r[4].split(","))
+                   and (age := _age(r[1], today)) is not None and 0 <= age <= NEWS_WINDOW_DAYS), key=lambda r: r[1], reverse=True)[:NEWS_FILINGS_MAX]
+    found, retry = [], set()
+    for form, filed, accession, primary, _ in rows:
+        acc = accession.replace("-", "")
+        if acc in done or not (base := rel_path(cik, accession, primary)):
+            continue
+        docs, complete = [base], True
+        index = _read(get, f"{EDGAR}{cik}/{acc}/index.json")
+        if index is None:
+            complete = False   # tried again next run; the primary document is still read now
+        elif ex := _exhibit(index):
+            docs.append(f"{cik}/{acc}/{ex}")
+        for path in docs:
+            raw = _read(get, EDGAR + path)
+            if raw is None:
+                complete = False
+                continue
+            for sentence, amount, who in order_sentences(raw, registrant)[:NEWS_PER_NAME]:
+                found.append([filed, sentence, amount, who, path])
+        if not complete:
+            retry.add(acc)
+    listed = {a.replace("-", "") for _, _, a, _, _ in _rows(recent)}
+    seen = sorted((done | {r[2].replace("-", "") for r in rows} - retry) & listed)   # an accession that left the submissions list is forgotten; one not fully read is read again
+    fresh = [r for r in kept + found if (age := _age(str(r[0]), today)) is not None and 0 <= age <= NEWS_WINDOW_DAYS]
+    merged = sorted({(r[0], r[1]): r for r in fresh}.values(), key=lambda r: (r[0], r[4]), reverse=True)
+    return merged[:NEWS_PER_NAME], seen
+
+
+def company_record(recent: Any, cik: int, today: date, get: Any, facts: Any = None, prev: dict[str, Any] | None = None, registrant: str = "") -> dict[str, Any]:
     """The sealed facts of one company from its submissions `recent` block (get(url) -> bytes opens a filing document under the job's limits; facts is its
     companyfacts document when cached; prev is its last record, so a document already read is not read again)."""
     rec: dict[str, Any] = {}
+    news, seen = order_news(recent, cik, today, get, registrant, prev)
+    if news:
+        rec["on"] = news
+    if seen:
+        rec["nx"] = seen
     ma = ma_filings(recent, cik, today)
     if ma:
         rec["ma"] = ma
     atm = shelf_and_prospectus(recent, cik, today, get, prev)
-    if atm.get("p", [0, 0, 0])[2] or tagged_atm_sales(facts, recent, cik, today):   # an ATM prospectus or a tagged ATM concept: the 10-Q is worth reading
+    if atm.get("p", [0, 0, 0])[2] or atm.get("sh") or tagged_atm_sales(facts, recent, cik, today):   # an ATM prospectus, a shelf or a tagged ATM concept: the 10-Q is worth reading
         q = quarterly_atm_sales(recent, cik, today, facts, get, prev)
         if q:
             atm["q"] = q
     if atm:
         rec["atm"] = atm
+    if rec:
+        rec["pv"] = PARSER_VERSION   # stored with the facts, so a record of another parser version is read again
     return rec

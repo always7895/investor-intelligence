@@ -164,10 +164,18 @@ class AtmText(unittest.TestCase):
         self.assertEqual(t12.shelf_and_prospectus(recent([("S-3", "2022-01-01", "0000000001-22-000001", "x.htm")]), 5, TODAY, None), {})
         self.assertEqual(t12.company_record(recent([("8-K", "2026-11-01", "0000000001-26-000002", "k.htm")]), 5, TODAY, None), {})   # none: no atm key
 
+    def test_the_atm_words_far_below_the_cover_are_a_plan_of_distribution_not_a_program(self):
+        generic = "<p>" + "Prospectus supplement for notes. " * 400 + 'We may sell in "at the market" offerings within the meaning of Rule 415(a)(4).</p>'
+        rows = recent([("424B5", "2026-10-01", "0000000001-26-000020", "atm.htm")])
+        self.assertEqual(t12.shelf_and_prospectus(rows, 5, TODAY, lambda url: generic.encode())["p"][2:], [0, None])
+        self.assertEqual(t12.shelf_and_prospectus(rows, 5, TODAY, lambda url: ATM_424B5.replace("<p>", "<p>" + "x " * 20).encode())["p"][2], 1)   # the cover words still count
+
     def test_documents_already_read_for_the_same_path_are_not_read_again(self):
         rows = recent([("424B5", "2026-10-01", "0000000001-26-000020", "atm.htm")])
-        prev = {"atm": {"p": ["2026-10-01", DOC20, 1, 1.5e8]}}
+        prev = {"pv": t12.PARSER_VERSION, "atm": {"p": ["2026-10-01", DOC20, 1, 1.5e8]}}
         self.assertEqual(t12.shelf_and_prospectus(rows, 5, TODAY, None, prev)["p"], prev["atm"]["p"])   # get=None would raise if it were called
+        with self.assertRaises(TypeError):                                                              # a record of another parser version is never reused
+            t12.shelf_and_prospectus(rows, 5, TODAY, None, {**prev, "pv": t12.PARSER_VERSION - 1})
 
     def test_a_ten_q_sale_is_a_tag_or_a_sentence_and_a_quiet_quarter_is_nothing(self):
         q = recent([("10-Q", "2026-11-05", "0000000001-26-000010", "q.htm")])
@@ -188,7 +196,11 @@ class AtmText(unittest.TestCase):
         docs[t12.EDGAR + DOC20] = PLAIN_424B5
         reads.clear()
         rec = t12.company_record(rows, 5, TODAY, lambda url: reads.append(url) or docs[url].encode())
-        self.assertEqual((sorted(rec["atm"]), len(reads)), (["p"], 1))                                  # not an ATM name: the 10-Q is not opened
+        self.assertEqual((sorted(rec["atm"]), len(reads)), (["p"], 1))                                  # no ATM, no shelf, no tag: the 10-Q is not opened
+        shelf = recent([("S-3ASR", "2026-05-01", "0000000001-26-000030", "asr.htm"), ("10-Q", "2026-11-05", "0000000001-26-000010", "q.htm")])
+        docs[t12.EDGAR + "5/000000000126000030/asr.htm"] = ""
+        rec = t12.company_record(shelf, 5, TODAY, lambda url: docs[url].encode())
+        self.assertEqual(sorted(rec["atm"]), ["q", "sh"])                                               # a shelf name's 10-Q is read: the sale sentence is found
 
 
 class AtmReason(unittest.TestCase):
@@ -217,6 +229,126 @@ class AtmSeal(JobBase):
         self.assertEqual(sorted(got["LITE"]["atm"]), ["ab", "p", "q", "sh"])
         self.assertNotIn("atm", got["MU"])
         self.assertEqual(self.payload()["requests"], 6)                                                 # 3 submissions + S-3 + 424B5 + 10-Q
+
+
+
+# labelled set (item 12): every NEGATIVE must be dropped (zero false positives); the POSITIVES are real order / supply / award announcements
+NEGATIVE = [
+    "On November 3, 2026, the Company entered into a Credit Agreement with Bank of America, N.A. providing for a revolving credit facility of up to $500 million.",
+    "The Company entered into an Equity Distribution Agreement with Jefferies LLC under which it may sell shares having an aggregate offering price of up to $200 million in at-the-market offerings.",
+    "The Company entered into a lease agreement with Digital Realty Inc. for 120,000 square feet and the lease includes a purchase order for fit-out valued at $12 million.",
+    "The underwriters were awarded a 30-day option to purchase additional shares for up to $10 million.",
+    "The court awarded the plaintiff damages of $12 million in the patent litigation against Acme Corp.",
+    "We completed a $300 million senior notes offering and expect backlog growth to continue.",
+    "The Company drew a $50 million term loan from Wells Fargo Bank, Co. to fund a purchase order backlog.",
+    "Under the Securities Purchase Agreement with Alpha Holdings the investor agreed to purchase $75 million of shares; the Company also reported a backlog of $2 billion.",
+    "The merger agreement with Beta Technologies Inc. values the target at $4 billion and its order backlog is substantial.",
+    "We received a new order from a leading customer.",
+    "In order to comply with the agreement, the Company paid $5 million to Vendor Inc.",
+    "The board declared a dividend of $0.10 per share and backlog remains strong at $3 billion.",
+    "The Company entered into a sales agreement with Cantor Fitzgerald & Co. to sell shares through an ATM program; the supply agreement backlog is unchanged at $1 billion.",
+    "Results of operations for the quarter were in line with the outlook.",
+]
+POSITIVE = [
+    "Micron was awarded a multi-year supply agreement by Dell Technologies Inc. valued at approximately $1.2 billion.",
+    "The Company received a purchase order from Amazon Web Services, Inc. for $85 million of optical modules.",
+    "Our backlog increased to $2.3 billion following new orders totaling $400 million.",
+    "ACME announced a follow-on order from Lockheed Martin Corporation for production units.",
+]
+
+
+class OrderNews(unittest.TestCase):
+    def test_zero_false_positives_on_the_labelled_negatives_and_the_real_awards_are_kept(self):
+        for sentence in NEGATIVE:
+            self.assertEqual(t12.order_sentences(f"<p>{sentence}</p>", "Micron Technology Inc"), [], sentence)
+        got = {s[0]: s for sentence in POSITIVE for s in t12.order_sentences(f"<p>{sentence}</p>", "Micron Technology Inc")}
+        self.assertEqual(sorted(got), sorted(POSITIVE))
+        self.assertEqual((got[POSITIVE[0]][1], got[POSITIVE[0]][2]), (1.2e9, "Dell Technologies Inc"))
+        self.assertEqual((got[POSITIVE[1]][1], got[POSITIVE[1]][2]), (85e6, None))                       # an amount alone is enough
+        self.assertEqual((got[POSITIVE[3]][1], got[POSITIVE[3]][2]), (None, "Lockheed Martin Corporation"))   # a customer name alone is enough
+
+    def test_html_entities_are_decoded_and_a_table_row_is_no_sentence(self):
+        got = t12.order_sentences("<p>Our total backlog reached a record $63.7&nbsp;billion at the end of the quarter, up strongly from last year.</p>")
+        self.assertEqual((got[0][1], "&nbsp;" in got[0][0]), (63.7e9, False))                              # the unit survives the entity
+        self.assertEqual(t12.order_sentences("<p>Backlog &nbsp; $ 31,114,966 &nbsp; $ 51,885,113 &nbsp; $ 21,944,092 &nbsp; $ 36,166,706</p>"), [])
+
+    def test_the_registrant_is_never_its_own_customer(self):
+        self.assertEqual(t12.order_sentences("<p>The Company received a purchase order from Acme Holdings.</p>", "Acme Holdings Inc"), [])
+
+    def test_a_long_sentence_is_cut_at_a_word_and_marked(self):
+        got = t12.order_sentences("<p>We received a purchase order from Amazon Inc. " + "for components " * 40 + "worth $5 million.</p>")
+        self.assertTrue(got[0][0].endswith("…") and len(got[0][0]) <= t12.SENTENCE_MAX + 1)
+
+    def rows(self):
+        return recent([("8-K", "2026-11-20", "0000000001-26-000050", "k701.htm", "7.01,9.01"), ("8-K", "2026-11-18", "0000000001-26-000051", "k202.htm", "2.02"),
+                       ("8-K", "2026-11-10", "0000000001-26-000052", "k101.htm", "1.01"), ("8-K", "2026-08-01", "0000000001-26-000053", "kold.htm", "7.01")])
+
+    def docs(self):
+        base = t12.EDGAR + "5/"
+        return {base + "000000000126000050/index.json": json.dumps({"directory": {"item": [{"name": "k701.htm"}, {"name": "d1ex991.htm"}, {"name": "d1ex992.htm"}]}}),
+                base + "000000000126000050/k701.htm": "<p>Item 7.01 Regulation FD. See Exhibit 99.1.</p>",
+                base + "000000000126000050/d1ex991.htm": "<p>" + POSITIVE[1] + " " + NEGATIVE[0] + "</p>",
+                base + "000000000126000052/index.json": json.dumps({"directory": {"item": [{"name": "k101.htm"}]}}),
+                base + "000000000126000052/k101.htm": "<p>" + NEGATIVE[1] + " " + POSITIVE[3] + "</p>"}
+
+    def test_8k_items_1_01_7_01_8_01_inside_60_days_with_their_ex99_each_read_once(self):
+        docs, reads = self.docs(), []
+        get = lambda url: reads.append(url) or docs[url].encode()   # noqa: E731
+        news, seen = t12.order_news(self.rows(), 5, TODAY, get, "Micron Technology Inc")
+        self.assertEqual([(n[0], n[1], n[2], n[4]) for n in news], [("2026-11-20", POSITIVE[1], 85e6, "5/000000000126000050/d1ex991.htm"),
+                                                                  ("2026-11-10", POSITIVE[3], None, "5/000000000126000052/k101.htm")])   # newest first, dated, with the document path
+        self.assertNotIn(t12.EDGAR + "5/000000000126000051/k202.htm", reads)                          # Item 2.02 only: never opened
+        self.assertFalse(any("000000000126000053" in u for u in reads))                                # older than 60 days: never opened
+        self.assertEqual(seen, ["000000000126000050", "000000000126000052"])
+        prev = {"pv": t12.PARSER_VERSION, "on": news, "nx": seen}
+        again, _ = t12.order_news(self.rows(), 5, TODAY, lambda url: (_ for _ in ()).throw(AssertionError(url)), "Micron Technology Inc", prev)
+        self.assertEqual(again, news)                                                                  # nothing is read twice and the kept sentences stay
+
+    def test_the_company_record_carries_on_and_the_processed_accessions_and_none_gives_no_key(self):
+        docs = self.docs()
+        rec = t12.company_record(self.rows(), 5, TODAY, lambda url: docs[url].encode(), None, None, "Micron Technology Inc")
+        self.assertEqual((len(rec["on"]), rec["nx"]), (2, ["000000000126000050", "000000000126000052"]))
+        quiet = t12.company_record(recent([("8-K", "2026-11-20", "0000000001-26-000060", "k.htm", "2.02")]), 5, TODAY, None)
+        self.assertEqual(quiet, {})
+
+
+class OrderNewsSeal(JobBase):
+    def test_the_job_seals_on_with_the_filing_date_and_link_and_the_kv_budget_is_unchanged(self):
+        docs = {t12.EDGAR + "1633978/000000000126000050/index.json": json.dumps({"directory": {"item": [{"name": "d1ex991.htm"}]}}),
+                t12.EDGAR + "1633978/000000000126000050/k701.htm": "<p>Item 7.01.</p>", t12.EDGAR + "1633978/000000000126000050/d1ex991.htm": "<p>" + POSITIVE[1] + "</p>"}
+        self.subs[1633978] = recent([("8-K", "2026-11-20", "0000000001-26-000050", "k701.htm", "7.01")])
+        inner = self.fetch()
+        self.run_job(fetch=lambda url: docs[url].encode() if url in docs else inner(url))
+        got = blocks.deep_cards(self.root, NOW, ["LITE", "MU"])
+        self.assertEqual(got["LITE"]["on"], [["2026-11-20", POSITIVE[1], 85e6, None, "1633978/000000000126000050/d1ex991.htm"]])
+        self.assertNotIn("on", got["MU"])
+        self.assertEqual(self.payload()["requests"], 6)                                              # 3 submissions + index + primary + Ex.99
+        self.assertLessEqual(self.payload()["requests"] / 8.0, 1.0)
+
+
+
+class FailSoft(unittest.TestCase):
+    def test_one_unreadable_document_costs_only_that_document_and_is_tried_again(self):
+        rows = recent([("424B5", "2026-10-01", "0000000001-26-000020", "atm.htm"), ("S-3", "2026-06-01", "0000000001-26-000021", "s3.htm"),
+                       ("8-K", "2026-11-20", "0000000001-26-000050", "k701.htm", "7.01")])
+
+        def get(url):
+            if url.endswith("atm.htm") or url.endswith("index.json"):
+                raise OSError("HTTP 404")
+            return {"s3.htm": S3_COVER, "k701.htm": "<p>" + POSITIVE[1] + "</p>"}[url.rsplit("/", 1)[1]].encode()
+        rec = t12.company_record(rows, 5, TODAY, get, None, None, "Micron Technology Inc")
+        self.assertEqual(rec["atm"], {"sh": ["S-3", "2026-06-01", "5/000000000126000021/s3.htm", 5e8]})   # the 424B5 is missing, the shelf stays
+        self.assertEqual(rec["on"][0][1], POSITIVE[1])                                                    # the primary 8-K is read although its index is not
+        self.assertNotIn("nx", rec)                                                                       # an accession that was not fully read is read again next run
+
+    def test_a_busy_lock_and_an_exhausted_budget_stop_the_company(self):
+        import v345_sec_lock as sec_lock
+        rows = recent([("424B5", "2026-10-01", "0000000001-26-000020", "atm.htm")])
+        for error in (sec_lock.SecLockBusy("busy"), TimeoutError("SEC_FILINGS_BUDGET_EXHAUSTED")):
+            def get(url, error=error):
+                raise error
+            with self.assertRaises(type(error)):
+                t12.company_record(rows, 5, TODAY, get)
 
 
 if __name__ == "__main__":

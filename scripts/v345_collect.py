@@ -1305,7 +1305,7 @@ def collect_sec_filings(
                 facts = json.loads((base_dir / "ciks" / f"CIK{cik:010d}.json").read_bytes().decode("utf-8"))
             except (OSError, ValueError, UnicodeError):
                 facts = None   # no cached companyfacts: only the filing text can name an ATM sale
-            records[sym] = {"u": day, "cik": cik, **t12.company_record((subs.get("filings") or {}).get("recent"), cik, now.date(), locked_fetch, facts, old.get(sym))}
+            records[sym] = {"u": day, "cik": cik, **t12.company_record((subs.get("filings") or {}).get("recent"), cik, now.date(), locked_fetch, facts, old.get(sym), str(subs.get("name") or ""))}
             done += 1
         except sec_lock.SecLockBusy:
             state["busy"] = True

@@ -16,6 +16,7 @@ const T0 = Date.parse(GENERATED);
 const PATH = "1633978/000119312526442758/d163169dex991.htm";
 // every v3.4.9 key at its sealed shape (extended with each item)
 export const DC_ALL = { ly: ["memory", "記憶體"], f13: ["2026-09-30", "ADD", 0.5, 4e8], ev: [["2026-11-02", "標題", PATH, 1]], ca: ["ALL_STOCK", "PENDING", null, "MRVL", PATH], ma: [["425", "2026-11-02", PATH]],
+  on: [["2026-11-20", "The Company received a purchase order for $85 million.", 85e6, null, PATH]],
   atm: { sh: ["S-3", "2026-06-01", PATH, 5e8], p: ["2026-10-01", PATH, 1, 1.5e8], q: ["2026-11-05", null, 7e7, "tag", PATH], ab: ["ATM_OVERHANG", 15] } };
 export const BD_ALL = ["13F", "ATM", "MA", "ORD"];
 
