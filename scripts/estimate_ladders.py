@@ -1,0 +1,489 @@
+"""v3.4.6 (2b) estimate ladders: 營收預估 L1-L5, 訂單預估 L1-L5 and 股價成長預估 (T06, T07a/b, T08).
+
+One pure module over already-collected per-ticker inputs (no network). Every estimate is labelled as an estimate (never observed),
+carries a method label, as_of, a +/- band that is the BACKTESTED error of that method (n stated) and n/N coverage; a name with no
+input at any level carries a named reason that is counted in n/N. Reuses revenue_trend (growth arithmetic, quarter windows),
+revenue_consensus_quarterly (entry validation), order_forecast.add_months, build_t05_prices_fx (ADR map, market cap) and
+config/option-adr-map-v1.json. Output is the separate `estimate_ladders` card block; order-forecast.ts's observed-only basis union is
+untouched. Percent only for price growth, never a target price.
+
+Input per ticker (all optional but `symbol`): see tests/fixtures/make_v346_ladders.py for a full example.
+shortcut: backtest horizon is one quarter ahead (n is small); upgrade when >= 16 quarters per name are collected.
+shortcut: P/S history uses today's FX and share count (ratio of multiples cancels both); upgrade with an FX history.
+"""
+from __future__ import annotations
+
+import math
+import statistics
+import sys
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_t05_prices_fx as t05  # noqa: E402
+import revenue_consensus_quarterly as consensus  # noqa: E402
+import revenue_trend as rt  # noqa: E402
+
+SCHEMA = "estimate-ladders-v1"
+ANCHOR_MAX_DAYS = rt.MAX_ANCHOR_DAYS
+LAYER_MIN = 3                      # layer median needs >= 3 names, else the cohort median
+SANITY = (0.3, 2.5)                # guidance vs TTM (a quarter guide vs TTM/4)
+LIABILITY_MIN = 0.05               # contract liability / TTM
+RPO_JUMP = 3.0
+PS_MIN_SAMPLES = 60
+FILING_LAG_DAYS = 45
+REV_LABELS = {
+    1: "公司財測", 2: "分析師共識(>=3家)", 3: "趨勢法 TREND_YOY_V1", 4: "歷史年增 HISTORY_YOY_V1", 5: "同層成長中位數",
+}
+ORD_LABELS = {
+    1: "RPO乘公司揭露認列比例", 2: "公司揭露年度新增訂單指引", 3: "RPO乘同層12個月認列比例",
+    4: "合約負債下限(非完整訂單)", 5: "營收推估需求量(非已簽約訂單)",   # L4/L5 wording is mandated by the plan
+}
+HALVED = "線性折半推估"
+
+
+def sig(x: float, n: int = 3) -> float:
+    return float(f"{x:.{n}g}")
+
+
+def _num(v: Any) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+
+
+def _pos(v: Any) -> float | None:
+    n = _num(v)
+    return n if n is not None and n > 0 else None
+
+
+def _day(v: Any) -> date | None:
+    return rt._day(v)
+
+
+def _growth(rates: list[float | None]) -> tuple[float | None, str | None]:
+    """The TREND_YOY_V1 growth rule (middle value, clamped; |g| > 300% is outside the model)."""
+    have = [r for r in rates if r is not None]
+    if not have:
+        return None, "NO_ALIGNED_YOY"
+    raw = rt._middle(have)
+    if abs(raw) > rt.YOY_FAULT:
+        return None, "YOY_OUT_OF_RANGE"
+    return min(rt.GROWTH_CAP, max(rt.GROWTH_FLOOR, raw)), None
+
+
+def _clamp(g: float) -> float:
+    return min(rt.GROWTH_CAP, max(rt.GROWTH_FLOOR, g))
+
+
+def _run(quarters: Any) -> list[dict[str, Any]]:
+    """The newest contiguous run of positive quarters (oldest first); a gap ends the run."""
+    rows = []
+    for q in quarters if isinstance(quarters, list) else []:
+        d, v = _day(q.get("end")) if isinstance(q, Mapping) else None, _pos(q.get("revenue")) if isinstance(q, Mapping) else None
+        if d is not None and v is not None:
+            rows.append((d, v))
+    rows = sorted(set(rows))
+    out = rows[-1:]
+    for prev in reversed(rows[:-1]):
+        if not rt.QUARTER_GAP_DAYS[0] <= (out[0][0] - prev[0]).days <= rt.QUARTER_GAP_DAYS[1]:
+            break
+        out.insert(0, prev)
+    return [{"end": d.isoformat(), "revenue": v} for d, v in out]
+
+
+def _base(inp: Mapping[str, Any], as_of: date) -> tuple[list[float] | None, date | None, str | None, str | None]:
+    """(four base quarters oldest first, anchor, kind, reason). Annual-only names use annual/4 per quarter."""
+    run = _run(inp.get("quarters"))
+    if len(run) >= 4:
+        last4 = run[-4:]
+        anchor = _day(last4[-1]["end"])
+        kind = "FILING" if inp.get("quarters_kind") == "FILING" else "MARKET"
+        vals = [q["revenue"] for q in last4]
+    else:
+        ann = inp.get("annual")
+        rev, end = (_pos(ann.get("revenue")), _day(ann.get("end"))) if isinstance(ann, Mapping) else (None, None)
+        if rev is None or end is None:
+            return None, None, None, "NO_REVENUE_BASE"
+        anchor, kind, vals = end, "ANNUAL", [rev / 4] * 4
+    if not 0 <= (as_of - anchor).days <= ANCHOR_MAX_DAYS:
+        return None, None, None, "ANCHOR_STALE"
+    return vals, anchor, kind, None
+
+
+def _rates(inp: Mapping[str, Any]) -> list[float | None]:
+    """YoY of the latest and the previous quarter: given, else from the series itself."""
+    y, yp = _num(inp.get("yoy")), _num(inp.get("yoy_prev"))
+    r = [q["revenue"] for q in _run(inp.get("quarters"))]
+    if y is None and len(r) >= 5:
+        y = r[-1] / r[-5] - 1
+    if yp is None and len(r) >= 6:
+        yp = r[-2] / r[-6] - 1
+    return [y, yp]
+
+
+def _annual_rate(inp: Mapping[str, Any]) -> float | None:
+    ann = inp.get("annual")
+    rev, prior = (_pos(ann.get("revenue")), _pos(ann.get("prior"))) if isinstance(ann, Mapping) else (None, None)
+    if rev is None or prior is None:
+        r = [q["revenue"] for q in _run(inp.get("quarters"))]
+        return sum(r[-4:]) / sum(r[-8:-4]) - 1 if len(r) >= 8 else None
+    return rev / prior - 1
+
+
+def own_growth(inp: Mapping[str, Any]) -> float | None:
+    """The name's own best growth (quarter rates, else annual): what a peer contributes to a layer median."""
+    g, _ = _growth(_rates(inp))
+    if g is None:
+        a = _annual_rate(inp)
+        g = None if a is None or abs(a) > rt.YOY_FAULT else _clamp(a)
+    return g
+
+
+# ------------------------------------------------------------------------------------------------ backtest
+def _own_errors(r: list[float]) -> dict[str, list[float]]:
+    """One-quarter-ahead absolute % errors of L3 (quarter rates) and L4 (annual rate) over one contiguous series."""
+    out: dict[str, list[float]] = {"L3": [], "L4": []}
+    for t in range(3, len(r) - 1):
+        year_ago, actual = r[t - 3], r[t + 1]
+        if t >= 5:
+            g, _ = _growth([r[t] / r[t - 4] - 1, r[t - 1] / r[t - 5] - 1])
+            if g is not None:
+                out["L3"].append(abs(year_ago * (1 + g) - actual) / actual)
+        if t >= 7:
+            g = sum(r[t - 3:t + 1]) / sum(r[t - 7:t - 3]) - 1
+            if abs(g) <= rt.YOY_FAULT:
+                out["L4"].append(abs(year_ago * (1 + _clamp(g)) - actual) / actual)
+    return out
+
+
+def _l5_errors(name: str, series: Mapping[str, list[float]], layers: Mapping[str, str]) -> list[float]:
+    r, errs = series[name], []
+    peers = [k for k in series if k != name and layers.get(k) == layers.get(name)]
+    if len(peers) < LAYER_MIN:
+        peers = [k for k in series if k != name]
+    for off in range(1, len(r) - 4):
+        t = len(r) - 1 - off
+        yo = [series[p][len(series[p]) - 1 - off] / series[p][len(series[p]) - 5 - off] - 1 for p in peers if len(series[p]) >= 5 + off]
+        if t >= 3 and yo:
+            errs.append(abs(r[t - 3] * (1 + _clamp(statistics.median(yo))) - r[t + 1]) / r[t + 1])
+    return errs
+
+
+def backtests(inputs: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """{"own": {name: {L3,L4,L5: [errors]}}, "pool": {L3,L4,L5: [errors]}} from every name's own quarterly history."""
+    series = {k: [q["revenue"] for q in _run(v.get("quarters"))] for k, v in inputs.items()}
+    series = {k: r for k, r in series.items() if len(r) >= 6}
+    layers = {k: str(inputs[k].get("layer")) for k in series}
+    own = {k: {**_own_errors(r), "L5": _l5_errors(k, series, layers)} for k, r in series.items()}
+    pool = {m: [e for o in own.values() for e in o[m]] for m in ("L3", "L4", "L5")}
+    return {"own": own, "pool": pool}
+
+
+def band(bt: Mapping[str, Any], name: str, method: str, proxy: bool = False) -> dict[str, Any]:
+    """+/- = median absolute 1Q error of the method: own history when n >= 3, else the pooled history of all names."""
+    own = bt["own"].get(name, {}).get(method, [])
+    pool = bt["pool"][method]
+    errs, scope = (own, "own") if len(own) >= 3 else (pool, "pool") if len(pool) >= 3 else ([], None)
+    pct = sig(statistics.median(errs) * 100) if errs else None
+    return {"pct": pct, "n": len(errs), "scope": ("proxy_" + method if proxy and scope else scope), "h": "1Q"}
+
+
+# ------------------------------------------------------------------------------------------------ revenue ladder
+def _fwd(base: list[float], g: float) -> list[float]:
+    return [b * (1 + g) for b in base]
+
+
+def _l1(inp, base, anchor, ccy, as_of):
+    g = inp.get("guidance")
+    if not isinstance(g, Mapping):
+        return "NO_GUIDANCE"
+    amt, start, end = _pos(g.get("amount")), _day(g.get("start")), _day(g.get("end"))
+    if amt is None or start is None or end is None or g.get("period") not in ("Q", "FY"):
+        return "NO_GUIDANCE"
+    if g.get("gaap") is not True:
+        return "GUIDE_NON_GAAP"
+    if g.get("currency") != ccy:
+        return "GUIDE_CCY_MISMATCH"
+    ttm = sum(base)
+    q = g["period"] == "Q"
+    gap, span = (start - anchor).days, (end - start).days
+    if not (0 <= gap <= 110 and (60 <= span <= 106 if q else 350 <= span <= 380)):
+        return "GUIDE_MISALIGNED"
+    if not SANITY[0] <= amt / (ttm / 4 if q else ttm) <= SANITY[1]:
+        return "GUIDE_OUT_OF_RANGE"
+    if q:  # a one-quarter guide is the first forward quarter only, never x4; the rest follow its own yoy
+        return {"f": [amt] + _fwd(base[1:], _clamp(amt / base[0] - 1)), "as_of": g.get("published") or as_of.isoformat()}
+    return {"f": _fwd(base, _clamp(amt / ttm - 1)), "as_of": g.get("published") or as_of.isoformat()}
+
+
+def _l2(inp, base, anchor, ccy, as_of):
+    c = inp.get("consensus")
+    if not isinstance(c, Mapping):
+        return "NO_CONSENSUS"
+    if not consensus.validate_consensus_entry(c):
+        return "CONSENSUS_INVALID"
+    if not 0 <= (as_of - date.fromisoformat(c["captured_at"][:10])).days <= 2:
+        return "CONSENSUS_STALE"
+    if c["currency"] != ccy:
+        return "CONSENSUS_CCY_MISMATCH"
+    qs = c["quarters"]
+    if not rt.QUARTER_GAP_DAYS[0] <= ((_day(qs[0]["end"]) or anchor) - anchor).days <= rt.QUARTER_GAP_DAYS[1]:
+        return "CONSENSUS_MISALIGNED"
+    g1 = _clamp(qs[0]["revenue"] / base[0] - 1)
+    f = [qs[0]["revenue"]]
+    if len(qs) > 1:
+        f.append(qs[1]["revenue"])
+        g_last = _clamp(qs[1]["revenue"] / base[1] - 1)
+        f += _fwd(base[2:], g_last)
+    else:
+        f += _fwd(base[1:], g1)
+    return {"f": f, "as_of": c["captured_at"][:10]}
+
+
+def _trend(base, g, as_of_day):
+    return {"f": _fwd(base, g), "as_of": as_of_day}
+
+
+def revenue_ladder(name: str, inp: Mapping[str, Any], as_of: date, cohorts: Mapping[str, Any], bt: Mapping[str, Any]) -> dict[str, Any]:
+    base, anchor, kind, why = _base(inp, as_of)
+    tried: list[str] = []
+    if base is None:
+        tried = [f"L{i}:{why}" for i in range(1, 6)]
+        return {"lv": None, "reason": str(inp.get("why_no_data") or why), "tried": tried}
+    ccy = str(inp.get("rev_ccy") or "")
+    out = None
+    for lv, fn in ((1, _l1), (2, _l2)):
+        res = fn(inp, base, anchor, ccy, as_of)
+        if isinstance(res, dict):
+            out = (lv, res)
+            break
+        tried.append(f"L{lv}:{res}")
+    if out is None:
+        g3, why3 = _growth(_rates(inp)) if kind == "FILING" else (None, "NO_FILING_QUARTERS")
+        if g3 is not None:
+            out = (3, _trend(base, g3, anchor.isoformat()))
+        else:
+            tried.append(f"L3:{why3}")
+            g4, why4 = _growth(_rates(inp)) if kind == "MARKET" else (None, "NO_HISTORY_BASIS")
+            a = _annual_rate(inp) if g4 is None else None
+            if a is not None and abs(a) <= rt.YOY_FAULT:
+                g4 = _clamp(a)
+            if g4 is not None:
+                out = (4, _trend(base, g4, anchor.isoformat()))
+            else:
+                tried.append(f"L4:{why4}")
+    if out is None:
+        peers = [(k, g) for k, g in cohorts["growth"].items() if k != name]
+        layer = [g for k, g in peers if cohorts["layer"].get(k) == inp.get("layer")]
+        pick = layer if len(layer) >= LAYER_MIN else [g for _, g in peers]
+        if not pick:
+            tried.append("L5:NO_COHORT")
+            return {"lv": None, "reason": str(inp.get("why_no_data") or "NO_COHORT"), "tried": tried}
+        out = (5, _trend(base, _clamp(statistics.median(pick)), anchor.isoformat()))
+    lv, res = out
+    f, ttm = res["f"], sum(base)
+    m6 = f[0] + f[1]
+    return {
+        "lv": lv, "label": REV_LABELS[lv], "ccy": ccy, "m12": sig(sum(f)), "m6": sig(m6),
+        "g12": sig((sum(f) / ttm - 1) * 100), "as_of": res["as_of"],
+        "band": band(bt, name, "L5" if lv == 5 else "L4" if lv == 4 else "L3", proxy=lv <= 2),
+        "_f": f, "_base": base,
+    }
+
+
+# ------------------------------------------------------------------------------------------------ order ladder
+def _stock(inp, as_of):
+    o = inp.get("orders")
+    amt, day = (_pos(o.get("amount")), _day(o.get("as_of"))) if isinstance(o, Mapping) else (None, None)
+    if amt is None or day is None or not 0 <= (as_of - day).days <= ANCHOR_MAX_DAYS:
+        return None
+    return o
+
+
+def _jump(o) -> bool:
+    prior = _pos(o.get("prior"))
+    return prior is not None and not 1 / RPO_JUMP <= o["amount"] / prior <= RPO_JUMP
+
+
+def _share(o, key) -> float | None:
+    s = _num(o.get(key))
+    return s if s is not None and 0 < s <= 1 else None
+
+
+def order_ladder(name: str, inp: Mapping[str, Any], rev: Mapping[str, Any], as_of: date, cohorts: Mapping[str, Any]) -> dict[str, Any]:
+    tried: list[str] = []
+    ccy = str(inp.get("rev_ccy") or "")
+    o = _stock(inp, as_of)
+    res = None
+    if o is None:
+        tried += ["L1:NO_STOCK", "L3:NO_STOCK"]
+    elif _jump(o):
+        tried += ["L1:RPO_JUMP", "L3:RPO_JUMP"]
+    else:
+        scope = " (部門)" if o.get("scope_kind") == "SEGMENT" else ""
+        s12 = _share(o, "share12")
+        if o.get("kind") == "RPO" and s12 is not None:
+            s6 = _share(o, "share6")
+            res = (1, o["amount"] * s12, o["amount"] * s6 if s6 else o["amount"] * s12 / 2, "" if s6 else HALVED, o["as_of"], scope)
+        else:
+            tried.append("L1:NO_TIMING")
+    c = inp.get("claim")
+    if res is None and isinstance(c, Mapping) and _pos(c.get("amount12")) and c.get("currency") == ccy and _day(c.get("as_of")):
+        res = (2, c["amount12"], c["amount12"] / 2, HALVED, c["as_of"], "")
+    elif res is None:
+        tried.append("L2:NO_CLAIM")
+    if res is None and o is not None and not _jump(o):
+        shares = cohorts["share12"]
+        peers = [(k, v) for k, v in shares.items() if k != name]
+        layer = [v for k, v in peers if cohorts["layer"].get(k) == inp.get("layer")]
+        pick = layer if len(layer) >= LAYER_MIN else [v for _, v in peers]
+        if pick:
+            s = statistics.median(pick)
+            scope = " (部門)" if o.get("scope_kind") == "SEGMENT" else ""
+            res = (3, o["amount"] * s, o["amount"] * s / 2, HALVED, o["as_of"], scope)
+        else:
+            tried.append("L3:NO_COHORT")
+    if res is None:
+        cl, ttm = inp.get("contract_liability"), sum(rev["_base"]) if rev.get("lv") else None
+        amt = _pos(cl.get("amount")) if isinstance(cl, Mapping) else None
+        if amt and ttm and amt / ttm >= LIABILITY_MIN and _day(cl.get("as_of")):
+            res = (4, amt, amt / 2, HALVED, cl["as_of"], "")
+        else:
+            tried.append("L4:NO_LIABILITY_FLOOR")
+    if res is None:
+        if rev.get("lv"):
+            res = (5, rev["m12"], rev["m6"], "", rev["as_of"], "")
+        else:
+            tried.append("L5:NO_REVENUE_BASE")
+            return {"lv": None, "reason": str(inp.get("why_no_data") or "NO_REVENUE_BASE"), "tried": tried}
+    lv, v12, v6, note, day, scope = res
+    b = ({"pct": None, "n": 0, "scope": None, "h": "1Q", "why": "NO_ORDER_BACKTEST_HISTORY"} if lv < 4
+         else {"pct": None, "n": 0, "scope": None, "h": "1Q", "why": "FLOOR_NOT_A_FORECAST"} if lv == 4 else rev["band"])
+    return {"lv": lv, "label": ORD_LABELS[lv] + scope, "ccy": ccy, "m12": sig(v12), "m6": sig(v6), "m6_note": note or None, "as_of": day, "band": b}
+
+
+# ------------------------------------------------------------------------------------------------ price growth
+def adr_ratio(symbol: str) -> int | None:
+    """Common shares per ADS from config/option-adr-map-v1.json (TSM 5)."""
+    row = t05.load_adr_map().get(symbol.upper())
+    return int(row["ratio"]) if row else None
+
+
+def market_cap_usd(inp: Mapping[str, Any]) -> float | None:
+    p = inp.get("price")
+    if not isinstance(p, Mapping):
+        return None
+    fx = _pos((p.get("fx") or {}).get(p.get("ccy"))) if p.get("ccy") != "USD" else 1.0
+    res = t05.compute_market_cap(_pos(p.get("last")), fx, {"shares": p.get("shares_common"), "basis": "common_shares"},
+                                 adr_ratio=adr_ratio(str(inp.get("symbol", ""))) if p.get("is_ads") else None)
+    return res["market_cap_usd"]
+
+
+def ps_now_usd(inp: Mapping[str, Any], ttm_local: float) -> float | None:
+    cap = market_cap_usd(inp)
+    fx = 1.0 if inp.get("rev_ccy") == "USD" else _pos(((inp.get("price") or {}).get("fx") or {}).get(inp.get("rev_ccy")))
+    return None if cap is None or fx is None else cap / (ttm_local * fx)
+
+
+def ps_relative(inp: Mapping[str, Any], ttm_now: float) -> list[float] | None:
+    """Own 2y P/S divided by today's P/S: price_t / TTM_t (revenue known 45 days after quarter end) over price_now / TTM_now."""
+    p = inp.get("price")
+    closes = sorted((_day(d), _pos(c)) for d, c in (p.get("closes") or [])) if isinstance(p, Mapping) else []
+    closes = [(d, c) for d, c in closes if d and c]
+    run = [(_day(q["end"]), q["revenue"]) for q in _run(inp.get("quarters"))]
+    if not closes or len(run) < 4:
+        return None
+    last = closes[-1][1]
+    out = []
+    for d, c in closes:
+        known = [v for e, v in run if (d - e).days >= FILING_LAG_DAYS]
+        if len(known) >= 4:
+            out.append((c / sum(known[-4:])) / (last / ttm_now))
+    return out if len(out) >= PS_MIN_SAMPLES else None
+
+
+def _pct(xs: list[float], q: float) -> float:
+    s = sorted(xs)
+    k = (len(s) - 1) * q / 100
+    lo, hi = math.floor(k), math.ceil(k)
+    return s[lo] + (s[hi] - s[lo]) * (k - lo)
+
+
+def price_growth(inp: Mapping[str, Any], rev: Mapping[str, Any]) -> dict[str, Any]:
+    """implied change % = (rev_est/TTM) x (PS_band/current_PS) x (S_basic_now/S_diluted_latest) - 1, bear/base/bull = P/S 25/50/75th pct."""
+    if not rev.get("lv"):
+        return {"v": None, "reason": str(inp.get("why_no_data") or "NO_REVENUE_BASE")}
+    base, f = rev["_base"], rev["_f"]
+    ttm = sum(base)
+    ratio = {6: (base[2] + base[3] + f[0] + f[1]) / ttm, 12: sum(f) / ttm}
+    sh = inp.get("shares")
+    b, d = (_pos(sh.get("basic_now")), _pos(sh.get("diluted_latest"))) if isinstance(sh, Mapping) else (None, None)
+    sr = b / d if b and d else 1.0
+    rel = ps_relative(inp, ttm)
+    why = None if rel else ("NO_QUOTE" if not isinstance(inp.get("price"), Mapping) else "PS_HISTORY_SHORT")
+    if rel:
+        mult = [_pct(rel, 25), _pct(rel, 50), _pct(rel, 75)]
+        variant = "QUOTED"
+    else:  # constant multiple; the spread is the revenue method's own backtested error
+        e = (rev["band"]["pct"] or 0) / 100
+        mult = [1 - e, 1.0, 1 + e]
+        variant = "無報價情境"
+    ps = ps_now_usd(inp, ttm) if rel else None
+    return {
+        "v": variant, "why": why, "sr": sig(sr, 4), "sr_ok": bool(b and d), "ps": None if ps is None else sig(ps),
+        "adr": adr_ratio(str(inp.get("symbol", ""))) if (inp.get("price") or {}).get("is_ads") else None,
+        "h6": [sig((ratio[6] * m * sr - 1) * 100) for m in mult], "h12": [sig((ratio[12] * m * sr - 1) * 100) for m in mult],
+        "label": "P/S 25/50/75百分位" if rel else "固定倍數",
+        "as_of": inp["price"]["closes"][-1][0] if rel else rev["as_of"], "band": rev["band"],
+    }
+
+
+# ------------------------------------------------------------------------------------------------ assembly
+def build_all(inputs: Mapping[str, Mapping[str, Any]], as_of: date) -> dict[str, Any]:
+    """{"blocks": {symbol: block}, "coverage": {...}} for every name; no name is left blank."""
+    bt = backtests(inputs)
+    growth = {k: g for k, v in inputs.items() if (g := own_growth(v)) is not None and _base(v, as_of)[0] is not None}
+    shares = {}
+    for k, v in inputs.items():
+        o = _stock(v, as_of)
+        if o and o.get("kind") == "RPO" and _share(o, "share12") is not None and not _jump(o):
+            shares[k] = _share(o, "share12")
+    cohorts = {"growth": growth, "share12": shares, "layer": {k: v.get("layer") for k, v in inputs.items()}}
+    blocks: dict[str, Any] = {}
+    cov: dict[str, dict[str, Any]] = {"rev": {}, "ord": {}, "px": {}}
+    for name, inp in inputs.items():
+        rev = revenue_ladder(name, inp, as_of, cohorts, bt)
+        orders = order_ladder(name, inp, rev, as_of, cohorts)
+        px = price_growth(inp, rev)
+        blocks[name] = {"schema": SCHEMA, "as_of": as_of.isoformat(), "rev": rev, "ord": orders, "px": px}
+        for key, part, lvl in (("rev", rev, rev.get("lv")), ("ord", orders, orders.get("lv")), ("px", px, px.get("v"))):
+            bucket = cov[key].setdefault("by_level" if lvl else "reasons", {})
+            tag = str(lvl) if lvl else str(part.get("reason"))
+            bucket[tag] = bucket.get(tag, 0) + 1
+    n_all = len(inputs)
+    coverage = {k: {"N": n_all, "n": sum(v.get("by_level", {}).values()), **v} for k, v in cov.items()}
+    for block in blocks.values():
+        block["cov"] = {k: [coverage[k]["n"], n_all] for k in coverage}
+        for part in (block["rev"], block["ord"], block["px"]):
+            part.pop("_f", None), part.pop("_base", None)
+    return {"blocks": blocks, "coverage": coverage}
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Off-slot: read an inputs JSON ({symbol: input}), write data/cache/estimate_ladders/latest.json under --root."""
+    import argparse
+    import json
+    import v345_collect as offslot
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--inputs", required=True)
+    ap.add_argument("--root", default=str(t05.ROOT))
+    args = ap.parse_args(argv)
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    doc = build_all(json.loads(Path(args.inputs).read_text(encoding="utf-8")), now.date())
+    offslot.write_stamped_cache(Path(args.root), "estimate_ladders", doc, now=now, max_age_hours=24.0)
+    print(json.dumps({"names": len(doc["blocks"]), "coverage": {k: [v["n"], v["N"]] for k, v in doc["coverage"].items()}}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
