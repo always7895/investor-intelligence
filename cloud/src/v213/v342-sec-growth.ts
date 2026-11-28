@@ -305,7 +305,7 @@ async function v342SystemStatusAnswer(env:Env,isText:boolean):Promise<LineOutbou
  const rawOpt=view.integrity==="sealed"?await view.json<unknown>(["v213:options:v2"]).catch(()=>null):null;
  const opt=v342OriginalOptionsSourceStatus(rawOpt);
  return buildV342SystemStatusMessages({
-  version:"3.4.6",
+  version:"3.4.7",
   secStatus:sec?"已封存有效":"未取得有效封存或已逾時",
   secGeneratedAt:sec?.generated_at??null,
   macroStatus:macro.doc?"已封存有效":"本輪資料未收錄",
