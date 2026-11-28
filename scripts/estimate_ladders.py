@@ -10,6 +10,7 @@ untouched. Percent only for price growth, never a target price.
 Input per ticker (all optional but `symbol`): see tests/fixtures/make_v346_ladders.py for a full example.
 shortcut: backtest horizon is one quarter ahead (n is small); upgrade when >= 16 quarters per name are collected.
 shortcut: P/S history uses today's FX and share count (ratio of multiples cancels both); upgrade with an FX history.
+shortcut: the price-growth backtest drives the revenue term with the trailing YoY (the L4 method) because past ladder levels are not stored; upgrade when they are.
 """
 from __future__ import annotations
 
@@ -33,6 +34,11 @@ LIABILITY_MIN = 0.05               # contract liability / TTM
 RPO_JUMP = 3.0
 PS_MIN_SAMPLES = 60
 FILING_LAG_DAYS = 45
+PS_WEEKS = 104                     # the P/S band keeps the last 2y of weekly closes; the price backtest uses the whole 3y
+PX_HORIZON_WEEKS, PX_ORIGIN_STEP, PX_MIN_HISTORY, PX_BACKTEST_MIN = 52, 4, 40, 6
+PX_BASE_RANGE = (-80.0, 300.0)     # base 12M implied change (percent) outside this is outside the model
+PX_SPREAD_MAX = 300.0              # bull minus bear 12M (percentage points) above this is outside the model
+PX_RANGE_REASON, PX_SPREAD_REASON = "超出模型可信範圍:基準12M超出-80%至+300%", "超出模型可信範圍:熊牛價差過大"
 REV_LABELS = {
     1: "公司財測", 2: "分析師共識(>=3家)", 3: "趨勢法 TREND_YOY_V1", 4: "歷史年增 HISTORY_YOY_V1", 5: "同層成長中位數",
 }
@@ -385,11 +391,15 @@ def ps_now_usd(inp: Mapping[str, Any], ttm_local: float) -> float | None:
     return None if cap is None or fx is None else cap / (ttm_local * fx)
 
 
+def _closes(inp: Mapping[str, Any]) -> list[tuple[date, float]]:
+    p = inp.get("price")
+    rows = sorted((_day(d), _pos(c)) for d, c in (p.get("closes") or [])) if isinstance(p, Mapping) else []
+    return [(d, c) for d, c in rows if d and c]
+
+
 def ps_relative(inp: Mapping[str, Any], ttm_now: float) -> list[float] | None:
     """Own 2y P/S divided by today's P/S: price_t / TTM_t (revenue known 45 days after quarter end) over price_now / TTM_now."""
-    p = inp.get("price")
-    closes = sorted((_day(d), _pos(c)) for d, c in (p.get("closes") or [])) if isinstance(p, Mapping) else []
-    closes = [(d, c) for d, c in closes if d and c]
+    closes = _closes(inp)[-PS_WEEKS:]
     run = [(_day(q["end"]), q["revenue"]) for q in _run(inp.get("quarters"))]
     if not closes or len(run) < 4:
         return None
@@ -407,6 +417,27 @@ def _pct(xs: list[float], q: float) -> float:
     k = (len(s) - 1) * q / 100
     lo, hi = math.floor(k), math.ceil(k)
     return s[lo] + (s[hi] - s[lo]) * (k - lo)
+
+
+def px_backtest(inp: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Walk-forward test of the base case on the own price history: at each origin only closes before it and quarters filed 45+ days
+    before it are used; error = |realized 12M return - predicted|, in percentage points. {"pct": median error, "n"} or None."""
+    closes = _closes(inp)
+    run = [(_day(q["end"]), q["revenue"]) for q in _run(inp.get("quarters"))]
+    if len(closes) < PX_MIN_HISTORY + PX_HORIZON_WEEKS + 1 or len(run) < 8:
+        return None
+    ttm = []
+    for d, _ in closes:
+        known = [v for e, v in run if (d - e).days >= FILING_LAG_DAYS]
+        ttm.append((sum(known[-4:]) if len(known) >= 4 else None, sum(known[-8:-4]) if len(known) >= 8 else None))
+    errs = []
+    for i in range(PX_MIN_HISTORY, len(closes) - PX_HORIZON_WEEKS, PX_ORIGIN_STEP):
+        c, (t4, t8) = closes[i][1], ttm[i]
+        rel = [(closes[k][1] / ttm[k][0]) / (c / t4) for k in range(i) if ttm[k][0]] if t4 and t8 else []
+        if len(rel) >= PX_MIN_HISTORY:
+            pred = (1 + _clamp(t4 / t8 - 1)) * _pct(rel, 50) - 1
+            errs.append(abs(closes[i + PX_HORIZON_WEEKS][1] / c - 1 - pred) * 100)
+    return {"pct": sig(_pct(errs, 50)), "n": len(errs)} if len(errs) >= PX_BACKTEST_MIN else None
 
 
 def price_growth(inp: Mapping[str, Any], rev: Mapping[str, Any]) -> dict[str, Any]:
@@ -429,12 +460,20 @@ def price_growth(inp: Mapping[str, Any], rev: Mapping[str, Any]) -> dict[str, An
         mult = [1 - e, 1.0, 1 + e]
         variant = "無報價情境"
     ps = ps_now_usd(inp, ttm) if rel else None
+    h6, h12 = [sig((ratio[6] * m * sr - 1) * 100) for m in mult], [sig((ratio[12] * m * sr - 1) * 100) for m in mult]
+    if not PX_BASE_RANGE[0] <= h12[1] <= PX_BASE_RANGE[1]:   # a number outside the model is not shown at all
+        return {"v": None, "reason": PX_RANGE_REASON}
+    if h12[2] - h12[0] > PX_SPREAD_MAX:
+        return {"v": None, "reason": PX_SPREAD_REASON}
+    bt = px_backtest(inp) if rel else None   # the band is the price method's own backtest error, never the revenue band
+    band = ({"pct": bt["pct"], "n": bt["n"], "scope": "股價自身3年回測", "h": "12M"} if bt
+            else {"pct": None, "n": 0, "scope": None, "h": "12M", "why": "股價回測樣本不足" if rel else "無報價，無股價回測"})
     return {
         "v": variant, "why": why, "sr": sig(sr, 4), "sr_ok": bool(b and d), "ps": None if ps is None else sig(ps),
         "adr": adr_ratio(str(inp.get("symbol", ""))) if (inp.get("price") or {}).get("is_ads") else None,
-        "h6": [sig((ratio[6] * m * sr - 1) * 100) for m in mult], "h12": [sig((ratio[12] * m * sr - 1) * 100) for m in mult],
+        "h6": h6, "h12": h12,
         "label": "P/S 25/50/75百分位" if rel else "固定倍數",
-        "as_of": inp["price"]["closes"][-1][0] if rel else rev["as_of"], "band": rev["band"],
+        "as_of": inp["price"]["closes"][-1][0] if rel else rev["as_of"], "band": band,
     }
 
 
