@@ -21,13 +21,16 @@ export interface V349Deep {
   f13?: [string, string, number | null, number];
   ev?: Array<[string, string, string | null, 0 | 1]>;
   ca?: [string, string, string | null, string, string | null];
+  ma?: Array<[string, string, string]>;
 }
 
+const MA_FORMS = new Set(["425", "DEFM14A", "PREM14A", "S-4", "SC TO-T", "SC 14D9"]);
 const F13_ACTIONS = new Set(["NEW", "ADD", "TRIM", "EXIT", "UNCHANGED"]);
 const valid: Record<string, (v: unknown) => boolean> = {
   ly: v => arr(v, 2, 2) && txt(v[0], 24) && txt(v[1], 24),
   f13: v => arr(v, 4, 4) && isDay(v[0]) && typeof v[1] === "string" && F13_ACTIONS.has(v[1]) && (v[2] === null || (isNum(v[2]) && v[2] >= -1 && v[2] <= 1000)) && isNum(v[3]) && v[3] >= 0,
   ev: v => arr(v, 1, 2) && v.every(e => arr(e, 4, 4) && isDay(e[0]) && txt(e[1], 40) && path(e[2]) && (e[3] === 0 || e[3] === 1)),
+  ma: v => arr(v, 1, 2) && v.every(e => arr(e, 3, 3) && typeof e[0] === "string" && MA_FORMS.has(e[0]) && isDay(e[1]) && typeof e[2] === "string" && SEC_PATH.test(e[2])),
   ca: v => arr(v, 5, 5) && txt(v[0], 20) && txt(v[1], 20) && (v[2] === null || txt(v[2], 40)) && txt(v[3], 15) && path(v[4]),
 };
 
@@ -55,6 +58,10 @@ export function deepLines(dc: V349Deep | undefined): unknown[] {
     const [kind, status, close, other, p] = dc.ca;
     out.push(labelValue("公司行動", `${KIND[kind] ?? kind}｜${STATUS[status] ?? status}｜對象 ${other}${close ? `｜預計 ${close}` : ""}`, { weight: "bold" }));
     if (p) out.push(secLink("登記來源", p));
+  }
+  for (const [form, filed, p] of dc.ma ?? []) {
+    out.push(labelValue("併購相關申報", `${form}｜${filed}`, { weight: "bold" }));
+    out.push(secLink("申報原文（申報不等於交易成立）", p));
   }
   if (dc.f13) {
     const [period, action, pct, value] = dc.f13;

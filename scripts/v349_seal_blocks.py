@@ -100,6 +100,21 @@ def deep_cards(root: Path, now: datetime, tickers: list[str]) -> dict[str, dict[
     return out
 
 
-def _filing_sources() -> list[tuple[str, Any]]:
-    return []
+RECORD_MAX_AGE_DAYS = 4   # a company record older than this is not sealed (the job refreshes daily; the cache itself may be up to 72 h old)
 
+
+def filing_records(root: Path, now: datetime) -> dict[str, dict[str, Any]]:
+    """{SYMBOL: record} of the fresh `sec_filings` job cache (merger forms, shelf and ATM, order announcements); {} without a fresh cache."""
+    import v345_collect as offslot
+    doc = offslot.load_fresh_cache(root, "sec_filings", now)
+    records = ((doc or {}).get("payload") or {}).get("records") or {}
+    return {str(sym).upper(): r for sym, r in records.items()
+            if isinstance(r, dict) and r.get("u") and 0 <= (now.date() - date.fromisoformat(r["u"])).days <= RECORD_MAX_AGE_DAYS}
+
+
+def _from_records(key: str):
+    return lambda root, now: {sym: r[key] for sym, r in filing_records(root, now).items() if r.get(key)}
+
+
+def _filing_sources() -> list[tuple[str, Any]]:
+    return [("ma", _from_records("ma"))]

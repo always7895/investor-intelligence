@@ -124,6 +124,11 @@ COLLECTOR_SPECS: dict[str, dict[str, Any]] = {
         "max_age_hours": 96.0,
         "timeout_seconds": 900,
     },
+    "sec_filings": {
+        "refresh_hours": 20.0,
+        "max_age_hours": 72.0,
+        "timeout_seconds": 900,
+    },
     "sec_universe": {
         "refresh_hours": 1.0,        # the job itself refreshes a record only after 7 days; an hourly call resumes an unfinished cycle
         "max_age_hours": 240.0,
@@ -139,6 +144,7 @@ COLLECTOR_ORDER = (
     "nonus_revenue",
     "prices_fx",
     "leopold_13f",
+    "sec_filings",
     "sec_universe",
 )
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
@@ -1230,6 +1236,90 @@ def collect_leopold_13f(
             "extras": document.get("extras_status")}
 
 
+SEC_FILINGS_MIN_SECONDS = 120.0
+SEC_FILINGS_MAX_REQUESTS = 800   # 61 submissions plus the documents the filing readers open; the cap stops a runaway, not a normal run
+SEC_FILINGS_FAILURES_MAX = 3
+
+
+def collect_sec_filings(
+    root: Path,
+    now: datetime,
+    *,
+    fetch: Callable[[str], bytes] | None = None,
+    limiter: SecRateLimiter | None = None,
+    max_rps: float = DEFAULT_SEC_RPS,
+    lock_wait_seconds: float = SEC_LOCK_WAIT_SECONDS,
+    deadline: float | None = None,
+    clock_fn: Callable[[], float] = time.monotonic,
+    force: bool = False,
+    cache_dir: Path | None = None,
+) -> dict[str, Any]:
+    """v3.4.9 daily job (items 9, 10, 12): per US company of the screened layers, its SEC submissions and the filing documents sec_filings_t12 reads
+    (merger forms; shelf, 424B5 and ATM sales; order announcements). <= 8 req/s under the SEC lock, the limiter and the shared deadline; no KV.
+    A name that fails keeps its last good record (three failures in a row mark it FETCH_FAILED); a run stopped by the deadline is PARTIAL and
+    resumes with the stalest names first."""
+    spec = COLLECTOR_SPECS["sec_filings"]
+    if deadline is not None and deadline - clock_fn() < SEC_FILINGS_MIN_SECONDS:
+        return {"collector": "sec_filings", "status": "SKIPPED_DEADLINE"}
+    if not force and _is_fresh_for_refresh(root, "sec_filings", now, spec["refresh_hours"]):
+        return {"collector": "sec_filings", "status": "SKIPPED_FRESH"}
+    import corporate_actions as actions
+    import sec_filings_t12 as t12
+    rate = limiter or SecRateLimiter(max_rps=max_rps)
+    if rate.max_rps > MAX_SEC_RPS:
+        raise ValueError("SEC_RATE_LIMIT_EXCEEDED")
+    fetch = fetch or sec_http_fetcher()
+    runtime = Path(root).resolve()
+    base_dir = Path(cache_dir).resolve() if cache_dir is not None else companyfacts_cache_dir(runtime)
+    state = {"busy": False}
+
+    def locked_fetch(url: str) -> bytes:
+        if rate.requests >= SEC_FILINGS_MAX_REQUESTS:
+            raise TimeoutError("SEC_FILINGS_BUDGET_EXHAUSTED")
+        rate.acquire()   # sleeps before the lock is taken
+        with sec_lock.sec_fair_access(runtime, wait_seconds=lock_wait_seconds):
+            return fetch(url)
+
+    try:
+        cik_by = {t: e["cik"] for e in parse_sec_universe((base_dir / "company_tickers.json").read_bytes()) for t in e["tickers"]}
+        symbols = actions._us_layer_symbols(runtime / "config" / "bottleneck-layers-v3.json")
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"collector": "sec_filings", "status": "FAILED_NO_COHORT"}
+    prev = load_fresh_cache(root, "sec_filings", now, ignore_age=True)
+    old = dict(prev["payload"].get("records", {})) if prev and isinstance(prev.get("payload"), dict) else {}
+    records: dict[str, dict[str, Any]] = {}
+    day, failed, done = now.date().isoformat(), 0, 0
+    for sym in sorted(symbols, key=lambda s: str((old.get(s) or {}).get("u") or "")):   # the stalest names first
+        if deadline is not None and clock_fn() >= deadline:
+            records[sym] = old[sym] if sym in old else {"st": "NOT_REACHED"}
+            continue
+        cik = cik_by.get(sym)
+        if type(cik) is not int:
+            records[sym] = {"st": "NO_CIK"}
+            continue
+        try:
+            subs = json.loads(locked_fetch(SEC_SUBMISSIONS_URL.format(cik=cik)).decode("utf-8"))
+            if int(subs.get("cik", -1)) != cik:
+                raise ValueError("SEC_SUBMISSIONS_CIK_MISMATCH")
+            records[sym] = {"u": day, "cik": cik, **t12.company_record((subs.get("filings") or {}).get("recent"), cik, now.date(), locked_fetch)}
+            done += 1
+        except sec_lock.SecLockBusy:
+            state["busy"] = True
+            records[sym] = old[sym] if sym in old else {"st": "NOT_REACHED"}
+            break
+        except (OSError, ValueError, TypeError, KeyError, UnicodeError):
+            prior = old.get(sym) or {}
+            fails = int(prior.get("f", 0)) + 1
+            records[sym] = {**prior, "f": fails} if prior.get("u") and fails < SEC_FILINGS_FAILURES_MAX else {"st": "FETCH_FAILED", "f": fails}
+            failed += 1
+    for sym in symbols:
+        records.setdefault(sym, old.get(sym) or {"st": "NOT_REACHED"})
+    complete = not state["busy"] and all((r.get("u") or "") == day for r in records.values() if r.get("st") != "NO_CIK")
+    write_stamped_cache(root, "sec_filings", {"as_of": day, "records": records, "complete": complete, "requests": rate.requests}, now=now, max_age_hours=spec["max_age_hours"])
+    return {"collector": "sec_filings", "status": "SKIPPED_SEC_BUSY" if state["busy"] else ("OK" if complete else "PARTIAL"), "names": len(symbols),
+            "processed": done, "failed": failed, "requests": rate.requests, "max_rps": rate.max_rps}
+
+
 def _doc_fresh_within(target: Path, now: datetime, hours: float) -> bool:
     try:
         stamp = _parse_utc(json.loads(target.read_text(encoding="utf-8")).get("generated_at"))
@@ -1305,6 +1395,8 @@ def run_all(
                 res = collect_prices_fx_job(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
             elif name == "leopold_13f":
                 res = collect_leopold_13f(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
+            elif name == "sec_filings":
+                res = collect_sec_filings(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn, max_rps=sec_max_rps)
             elif name == "sec_universe":
                 res = collect_sec_universe(root, ref_now, force=False, deadline=deadline, clock_fn=clock_fn, max_rps=sec_max_rps)
             else:

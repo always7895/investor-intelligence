@@ -283,6 +283,24 @@ def _cik_map(body: bytes) -> dict[str, int]:
     return result
 
 
+def merger_rows(recent: Any, today: date, days: int = 30) -> list[tuple[str, str, str, str]]:
+    """(form, filed, accession, primary document) of the merger forms in the `days` before `today`, from a submissions `recent` block, oldest first as listed."""
+    if not isinstance(recent, dict):
+        raise ValueError("CORPORATE_ACTION_SEC_RECENT")
+    columns = [recent.get(key) for key in ("form", "filingDate", "accessionNumber", "primaryDocument")]
+    if any(not isinstance(x, list) for x in columns) or len({len(x) for x in columns}) != 1:
+        raise ValueError("CORPORATE_ACTION_SEC_COLUMNS")
+    cutoff = today - timedelta(days=days)
+    rows = []
+    for form, filed, accession, primary in zip(*columns):
+        if form not in FORMS or not cutoff <= _day(filed) <= today:
+            continue
+        if not all(isinstance(value, str) and len(value) <= 120 for value in (accession, primary)):
+            raise ValueError("CORPORATE_ACTION_SEC_ROW")
+        rows.append((form, filed, accession, primary))
+    return rows
+
+
 def discover_filings(*, today: date, fetch: Callable[[str], bytes], cik_by: dict[str, int],
                      layers_path: Path = DEFAULT_LAYERS, config_path: Path = DEFAULT_CONFIG) -> dict[str, Any]:
     """30-day SEC submissions JSON: only existing layer US symbols, never owner watchlists."""
@@ -291,7 +309,6 @@ def discover_filings(*, today: date, fetch: Callable[[str], bytes], cik_by: dict
                   for value in (entry.get("target_symbol"), entry.get("acquirer_symbol"), entry.get("related_symbol"))
                   if value is not None}
     symbols = _us_layer_symbols(layers_path)
-    cutoff = today - timedelta(days=30)
     results = []
     missing_ciks = []
     for symbol in symbols:
@@ -303,19 +320,7 @@ def discover_filings(*, today: date, fetch: Callable[[str], bytes], cik_by: dict
         body = fetch(url)
         data = _json(body, MAX_SUBMISSION)
         recent = data.get("filings", {}).get("recent") if isinstance(data, dict) else None
-        if not isinstance(recent, dict):
-            raise ValueError("CORPORATE_ACTION_SEC_RECENT")
-        columns = [recent.get(key) for key in ("form", "filingDate", "accessionNumber", "primaryDocument")]
-        if any(not isinstance(x, list) for x in columns) or len({len(x) for x in columns}) != 1:
-            raise ValueError("CORPORATE_ACTION_SEC_COLUMNS")
-        for form, filed, accession, primary in zip(*columns):
-            if form not in FORMS:
-                continue
-            filing_day = _day(filed)
-            if not cutoff <= filing_day <= today:
-                continue
-            if not all(isinstance(value, str) and len(value) <= 120 for value in (accession, primary)):
-                raise ValueError("CORPORATE_ACTION_SEC_ROW")
+        for form, filed, accession, primary in merger_rows(recent, today):
             results.append({"symbol": symbol, "form": form, "filed": filed, "accession": accession,
                             "sec_submissions_url": url, "registered": symbol in registered})
     results.sort(key=lambda row: (row["symbol"], row["filed"], row["form"], row["accession"]))
