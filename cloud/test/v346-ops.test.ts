@@ -46,6 +46,15 @@ describe("T14 owner-only slot failure push",()=>{
   expect((await scheduledV342Sec(env,"0 18 * * *",now)).alert).toBe("alert_sent");
   expect(sent).toHaveLength(2);
  });
+ it("10Z and 18Z are both evening slots: each failure alerts once (F7)",async()=>{
+  const env=makeEnv();await pair(env);
+  vi.stubGlobal("fetch",withPushPreflight(async()=>new Response("{}",{status:200})));
+  // 10Z and 18Z are both "evening" slots: the next failure must alert again (F7).
+  const day0=Math.floor(Date.now()/864e5)*864e5,t10=day0+10*36e5,t18=day0+18*36e5;
+  expect((await scheduledV342Sec(env,"0 10 * * *",t10)).alert).toBe("alert_sent");
+  expect((await scheduledV342Sec(env,"0 18 * * *",t18)).alert).toBe("alert_sent");
+  expect((await scheduledV342Sec(env,"0 18 * * *",t18)).alert).toBe("alert_duplicate");
+ });
  it("disabled switch, unpaired owner and unsupported cron never push",async()=>{
   const send=vi.fn(async()=>new Response("{}"));vi.stubGlobal("fetch",withPushPreflight(send));
   const off=makeEnv("false");await pair(off);

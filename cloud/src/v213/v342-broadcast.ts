@@ -49,15 +49,16 @@ export async function broadcastV342Sec(
 }
 /** T14: statuses that mean a scheduled slot published nothing because the pipeline failed (not a switch or pairing state). */
 const SLOT_FAILURES=new Set(["sealed_source_unavailable","qualified_sec_report_unavailable","stale","dedupe_unavailable","delivery_unknown"]);
-/** Owner-only failure alert, at most one per date+slot (DO claim); friends are never touched; no ids in the text or result. */
+/** Owner-only failure alert, at most one per UTC hour+slot (DO claim; 10Z and 18Z are both 'evening'); friends are never touched; no ids in the text or result. */
 export async function alertOwnerSlotFailure(
  env:V342BroadcastEnv,slot:V213BroadcastSlot,reason:string,now=Date.now(),
 ):Promise<string>{
  try{
   const owner=await getOwnerPushTarget(env);
   if(!owner||!env.V213_BROADCAST_DEDUPE)return "alert_skipped";
-  const text="【排程失敗】"+slot+" 時段未送出："+reason+"。請查看 state/STATUS.md。";
-  const r=await runV213BroadcastOnce(env.V213_BROADCAST_DEDUPE,"v346:slot-fail:"+localDate(now)+":"+slot,
+  const hour=new Date(now).toISOString().slice(0,13);   // the text carries the UTC hour so the push gate does not treat 10Z and 18Z as one message
+  const text="【排程失敗】"+slot+"（"+hour.slice(11)+"Z）時段未送出："+reason+"。請查看 state/STATUS.md。";
+  const r=await runV213BroadcastOnce(env.V213_BROADCAST_DEDUPE,"v346:slot-fail:"+hour+":"+slot,
    ()=>pushMessages(env,owner.lineUserId,[{type:"text",text}]));
   return r.status==="sent"?"alert_sent":"alert_"+r.status;
  }catch{return "alert_error";}
