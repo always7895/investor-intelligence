@@ -154,11 +154,14 @@ describe("bare-ticker routing", () => {
   it("never catches normal words, commands, unknown symbols or short lowercase tokens", async () => {
     const w = await world();
     const env = await envWith(GENERATED);
-    for (const text of ["hello", "Hello", "thanks", "help", "HELP", "status", "price", "what", "zzzzz", "ZZZZ", "on", "it",
+    for (const text of ["hello", "Hello", "thanks", "help", "HELP", "status", "price", "what", "zzzzz", "on", "it",
       "ok", "OK", "test", "請問明年股價會漲多少", "hello world", "NVDA 會漲嗎", "期權", "Top20 文字 x", "a"]) {
       const out = await w.sec.v342SecLineAnswer(env, w.core.parseQuery(text));
       expect(out === null || (Array.isArray(out) === false && typeof out === "string" && !out.includes("SEC 公司分析")), text).toBe(true);
     }
+    // v3.4.8 T13: a symbol-shaped unknown token (capitals as typed) gets a named reason, not the generic reply
+    const unknown = await w.sec.v342SecLineAnswer(env, w.core.parseQuery("ZZZZ"));
+    expect(JSON.stringify(unknown)).toContain("UNKNOWN_SYMBOL");
     expect(w.sec.v342BareTickerToken("hello world")).toBeNull();
     expect(w.sec.v342BareTickerToken("on")).toBeNull();
     expect(w.sec.v342BareTickerToken("ON")).toBe("ON");

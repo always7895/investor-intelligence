@@ -138,7 +138,16 @@ def ladder_blocks(report,now,prices=None):
         return ladders.build_all(ladder_inputs.build_inputs(report,SCRATCH,now,prices),now.date())["blocks"]
     except Exception:
         return {}
-def view_model_lazy(report,option_bodies,ladders=None,extras=None,quotes=None):
+def nonus_lookup(report):
+    """T13 reviewed non-US identity rows (scripts/nonus_lookup_t13.py), enriched from the identity shards when present. Never raises."""
+    try:
+        import nonus_lookup_t13 as t13
+        try:identity=json.loads((SCRATCH/"data/cache/identity_shards_latest.json").read_text(encoding="utf-8"))
+        except (OSError,ValueError):identity=None
+        return t13.build([str(row["ticker"]) for row in report["universe"]],identity,json.loads((SCRATCH/"config/serenity-ticker-map-v1.json").read_text(encoding="utf-8")))
+    except Exception:
+        return None
+def view_model_lazy(report,option_bodies,ladders=None,extras=None,quotes=None,lookup=None):
     """Seal-time pre-joined Top20 + company card view models (<= 100 KB each), or {} (never blocks SEC core)."""
     try:
         zh={}
@@ -160,6 +169,7 @@ def view_model_lazy(report,option_bodies,ladders=None,extras=None,quotes=None):
             ladders=ladders,
             extras=extras,
             quotes=quotes,
+            lookup=lookup,
         )
     except Exception:
         return {}
@@ -229,7 +239,8 @@ def main():
     rot,rot_reason=blocks347.rotation(SCRATCH,utc) if cadence.v346_flag("V347_SEAL_EXTRAS") else (None,"FLAG_OFF")   # v3.4.8: T11b rotation reasons (additive, same blob, dropped before the row estimates)
     extras={**({} if l13f is None else {"l13f":l13f}),**({} if rot is None else {"rot":rot})}
     quotes=vm_builder.quote_map(prices,[str(row["ticker"]) for row in report["universe"]],utc) if cadence.v346_flag("V346_SEAL_PRICES") else None   # v3.4.8: sealed T05 quote per Top20 row and company card (additive; a v3.4.7 Worker ignores it and shows NO_QUOTE)
-    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices),extras,quotes)
+    lookup=nonus_lookup(report) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.4.8 T13: reviewed non-US identity rows inside the company blob (no new blob)
+    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices),extras,quotes,lookup)
     price_blobs=price_lazy(utc,doc=prices) if cadence.v346_flag("V346_SEAL_PRICES") else {}
     lazy={**opt_lazy,**vm_lazy,**price_blobs}
     primary,count=write_run(report,data,utc,lazy)

@@ -5,7 +5,7 @@
 import type { ParsedQuery } from "../core";
 import type { LineOutboundMessage } from "../line-messages";
 import type { StorageEnv } from "../storage";
-import { hasSealedManifestObject, pinPublicSnapshot } from "./public-snapshot";
+import { hasSealedManifestObject, pinPublicSnapshot, type PublicSnapshotView } from "./public-snapshot";
 import { dataTimeText } from "./report-age";
 import { buildV342CompanyMessages } from "./v342-company-card";
 import { v342OptionCardFor, v342OptionNotCoveredMessage, v342OriginalOptionsSourceStatus } from "./v342-options-legacy";
@@ -16,6 +16,7 @@ import {
   buildCompanyCardFromViewModel, buildTop20FlexFromViewModel,
   loadSealedCompanyViewModelFor, loadSealedTop20ViewModel,
 } from "./v345-view-models";
+import { loadSealedLookup, lookupMessages, unknownSymbolReason } from "./v348-lookup";
 export { V342_HELP_TEXT, V342_RICH_MENU_ACTIONS };
 
 export type V342UniverseState =
@@ -271,7 +272,18 @@ export async function readV342Sealed(env:Env):Promise<V342GrowthReport|null>{
    !hasSealedManifestObject(view,"v213:top20-report:latest"))return null;
  return parseV342SecGrowth(await view.json(["v213:top20-report:latest"]));
 }
-async function v342BareTickerAnswer(env:Env,ticker:string):Promise<LineOutboundMessage[]|null>{
+/** v3.4.8 T13: a typed symbol, cashtag or company word of the reviewed non-US lookup: the sealed card when the name is covered, else its identity text. */
+async function v342LookupAnswer(view:PublicSnapshotView,token:string,now:number):Promise<LineOutboundMessage[]|null>{
+ const hit=await loadSealedLookup(view,token,now).catch(()=>null);
+ if(!hit)return null;
+ if(hit.row.cv){
+  const card=await loadSealedCompanyViewModelFor(view,hit.row.s,now).catch(()=>null);
+  const built=card?buildCompanyCardFromViewModel(card.shard,hit.row.s):null;
+  if(built)return built;
+ }
+ return lookupMessages(hit);
+}
+async function v342BareTickerAnswer(env:Env,ticker:string,typed:string):Promise<LineOutboundMessage[]|null>{
  const view=await pinPublicSnapshot(env);
  const now=Date.now();
  const vmHit=await loadSealedCompanyViewModelFor(view,ticker,now).catch(()=>null);
@@ -284,10 +296,12 @@ async function v342BareTickerAnswer(env:Env,ticker:string):Promise<LineOutboundM
   const messages=[...(company??[]),...(options??[]),...(notCovered?[notCovered]:[])];
   return messages.length>0&&messages.length<=5?messages:messages.slice(0,5);
  }
+ const looked=await v342LookupAnswer(view,ticker,now);
+ if(looked){const messages=[...looked,...(options??[])];return messages.length<=5?messages:messages.slice(0,5);}
  const doc=await readV342Sealed(env);
  const fresh=doc!=null&&Date.parse(doc.generated_at)<=now+300000&&Date.parse(doc.generated_at)>=now-14*3600000;
  const inUniverse=fresh&&doc!.universe.some(x=>x.ticker===ticker);
- if(!inUniverse&&!options)return null;
+ if(!inUniverse&&!options){const reason=unknownSymbolReason(typed);return reason?[{type:"text",text:reason}]:null;}
  const company=inUniverse?buildV342CompanyMessages(doc!,ticker,{hasOptionCard:options!=null}):null;
  let notCovered:LineOutboundMessage|null=null;
  if(inUniverse&&!options){try{notCovered=await v342OptionNotCoveredMessage(env,ticker);}catch{notCovered=null;}}
@@ -325,7 +339,7 @@ export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineO
  if(action.kind==="menu")return buildV342MenuMessages(Boolean(action.text||env.V213_LINE_PRESENTATION==="text"));
  if(action.kind==="system-status")return v342SystemStatusAnswer(env,Boolean(action.text||env.V213_LINE_PRESENTATION==="text"));
  if(action.kind==="company-usage")return V342_COMPANY_USAGE_TEXT;
- if(action.kind==="bare")return v342BareTickerAnswer(env,action.ticker!);
+ if(action.kind==="bare")return v342BareTickerAnswer(env,action.ticker!,query.normalized.trim());
  if(action.kind==="top20"){
   if(!action.text&&env.V213_LINE_PRESENTATION!=="text"){
    const view=await pinPublicSnapshot(env);
@@ -346,6 +360,8 @@ export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineO
    const built=buildCompanyCardFromViewModel(vmHit.shard,action.ticker!,{hasOptionCard:options!=null});
    if(built)return built;
   }
+  const looked=await v342LookupAnswer(view,action.ticker!,Date.now());
+  if(looked)return looked;
  }
  const doc=await readFreshV342Report(env);
  if(!doc)return MISSING_TEXT;

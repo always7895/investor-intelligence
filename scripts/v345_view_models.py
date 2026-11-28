@@ -227,16 +227,18 @@ def build_company_view_models(
     zh_names: dict[str, list[str]] | None = None,
     ladders: dict[str, Any] | None = None,
     quotes: dict[str, dict[str, Any]] | None = None,
+    lookup: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     """Pack pre-joined company cards into <= 100 KB shard(s) keyed by uppercase ticker.
 
     `ladders` (v3.4.6 2b: ticker -> estimate_ladders block) and `quotes` (v3.4.8 8a) ride inside the same cards; each is kept only when it adds
-    no blob (the PUT budget counts these blobs), otherwise the cards are sealed without it (quotes drop first)."""
+    no blob (the PUT budget counts these blobs), otherwise the cards are sealed without it (quotes drop first). `lookup` (v3.4.8 T13: the non-US
+    identity rows, top-level `lk` of every shard) goes the same way, dropped before the quotes."""
     kwargs = dict(report_sha256=report_sha256, option_index=option_index, zh_names=zh_names)
     plain = _company_blobs(report, **kwargs)
-    for rich_ladders, rich_quotes in ((ladders, quotes), (ladders, None), (None, quotes)):
-        if rich_ladders or rich_quotes:
-            rich = _company_blobs(report, **kwargs, ladders=rich_ladders, quotes=rich_quotes)
+    for rich_ladders, rich_quotes, rich_lookup in ((ladders, quotes, lookup), (ladders, quotes, None), (ladders, None, None), (None, quotes, None)):
+        if rich_ladders or rich_quotes or rich_lookup:
+            rich = _company_blobs(report, **kwargs, ladders=rich_ladders, quotes=rich_quotes, lookup=rich_lookup)
             if rich and len(rich) <= len(plain):
                 return rich
     return plain
@@ -250,6 +252,7 @@ def _company_blobs(
     zh_names: dict[str, list[str]] | None = None,
     ladders: dict[str, Any] | None = None,
     quotes: dict[str, dict[str, Any]] | None = None,
+    lookup: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     zh_map = zh_names or {}
     ranks_by_ticker = {str(r["ticker"]).upper(): r for r in report["ranks"]}
@@ -267,6 +270,7 @@ def _company_blobs(
         "report_sha256": report_sha256,
         "price_state": "NO_QUOTE",
         "sec_annual_retrieved_at": str(report["coverage"]["sec_annual_retrieved_at"]),
+        **({"lk": lookup} if lookup else {}),
     }
     single = _jd({**base_meta, "shard_index": 0, "shard_count": 1, "cards": all_cards})
     if len(single.encode("utf-8")) <= VM_BLOB_MAX_BYTES:
@@ -309,6 +313,7 @@ def build_view_model_lazy(
     ladders: dict[str, Any] | None = None,
     extras: dict[str, Any] | None = None,
     quotes: dict[str, dict[str, Any]] | None = None,
+    lookup: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     """Build all seal-time pre-joined view models (<= 100 KB each), or {} on any error. `extras` (v3.4.7: l13f) are additive top-level
     blocks of the Top20 view model, dropped before the row estimates are when the blob would exceed the limit."""
@@ -336,6 +341,7 @@ def build_view_model_lazy(
             zh_names=zh_names,
             ladders=ladders,
             quotes=quotes,
+            lookup=lookup,
         )
         if not company_blobs:
             return {}

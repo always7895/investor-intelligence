@@ -1,0 +1,291 @@
+{
+ "v": 1,
+ "rows": [
+  {
+   "s": "000660.KS",
+   "a": [
+    "HYNIX",
+    "SKHY",
+    "SKHYNIX"
+   ],
+   "n": "SK hynix",
+   "x": "KRX",
+   "c": "KRW",
+   "k": "KOREA",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "005930.KS",
+   "a": [
+    "SAMSUNG"
+   ],
+   "n": "Samsung Electronics",
+   "x": "KRX",
+   "c": "KRW",
+   "k": "KOREA",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "138080.KQ",
+   "a": [
+    "OESOLUTIONS"
+   ],
+   "n": "OE Solutions",
+   "x": "KOSDAQ",
+   "c": "KRW",
+   "k": "KOREA",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "267260.KS",
+   "a": [],
+   "n": "267260.KS",
+   "x": "?",
+   "c": "?",
+   "k": "KOREA",
+   "i": null,
+   "cv": 1,
+   "src": "UNIVERSE"
+  },
+  {
+   "s": "298040.KS",
+   "a": [],
+   "n": "298040.KS",
+   "x": "?",
+   "c": "?",
+   "k": "KOREA",
+   "i": null,
+   "cv": 1,
+   "src": "UNIVERSE"
+  },
+  {
+   "s": "3006.TW",
+   "a": [
+    "ESMT"
+   ],
+   "n": "Elite Semiconductor Microelectronics Tec",
+   "x": "TWSE",
+   "c": "TWD",
+   "k": "TAIWAN",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "3110.T",
+   "a": [
+    "NITTOBO"
+   ],
+   "n": "Nitto Boseki",
+   "x": "TSE",
+   "c": "JPY",
+   "k": "JAPAN",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "3363.TWO",
+   "a": [
+    "FOCI"
+   ],
+   "n": "FOCI Fiber Optic Communications",
+   "x": "TPEx",
+   "c": "TWD",
+   "k": "TAIWAN",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "3661.TW",
+   "a": [
+    "ALCHIP"
+   ],
+   "n": "Alchip Technologies",
+   "x": "TWSE",
+   "c": "TWD",
+   "k": "TAIWAN",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "4062.T",
+   "a": [
+    "IBIDEN"
+   ],
+   "n": "Ibiden",
+   "x": "TSE",
+   "c": "JPY",
+   "k": "JAPAN",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "5351.TWO",
+   "a": [
+    "ETRON"
+   ],
+   "n": "Etron Technology",
+   "x": "TPEx",
+   "c": "TWD",
+   "k": "TAIWAN",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "6268.T",
+   "a": [],
+   "n": "6268.T",
+   "x": "?",
+   "c": "?",
+   "k": "JAPAN",
+   "i": null,
+   "cv": 1,
+   "src": "UNIVERSE"
+  },
+  {
+   "s": "6451.TW",
+   "a": [
+    "SHUNSIN"
+   ],
+   "n": "ShunSin Technology",
+   "x": "TWSE",
+   "c": "TWD",
+   "k": "TAIWAN",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "6501.T",
+   "a": [],
+   "n": "6501.T",
+   "x": "?",
+   "c": "?",
+   "k": "JAPAN",
+   "i": null,
+   "cv": 1,
+   "src": "UNIVERSE"
+  },
+  {
+   "s": "6976.T",
+   "a": [
+    "TAIYOYUDEN"
+   ],
+   "n": "Taiyo Yuden",
+   "x": "TSE",
+   "c": "JPY",
+   "k": "JAPAN",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "ENR.DE",
+   "a": [
+    "ENR"
+   ],
+   "n": "Siemens Energy",
+   "x": "Xetra",
+   "c": "EUR",
+   "k": "EUROPE",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "HPS-A.TO",
+   "a": [
+    "HPS-A",
+    "HPS.A"
+   ],
+   "n": "Hammond Power Solutions",
+   "x": "TSX",
+   "c": "CAD",
+   "k": "CANADA",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "IQE.L",
+   "a": [
+    "IQE"
+   ],
+   "n": "IQE plc",
+   "x": "LSE",
+   "c": "GBP",
+   "k": "UK",
+   "i": null,
+   "cv": 0,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "LPK.DE",
+   "a": [
+    "LPK",
+    "LPKF"
+   ],
+   "n": "LPKF Laser & Electronics",
+   "x": "Xetra",
+   "c": "EUR",
+   "k": "EUROPE",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "SIVE.ST",
+   "a": [
+    "SIVE",
+    "SIVEF",
+    "SIVERS"
+   ],
+   "n": "Sivers Semiconductors",
+   "x": "Nasdaq Stockholm",
+   "c": "SEK",
+   "k": "SWEDEN",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "SOI.PA",
+   "a": [
+    "SOI",
+    "SOITEC"
+   ],
+   "n": "Soitec",
+   "x": "Euronext Paris",
+   "c": "EUR",
+   "k": "EUROPE",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "XFAB.PA",
+   "a": [
+    "X-FAB",
+    "XFAB"
+   ],
+   "n": "X-FAB Silicon Foundries",
+   "x": "Euronext Paris",
+   "c": "EUR",
+   "k": "EUROPE",
+   "i": null,
+   "cv": 1,
+   "src": "REVIEWED"
+  }
+ ]
+}
