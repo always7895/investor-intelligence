@@ -58,6 +58,12 @@ export interface V345Top20ViewModelRow {
   has_option_card: boolean;
   option_shard: string | null;
   name_zh: [string, string] | null;
+  /** v3.4.6 (2c): one-line estimate of the row ([level, ccy, 12M] / [variant, base 12M %]; null = no estimate); absent on v3.4.5 seals. */
+  est?: Top20Estimate;
+}
+
+export interface Top20Estimate {
+  rev: [number, string, number] | null; ord: [number, string, number] | null; px: ["QUOTED" | "無報價情境", number] | null;
 }
 
 export interface V345Top20ViewModel {
@@ -206,10 +212,17 @@ export function parseV345Top20ViewModel(
       || (row.has_option_card !== (row.option_shard !== null))
       || !isValidZh(row.name_zh)
     ) return null;
+    // an invalid estimate is dropped, never fatal: the sealed SEC row stays readable
+    if (row.est !== undefined && !validTop20Est(row.est)) delete row.est;
     seen.add(row.ticker);
   }
   return input as unknown as V345Top20ViewModel;
 }
+
+const validAmt = (t: unknown) => t === null || (Array.isArray(t) && t.length === 3 && Number.isSafeInteger(t[0]) && t[0] >= 1 && t[0] <= 5
+  && typeof t[1] === "string" && /^[A-Z]{3}$/.test(t[1]) && isFiniteNum(t[2]) && t[2] > 0);
+const validTop20Est = (e: unknown) => isObj(e) && validAmt(e.rev) && validAmt(e.ord)
+  && (e.px === null || (Array.isArray(e.px) && e.px.length === 2 && (e.px[0] === "QUOTED" || e.px[0] === "無報價情境") && isFiniteNum(e.px[1]) && e.px[1] > -100 && e.px[1] < 100_000));
 
 export function parseV345CompanyViewModel(
   input: unknown,
@@ -328,6 +341,15 @@ export function estimateLines(e: EstimateLadders): unknown[] {
   return out;
 }
 
+const REV_TAG = ["", "財測", "共識", "趨勢", "歷史年增", "同層中位"];
+const ORD_TAG = ["", "RPO", "公司指引", "同層RPO", ORDER_FLOOR_LABEL, ORDER_DEMAND_LABEL];
+/** The one compact Top20 row line: 12M revenue and order estimates with their method tags and the base 12M price growth (percent only). */
+export function top20EstimateLine(e: Top20Estimate): string {
+  const part = (t: [number, string, number] | null, tags: string[]) => t ? `${amt(t[2], t[1])}（${tags[t[0]]}）` : "無預估";
+  const px = e.px ? `${pctS(e.px[1])}（${e.px[0] === "QUOTED" ? "P/S中位" : "固定倍數"}）` : "無預估";
+  return `12M預估｜營收 ${part(e.rev, REV_TAG)}｜訂單 ${part(e.ord, ORD_TAG)}｜股價成長 ${px}`;
+}
+
 const pctSigned = (v: number) => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
 const pctPlain = (v: number) => (v * 100).toFixed(1) + "%";
 const usd = (v: number) => "US$" + Math.round(v).toLocaleString("en-US");
@@ -388,11 +410,13 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
         labelValue("財務期間終點", x.period_end),
         labelValue("股價／報酬／市值", "NO_QUOTE（無已核准來源）"),
         ...(x.net_income_margin === null ? [footnote("淨利率：未取得相符 SEC 分子")] : []),
+        ...(x.est ? [footnote(top20EstimateLine(x.est))] : []),
       ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
       footer: uiBox([
         ...(x.has_option_card ? [detailsButton(`${x.ticker} 期權`, `${x.ticker} 期權`)] : []),
         detailsButton(`${x.ticker} 公司分析`, `Top20 公司 ${x.ticker}`),
-        disclosureLine([`資料基準 ${c.sec_annual_retrieved_at}（擷取時間，非行情日期）`, ...DISCLOSURE]),
+        disclosureLine([`資料基準 ${c.sec_annual_retrieved_at}（擷取時間，非行情日期）`,
+          ...(x.est ? DISCLOSURE.map(d => d === "不提供目標價或預測" ? "預估為方法推估，非實績，不提供目標價" : d) : DISCLOSURE)]),
       ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
     };
   });

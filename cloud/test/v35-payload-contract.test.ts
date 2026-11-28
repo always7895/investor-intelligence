@@ -1,6 +1,6 @@
 // L0 payload contract between adjacent releases: the v3.4.5 Worker (extracted from git ref cf0727b) and this v3.4.6 Worker
 // must each read the other's sealed payloads without failing. The one known break is documented as a test: a seal that lists a
-// CANADA price shard is refused (fail closed) by v3.4.5, so V346_SEAL_PRICES stays off until the v3.4.6 Worker is live.
+// CANADA price shard is refused (fail closed) by v3.4.5, so the Worker v3.4.6 goes first and the first v3.4.6 slot seals prices (V346_SEAL_PRICES default on; both flags off before a Worker rollback).
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
@@ -18,7 +18,7 @@ const REF_DIR = resolve(__dirname, ".ref-v345");
 const RUN = "20261128T080000Z-abcdefabcde4";
 const STAMP = "2026-11-28T08:00:00Z";
 const sha = (t: string) => createHash("sha256").update(t).digest("hex");
-let pinRef: typeof pinCur, parseRef: typeof parseCur, parseCompanyRef: (input: unknown, sha: string, nowMs?: number) => unknown;
+let pinRef: typeof pinCur, parseRef: typeof parseCur, parseCompanyRef: (input: unknown, sha: string, nowMs?: number) => unknown, parseTop20Ref: (input: unknown, sha: string, nowMs?: number) => unknown;
 
 beforeAll(async () => {
   rmSync(REF_DIR, { recursive: true, force: true }); mkdirSync(REF_DIR, { recursive: true });
@@ -29,6 +29,7 @@ beforeAll(async () => {
   pinRef = (await import(/* @vite-ignore */ resolve(REF_DIR, "cloud/src/v213/public-snapshot.ts"))).pinPublicSnapshot;
   parseRef = (await import(/* @vite-ignore */ resolve(REF_DIR, "cloud/src/v213/bottleneck-v3.ts"))).parseBottleneckV3;
   parseCompanyRef = (await import(/* @vite-ignore */ resolve(REF_DIR, "cloud/src/v213/v345-view-models.ts"))).parseV345CompanyViewModel;
+  parseTop20Ref = (await import(/* @vite-ignore */ resolve(REF_DIR, "cloud/src/v213/v345-view-models.ts"))).parseV345Top20ViewModel;
 });
 afterAll(() => rmSync(REF_DIR, { recursive: true, force: true }));
 
@@ -90,5 +91,19 @@ describe("v3.4.5 <-> v3.4.6 sealed payload contract", () => {
     const now = Date.parse("2026-11-28T08:05:00Z");
     expect(parseCompanyRef(shard, sha64, now)).not.toBeNull();
     expect(parseCompanyRef({ ...shard, cards: { MU: { ...card, estimate_ladders: undefined } } }, sha64, now)).not.toBeNull();
+  });
+  it("a v3.4.5 Worker still reads a Top20 view model whose rows carry the v3.4.6 est field", () => {
+    const sha64 = "c".repeat(64);
+    const row = (i: number) => ({
+      rank: i, ticker: "T" + i, score: 50, original_layer: "L", revenue_yoy: 0.1, net_income_margin: null, annual_revenue_usd: 1e9,
+      prior_annual_revenue_usd: 9e8, filed: "2026-08-01", period_end: "2026-06-30", price_state: "NO_QUOTE", has_option_card: false,
+      option_shard: null, name_zh: null, est: { rev: [3, "USD", 1.2e9], ord: null, px: ["QUOTED", 8.1] },
+    });
+    const vm = { schema: "V345_TOP20_VIEW_MODEL_V1", generated_at: "2026-11-28T08:00:00Z", report_sha256: sha64, price_state: "NO_QUOTE",
+      coverage: { frozen_industry_layer_count: 13, screened_symbol_count: 61, sec_listing_identity_count: 36, annual_two_period_sec_bound_count: 28,
+        latest_annual_filed_at: "2026-08-01", latest_annual_period_end: "2026-06-30", sec_identity_retrieved_at: "2026-11-28T07:00:00Z",
+        sec_annual_retrieved_at: "2026-11-28T07:00:00Z" },
+      rows: Array.from({ length: 20 }, (_, i) => row(i + 1)) };
+    expect(parseTop20Ref(vm, sha64, Date.parse("2026-11-28T08:05:00Z"))).not.toBeNull();
   });
 });

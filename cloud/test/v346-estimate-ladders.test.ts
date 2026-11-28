@@ -4,7 +4,8 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { assertLineMessages } from "../src/line-messages";
 import {
-  buildCompanyCardFromViewModel, estimateLines, parseEstimateLadders, parseV345CompanyViewModel, VM_COMPANY_SCHEMA,
+  buildCompanyCardFromViewModel, buildTop20FlexFromViewModel, estimateLines, parseEstimateLadders, parseV345CompanyViewModel,
+  parseV345Top20ViewModel, top20EstimateLine, VM_COMPANY_SCHEMA, VM_TOP20_SCHEMA,
 } from "../src/v213/v345-view-models";
 
 type Doc = Record<string, any>;
@@ -76,5 +77,55 @@ describe("estimate_ladders block", () => {
     const card = JSON.stringify(buildCompanyCardFromViewModel(plain, "MU")!);
     expect(card).toContain("不提供目標價或預測");
     expect(card).not.toContain("預估（方法推估");
+  });
+});
+
+function top20With(est: (i: number) => unknown) {
+  return {
+    schema: VM_TOP20_SCHEMA, generated_at: "2026-11-27T01:00:00Z", report_sha256: SHA, price_state: "NO_QUOTE",
+    coverage: { frozen_industry_layer_count: 13, screened_symbol_count: 61, sec_listing_identity_count: 36, annual_two_period_sec_bound_count: 28,
+      latest_annual_filed_at: "2026-08-01", latest_annual_period_end: "2026-06-30", sec_identity_retrieved_at: "2026-11-27T00:50:00Z",
+      sec_annual_retrieved_at: "2026-11-27T00:55:00Z" },
+    rows: Array.from({ length: 20 }, (_, i) => ({
+      rank: i + 1, ticker: "TICK" + i, score: 60 - i, original_layer: "layer-" + i, revenue_yoy: 0.2, net_income_margin: 0.1, annual_revenue_usd: 1e10,
+      prior_annual_revenue_usd: 8e9, filed: "2026-08-01", period_end: "2026-06-30", price_state: "NO_QUOTE", has_option_card: false, option_shard: null,
+      name_zh: ["公司" + i, "電子"], ...(est(i) === undefined ? {} : { est: est(i) }),
+    })),
+  };
+}
+const EST = { rev: [3, "USD", 12.34e9], ord: [5, "USD", 9.8e9], px: ["無報價情境", 8.1] };
+
+describe("Top20 row estimate line and non-US cards", () => {
+  it("renders one compact line per row with the method tags, percent only, and never exceeds the Flex limits", () => {
+    const vm = parseV345Top20ViewModel(top20With(() => EST), SHA, NOW)!;
+    expect(vm.rows.every(r => r.est)).toBe(true);
+    const line = top20EstimateLine(EST as any);
+    for (const word of ["營收", "USD 12.3B", "（趨勢）", "訂單", "營收推估需求量(非已簽約訂單)", "股價成長", "+8.1%", "固定倍數"]) expect(line).toContain(word);
+    expect(line).not.toContain("$");
+    const messages = buildTop20FlexFromViewModel(vm);
+    assertLineMessages(messages);
+    for (const m of messages) expect(new TextEncoder().encode(JSON.stringify(m)).byteLength).toBeLessThan(50_000);
+    const text = JSON.stringify(messages);
+    expect(text).toContain("12M預估");
+    expect(text).toContain("預估為方法推估，非實績，不提供目標價");
+    expect(JSON.stringify(buildTop20FlexFromViewModel(parseV345Top20ViewModel(top20With(() => undefined), SHA, NOW)!))).not.toContain("12M預估");
+  });
+
+  it("shows no-estimate wording for an absent level and drops an invalid est instead of failing", () => {
+    expect(top20EstimateLine({ rev: null, ord: null, px: null })).toBe("12M預估｜營收 無預估｜訂單 無預估｜股價成長 無預估");
+    const vm = parseV345Top20ViewModel(top20With(i => (i === 0 ? { rev: [9, "usd", -1], ord: null, px: null } : EST)), SHA, NOW)!;
+    expect(vm).not.toBeNull();
+    expect(vm.rows[0]!.est).toBeUndefined();
+    expect(vm.rows[1]!.est).toBeDefined();
+  });
+
+  it("a non-US capturer card (identity unverified, no SEC facts) shows the same estimate block through the company card path", () => {
+    const shard = shardWith(blocks.POET) as any;
+    shard.cards = { "000660.KS": { ...shard.cards.MU, ticker: "000660.KS", state: "SEC_US_LISTING_IDENTITY_UNVERIFIED", rank: null, score: null,
+      original_layer: null, annual_revenue_usd: null, prior_annual_revenue_usd: null, revenue_yoy: undefined, net_income_margin: undefined,
+      filed: undefined, period_end: undefined, estimate_ladders: blocks.MU } };
+    const parsed = parseV345CompanyViewModel(shard, SHA, NOW)!;
+    const card = JSON.stringify(buildCompanyCardFromViewModel(parsed, "000660.KS")!);
+    for (const word of ["營收預估", "訂單預估", "股價成長預估", "覆蓋 58/61"]) expect(card).toContain(word);
   });
 });
