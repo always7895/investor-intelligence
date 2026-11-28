@@ -47,6 +47,25 @@ class CohortFirst(unittest.TestCase):
             offslot.collect_sec_companyfacts(root, NOW, fetch=fetch, limiter=limiter, batch_size=4)
             self.assertEqual(seen, [2, 3, 4, 5])                            # fresh cohort files cost no request
 
+    def test_size_eviction_under_the_cap_never_removes_a_cohort_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "runtime"
+            (root / "config").mkdir(parents=True)
+            (root / "config" / "bottleneck-layers-v3.json").write_text(json.dumps({"layers": [{"id": "x", "capturers": [{"symbol": "T9"}, {"symbol": "T7"}]}]}), encoding="utf-8")
+            tickers = json.dumps({str(i): {"cik_str": 1000 + i, "ticker": f"T{i}", "title": f"N{i}"} for i in range(10)}).encode()
+
+            def fetch(url):
+                if url == offslot.SEC_TICKERS_URL:
+                    return tickers
+                cik = int(url.rsplit("CIK", 1)[1][:10])
+                return json.dumps({"cik": cik, "facts": {"us-gaap": {}}}).encode()
+
+            limiter = offslot.SecRateLimiter(max_rps=8.0, clock_fn=lambda: 0.0, sleep_fn=lambda s: None)
+            res = offslot.collect_sec_companyfacts(root, NOW, fetch=fetch, limiter=limiter, batch_size=6, cache_max_bytes=1)
+            files = {p.name for p in (offslot.companyfacts_cache_dir(root) / "ciks").glob("CIK*.json")}
+            self.assertEqual(files, {"CIK0000001007.json", "CIK0000001009.json"})   # the 4 non-cohort files went, the 2 cohort files stayed
+            self.assertEqual(res["cached_count"], 2)
+
 
 class SpreadFallback(unittest.TestCase):
     def inp(self):

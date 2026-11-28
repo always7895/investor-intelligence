@@ -222,8 +222,10 @@ def prune_companyfacts_cache(
     *,
     max_bytes: int = SEC_CACHE_MAX_BYTES,
     max_age_days: float = SEC_CACHE_MAX_AGE_DAYS,
+    keep: frozenset[str] = frozenset(),
 ) -> dict[str, int]:
-    """Age pruning, then oldest-first size pruning of CIK files; drops the pruned CIKs from `entries` (in place)."""
+    """Age pruning, then oldest-first size pruning of CIK files; drops the pruned CIKs from `entries` (in place).
+    `keep` (10-digit CIK keys, the screened cohort) is exempt from size pruning; its bytes still count toward the cap."""
     rows: list[tuple[float, int, Path, str]] = []
     for item in Path(ciks_dir).iterdir():
         match = _CIK_FILE_RE.fullmatch(item.name)
@@ -246,6 +248,8 @@ def prune_companyfacts_cache(
     for row in kept:
         if total <= max_bytes:
             break
+        if row[3] in keep:
+            continue
         row[2].unlink()
         entries.pop(row[3], None)
         total -= row[1]
@@ -746,6 +750,8 @@ def collect_sec_companyfacts(
     except (OSError, ValueError, KeyError, TypeError):
         cohort = set()
     queue = [n for n, entry in enumerate(universe) if cohort.intersection(entry["tickers"])]
+    # F02: the real root cause of the flip-flop is the 4 GiB size eviction (about 2/3 of the universe), so the cohort is exempt from it.
+    keep = frozenset(f"{universe[n]['cik']:010d}" for n in queue)
 
     while (queue or processed < total) and fetched < batch_size and (deadline is None or clock_fn() < deadline):
         index, rotating = (queue.pop(0), False) if queue else (cursor, True)
@@ -787,7 +793,7 @@ def collect_sec_companyfacts(
             processed += 1
 
     pruned = prune_companyfacts_cache(
-        ciks_dir, prev_entries, now, max_bytes=cache_max_bytes, max_age_days=cache_max_age_days
+        ciks_dir, prev_entries, now, max_bytes=cache_max_bytes, max_age_days=cache_max_age_days, keep=keep
     )
     payload = {
         "universe_count": total,
