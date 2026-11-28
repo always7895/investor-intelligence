@@ -64,6 +64,10 @@ class RevenueLadder(unittest.TestCase):
         thin["quarters"][0]["analysts"] = 2
         self.assertEqual(run(one(consensus=thin))["rev"]["lv"], 3)
         self.assertEqual(run(one(consensus={**c, "captured_at": "2026-11-20T20:00:00Z"}))["rev"]["lv"], 3)
+        wild = copy.deepcopy(c)
+        wild["quarters"][0]["revenue"] = 1500.0     # 12x the quarterly run rate: the L1 sanity gate applies to the consensus too (F11)
+        self.assertEqual(run(one(consensus=wild))["rev"]["lv"], 3)
+        self.assertEqual(el._l2(one(consensus=wild), BASE, el.date(2026, 9, 30), "USD", AS_OF), "CONSENSUS_OUT_OF_RANGE")
 
     def test_l3_l4_l5_and_named_reason(self):
         self.assertEqual(run(one())["rev"]["lv"], 3)
@@ -135,6 +139,8 @@ class Orders(unittest.TestCase):
         liab = {"amount": 60.0, "as_of": "2026-09-30"}
         o = run(one(contract_liability=liab))["ord"]
         self.assertEqual((o["lv"], o["label"]), (4, "合約負債下限(非完整訂單)"))
+        old = run(one(contract_liability={**liab, "as_of": "2025-06-30"}))["ord"]  # a liability older than the anchor age limit is no floor (F9)
+        self.assertEqual(old["lv"], 5)
         small = run(one(contract_liability={**liab, "amount": 5.0}))["ord"]  # 5 / 500 < 0.05
         self.assertEqual((small["lv"], small["label"]), (5, "營收推估需求量(非已簽約訂單)"))
 

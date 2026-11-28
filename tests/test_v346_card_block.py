@@ -60,6 +60,17 @@ class CardEmbedding(unittest.TestCase):
         self.assertTrue(unverified)
         self.assertTrue(all("estimate_ladders" in cards[t] for t in unverified))
 
+    def test_one_malformed_block_loses_only_its_own_estimate(self):
+        blocks = el.build_all(FIXTURE, AS_OF)["blocks"]
+        tickers = self.tickers()
+        ladders = {t: blocks["MU"] for t in tickers}
+        ladders[tickers[0]] = {"rev": {"lv": 1}, "ord": {}, "px": {}}          # KeyError inside compact_estimate before R1-F13
+        lazy = vm.build_view_model_lazy(self.REPORT, report_body=json.dumps(self.REPORT), ladders=ladders)
+        self.assertTrue(lazy)
+        rows = {r["ticker"]: r for r in json.loads(lazy[vm.VM_TOP20_KEY])["rows"]}
+        self.assertNotIn("est", rows[tickers[0]]) if tickers[0] in rows else None
+        self.assertTrue(any("est" in r for r in rows.values()))
+
     def test_oversized_row_estimates_are_dropped_not_sealed(self):
         huge = {"rev": {"lv": 1, "ccy": "USD", "m12": 1.0}, "ord": {}, "px": {}, "pad": "x"}
         orig = vm.compact_estimate

@@ -316,8 +316,10 @@ const amt = (v: number, ccy: string) => {
   return `${ccy} ${Number((v / div).toPrecision(3))}${unit}`;
 };
 const pctS = (v: number) => (v >= 0 ? "+" : "") + v + "%";
+const SCOPE_TEXT: Record<string, string> = { own: "自身歷史", pool: "全體歷史" };
+const scopeText = (s: string | null) => s === null ? "-" : s.startsWith("proxy_") ? "借用趨勢法回測" : SCOPE_TEXT[s] ?? s;
 const bandText = (b: EstimateBand) => b.pct === null ? `±未定（${b.why ?? "回測不足"}）`
-  : `±${b.pct}%（${b.h}回測 n=${b.n}，${b.scope ?? "-"}）`;
+  : `±${b.pct}%（${b.h}回測 n=${b.n}，${scopeText(b.scope)}）`;
 
 /** The card lines of the estimate block (all text is estimate wording; percent only for price growth). */
 export function estimateLines(e: EstimateLadders): unknown[] {
@@ -408,7 +410,7 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
         divider(),
         labelValue("10-K 申報日", x.filed),
         labelValue("財務期間終點", x.period_end),
-        labelValue("股價／報酬／市值", "NO_QUOTE（無已核准來源）"),
+        labelValue("股價／報酬／市值", x.est ? "NO_QUOTE（無已核准即時報價；預估用日收盤 P/S）" : "NO_QUOTE（無已核准來源）"),
         ...(x.net_income_margin === null ? [footnote("淨利率：未取得相符 SEC 分子")] : []),
         ...(x.est ? [footnote(top20EstimateLine(x.est))] : []),
       ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
@@ -482,7 +484,7 @@ export function buildCompanyCardFromViewModel(
     }
     body.push(footnote("原始證據：SEC companyfacts + submissions accession 雙年度匹配"));
   } else {
-    body.push(noticeBanner("caution", "缺資料≠零成長", "不產生推測訂單或價格。"));
+    body.push(noticeBanner("caution", "缺資料≠零成長", card.estimate_ladders ? "沒有已核實訂單或價格；下方為方法推估。" : "不產生推測訂單或價格。"));
   }
 
   if (card.estimate_ladders) body.push(...estimateLines(card.estimate_ladders));

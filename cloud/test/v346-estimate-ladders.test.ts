@@ -35,6 +35,20 @@ describe("estimate_ladders block", () => {
     expect(blocks.POET.rev.reason).toMatch(/\S/);
   });
 
+  it("shows user-facing scope text, the withheld price reason and no raw method tag (F10, F11, F6)", () => {
+    const proxied = clone(blocks.MU); proxied.rev.band = { pct: 12, n: 5, scope: "proxy_L3", h: "1Q" };
+    const text = JSON.stringify(estimateLines(proxied));
+    expect(text).toContain("借用趨勢法回測");
+    expect(text).not.toContain("proxy_L3");
+    const withheld = clone(blocks.MU); withheld.px = { v: null, reason: "超出模型可信範圍:基準12M超出-80%至+300%" };
+    expect(parseEstimateLadders(withheld)).not.toBeNull();
+    expect(JSON.stringify(estimateLines(withheld))).toContain("超出模型可信範圍");
+    const shard: any = shardWith(blocks.MU); shard.cards.MU.state = "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS"; shard.cards.MU.rank = null;
+    const card = JSON.stringify(buildCompanyCardFromViewModel(parseV345CompanyViewModel(shard, SHA, NOW)!, "MU")!);
+    expect(card).not.toContain("不產生推測訂單或價格");
+    expect(card).toContain("下方為方法推估");
+  });
+
   it("refuses a $ target, a mislabelled order level and an unordered scenario triple", () => {
     const withDollar = clone(blocks.MU); withDollar.px.label = "目標價 $120";
     expect(parseEstimateLadders(withDollar)).toBeNull();

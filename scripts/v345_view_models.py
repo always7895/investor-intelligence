@@ -87,11 +87,14 @@ def _clean_zh(entry: Any) -> list[str] | None:
 def compact_estimate(block: dict[str, Any]) -> dict[str, Any]:
     """The one-line Top20 form of an estimate_ladders block: [level, ccy, 12M] for revenue and orders, [variant, base 12M %] for price (None = no estimate)."""
     rev, order, px = block.get("rev") or {}, block.get("ord") or {}, block.get("px") or {}
-    return {
-        "rev": [rev["lv"], rev["ccy"], rev["m12"]] if rev.get("lv") else None,
-        "ord": [order["lv"], order["ccy"], order["m12"]] if order.get("lv") else None,
-        "px": [px["v"], px["h12"][1]] if px.get("v") else None,
-    }
+    try:
+        return {
+            "rev": [rev["lv"], rev["ccy"], rev["m12"]] if rev.get("lv") else None,
+            "ord": [order["lv"], order["ccy"], order["m12"]] if order.get("lv") else None,
+            "px": [px["v"], px["h12"][1]] if px.get("v") else None,
+        }
+    except (KeyError, IndexError, TypeError):
+        return None   # one malformed block loses only its own row estimate, never the whole view model (R1-F13)
 
 
 def build_top20_view_model(
@@ -123,7 +126,7 @@ def build_top20_view_model(
             "has_option_card": shard is not None,
             "option_shard": shard,
             "name_zh": _clean_zh(zh_map.get(ticker)),
-            **({"est": compact_estimate(ladders[ticker])} if isinstance((ladders or {}).get(ticker), dict) else {}),
+            **({"est": est} if isinstance((ladders or {}).get(ticker), dict) and (est := compact_estimate(ladders[ticker])) is not None else {}),
         })
     return {
         "schema": VM_TOP20_SCHEMA,

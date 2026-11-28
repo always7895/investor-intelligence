@@ -235,6 +235,8 @@ def _l2(inp, base, anchor, ccy, as_of):
     qs = c["quarters"]
     if not rt.QUARTER_GAP_DAYS[0] <= ((_day(qs[0]["end"]) or anchor) - anchor).days <= rt.QUARTER_GAP_DAYS[1]:
         return "CONSENSUS_MISALIGNED"
+    if not SANITY[0] <= qs[0]["revenue"] / (sum(base) / 4) <= SANITY[1]:   # the same gate as the company guide (L1)
+        return "CONSENSUS_OUT_OF_RANGE"
     g1 = _clamp(qs[0]["revenue"] / base[0] - 1)
     f = [qs[0]["revenue"]]
     if len(qs) > 1:
@@ -352,7 +354,8 @@ def order_ladder(name: str, inp: Mapping[str, Any], rev: Mapping[str, Any], as_o
     if res is None:
         cl, ttm = inp.get("contract_liability"), sum(rev["_base"]) if rev.get("lv") else None
         amt = _pos(cl.get("amount")) if isinstance(cl, Mapping) else None
-        if amt and ttm and amt / ttm >= LIABILITY_MIN and _day(cl.get("as_of")):
+        cl_day = _day(cl.get("as_of")) if isinstance(cl, Mapping) else None
+        if amt and ttm and amt / ttm >= LIABILITY_MIN and cl_day and 0 <= (as_of - cl_day).days <= ANCHOR_MAX_DAYS:   # same age rule as the RPO
             res = (4, amt, amt / 2, HALVED, cl["as_of"], "")
         else:
             tried.append("L4:NO_LIABILITY_FLOOR")
