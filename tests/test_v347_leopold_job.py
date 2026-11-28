@@ -96,5 +96,34 @@ class LeopoldJobTests(unittest.TestCase):
         self.assertFalse(offslot.offline_fresh(self.root, "leopold_13f", NOW.replace(month=12, day=20)))   # past the 96 h max age
 
 
+    def test_any_exception_before_or_inside_the_build_is_a_named_failure(self):
+        import http.client
+        with mock.patch.object(t10, "load_panel", side_effect=IndexError("x")):
+            self.assertEqual(self.run_job(fetch=None, force=True)["error"], "IndexError")   # panel load is inside the try
+        with mock.patch.object(t10, "sec_fetcher", side_effect=http.client.IncompleteRead(b"")):
+            self.assertEqual(self.run_job(fetch=None, force=True)["status"], "FAILED_SOURCE")
+
+    def test_failed_or_partial_run_backs_off_six_hours(self):
+        def down(url: str) -> bytes:
+            raise OSError("outage")
+        self.assertEqual(self.run_job(fetch=down)["status"], "FAILED_SOURCE")
+        requests = len(self.calls)
+        self.assertEqual(self.run_job(now=NOW.replace(hour=17), fetch=self.fetch)["status"], "SKIPPED_BACKOFF")   # 5 h later
+        self.assertEqual(len(self.calls), requests)
+        self.assertEqual(self.run_job(now=NOW.replace(hour=18, minute=1))["status"], "OK")   # past 6 h: runs, and clears the stamp
+        self.assertFalse(self.target.with_name("leopold_13f_t10_attempt.json").exists())
+
+    def test_the_fetcher_does_not_sleep_inside_the_sec_lock(self):
+        with mock.patch.object(t10, "sec_fetcher", return_value=self.fetch) as made, mock.patch.object(t10.time, "sleep") as nap:
+            self.run_job(fetch=None)
+        self.assertEqual(made.call_args.kwargs["pace"], 0.0)
+        nap.assert_not_called()
+        fake = mock.MagicMock()
+        fake.open.return_value.__enter__.return_value.read.return_value = b"{}"
+        with mock.patch.dict("os.environ", {"SEC_CONTACT_EMAIL": "no-reply@invalid.example"}),                 mock.patch.object(t10.urllib.request, "build_opener", return_value=fake), mock.patch.object(t10.time, "sleep") as nap:
+            t10.sec_fetcher(pace=0.0)(t10.SUBMISSIONS)
+            nap.assert_called_once_with(0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

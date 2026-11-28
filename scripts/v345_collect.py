@@ -990,6 +990,7 @@ def collect_prices_fx_job(root: Path, now: datetime, *, force: bool = False, dea
 LEOPOLD_13F_MIN_SECONDS = 300.0
 LEOPOLD_13F_MAX_REQUESTS = 400   # one full run is about 150 (8 fund periods, 13D/G, 7 panel filers x 2 periods); the cap stops a runaway, not a normal run
 LEOPOLD_13F_MAX_RPS = 4.0
+LEOPOLD_13F_RETRY_HOURS = 6.0   # after a failed or PARTIAL run: no full rerun every hour
 
 
 def collect_leopold_13f(
@@ -1013,13 +1014,15 @@ def collect_leopold_13f(
     target = _doc_cache_path(root, "leopold_13f")
     if not force and _doc_fresh_within(target, now, spec["refresh_hours"]):
         return {"collector": "leopold_13f", "status": "SKIPPED_FRESH"}
+    attempt = target.with_name("leopold_13f_t10_attempt.json")
+    if not force and _doc_fresh_within(attempt, now, LEOPOLD_13F_RETRY_HOURS):
+        return {"collector": "leopold_13f", "status": "SKIPPED_BACKOFF"}
     import leopold_13f_t10 as t10
 
-    panel = t10.load_panel()
-    raw = fetch or t10.sec_fetcher(tuple(f["cik"] for f in panel["filers"]))
     limiter = SecRateLimiter(max_rps=max_rps, sleep_fn=sleep_fn)
     runtime = Path(root).resolve()
     state = {"requests": 0}
+    raw = fetch
 
     def get(url: str) -> bytes:
         if state["requests"] >= LEOPOLD_13F_MAX_REQUESTS or (deadline is not None and clock_fn() >= deadline):
@@ -1029,17 +1032,24 @@ def collect_leopold_13f(
         with sec_lock.sec_fair_access(runtime, wait_seconds=SEC_LOCK_WAIT_SECONDS):
             return raw(url)
 
+    def failed(result: dict[str, Any]) -> dict[str, Any]:
+        atomic_write_bytes(attempt, json.dumps({"generated_at": _iso(now)}).encode("utf-8"))
+        return result
+
     try:
+        panel = t10.load_panel()
+        raw = raw or t10.sec_fetcher(tuple(f["cik"] for f in panel["filers"]), pace=0.0)  # the limiter above paces, outside the SEC lock
         submissions = get(t10.SUBMISSIONS)
         index = t10.ticker_index(runtime / "data" / "cache" / "v21" / "company_tickers_exchange.json")
         document = t10.build(lambda url: submissions if url == t10.SUBMISSIONS else get(url), index, now)
         t10.build_extras(get, document, json.loads(submissions.decode("utf-8")), index, now, panel=panel)
     except sec_lock.SecLockBusy:
         return {"collector": "leopold_13f", "status": "SKIPPED_SEC_BUSY", "requests": state["requests"]}
-    except (OSError, ValueError, KeyError, TypeError, UnicodeError, TimeoutError, t10.ET.ParseError) as err:
-        return {"collector": "leopold_13f", "status": "FAILED_SOURCE", "error": type(err).__name__, "requests": state["requests"]}
+    except Exception as err:  # one job must never crash the collector run (SecContactError, IncompleteRead, IndexError ...)
+        return failed({"collector": "leopold_13f", "status": "FAILED_SOURCE", "error": type(err).__name__, "requests": state["requests"]})
     if document.get("refresh_status") != "COMPLETE":
-        return {"collector": "leopold_13f", "status": "PARTIAL_KEPT_PREVIOUS", "refresh_status": document.get("refresh_status"), "requests": state["requests"]}
+        return failed({"collector": "leopold_13f", "status": "PARTIAL_KEPT_PREVIOUS", "refresh_status": document.get("refresh_status"), "requests": state["requests"]})
+    attempt.unlink(missing_ok=True)
     atomic_write_bytes(target, json.dumps(document, ensure_ascii=False, allow_nan=False).encode("utf-8"))
     return {"collector": "leopold_13f", "status": "OK", "period": document["filing"]["period"], "requests": state["requests"],
             "extras": document.get("extras_status")}

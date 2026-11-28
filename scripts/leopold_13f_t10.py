@@ -65,7 +65,7 @@ OUTPUT = ROOT / "data" / "cache" / "leopold_13f_t10_latest.json"
 FUND_NAME = "situational awareness lp"  # Schedule 13G identifies the reporting person by name; the filer header carries the CIK
 
 
-def sec_fetcher(extra_ciks: tuple[str, ...] = ()) -> Fetch:
+def sec_fetcher(extra_ciks: tuple[str, ...] = (), pace: float = 0.15) -> Fetch:
     """SEC GET limited to submissions JSON and the Archives of the fund and of the fixed panel filers (`extra_ciks`)."""
     from sec_contact_headers import sec_identity_headers
     headers = sec_identity_headers()
@@ -81,7 +81,7 @@ def sec_fetcher(extra_ciks: tuple[str, ...] = ()) -> Fetch:
         if (parsed.scheme != "https" or not allowed or parsed.username or parsed.password
                 or parsed.port not in (None, 443) or parsed.query or parsed.fragment):
             raise ValueError("LEOPOLD_SEC_URL_REFUSED")
-        time.sleep(0.15)
+        time.sleep(pace)  # standalone pacing only; the collector passes 0 and paces outside its SEC lock
         with opener.open(urllib.request.Request(url, headers=headers), timeout=60) as response:
             raw = response.read(MAX_SEC_BYTES + 1)
         if len(raw) > MAX_SEC_BYTES:
