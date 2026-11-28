@@ -38,9 +38,11 @@ class QoqTests(unittest.TestCase):
         before = rows(("AAA", 100, 1000, None), ("BBB", 50, 500, None), ("CCC", 10, 100, None), ("DDD", 5, 50, "Put"))
         after = rows(("AAA", 160, 1600, None), ("BBB", 20, 200, None), ("DDD", 5, 70, "Put"), ("DDD", 9, 90, "Call"), ("CCC", 10, 100, None))
         got = {r["ticker"]: r for r in lp.qoq_transitions(before, after)}
-        self.assertEqual({k: v["action"] for k, v in got.items()}, {"AAA": "ADD", "BBB": "TRIM", "CCC": "UNCHANGED", "DDD": "UNCHANGED"})  # DDD holds only options: no long share action
+        self.assertEqual({k: v["action"] for k, v in got.items()}, {"AAA": "ADD", "BBB": "TRIM", "CCC": "UNCHANGED", "DDD": "NEW"})  # DDD: a call-only line after a put-only one is NEW
         self.assertEqual(got["DDD"]["put_before_usd"], 50.0)
         self.assertEqual((got["DDD"]["put_after_usd"], got["DDD"]["call_after_usd"]), (70.0, 90.0))
+        shape = lp.qoq_transitions(rows(("AAA", 100, 1000, None), ("BBB", 10, 100, None)), rows(("AAA", 100, 900, "Call"), ("BBB", 10, 100, "Put"), ("CCC", 5, 50, "Call")))
+        self.assertEqual({r["ticker"]: r["action"] for r in shape}, {"AAA": "UNCHANGED", "BBB": "EXIT", "CCC": "NEW"})  # AAA: shares -> calls on the same shares is no exit; BBB: only a put left; CCC: call-only new line
         gone = lp.qoq_transitions(before, {})
         self.assertEqual({r["ticker"] for r in gone if r["action"] == "EXIT"}, {"AAA", "BBB", "CCC"})  # DDD held only puts: not a long exit
 
@@ -68,7 +70,7 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual([p["period"] for p in history["periods"]], ["2026-03-31", "2026-06-30", "2026-09-30"])
         self.assertEqual(history["periods"][0]["qoq"], dict.fromkeys(("NEW", "ADD", "TRIM", "EXIT", "UNCHANGED"), 0))
         self.assertEqual(history["periods"][1]["qoq"], {"NEW": 1, "ADD": 1, "TRIM": 0, "EXIT": 1, "UNCHANGED": 1})
-        self.assertEqual(history["periods"][2]["qoq"], {"NEW": 0, "ADD": 0, "TRIM": 1, "EXIT": 0, "UNCHANGED": 2})
+        self.assertEqual(history["periods"][2]["qoq"], {"NEW": 1, "ADD": 0, "TRIM": 1, "EXIT": 0, "UNCHANGED": 1})
         self.assertEqual((history["periods"][2]["put_notional_usd"], history["periods"][2]["call_notional_usd"]), (0.0, 50.0))
         self.assertEqual(history["periods"][2]["lag"]["usable_from"], "2026-11-16")
         self.assertEqual(sorted(by_period), ["2026-03-31", "2026-06-30", "2026-09-30"])

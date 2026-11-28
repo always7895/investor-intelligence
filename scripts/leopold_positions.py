@@ -621,7 +621,7 @@ def aggregate_positions(rows: list[dict[str, Any]], index: dict[str, str],
         ticker, match = resolve_ticker(row["issuer"], row["cusip"], index, cusip_map)
         key = ticker or f"CUSIP:{row['cusip']}"
         item = positions.setdefault(key, {"ticker": ticker, "issuer": row["issuer"], "cusip": row["cusip"], "match": match,
-                                          "cusips": [], "long_value_usd": 0.0, "long_shares": 0.0, "principal_usd": 0.0, "options": [],
+                                          "cusips": [], "long_value_usd": 0.0, "long_shares": 0.0, "call_shares": 0.0, "principal_usd": 0.0, "options": [],
                                           "put_notional_usd": 0.0, "call_notional_usd": 0.0})
         if row["cusip"] not in item["cusips"]:
             item["cusips"].append(row["cusip"])
@@ -629,6 +629,8 @@ def aggregate_positions(rows: list[dict[str, Any]], index: dict[str, str],
             item["options"].append({"type": row["put_call"], "value_usd": row["value_usd"], "shares": row["shares"]})
             side = "put_notional_usd" if row["put_call"] == "PUT" else "call_notional_usd"
             item[side] += row["value_usd"]  # 13F value of an option row is the underlying notional
+            if row["put_call"] == "CALL" and row.get("prn_type", "SH") != "PRN":
+                item["call_shares"] += row["shares"]  # call underlying counts as exposure for QoQ; puts are reported apart
             options_book[side] += row["value_usd"]
         else:
             item["long_value_usd"] += row["value_usd"]
@@ -643,7 +645,7 @@ QOQ_MIN_CHANGE = 0.01  # a share-count move under 1 % is UNCHANGED (rounding of 
 
 
 def qoq_action(before: float | None, after: float) -> str:
-    """NEW / EXIT / ADD / TRIM / UNCHANGED between two consecutive 13F periods by share count (None = absent last period)."""
+    """NEW / EXIT / ADD / TRIM / UNCHANGED between two consecutive 13F periods by share count, long plus call underlying (None = absent last period)."""
     if not before:
         return "NEW" if after > 0 else "UNCHANGED"
     if after <= 0:
@@ -653,17 +655,20 @@ def qoq_action(before: float | None, after: float) -> str:
 
 
 def qoq_transitions(prior: dict[str, dict[str, Any]], current: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    """Every key of either period with its action, share change and put/call notional change (exits are keys only in `prior`)."""
+    """Every key of either period with its action on long shares plus call underlying (a call-only line is NEW, not UNCHANGED; a name still
+    held through calls is not an EXIT), share change and put/call notional change (exits are keys only in `prior`). Puts never count as exposure."""
     rows = []
+    exposure = lambda item: (item["long_shares"] + item["call_shares"]) if item else 0.0  # noqa: E731
     for key in sorted(set(prior) | set(current)):
         before, after = prior.get(key), current.get(key)
-        b_sh = before["long_shares"] if before and before["long_shares"] > 0 else None
-        a_sh = after["long_shares"] if after else 0.0
+        b_sh = exposure(before) or None
+        a_sh = exposure(after)
         action = qoq_action(b_sh, a_sh)
         side = after or before
         rows.append({"key": key, "ticker": side["ticker"], "issuer": side["issuer"], "action": action,
                      "shares_before": b_sh, "shares_after": a_sh, "shares_change_pct": None if not b_sh else round(a_sh / b_sh - 1, 4),
                      "value_after_usd": after["long_value_usd"] if after else 0.0,
+                     "value_before_usd": before["long_value_usd"] if before else 0.0,
                      "put_before_usd": before["put_notional_usd"] if before else 0.0, "put_after_usd": after["put_notional_usd"] if after else 0.0,
                      "call_before_usd": before["call_notional_usd"] if before else 0.0, "call_after_usd": after["call_notional_usd"] if after else 0.0})
     return rows
