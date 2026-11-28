@@ -35,6 +35,7 @@ RPO_JUMP = 3.0
 PS_MIN_SAMPLES = 60
 FILING_LAG_DAYS = 45
 PS_WEEKS = 104                     # the P/S band keeps the last 2y of weekly closes; the price backtest uses the whole 3y
+# shortcut: overlapping 52-week windows inflate n, use non-overlapping windows when history grows
 PX_HORIZON_WEEKS, PX_ORIGIN_STEP, PX_MIN_HISTORY, PX_BACKTEST_MIN = 52, 4, 40, 6
 PX_BASE_RANGE = (-80.0, 300.0)     # base 12M implied change (percent) outside this is outside the model
 PX_SPREAD_MAX = 300.0              # bull minus bear 12M (percentage points) above this is outside the model

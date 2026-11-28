@@ -1,5 +1,5 @@
 /** T14: signed dry run. Drives every menu route through the real LINE event path from the current seal.
- * Replies are captured by a scoped fetcher on the dry env (any other URL throws), and tenant/security KV is an in-memory stand-in: 0 LINE calls; the route's admin nonce is the only KV write (1 PUT per call). */
+ * Replies are captured by a scoped fetcher on the dry env (only the two reply functions use it: any other fetch on a render route is not covered and would reach the network), and tenant/security KV is an in-memory stand-in: 0 LINE calls; the route's admin nonce is the only KV write (1 PUT per call). */
 import { processAuthorizedLineEvent, type V211Env } from "../v211/worker";
 import { V342_RICH_MENU_ACTIONS } from "./v342-menu";
 
