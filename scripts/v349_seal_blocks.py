@@ -6,7 +6,7 @@ missing or stale gives no key, never a guess. The v3.4.8 Worker ignores unknown 
 ways), and every function returns {} instead of raising: the SEC core seal never depends on this block.
 
 dc keys: ly [layer id, name_zh] | f13 [period, action, shares change fraction | None, value USD] | ev [[date, headline, path|None, reviewed 0/1]] (max 2)
-| ca [kind, status, expected close|None, counterpart, path|None] | ma [[form, filed, path]] | atm {sh, p, q, ab} | on [[filed, sentence, amount|None, path]].
+| ca [kind, status, expected close|None, counterpart, path|None] | ma [[form, filed, path]] | atm {sh, p, q, ab} | on [[filed, sentence, amount|None, customer|None, path]].
 """
 from __future__ import annotations
 
