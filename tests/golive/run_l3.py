@@ -187,7 +187,7 @@ def main() -> int:
     log("[v] worker_config_diff self test")
     tool = REPO / "tools" / "golive" / "worker_config_diff.py"
     mut = sb / "mutated.toml"
-    mutated = text.replace('crons = ["0 2 * * *", "0 10 * * *", "0 18 * * *"]', 'crons = ["0 2 * * *", "0 10 * * *"]')
+    mutated = text.replace('crons = ["0 2 * * *", "0 10 * * *", "0 18 * * *", "40 * * * *"]', 'crons = ["0 2 * * *", "0 10 * * *"]')
     mutated = mutated.replace('V342_SEC_ONLY_MODE = "true"', 'V342_SEC_ONLY_MODE = "false"')
     mutated = mutated.replace(PUBLIC_CACHE_ID, "f" * 32)
     mut.write_text(mutated, encoding="utf-8")

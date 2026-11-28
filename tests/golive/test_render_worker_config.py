@@ -138,6 +138,23 @@ class T(unittest.TestCase):
         p = subprocess.run([sys.executable, "-B", "-c", code, str(REPO / "scripts"), str(root)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertNotEqual(p.returncode, 0)
 
+    def test_real_four_cron_template_and_three_cron_rollback_pass_binding(self):
+        real = REPO / "cloud/wrangler.v342.production.template.toml"
+        three = self.d / "three.toml"
+        three.write_text(TEMPLATE.read_text(encoding="utf-8").replace(', "40 * * * *"', ""), encoding="utf-8")
+        code = ("import sys;sys.dont_write_bytecode=True;from pathlib import Path;sys.path.insert(0,sys.argv[1]);"
+                "import v342_cycle as c;c.verify_worker_binding(Path(sys.argv[2]))")
+        for name, tpl, n in (("real", real, 4), ("rollback", three, 3)):
+            out = self.d / (name + ".toml")
+            rc, so, se = run(template=tpl, out=out)
+            self.assertEqual(rc, 0, se)
+            self.assertEqual(len(tomllib.loads(out.read_text(encoding="utf-8"))["triggers"]["crons"]), n)
+            root = self.d / ("root-" + name)
+            (root / "cloud").mkdir(parents=True)
+            (root / "cloud" / "wrangler.v342.production.toml").write_bytes(out.read_bytes())
+            p = subprocess.run([sys.executable, "-B", "-c", code, str(REPO / "scripts"), str(root)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(p.returncode, 0, name + p.stderr[-300:])
+
     def test_no_value_in_output_on_every_path(self):
         for live in (LIVE, self.live_variant(lambda s: s + "\n[[migrations]]\ntag = 'zzz'\n")):
             rc, so, se = run(live=live, out=self.d / ("o%d.toml" % abs(hash(str(live)) % 1000)))

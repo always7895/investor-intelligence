@@ -67,25 +67,29 @@ export async function alertOwnerSlotFailure(
  return pushOwnerOnce(env,"v346:slot-fail:"+hour+":"+slot,"【排程失敗】"+slot+"（"+hour.slice(11)+"Z）時段未送出："+reason+"。請查看 state/STATUS.md。");
 }
 /** v3.4.8 heartbeat (hourly cron): the sealed pointer is older than SEAL_STALE_AFTER_MS (9 h = one missed slot plus an hour, the same limit as the 舊資料 banner),
- * which means the local machine stopped sealing. ONE owner push per stale pointer (the DO key is its run id, so the episode ends when a new seal lands); same
- * V21_SCHEDULED_PUSH_ENABLED switch as the slots. A missing or unreadable pointer is its own episode, one push per UTC day. */
+ * which means the local machine stopped sealing. ONE owner push per stale episode: the DO key is the pointer run id plus the UTC hour in which it first went stale
+ * (v3.4.9; the episode ends when a new seal lands); same V21_SCHEDULED_PUSH_ENABLED switch as the slots. A KV read failure or a missing/unparseable pointer has no
+ * run id, so it is one episode per UTC day (reason named in the status, never an id). */
 export const HEARTBEAT_CRON="40 * * * *";
 export async function heartbeatV342(env:V342BroadcastEnv,now=Date.now()):Promise<Record<string,unknown>>{
  if(!enabled(env.V21_SCHEDULED_PUSH_ENABLED))return {status:"disabled",sent:0};
- let pointer:Record<string,unknown>|null=null;
+ let pointer:Record<string,unknown>|null=null,readFailed=false;
  try{
   const text=await env.PUBLIC_CACHE.get("snapshot:current","text");
-  const raw:unknown=typeof text==="string"&&text.length<=2048?JSON.parse(text):null;
-  pointer=raw&&typeof raw==="object"&&!Array.isArray(raw)?raw as Record<string,unknown>:null;
- }catch{pointer=null;}
+  try{
+   const raw:unknown=typeof text==="string"&&text.length<=2048?JSON.parse(text):null;
+   pointer=raw&&typeof raw==="object"&&!Array.isArray(raw)?raw as Record<string,unknown>:null;
+  }catch{pointer=null;}
+ }catch{readFailed=true;}
  const stamp=Date.parse(String(pointer?.promoted_at??pointer?.public_data_as_of??""));
  const run=typeof pointer?.run_id==="string"&&/^[A-Za-z0-9._:-]{1,64}$/.test(pointer.run_id)?pointer.run_id:null;
  if(run&&Number.isFinite(stamp)&&now-stamp<=SEAL_STALE_AFTER_MS)return {status:"fresh",age_hours:Math.max(0,Math.floor((now-stamp)/36e5)),sent:0};
  const readable=run!==null&&Number.isFinite(stamp);
  const hours=readable?Math.floor((now-stamp)/36e5):null;
  const text="【排程中斷】已封存資料"+(readable?"自 "+new Date(stamp).toISOString().slice(0,16)+"Z 起已 "+hours+" 小時未更新":"無法讀取封存指標")+"，本機排程可能已停止。請查看 state/STATUS.md。";
- const key=readable?"v348:heartbeat:"+run:"v348:heartbeat:none:"+new Date(now).toISOString().slice(0,10);
- return {status:readable?"stale_pointer":"pointer_unreadable",age_hours:hours,sent:0,alert:await pushOwnerOnce(env,key,text)};
+ const key=readable?"v349:heartbeat:"+run+":"+new Date(stamp+SEAL_STALE_AFTER_MS).toISOString().slice(0,13)
+   :"v349:heartbeat:none:"+new Date(now).toISOString().slice(0,10);
+ return {status:readable?"stale_pointer":readFailed?"kv_read_failed":"pointer_unreadable",age_hours:hours,sent:0,alert:await pushOwnerOnce(env,key,text)};
 }
 /** Dispatch one hour after UTC 01/09/17 sealed publication. */
 export async function scheduledV342Sec(

@@ -107,10 +107,12 @@ def verify_worker_binding(root:Path)->None:
         vars=cfg["vars"]
         namespaces=cfg["kv_namespaces"]
         matches=[item for item in namespaces if item.get("binding")=="PUBLIC_CACHE"]
-        required_crons=["0 2 * * *","0 10 * * *","0 18 * * *"]
+        slot_crons=["0 2 * * *","0 10 * * *","0 18 * * *"]
+        # v3.4.9: the 4th hourly heartbeat cron is accepted; the 3-slot v3.4.8 config stays valid for a rollback
+        required_crons=[slot_crons,slot_crons+["40 * * * *"]]
         if (cfg.get("main")!="src/v213/v342-production-worker.ts" or
             len(matches)!=1 or matches[0].get("id")!=sync.NS or
-            cfg.get("triggers",{}).get("crons")!=required_crons or
+            cfg.get("triggers",{}).get("crons") not in required_crons or
             vars.get("V342_SEC_ONLY_MODE")!="true" or
             vars.get("GENERAL_QA_ENABLED")!="false" or
             vars.get("FREE_RELAY_ENABLED")!="false"):

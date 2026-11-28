@@ -128,7 +128,7 @@ class C2CycleRunnerTests(unittest.TestCase):
    self.assertFalse(hasattr(cycle,name),name)
 class B51WorkerBindingTests(unittest.TestCase):
  """R01C-01: preserved live access mode and push flag are accepted; any other drift is denied."""
- def cfg(self,access="absent",push="absent",gate=True,**over):
+ def cfg(self,access="absent",push="absent",gate=True,crons=("0 2 * * *","0 10 * * *","0 18 * * *"),**over):
   v={"V342_SEC_ONLY_MODE":"true","GENERAL_QA_ENABLED":"false","FREE_RELAY_ENABLED":"false"}
   if access!="absent":v["V213_LINE_ACCESS_MODE"]=access
   if push!="absent":v["V21_SCHEDULED_PUSH_ENABLED"]=push
@@ -136,7 +136,7 @@ class B51WorkerBindingTests(unittest.TestCase):
   lines=['main = "src/v213/v342-production-worker.ts"','[vars]']+[k+" = "+repr(val).replace("'",'"') for k,val in v.items()]
   lines+=["","[[kv_namespaces]]","binding = \"PUBLIC_CACHE\"","id = \""+cycle.sync.NS+"\""]
   if gate:lines+=["","[[durable_objects.bindings]]","name = \"V213_FRIEND_QA_GATE\"","class_name = \"V213FriendQaGate\""]
-  lines+=["","[triggers]","crons = [\"0 2 * * *\", \"0 10 * * *\", \"0 18 * * *\"]",""]
+  lines+=["","[triggers]","crons = ["+", ".join('"'+c+'"' for c in crons)+"]",""]
   return chr(10).join(lines)
  def check(self,text):
   with TemporaryDirectory() as d:
@@ -151,6 +151,12 @@ class B51WorkerBindingTests(unittest.TestCase):
   self.check(self.cfg("absent","absent",gate=False))
  def test_all_friends_without_friend_gate_denied(self):
   with self.assertRaises(cycle.CycleDenied):self.check(self.cfg("all_friends","false",gate=False))
+ def test_heartbeat_cron_accepted_and_three_cron_rollback_valid(self):
+  three=("0 2 * * *","0 10 * * *","0 18 * * *")
+  self.check(self.cfg("owner_only","true",crons=three+("40 * * * *",)))
+  self.check(self.cfg("owner_only","true",crons=three))
+  for bad in (three+("41 * * * *",),three+("40 * * * *","40 * * * *"),("40 * * * *",)+three,three[:2]+("40 * * * *",)):
+   with self.assertRaises(cycle.CycleDenied):self.check(self.cfg("owner_only","true",crons=bad))
  def test_real_mismatches_still_denied(self):
   for text in (self.cfg("ALL_FRIENDS","false"),self.cfg("owner_only","yes"),
                self.cfg("owner_only","false",V342_SEC_ONLY_MODE="false"),

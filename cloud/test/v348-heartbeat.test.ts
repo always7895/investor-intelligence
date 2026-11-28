@@ -69,6 +69,22 @@ describe("heartbeat on the sealed pointer age", () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect((await scheduledV342Sec(unpaired, "5 5 * * *", NOW)).status).toBe("unsupported_cron");
   });
+  it("v3.4.9: a KV read failure is named and pushes at most once per UTC day; a stale episode is keyed by run id and its first-stale hour", async () => {
+    const send = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", withPushPreflight(send));
+    const env = makeEnv(); await pair(env);
+    env.PUBLIC_CACHE = { get: async () => { throw new Error("KV_DOWN"); }, put: async () => {} };
+    expect(await scheduledV342Sec(env, HEARTBEAT_CRON, NOW)).toMatchObject({ status: "kv_read_failed", alert: "alert_sent" });
+    for (let h = 1; h < 6; h++) expect((await scheduledV342Sec(env, HEARTBEAT_CRON, NOW + h * HOUR)).alert).toBe("alert_duplicate");
+    expect(send).toHaveBeenCalledTimes(1);
+    const env2 = makeEnv(); await pair(env2);
+    await pointer(env2, NOW - 10 * HOUR);
+    const keys: string[] = [];
+    const ns = env2.V213_BROADCAST_DEDUPE; const idFromName = ns.idFromName.bind(ns);
+    ns.idFromName = (k: string) => { keys.push(k); return idFromName(k); };
+    await scheduledV342Sec(env2, HEARTBEAT_CRON, NOW);
+    expect(keys[0]).toBe("v349:heartbeat:20261128T020000Z-abcdefabcde4:2026-11-28T11");   // promoted 02:40 + 9 h
+  });
   it("the production wrangler template lists the heartbeat cron beside the three slot crons", () => {
     const toml = readFileSync(resolve(__dirname, "../wrangler.v342.production.template.toml"), "utf-8");
     expect(toml).toContain(`crons = ["0 2 * * *", "0 10 * * *", "0 18 * * *", "${HEARTBEAT_CRON}"]`);
