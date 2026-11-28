@@ -9,11 +9,12 @@ never depends on this block.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 MOVES_SHOWN = 8
+ROTATION_MAX_AGE = timedelta(days=21)   # the weekly universe job refreshes the cache; older than three weeks means the job is dead, not that the ranks held
 
 
 def l13f(root: Path, now: datetime, path: Path | None = None) -> tuple[dict[str, Any] | None, str]:
@@ -43,6 +44,32 @@ def l13f(root: Path, now: datetime, path: Path | None = None) -> tuple[dict[str,
                 "panel": {"ok": panel.get("filers_ok"), "total": panel.get("filers_total")}, "recon": recon,
                 "regime_review": (doc.get("regime") or {}).get("review_overdue")}, "OK"
     except Exception as error:  # a cache that parses to anything unexpected is no block, named by its exception
+        return None, f"CACHE_INVALID:{type(error).__name__}"
+
+
+def rotation(root: Path, now: datetime, path: Path | None = None) -> tuple[dict[str, Any] | None, str]:
+    """v3.4.8 (5b): (block, reason) of the T11b rotation lists: the last complete re-rank of the all-SEC Top20 (label [ticker, rank, move, reason]) and of the
+    BLS industries ([id, name, rank, move, reason]), with the proxy label while the anchor audit has not passed. Never raises."""
+    try:
+        source = path or root / "data" / "cache" / "sec_universe" / "latest.json"
+        if not source.is_file():
+            return None, "CACHE_MISSING"
+        doc = json.loads(source.read_bytes().decode("utf-8"))
+        collected = datetime.strptime(doc["collected_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        if not timedelta(minutes=-5) <= now - collected <= ROTATION_MAX_AGE:
+            return None, "STALE_UNIVERSE_CACHE"
+        rot = doc["payload"].get("rotation")
+        companies = (rot or {}).get("companies") or {}
+        if not companies.get("rows"):
+            return None, "NO_COMPLETE_ROTATION"
+        import sec_universe_t11a as t11
+        label = t11.gate({}, (doc["payload"].get("receipt") or {}).get("anchor_audit") or {})["label"]   # F05 from the stored audit, so a cache older than the label code is still labelled
+        line = lambda r: [r["rank"], r["move"], r["reason_zh"]]   # noqa: E731
+        industries = (rot.get("industries") or {}).get("rows") or []
+        return {"v": 1, "q": companies["quarter"], "label": label,
+                "co": [[str(r["label"]).upper(), *line(r)] for r in companies["rows"][:20]],
+                "ind": [[r["id"], str(r["label"])[:40], *line(r)] for r in industries[:10]]}, "OK"
+    except Exception as error:
         return None, f"CACHE_INVALID:{type(error).__name__}"
 
 

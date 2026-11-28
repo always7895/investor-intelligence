@@ -73,6 +73,13 @@ export interface Top20Estimate {
   rev: [number, string, number] | null; ord: [number, string, number] | null; px: ["QUOTED" | "無報價情境", number] | null;
 }
 
+/** v3.4.8 (5b): T11b quarterly rotation, [ticker, rank, move, reason] of the all-SEC Top20 and [id, name, rank, move, reason] of the BLS industries;
+ * `label` (the SEC-score proxy note) is set until the anchor audit passes. Absent on v3.4.7 seals. */
+export interface V345Rotation {
+  v: 1; q: string; label: string | null;
+  co: Array<[string, number, string, string]>; ind: Array<[string, string, number, string, string]>;
+}
+
 export interface V345Top20ViewModel {
   schema: typeof VM_TOP20_SCHEMA;
   generated_at: string;
@@ -89,6 +96,7 @@ export interface V345Top20ViewModel {
     sec_annual_retrieved_at: string;
   };
   rows: V345Top20ViewModelRow[];
+  rot?: V345Rotation;
 }
 
 export interface V345CompanyCardViewModel {
@@ -156,6 +164,14 @@ const isValidZh = (v: unknown): v is [string, string] | null =>
     && v[0].length > 0 && v[0].length <= 40 && v[1].length > 0 && v[1].length <= 24);
 const isOptionShard = (v: unknown): v is string | null =>
   v === null || (typeof v === "string" && OPTION_SHARD_SET.has(v));
+const MOVE = /^(?:NEW|=|[+-]\d{1,3})$/;
+const txt = (v: unknown, max: number) => typeof v === "string" && v.length > 0 && v.length <= max;
+const validRotation = (r: unknown): r is V345Rotation => isObj(r) && r.v === 1 && typeof r.q === "string" && /^\d{4}Q[1-4]$/.test(r.q)
+  && (r.label === null || txt(r.label, 40))
+  && Array.isArray(r.co) && r.co.length <= 20 && r.co.every(e => Array.isArray(e) && e.length === 4 && typeof e[0] === "string" && TICKER.test(e[0])
+    && Number.isSafeInteger(e[1]) && e[1] >= 1 && e[1] <= 20 && typeof e[2] === "string" && MOVE.test(e[2]) && txt(e[3], 40))
+  && Array.isArray(r.ind) && r.ind.length <= 10 && r.ind.every(e => Array.isArray(e) && e.length === 5 && txt(e[0], 40) && txt(e[1], 40)
+    && Number.isSafeInteger(e[2]) && e[2] >= 1 && e[2] <= 10 && typeof e[3] === "string" && MOVE.test(e[3]) && txt(e[4], 40));
 const isPct = (v: unknown) => v === undefined || (isFiniteNum(v) && v > -100 && v < 100_000);
 const validQuote = (q: unknown): q is V345Quote => isObj(q) && isFiniteNum(q.p) && q.p > 0 && typeof q.c === "string" && /^[A-Z]{3}$/.test(q.c)
   && isDay(q.d) && (q.mc === undefined || (isFiniteNum(q.mc) && q.mc > 0)) && isPct(q.r6) && isPct(q.r1);
@@ -234,6 +250,8 @@ export function parseV345Top20ViewModel(
     cleanQuote(row);
     seen.add(row.ticker);
   }
+  // an invalid rotation block is dropped, never fatal
+  if (input.rot !== undefined && !validRotation(input.rot)) delete input.rot;
   return input as unknown as V345Top20ViewModel;
 }
 
@@ -383,6 +401,20 @@ export function quoteLines(x: { q?: V345Quote; nq?: string }, fallback: string):
     footnote("日收盤價，非即時；報酬依還原收盤計算；來源為非官方日線"),
   ];
 }
+const MOVE_TEXT = (m: string) => m === "NEW" ? "新進" : m === "=" ? "持平" : m.startsWith("+") ? `上升${m.slice(1)}` : `下降${m.slice(1)}`;
+/** The one rotation line of a Top20 row (rank in the quarterly all-SEC list, its move and the reason), or null when the name is not in that list. */
+export function rotationLine(rot: V345Rotation | undefined, ticker: string): string | null {
+  const e = rot?.co.find(c => c[0] === ticker);
+  return !rot || !e ? null : `輪替榜 ${rot.q} #${e[1]}（${MOVE_TEXT(e[2])}）${e[3]}${rot.label ? `｜${rot.label}` : ""}`;
+}
+/** The lines under the macro Top5: the reason each overview industry holds or moved its rotation rank (nothing without a sealed rotation). */
+export function rotationIndustryLines(rot: V345Rotation | undefined, industries: ReadonlyArray<{ industry_id: string; industry_name: string }>): string[] {
+  if (!rot || rot.ind.length === 0) return [];
+  return [`產業輪替 ${rot.q}（季度重排，名次變動需達門檻）`, ...industries.map(i => {
+    const e = rot.ind.find(r => r[0].toLowerCase() === String(i.industry_id).toLowerCase());
+    return `${i.industry_name.split(" (")[0]}：${e ? `輪替榜 #${e[2]}（${MOVE_TEXT(e[3])}）${e[4]}` : "未列入輪替榜"}`;
+  })];
+}
 const QUOTE_DISCLOSURE = "價格／報酬／市值：日收盤（非即時，非官方來源）";
 const withQuoteDisclosure = (lines: string[], quoted: boolean) => lines.map(d => quoted && d === DISCLOSURE[0] ? QUOTE_DISCLOSURE : d);
 
@@ -447,6 +479,7 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
         labelValue("10-K 申報日", x.filed),
         labelValue("財務期間終點", x.period_end),
         ...quoteLines(x, x.est ? "NO_QUOTE（無已核准即時報價；預估用日收盤 P/S）" : "NO_QUOTE（無已核准來源）"),
+        ...(rotationLine(vm.rot, x.ticker) ? [footnote(rotationLine(vm.rot, x.ticker)!)] : []),
         ...(x.net_income_margin === null ? [footnote("淨利率：未取得相符 SEC 分子")] : []),
         ...(x.est ? [footnote(top20EstimateLine(x.est))] : []),
       ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),

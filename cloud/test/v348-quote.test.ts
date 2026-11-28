@@ -93,7 +93,8 @@ describe("v3.4.7 <-> v3.4.8 payload contract", () => {
       prior_annual_revenue_usd: 9e8, filed: "2026-08-01", period_end: "2026-06-30", price_state: "NO_QUOTE", has_option_card: false, option_shard: null, name_zh: null, ...extra });
     const now = T0 + 60_000;
     for (const [extra, label] of [[{}, "v3.4.7 body"], [Q, "v3.4.8 body with q"], [NQ, "v3.4.8 body with nq"]] as const) {
-      const body = { ...base, rows: Array.from({ length: 20 }, (_, i) => row(i + 1, extra)) };
+      const rot = { v: 1, q: "2026Q3", label: null, co: [["T1", 1, "NEW", "首次排名"]], ind: [["alpha", "Synthetic alpha", 1, "NEW", "首次排名"]] };   // 5b: additive top-level block
+      const body = { ...base, rot, rows: Array.from({ length: 20 }, (_, i) => row(i + 1, extra)) };
       expect(parseTop20Ref(JSON.parse(JSON.stringify(body)), sha, now), `ref reads ${label}`).not.toBeNull();
       expect(parseV345Top20ViewModel(JSON.parse(JSON.stringify(body)), sha, now), `cur reads ${label}`).not.toBeNull();
       const card = { ticker: "AAOI", state: "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS", price_state: "NO_QUOTE", has_option_card: false, option_shard: null, name_zh: null, rank: null,

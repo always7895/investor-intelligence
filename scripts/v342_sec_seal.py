@@ -226,7 +226,8 @@ def main():
     opt_lazy=option_lazy(report,utc)
     prices=price_doc(utc)
     l13f,l13f_reason=blocks347.l13f(SCRATCH,utc) if cadence.v346_flag("V347_SEAL_EXTRAS") else (None,"FLAG_OFF")   # v3.4.7: additive 13F block inside the Top20 view model (no new blob); never raises
-    extras={} if l13f is None else {"l13f":l13f}
+    rot,rot_reason=blocks347.rotation(SCRATCH,utc) if cadence.v346_flag("V347_SEAL_EXTRAS") else (None,"FLAG_OFF")   # v3.4.8: T11b rotation reasons (additive, same blob, dropped before the row estimates)
+    extras={**({} if l13f is None else {"l13f":l13f}),**({} if rot is None else {"rot":rot})}
     quotes=vm_builder.quote_map(prices,[str(row["ticker"]) for row in report["universe"]],utc) if cadence.v346_flag("V346_SEAL_PRICES") else None   # v3.4.8: sealed T05 quote per Top20 row and company card (additive; a v3.4.7 Worker ignores it and shows NO_QUOTE)
     vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices),extras,quotes)
     price_blobs=price_lazy(utc,doc=prices) if cadence.v346_flag("V346_SEAL_PRICES") else {}
@@ -240,5 +241,5 @@ def main():
     OUT.mkdir(parents=True,exist_ok=True)
     (OUT/"v342-seal-latest.json").write_text(jd(latest)+chr(10),encoding="utf-8")
     print(json.dumps({"status":"SEALED_OFFLINE_HOLD","eager":len(pub.OBJECT_KEYS)+1,
-                      "local_objects":count,"option_keys":len(opt_lazy),"view_model_keys":len(vm_lazy),"l13f":l13f_reason,"real_puts":0}))
+                      "local_objects":count,"option_keys":len(opt_lazy),"view_model_keys":len(vm_lazy),"l13f":l13f_reason,"rot":rot_reason,"real_puts":0}))
 if __name__=="__main__":main()

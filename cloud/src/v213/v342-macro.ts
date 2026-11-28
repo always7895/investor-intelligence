@@ -15,6 +15,7 @@ import { pinPublicSnapshot } from "./public-snapshot";
 import { LINE_THEME as T, chip, detailsButton, disclosureLine, divider, footnote, footerStyle, headerStyle, menuAction, menuBox,
   menuText, railTitle, shortAltText, uiBox, uiText } from "./line-theme";
 import { v213PublicLineAnswer } from "./rich-menu";
+import { loadSealedTop20ViewModel, rotationIndustryLines, type V345Rotation } from "./v345-view-models";
 import type { V342GrowthReport } from "./v342-sec-growth";
 
 type Env = StorageEnv & { V21_TOP20_MAX_AGE_SECONDS?: string; V213_LINE_PRESENTATION?: string };
@@ -99,6 +100,22 @@ function appendRotationBasis(messages: LineOutboundMessage[], basisAsOf: string 
   return cloned;
 }
 
+/** v3.4.8 (5b): the rotation reason lines under the Top5 overview (a clone; text answers get them first, Flex gets footnotes). */
+function appendLines(messages: LineOutboundMessage[], lines: string[], isText: boolean): LineOutboundMessage[] {
+  if (lines.length === 0) return messages;
+  const cloned = JSON.parse(JSON.stringify(messages)) as LineOutboundMessage[];
+  if (isText) {
+    const first = cloned[0] as { type: string; text?: string } | undefined;
+    if (first?.type === "text" && typeof first.text === "string") first.text = `${first.text}\n${lines.join("\n")}`;
+  } else {
+    const first = cloned[0] as { type: string; contents?: { contents?: Array<{ body?: { contents?: unknown[] } }> } } | undefined;
+    const bodyContents = first?.contents?.contents?.[0]?.body?.contents;
+    if (Array.isArray(bodyContents)) bodyContents.push(divider(), ...lines.map((line, i) => i === 0 ? uiText(line, "xs", T.muted, { weight: "bold" }) : footnote(line)));
+  }
+  assertLineMessages(cloned);
+  return cloned;
+}
+
 function buildDistributionMessages(report: V342GrowthReport, isText: boolean): LineOutboundMessage[] {
   const layers = new Map<string, string[]>();
   for (const row of report.ranks) layers.set(row.original_layer, [...(layers.get(row.original_layer) ?? []), row.ticker]);
@@ -153,10 +170,13 @@ function buildDistributionMessages(report: V342GrowthReport, isText: boolean): L
   return messages;
 }
 
-export async function loadV342MacroSnapshot(env: Env): Promise<{ doc: Record<string, unknown> | null; asOf: string | null; basisAsOf: string | null }> {
+export async function loadV342MacroSnapshot(env: Env): Promise<{ doc: Record<string, unknown> | null; asOf: string | null; basisAsOf: string | null; rot?: V345Rotation }> {
   const view = await pinPublicSnapshot(env);
   const doc = await loadFreshMacroDocument({ ...env, V21_TOP20_MAX_AGE_SECONDS: V342_MACRO_MAX_AGE_SECONDS }, view);
-  if (doc) return { doc, asOf: typeof doc.generated_at === "string" ? doc.generated_at : null, basisAsOf: rotationAsOf(doc) };
+  if (doc) {
+    const rot = (await loadSealedTop20ViewModel(view).catch(() => null))?.rot;   // 5b: never blocks the macro answer
+    return { doc, asOf: typeof doc.generated_at === "string" ? doc.generated_at : null, basisAsOf: rotationAsOf(doc), ...(rot ? { rot } : {}) };
+  }
   let asOf: string | null = null;
   let basisAsOf: string | null = null;
   try {
@@ -196,7 +216,7 @@ export async function v342MacroLineAnswer(
     if (!report) return buildV342MacroUnavailableMessages("ABSENT", null, isText, "當輪 SEC Top20 產業分布", "當輪產業分布");
     return buildDistributionMessages(report, isText);
   }
-  const { doc, asOf, basisAsOf } = await loadV342MacroSnapshot(env);
+  const { doc, asOf, basisAsOf, rot } = await loadV342MacroSnapshot(env);
   if (kind.kind === "card" || kind.kind === "deep") {
     let entry: unknown = null;
     if (doc) {
@@ -224,12 +244,12 @@ export async function v342MacroLineAnswer(
   if (state.overview.industries.length === 0) {
     return buildV342MacroUnavailableMessages("NOT_QUALIFIED", state.overview.generated_at, isText, `合格產業 ${state.overview.qualified_count}/5`);
   }
-  const overview = appendRotationBasis(
+  const overview = appendLines(appendRotationBasis(
     isText ? buildMacroTop5OverviewText(state.overview) : buildMacroTop5OverviewFlex(state.overview),
     basisAsOf,
     state.overview.generated_at,
     isText,
-  );
+  ), rotationIndustryLines(rot, state.overview.industries), isText);
   if (kind.kind !== "explosion") return overview;
   const combined = [{ type: "text", text: EXPLOSION_NOTE } as LineOutboundMessage, ...overview];
   assertLineMessages(combined);

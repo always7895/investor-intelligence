@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { asKv, MemoryKv } from "./fake-kv";
 import { sealUnboundReport } from "./sealed-report-migration";
 import { SNAPSHOT_SEAL_KEY } from "../src/v213/snapshot-seal";
+import { MACRO_PRODUCT_KEY } from "../src/v213/macro-industry-product";
 import { sha256Hex, VM_COMPANY_KEY, VM_COMPANY_SCHEMA, VM_TOP20_KEY, VM_TOP20_SCHEMA } from "../src/v213/v345-view-models";
 
 type Doc = Record<string, any>;
@@ -20,7 +21,7 @@ function freshReport(): Doc {
   return r;
 }
 
-function buildVmBodies(report: Doc, reportSha: string, quotes: Record<string, Doc> = {}) {
+function buildVmBodies(report: Doc, reportSha: string, quotes: Record<string, Doc> = {}, rot?: unknown) {
   const top20 = {
     schema: VM_TOP20_SCHEMA,
     generated_at: report.generated_at,
@@ -53,6 +54,7 @@ function buildVmBodies(report: Doc, reportSha: string, quotes: Record<string, Do
       name_zh: row.ticker === "AAOI" ? ["應用光電", "ZHWIKI"] : null,
       ...(quotes[row.ticker] ?? {}),
     })),
+    ...(rot ? { rot } : {}),
   };
   const rankMap = new Map<string, Doc>(report.ranks.map((r: Doc) => [r.ticker, r]));
   const cards: Record<string, any> = {};
@@ -90,7 +92,7 @@ function buildVmBodies(report: Doc, reportSha: string, quotes: Record<string, Do
   return { top20: JSON.stringify(top20), company: JSON.stringify(company) };
 }
 
-export async function sealedEnvWithViewModels(opts: { tamperSha?: boolean; omitVm?: boolean; quotes?: Record<string, Doc>; real?: { report: string; top20: string; company: string } } = {}) {
+export async function sealedEnvWithViewModels(opts: { tamperSha?: boolean; omitVm?: boolean; quotes?: Record<string, Doc>; rot?: unknown; macro?: unknown; real?: { report: string; top20: string; company: string } } = {}) {
   const kv = new MemoryKv();
   const reportObj = opts.real ? JSON.parse(opts.real.report) as Doc : freshReport();
   const reportText = opts.real ? opts.real.report : JSON.stringify(reportObj);
@@ -100,13 +102,18 @@ export async function sealedEnvWithViewModels(opts: { tamperSha?: boolean; omitV
 
   if (!opts.omitVm) {
     const reportSha = opts.tamperSha ? "0".repeat(64) : await sha256Hex(reportText);
-    const { top20, company } = opts.real ?? buildVmBodies(reportObj, reportSha, opts.quotes);
+    const { top20, company } = opts.real ?? buildVmBodies(reportObj, reportSha, opts.quotes, opts.rot);
     const sealKey = `snapshot:${RUN}:${SNAPSHOT_SEAL_KEY}`;
     const seal = JSON.parse(kv.values.get(sealKey)!);
     for (const [logical, body] of [[VM_TOP20_KEY, top20], [VM_COMPANY_KEY, company]] as const) {
       const digest = await sha256Hex(body);
       seal.objects[logical] = { sha256: digest, utf8_bytes: new TextEncoder().encode(body).byteLength };
       kv.values.set(`blob:v1:${digest}`, body);
+    }
+    if (opts.macro) {   // the macro overview rides in the same seal (eager object, as in macro-freshness-fixture)
+      const raw = JSON.stringify(opts.macro);
+      seal.objects[MACRO_PRODUCT_KEY] = { sha256: await sha256Hex(raw), utf8_bytes: new TextEncoder().encode(raw).byteLength };
+      kv.values.set(`snapshot:${RUN}:${MACRO_PRODUCT_KEY}`, raw);
     }
     const sealText = JSON.stringify(seal);
     kv.values.set(sealKey, sealText);
