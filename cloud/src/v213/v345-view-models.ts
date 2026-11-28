@@ -373,7 +373,7 @@ export function estimateLines(e: EstimateLadders): unknown[] {
   if (x.v === null) out.push(labelValue("股價成長預估", `無預估：${x.reason}（覆蓋 ${e.cov.px[0]}/${e.cov.px[1]}）`));
   else {
     const tri = (t: number[]) => t.map(pctS).join(" / ");
-    out.push(labelValue("股價成長預估", x.v === "QUOTED" ? `${x.label}（熊/基/牛）` : "無報價情境（固定倍數；熊/基/牛為營收回測帶）", { weight: "bold" }));
+    out.push(labelValue("股價成長預估", x.v === "QUOTED" ? `${x.label}（熊/基/牛）` : x.why === "PS_HISTORY_SHORT" ? "固定倍數（有報價但P/S歷史不足；熊/基/牛為營收回測帶）" : "無報價情境（固定倍數；熊/基/牛為營收回測帶）", { weight: "bold" }));
     out.push(footnote(`6M ${tri(x.h6!)}｜12M ${tri(x.h12!)}｜僅百分比`));
     out.push(footnote(`as of ${x.as_of}｜${bandText(x.band!)}｜覆蓋 ${e.cov.px[0]}/${e.cov.px[1]}`));
   }

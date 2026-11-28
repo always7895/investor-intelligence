@@ -1,5 +1,5 @@
 """v3.4.8 8b PS_HISTORY_SHORT: the capturer cohort's companyfacts are fetched first (the P/S band needs 2 y of quarters, not the 4 sealed ones),
-and a P/S band too wide to show falls back to the constant-multiple variant instead of no number. Synthetic data, no network."""
+and (R1 F03) a P/S band too wide to show is rejected with its reason. Synthetic data, no network."""
 from __future__ import annotations
 
 import json
@@ -67,24 +67,19 @@ class CohortFirst(unittest.TestCase):
             self.assertEqual(res["cached_count"], 2)
 
 
-class SpreadFallback(unittest.TestCase):
+class SpreadReject(unittest.TestCase):
     def inp(self):
         qs, rows = pg.PriceGrowth.long_series(drift=0.01)
         return one(quarters=qs, price={"last": rows[-1][1], "ccy": "USD", "closes": rows, "shares_common": 1e9})
 
-    def test_a_band_too_wide_to_show_falls_back_to_the_constant_multiple_with_its_reason(self):
-        quoted = run(self.inp())["px"]
-        self.assertEqual(quoted["v"], "QUOTED")
-        spread = quoted["h12"][2] - quoted["h12"][0]
-        flat = run(one())["px"]
-        flat_spread = flat["h12"][2] - flat["h12"][0]
-        self.assertLess(flat_spread, spread)
-        with mock.patch.object(el, "PX_SPREAD_MAX", (spread + flat_spread) / 2):
-            px = run(self.inp())["px"]
-        self.assertEqual((px["v"], px["why"], px["label"]), ("無報價情境", "PS_SPREAD_WIDE", "固定倍數"))
-        self.assertLessEqual(px["h12"][2] - px["h12"][0], (spread + flat_spread) / 2)
-        with mock.patch.object(el, "PX_SPREAD_MAX", -1.0):                     # both variants too wide: no number, the old reason
+    def test_a_band_too_wide_to_show_is_rejected_with_its_reason_and_no_narrower_fallback(self):
+        spread = run(self.inp())["px"]["h12"][2] - run(self.inp())["px"]["h12"][0]
+        with mock.patch.object(el, "PX_SPREAD_MAX", spread - 1):
             self.assertEqual(run(self.inp())["px"], {"v": None, "reason": el.PX_SPREAD_REASON})
+
+    def test_a_quoted_name_with_short_history_does_not_say_no_quote(self):
+        short = run(one(price={"last": 100.0, "ccy": "USD", "closes": pg.PriceGrowth.long_series(drift=0.01)[1][-20:], "shares_common": 1e9}))["px"]
+        self.assertEqual((short["why"], short["band"]["why"]), ("PS_HISTORY_SHORT", "P/S歷史不足，無股價回測"))
 
 
 if __name__ == "__main__":

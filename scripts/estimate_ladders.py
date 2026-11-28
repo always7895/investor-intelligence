@@ -456,26 +456,22 @@ def price_growth(inp: Mapping[str, Any], rev: Mapping[str, Any]) -> dict[str, An
     sr = b / d if b and d else 1.0
     rel = ps_relative(inp, ttm)
     why = None if rel else ("NO_QUOTE" if not isinstance(inp.get("price"), Mapping) else "PS_HISTORY_SHORT")
-    for attempt in (0, 1):
-        if rel:
-            mult = [_pct(rel, 25), _pct(rel, 50), _pct(rel, 75)]
-            variant = "QUOTED"
-        else:  # constant multiple; the spread is the revenue method's own backtested error
-            e = (rev["band"]["pct"] or 0) / 100
-            mult = [1 - e, 1.0, 1 + e]
-            variant = "無報價情境"
-        ps = ps_now_usd(inp, ttm) if rel else None
-        h6, h12 = [sig((ratio[6] * m * sr - 1) * 100) for m in mult], [sig((ratio[12] * m * sr - 1) * 100) for m in mult]
-        if not PX_BASE_RANGE[0] <= h12[1] <= PX_BASE_RANGE[1]:   # a number outside the model is not shown at all
-            return {"v": None, "reason": PX_RANGE_REASON}
-        if h12[2] - h12[0] <= PX_SPREAD_MAX:
-            break
-        if not rel or attempt:
-            return {"v": None, "reason": PX_SPREAD_REASON}
-        rel, why = None, "PS_SPREAD_WIDE"   # 8b: a P/S band too wide to show falls back to the constant multiple (own label) instead of no number
+    if rel:
+        mult = [_pct(rel, 25), _pct(rel, 50), _pct(rel, 75)]
+        variant = "QUOTED"
+    else:  # constant multiple; the spread is the revenue method's own backtested error
+        e = (rev["band"]["pct"] or 0) / 100
+        mult = [1 - e, 1.0, 1 + e]
+        variant = "無報價情境"
+    ps = ps_now_usd(inp, ttm) if rel else None
+    h6, h12 = [sig((ratio[6] * m * sr - 1) * 100) for m in mult], [sig((ratio[12] * m * sr - 1) * 100) for m in mult]
+    if not PX_BASE_RANGE[0] <= h12[1] <= PX_BASE_RANGE[1]:   # a number outside the model is not shown at all
+        return {"v": None, "reason": PX_RANGE_REASON}
+    if h12[2] - h12[0] > PX_SPREAD_MAX:   # R1 F03: no narrower fallback; a rejected band stays rejected with its reason
+        return {"v": None, "reason": PX_SPREAD_REASON}
     bt = px_backtest(inp) if rel else None   # the band is the price method's own backtest error, never the revenue band
     band = ({"pct": bt["pct"], "n": bt["n"], "scope": "股價自身3年回測", "h": "12M"} if bt
-            else {"pct": None, "n": 0, "scope": None, "h": "12M", "why": "股價回測樣本不足" if rel else "無報價，無股價回測"})
+            else {"pct": None, "n": 0, "scope": None, "h": "12M", "why": "股價回測樣本不足" if rel else "無報價，無股價回測" if why == "NO_QUOTE" else "P/S歷史不足，無股價回測"})
     return {
         "v": variant, "why": why, "sr": sig(sr, 4), "sr_ok": bool(b and d), "ps": None if ps is None else sig(ps),
         "adr": adr_ratio(str(inp.get("symbol", ""))) if (inp.get("price") or {}).get("is_ads") else None,

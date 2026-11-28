@@ -82,6 +82,13 @@ describe("estimate_ladders block", () => {
     expect(JSON.stringify(estimateLines(blocks.POET as any))).toContain("無預估：");
   });
 
+  it("R1 F03: a quoted name with short P/S history says so instead of 無報價", () => {
+    const b = clone(blocks.MU); b.px.v = "無報價情境"; b.px.why = "PS_HISTORY_SHORT"; b.px.label = "固定倍數";
+    const text = JSON.stringify(estimateLines(b));
+    expect(text).toContain("有報價但P/S歷史不足");
+    expect(text).not.toContain("無報價情境");
+  });
+
   it("drops an invalid block instead of failing the card, and a v3.4.5 card without it is unchanged", () => {
     const bad = clone(blocks.MU); bad.px.h6 = [1, 2];
     const dropped = parseV345CompanyViewModel(shardWith(bad), SHA, NOW)!;
