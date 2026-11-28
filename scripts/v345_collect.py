@@ -916,10 +916,15 @@ def collect_nonus_revenue(
             "bases": len(bases), "targets": len(results), "requests": state["requests"], "failed": state["failed"]}
 
 
-def collect_prices_fx_job(root: Path, now: datetime, *, force: bool = False, collect: Callable[..., dict[str, Any]] | None = None) -> dict[str, Any]:
+PRICES_FX_MIN_SECONDS = 300.0
+
+
+def collect_prices_fx_job(root: Path, now: datetime, *, force: bool = False, deadline: float | None = None, clock_fn: Callable[[], float] = time.monotonic, collect: Callable[..., dict[str, Any]] | None = None) -> dict[str, Any]:
     """T05 daily job: Yahoo daily closes + ECB FX (<= 2 req/s, provider gate inside) -> data/cache/prices/latest.json, the file the seal reads."""
     spec = COLLECTOR_SPECS["prices_fx"]
     import build_t05_prices_fx as t05
+    if deadline is not None and deadline - clock_fn() < PRICES_FX_MIN_SECONDS:  # one uninterruptible provider run needs headroom inside the task deadline
+        return {"collector": "prices_fx", "status": "SKIPPED_DEADLINE"}
 
     target = _assert_inside(root, Path(root) / "data" / "cache" / "prices" / "latest.json")
     if not force and target.is_file():
@@ -1013,7 +1018,7 @@ def run_all(
             elif name == "nonus_revenue":
                 res = collect_nonus_revenue(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
             elif name == "prices_fx":
-                res = collect_prices_fx_job(root, ref_now, force=force)
+                res = collect_prices_fx_job(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
             else:
                 raise ValueError(f"UNKNOWN_COLLECTOR:{name}")
         except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as err:

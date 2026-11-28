@@ -164,6 +164,9 @@ class PricesJobAndGateTests(unittest.TestCase):
         res = offslot.run_all(self.root, collectors=("sec_companyfacts", "prices_fx"), now=NOW, deadline_seconds=-1.0)
         self.assertEqual([r["status"] for r in res["results"]], ["SKIPPED_DEADLINE"] * 2)
 
+    def test_prices_job_is_skipped_when_under_five_minutes_of_deadline_remain(self):
+        res = offslot.collect_prices_fx_job(self.root, NOW, force=True, deadline=100.0, clock_fn=lambda: 0.0, collect=lambda **kw: 1 / 0)
+        self.assertEqual(res["status"], "SKIPPED_DEADLINE")
 
 if __name__ == "__main__":
     unittest.main()
