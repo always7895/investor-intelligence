@@ -1454,6 +1454,10 @@ def main(argv: list[str] | None = None) -> int:
         sec_max_rps=args.sec_max_rps,
         force=args.force,
     )
+    if not summary.get("skipped"):  # v3.5.0 T16: local ledger + scoring of the published estimates (no network); never fails the run
+        import estimate_scorecard  # noqa: PLC0415
+
+        summary["scorecard"] = estimate_scorecard.run(root, _utc_now())
     print(json.dumps(summary, sort_keys=True, separators=(",", ":")))
     return 0 if summary["failed"] == 0 else 1
 

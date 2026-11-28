@@ -136,7 +136,8 @@ def ladder_blocks(report,now,prices=None):
         if not cadence.v346_flag("V346_SEAL_LADDERS"):return {}
         import estimate_ladders as ladders
         import ladder_inputs
-        return ladders.build_all(ladder_inputs.build_inputs(report,SCRATCH,now,prices),now.date())["blocks"]
+        import estimate_scorecard
+        return estimate_scorecard.attach(ladders.build_all(ladder_inputs.build_inputs(report,SCRATCH,now,prices),now.date())["blocks"],SCRATCH,now)   # v3.5.0 T16: scored past estimates ride in the block (`sc`)
     except Exception:
         return {}
 def nonus_lookup(report):
@@ -240,7 +241,9 @@ def main():
     prices=price_doc(utc)
     l13f,l13f_reason=blocks347.l13f(SCRATCH,utc) if cadence.v346_flag("V347_SEAL_EXTRAS") else (None,"FLAG_OFF")   # v3.4.7: additive 13F block inside the Top20 view model (no new blob); never raises
     rot,rot_reason=blocks347.rotation(SCRATCH,utc) if cadence.v346_flag("V347_SEAL_EXTRAS") else (None,"FLAG_OFF")   # v3.4.8: T11b rotation reasons (additive, same blob, dropped before the row estimates)
-    extras={**({} if l13f is None else {"l13f":l13f}),**({} if rot is None else {"rot":rot})}
+    import estimate_scorecard
+    sc=estimate_scorecard.summary(SCRATCH,utc)   # v3.5.0 T16: one Top20 line of the estimate scorecard (None until a scored.json exists)
+    extras={**({} if l13f is None else {"l13f":l13f}),**({} if rot is None else {"rot":rot}),**({} if sc is None else {"sc":sc})}
     quotes=vm_builder.quote_map(prices,[str(row["ticker"]) for row in report["universe"]],utc) if cadence.v346_flag("V346_SEAL_PRICES") else None   # v3.4.8: sealed T05 quote per Top20 row and company card (additive; a v3.4.7 Worker ignores it and shows NO_QUOTE)
     lookup=nonus_lookup(report) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.4.8 T13: reviewed non-US identity rows inside the company blob (no new blob)
     caps={t:v["q"]["mc"] for t,v in (quotes or {}).items() if "mc" in v.get("q",{})}

@@ -15,6 +15,7 @@ import {
 import { dataTimeText } from "./report-age";
 import type { V342UniverseState } from "./v342-sec-growth";
 import { badgeText, cleanBadges, cleanDeep, deepLines, type V349Deep } from "./v349-deep";
+import { scoreLines, top20ScoreLine, validCardScore, validTop20Score, type CardScore, type Top20Score } from "./v350-scorecard";
 
 export const VM_TOP20_KEY = "v213:vm:top20:v1";
 export const VM_COMPANY_KEY = "v213:vm:company:v1";
@@ -100,6 +101,8 @@ export interface V345Top20ViewModel {
   };
   rows: V345Top20ViewModelRow[];
   rot?: V345Rotation;
+  /** v3.5.0 (T16): estimate scorecard summary; absent on v3.4.9 seals. */
+  sc?: Top20Score;
 }
 
 export interface V345CompanyCardViewModel {
@@ -139,6 +142,8 @@ export interface EstimatePrice {
 export interface EstimateLadders {
   schema: "estimate-ladders-v1"; as_of: string; rev: EstimatePart; ord: EstimatePart; px: EstimatePrice;
   cov: { rev: [number, number]; ord: [number, number]; px: [number, number] };
+  /** v3.5.0 (T16): scored past estimates of this name; absent on v3.4.9 seals. */
+  sc?: CardScore;
 }
 
 export interface V345CompanyViewModelShard {
@@ -258,6 +263,7 @@ export function parseV345Top20ViewModel(
   }
   // an invalid rotation block is dropped, never fatal
   if (input.rot !== undefined && !validRotation(input.rot)) delete input.rot;
+  if (input.sc !== undefined && !validTop20Score(input.sc)) delete input.sc;
   return input as unknown as V345Top20ViewModel;
 }
 
@@ -352,6 +358,7 @@ export function parseEstimateLadders(b: unknown): EstimateLadders | null {
   if (px.v === null) { if (typeof px.reason !== "string" || px.reason.length === 0 || px.reason.length > 60) return null; }
   else if ((px.v !== "QUOTED" && px.v !== "無報價情境") || !isTriple(px.h6) || !isTriple(px.h12) || typeof px.label !== "string"
     || !isDay(px.as_of) || !isBand(px.band)) return null;
+  if (b.sc !== undefined && !validCardScore(b.sc)) delete b.sc;   // an invalid scorecard is dropped on its own
   return JSON.stringify(b).includes("$") ? null : (b as unknown as EstimateLadders);
 }
 
@@ -385,6 +392,7 @@ export function estimateLines(e: EstimateLadders): unknown[] {
     out.push(footnote(`6M ${tri(x.h6!)}｜12M ${tri(x.h12!)}｜僅百分比`));
     out.push(footnote(`as of ${x.as_of}｜${bandText(x.band!)}｜覆蓋 ${e.cov.px[0]}/${e.cov.px[1]}`));
   }
+  if (e.sc) out.push(...scoreLines(e.sc, e.rev.ccy ?? ""));
   return out;
 }
 
@@ -455,6 +463,7 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
       divider(),
       railTitle("榜單一覽", "排名｜SEC 成長分｜年度營收 YoY"),
       ...vm.rows.map((x) => uiText(`${x.rank}. ${x.ticker}｜${x.score.toFixed(2)}｜${pctSigned(x.revenue_yoy)}${x.bd ? `｜${badgeText(x.bd)}` : ""}`, "xxs", T.muted)),
+      ...(vm.sc ? [footnote(top20ScoreLine(vm.sc))] : []),
     ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
     footer: uiBox([
       detailsButton("Top20 文字版", "Top20 文字"),

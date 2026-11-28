@@ -295,6 +295,7 @@ def revenue_ladder(name: str, inp: Mapping[str, Any], as_of: date, cohorts: Mapp
     return {
         "lv": lv, "label": REV_LABELS[lv], "ccy": ccy, "m12": sig(sum(f)), "m6": sig(m6),
         "g12": sig((sum(f) / ttm - 1) * 100), "as_of": res["as_of"],
+        "an": anchor.isoformat(),   # last actual quarter end: the T16 scorecard scores the quarters after it
         "band": band(bt, name, "L5" if lv == 5 else "L4" if lv == 4 else "L3", proxy=lv <= 2),
         "_f": f, "_base": base,
     }
