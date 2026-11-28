@@ -1261,7 +1261,8 @@ def collect_sec_filings(
     spec = COLLECTOR_SPECS["sec_filings"]
     if deadline is not None and deadline - clock_fn() < SEC_FILINGS_MIN_SECONDS:
         return {"collector": "sec_filings", "status": "SKIPPED_DEADLINE"}
-    if not force and _is_fresh_for_refresh(root, "sec_filings", now, spec["refresh_hours"]):
+    fresh = load_fresh_cache(root, "sec_filings", now, max_age_hours=spec["refresh_hours"]) if spec["refresh_hours"] > 0 else None
+    if not force and fresh is not None and (fresh.get("payload") or {}).get("complete"):   # a PARTIAL run is resumed by the next slot, not skipped for the refresh window
         return {"collector": "sec_filings", "status": "SKIPPED_FRESH"}
     import corporate_actions as actions
     import sec_filings_t12 as t12
@@ -1311,7 +1312,10 @@ def collect_sec_filings(
             state["busy"] = True
             records[sym] = old[sym] if sym in old else {"st": "NOT_REACHED"}
             break
-        except (OSError, ValueError, TypeError, KeyError, UnicodeError):
+        except (OSError, ValueError, TypeError, KeyError, UnicodeError) as err:
+            if isinstance(err, TimeoutError) and str(err) == "SEC_FILINGS_BUDGET_EXHAUSTED":   # the run's request budget, not this company's failure: stop, the next run resumes
+                records[sym] = old[sym] if sym in old else {"st": "NOT_REACHED"}
+                break
             prior = old.get(sym) or {}
             fails = int(prior.get("f", 0)) + 1
             records[sym] = {**prior, "f": fails} if prior.get("u") and fails < SEC_FILINGS_FAILURES_MAX else {"st": "FETCH_FAILED", "f": fails}

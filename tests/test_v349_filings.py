@@ -114,6 +114,19 @@ class Job(JobBase):
         skipped = offslot.collect_sec_filings(self.root, NOW, fetch=self.fetch(), cache_dir=self.cache, force=True, deadline=10.0, clock_fn=lambda: 0.0)
         self.assertEqual(skipped["status"], "SKIPPED_DEADLINE")
 
+    def test_a_partial_run_is_resumed_not_skipped_and_an_exhausted_request_budget_is_a_run_stop_not_a_failure(self):
+        old = offslot.SEC_FILINGS_MAX_REQUESTS
+        offslot.SEC_FILINGS_MAX_REQUESTS = 1
+        try:
+            res = self.run_job()
+        finally:
+            offslot.SEC_FILINGS_MAX_REQUESTS = old
+        self.assertEqual((res["status"], res["failed"], res["processed"]), ("PARTIAL", 0, 1))
+        self.assertTrue(all("f" not in r for r in self.payload()["records"].values()))      # no company is charged for the run's budget
+        self.assertFalse(self.payload()["complete"])
+        self.assertEqual(self.run_job()["status"], "OK")                                      # the PARTIAL cache does not block the next run
+        self.assertEqual(self.run_job()["status"], "SKIPPED_FRESH")                           # a complete one does
+
     def test_the_job_is_in_the_collector_order_before_the_long_universe_job(self):
         self.assertIn("sec_filings", offslot.COLLECTOR_ORDER)
         self.assertLess(offslot.COLLECTOR_ORDER.index("sec_filings"), offslot.COLLECTOR_ORDER.index("sec_universe"))
