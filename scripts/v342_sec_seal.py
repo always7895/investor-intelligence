@@ -242,7 +242,8 @@ def main():
     extras={**({} if l13f is None else {"l13f":l13f}),**({} if rot is None else {"rot":rot})}
     quotes=vm_builder.quote_map(prices,[str(row["ticker"]) for row in report["universe"]],utc) if cadence.v346_flag("V346_SEAL_PRICES") else None   # v3.4.8: sealed T05 quote per Top20 row and company card (additive; a v3.4.7 Worker ignores it and shows NO_QUOTE)
     lookup=nonus_lookup(report) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.4.8 T13: reviewed non-US identity rows inside the company blob (no new blob)
-    deep=blocks349.deep_cards(SCRATCH,utc,[str(row["ticker"]) for row in report["universe"]]) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.4.9 T12: sourced deep-card block per company (additive, same blob, dropped first)
+    caps={t:v["q"]["mc"] for t,v in (quotes or {}).items() if "mc" in v.get("q",{})}
+    deep=blocks349.deep_cards(SCRATCH,utc,[str(row["ticker"]) for row in report["universe"]],caps) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.4.9 T12: sourced deep-card block per company (additive, same blob, dropped first)
     vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices),extras,quotes,lookup,deep)
     price_blobs=price_lazy(utc,doc=prices) if cadence.v346_flag("V346_SEAL_PRICES") else {}
     lazy={**opt_lazy,**vm_lazy,**price_blobs}

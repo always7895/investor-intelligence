@@ -22,24 +22,46 @@ export interface V349Deep {
   ev?: Array<[string, string, string | null, 0 | 1]>;
   ca?: [string, string, string | null, string, string | null];
   ma?: Array<[string, string, string]>;
+  atm?: V349Atm;
+}
+/** Shelf (S-3 / S-3ASR, registered ceiling), newest 424B5 (ATM flag, program size), 10-Q disclosed ATM sale and the thesis_phase block reason. */
+export interface V349Atm {
+  sh?: [string, string, string, number | null];
+  p?: [string, string, 0 | 1, number | null];
+  q?: [string, string | null, number | null, "tag" | "text", string | null];
+  ab?: [string, number | null];
 }
 
 const MA_FORMS = new Set(["425", "DEFM14A", "PREM14A", "S-4", "SC TO-T", "SC 14D9"]);
+const ATM_FLAGS = new Set(["ATM_BLOCK", "ATM_OVERHANG", "ATM_CAPACITY_UNKNOWN"]);
+const posOrNull = (v: unknown) => v === null || (isNum(v) && v > 0);
+const validAtm: Record<string, (v: unknown) => boolean> = {
+  sh: v => arr(v, 4, 4) && (v[0] === "S-3" || v[0] === "S-3ASR") && isDay(v[1]) && typeof v[2] === "string" && SEC_PATH.test(v[2]) && posOrNull(v[3]),
+  p: v => arr(v, 4, 4) && isDay(v[0]) && typeof v[1] === "string" && SEC_PATH.test(v[1]) && (v[2] === 0 || v[2] === 1) && posOrNull(v[3]),
+  q: v => arr(v, 5, 5) && isDay(v[0]) && (v[1] === null || txt(v[1], 200)) && posOrNull(v[2]) && (v[3] === "tag" || v[3] === "text") && path(v[4])
+    && (v[3] === "tag" ? v[1] === null && v[2] !== null : v[1] !== null),
+  ab: v => arr(v, 2, 2) && typeof v[0] === "string" && ATM_FLAGS.has(v[0]) && (v[1] === null || (isNum(v[1]) && v[1] >= 0 && v[1] < 1e6)),
+};
 const F13_ACTIONS = new Set(["NEW", "ADD", "TRIM", "EXIT", "UNCHANGED"]);
 const valid: Record<string, (v: unknown) => boolean> = {
   ly: v => arr(v, 2, 2) && txt(v[0], 24) && txt(v[1], 24),
   f13: v => arr(v, 4, 4) && isDay(v[0]) && typeof v[1] === "string" && F13_ACTIONS.has(v[1]) && (v[2] === null || (isNum(v[2]) && v[2] >= -1 && v[2] <= 1000)) && isNum(v[3]) && v[3] >= 0,
   ev: v => arr(v, 1, 2) && v.every(e => arr(e, 4, 4) && isDay(e[0]) && txt(e[1], 40) && path(e[2]) && (e[3] === 0 || e[3] === 1)),
+  atm: v => isObj(v) && cleanKeys(v, validAtm) > 0,
   ma: v => arr(v, 1, 2) && v.every(e => arr(e, 3, 3) && typeof e[0] === "string" && MA_FORMS.has(e[0]) && isDay(e[1]) && typeof e[2] === "string" && SEC_PATH.test(e[2])),
   ca: v => arr(v, 5, 5) && txt(v[0], 20) && txt(v[1], 20) && (v[2] === null || txt(v[2], 40)) && txt(v[3], 15) && path(v[4]),
 };
 
+/** Drops every key that is unknown or invalid; returns how many are left. */
+function cleanKeys(obj: Record<string, unknown>, rules: Record<string, (v: unknown) => boolean>): number {
+  for (const key of Object.keys(obj)) if (!rules[key] || !rules[key]!(obj[key])) delete obj[key];
+  return Object.keys(obj).length;
+}
+
 /** Drops every key that is unknown or invalid; the whole `dc` goes when nothing is left. */
 export function cleanDeep(card: { dc?: unknown }): void {
   if (card.dc === undefined) return;
-  if (!isObj(card.dc)) { delete card.dc; return; }
-  for (const key of Object.keys(card.dc)) if (!valid[key] || !valid[key]!(card.dc[key])) delete card.dc[key];
-  if (Object.keys(card.dc).length === 0) delete card.dc;
+  if (!isObj(card.dc) || cleanKeys(card.dc, valid) === 0) delete card.dc;
 }
 
 const short = (v: number) => (v >= 1e9 ? `${Number((v / 1e9).toPrecision(3))}B` : v >= 1e6 ? `${Number((v / 1e6).toPrecision(3))}M` : String(Math.round(v)));
@@ -63,6 +85,7 @@ export function deepLines(dc: V349Deep | undefined): unknown[] {
     out.push(labelValue("併購相關申報", `${form}｜${filed}`, { weight: "bold" }));
     out.push(secLink("申報原文（申報不等於交易成立）", p));
   }
+  if (dc.atm) out.push(...atmLines(dc.atm));
   if (dc.f13) {
     const [period, action, pct, value] = dc.f13;
     out.push(labelValue("13F 持倉變動（線索）", `${ACTION[action] ?? action}${pct === null ? "" : ` ${pct >= 0 ? "+" : ""}${(pct * 100).toFixed(1)}%`}｜US$ ${short(value)}`));
@@ -71,6 +94,33 @@ export function deepLines(dc: V349Deep | undefined): unknown[] {
   for (const [date, headline, p, reviewed] of dc.ev ?? []) {
     out.push(footnote(`${date}｜${headline}｜${reviewed ? "已審核" : "內容待查"}`));
     if (p) out.push(secLink("公告原文", p));
+  }
+  return out;
+}
+
+const AB_TEXT = (flag: string, pct: number | null) => flag === "ATM_BLOCK" ? `ATM 計畫規模達市值 ${pct}%（門檻 50%）：thesis_phase 阻擋進場`
+  : flag === "ATM_OVERHANG" ? `ATM 計畫規模達市值 ${pct}%（門檻 5%）：稀釋壓力`
+  : "有 ATM，但計畫規模或市值缺資料：不視為安全";
+
+/** ATM lines: the shelf ceiling and the latest 424B5 are registrations, not sales; only the 10-Q line states what was sold, in the company's own words or tag. */
+function atmLines(a: V349Atm): unknown[] {
+  const out: unknown[] = [];
+  if (a.ab) out.push(labelValue("ATM 稀釋", AB_TEXT(a.ab[0], a.ab[1] === null ? null : Number(a.ab[1].toFixed(1))), { weight: "bold" }));
+  if (a.sh) {
+    const [form, filed, p, cap] = a.sh;
+    out.push(labelValue("貨架註冊", `${form}｜${filed}｜${form === "S-3ASR" ? "自動貨架，未載明金額上限" : cap === null ? "封面未載明金額上限" : `封面上限 US$ ${short(cap)}`}`));
+    out.push(secLink("註冊上限不是已售或剩餘金額", p));
+  }
+  if (a.p) {
+    const [filed, p, atm, cap] = a.p;
+    out.push(labelValue("最新 424B5", `${filed}｜${atm ? `含 ATM 計畫${cap === null ? "（規模未載明）" : `（規模 US$ ${short(cap)}）`}` : "非 ATM 增發"}`));
+    out.push(secLink("招股說明書", p));
+  }
+  if (a.q) {
+    const [filed, sentence, amount, via, p] = a.q;
+    out.push(labelValue("10-Q 揭露 ATM 銷售", via === "tag" ? `${filed}｜XBRL 標記金額 US$ ${short(amount!)}` : `${filed}｜公司文件摘錄`));
+    if (sentence) out.push(footnote(sentence));
+    if (p) out.push(secLink("10-Q 原文", p));
   }
   return out;
 }

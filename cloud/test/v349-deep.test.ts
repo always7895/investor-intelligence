@@ -24,10 +24,12 @@ async function ask(env: unknown, query: string, at = T0 + 3600_000): Promise<str
 describe("dc validation", () => {
   it("drops every invalid or unknown key on its own and the whole block when nothing is left", () => {
     const card: any = { dc: { ly: ["memory", "記憶體"], f13: ["2026-09-30", "ADD", 0.5, 4e8], ev: [["2026-11-02", "標題", PATH, 1]], ca: ["ALL_STOCK", "PENDING", null, "MRVL", PATH],
-      ma: [["425", "2026-11-02", PATH]], bad: [1], xx: "y" } };
+      ma: [["425", "2026-11-02", PATH]], atm: { p: ["2026-10-01", PATH, 1, 1.5e8], zz: 1 }, bad: [1], xx: "y" } };
     cleanDeep(card);
-    expect(Object.keys(card.dc)).toEqual(["ly", "f13", "ev", "ca", "ma"]);
-    const broken: any = { dc: { ly: ["memory"], f13: ["2026-13-45", "ADD", 0.5, 4e8], ev: [["2026-11-02", "標題", "https://evil.example/x", 1]], ca: ["a", "b", null, "MRVL", "../x"], ma: [["10-K", "2026-11-02", PATH]] } };
+    expect(Object.keys(card.dc)).toEqual(["ly", "f13", "ev", "ca", "ma", "atm"]);
+    expect(Object.keys(card.dc.atm)).toEqual(["p"]);
+    const broken: any = { dc: { ly: ["memory"], f13: ["2026-13-45", "ADD", 0.5, 4e8], ev: [["2026-11-02", "標題", "https://evil.example/x", 1]], ca: ["a", "b", null, "MRVL", "../x"], ma: [["10-K", "2026-11-02", PATH]],
+      atm: { sh: ["S-3", "2026-06-01", PATH, -5], p: ["x", PATH, 1, null], q: ["2026-11-05", null, 5, "text", null], ab: ["ATM_SAFE", 1] } } };
     cleanDeep(broken);
     expect(broken.dc).toBeUndefined();
     const notObj: any = { dc: [1] }; cleanDeep(notObj); expect(notObj.dc).toBeUndefined();
@@ -35,7 +37,13 @@ describe("dc validation", () => {
 });
 
 const NAMES = ["MU", "SNDK", "ALAB", "CRDO", "SEI", "AAOI", "NVDA", "WDC", "STX", "FN"];
+const ATM_FULL = { sh: ["S-3", "2026-06-01", "1633978/000000000126000021/s3.htm", 5e8], p: ["2026-10-01", "1633978/000000000126000020/atm.htm", 1, 1.5e8],
+  q: ["2026-11-05", "During the three months ended September 30, 2026, we sold 1,200,000 shares under the at-the-market program for gross proceeds of $45.2 million.", 45.2e6, "text", "1633978/000000000126000010/q.htm"],
+  ab: ["ATM_OVERHANG", 15] };
 const DEEP: Record<string, any> = {
+  WDC: { atm: ATM_FULL },
+  NVDA: { atm: { sh: ["S-3ASR", "2026-05-01", "1045810/000000000126000030/asr.htm", null], p: ["2026-09-01", "1045810/000000000126000031/plain.htm", 0, null] } },
+  STX: { atm: { q: ["2026-11-05", null, 7e7, "tag", null], ab: ["ATM_CAPACITY_UNKNOWN", null] } },
   MU: { ly: ["memory", "記憶體（HBM／DRAM／NAND）"], f13: ["2026-09-30", "EXIT", -1, 5.57e9], ev: [["2026-11-20", "SEC 公告（內容待查）", PATH, 0]] },
   SNDK: { ly: ["memory", "記憶體"], f13: ["2026-09-30", "TRIM", -0.25, 1.2e8] },
   IREN: { f13: ["2026-09-30", "NEW", null, 3e7] },
@@ -55,6 +63,13 @@ describe("the company card on the production route", () => {
       expect(text.includes("13F 持倉變動"), `${name} 13F`).toBe(!!dc?.f13);
       expect(text.includes("公司行動"), `${name} action`).toBe(!!dc?.ca);
       expect(text.includes("併購相關申報"), `${name} M&A filing`).toBe(!!dc?.ma);
+      expect(text.includes("貨架註冊"), `${name} shelf`).toBe(!!dc?.atm?.sh);
+      expect(text.includes("最新 424B5"), `${name} 424B5`).toBe(!!dc?.atm?.p);
+      expect(text.includes("10-Q 揭露 ATM 銷售"), `${name} 10-Q sale`).toBe(!!dc?.atm?.q);
+      expect(text.includes("ATM 稀釋"), `${name} block reason`).toBe(!!dc?.atm?.ab);
+      if (dc?.atm?.sh) { expect(text).toContain(dc.atm.sh[1]); expect(text).toContain("https://www.sec.gov/Archives/edgar/data/" + dc.atm.sh[2]); }
+      if (dc?.atm?.q?.[1]) expect(text).toContain("gross proceeds of $45.2 million");
+      if (dc?.atm) expect(text.replaceAll("註冊上限不是已售或剩餘金額", "")).not.toMatch(/剩餘|尚未售出|仍可發行/);   // no remaining-balance claim (only the disclaimer names it)
       for (const [form, filed, path] of dc?.ma ?? []) { expect(text).toContain(form); expect(text).toContain(filed); expect(text).toContain("https://www.sec.gov/Archives/edgar/data/" + path); }
       if (dc?.f13) { expect(text).toContain(dc.f13[0]); expect(text).toContain("非公司事實"); }
       for (const [date, headline, path] of dc?.ev ?? []) {
@@ -68,7 +83,7 @@ describe("the company card on the production route", () => {
 
   it("a card with every key stays inside the LINE size limits, and an invalid block is dropped without failing the card", async () => {
     const worst = { ly: ["memory", "記憶體（HBM／DRAM／NAND）"], f13: ["2026-09-30", "ADD", 0.4957, 4.4e8], ca: ["ALL_STOCK", "PENDING", "first half of calendar year 2028", "MRVL", PATH],
-      ev: [["2026-11-02", "x".repeat(40), PATH, 1], ["2026-11-01", "y".repeat(40), PATH, 0]], ma: [["DEFM14A", "2026-11-10", PATH], ["425", "2026-11-02", PATH]] };
+      ev: [["2026-11-02", "x".repeat(40), PATH, 1], ["2026-11-01", "y".repeat(40), PATH, 0]], ma: [["DEFM14A", "2026-11-10", PATH], ["425", "2026-11-02", PATH]], atm: ATM_FULL };
     const env = await sealedEnvWithViewModels({ deep: { MU: worst, SNDK: { f13: ["bad", "ADD", 1, 1] } } });
     const mu = await ask(env, "Top20 公司 MU");
     expect(mu).toContain("瓶頸層");

@@ -81,8 +81,9 @@ def actions(root: Path, now: datetime) -> dict[str, list[Any]]:
     return out
 
 
-def deep_cards(root: Path, now: datetime, tickers: list[str]) -> dict[str, dict[str, Any]]:
-    """{TICKER: dc} for the given tickers; a source that cannot be read leaves its key out (named nowhere, claimed nowhere). Never raises."""
+def deep_cards(root: Path, now: datetime, tickers: list[str], market_caps: dict[str, float] | None = None) -> dict[str, dict[str, Any]]:
+    """{TICKER: dc} for the given tickers; a source that cannot be read leaves its key out (named nowhere, claimed nowhere). Never raises.
+    `market_caps` (sealed T05 quotes, USD) only sizes an ATM against the market cap."""
     sources: list[tuple[str, Any]] = [("ly", layers), ("f13", f13), ("ev", events), ("ca", actions)]
     sources += _filing_sources()
     parts: dict[str, dict[str, Any]] = {}
@@ -95,6 +96,13 @@ def deep_cards(root: Path, now: datetime, tickers: list[str]) -> dict[str, dict[
     for t in tickers:
         t = t.upper()
         dc = {k: parts[k][t] for k, _ in sources if parts.get(k, {}).get(t)}
+        if dc.get("atm"):
+            try:
+                reason = atm_reason(dc["atm"], (market_caps or {}).get(t))
+            except Exception:
+                reason = None
+            if reason:
+                dc["atm"] = {**dc["atm"], "ab": reason}
         if dc:
             out[t] = dc
     return out
@@ -112,9 +120,22 @@ def filing_records(root: Path, now: datetime) -> dict[str, dict[str, Any]]:
             if isinstance(r, dict) and r.get("u") and 0 <= (now.date() - date.fromisoformat(r["u"])).days <= RECORD_MAX_AGE_DAYS}
 
 
+def atm_reason(atm: dict[str, Any], market_cap: float | None) -> list[Any] | None:
+    """[flag, percent of market cap | None] when the name has an ATM (an ATM prospectus or a disclosed ATM sale): the thesis_phase entry-block reason.
+    ATM_BLOCK (program >= 50 % of the market cap) and ATM_OVERHANG (>= 5 %) use the project thresholds; ATM_CAPACITY_UNKNOWN says the size or the market cap is missing
+    (shown, never read as safe). No remaining-balance figure is computed."""
+    import serenity_data_t09a as t09a
+    p = atm.get("p")
+    if not ((p and p[2]) or atm.get("q")):
+        return None
+    got = t09a.dilution_flags([{"atm": True, "capacity_usd": p[3] if p and p[2] else None}], market_cap, None)
+    flag = next((f for f in got["flags"] if f.startswith("ATM")), None)
+    return [flag, got["atm_pct_of_market_cap"]] if flag else None
+
+
 def _from_records(key: str):
     return lambda root, now: {sym: r[key] for sym, r in filing_records(root, now).items() if r.get(key)}
 
 
 def _filing_sources() -> list[tuple[str, Any]]:
-    return [("ma", _from_records("ma"))]
+    return [("ma", _from_records("ma")), ("atm", _from_records("atm"))]
