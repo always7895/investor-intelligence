@@ -8,7 +8,7 @@ param(
   [Parameter(Mandatory=$true)][ValidateSet('Install','Verify','Rollback','Uninstall','Contain','Quiesce')][string]$Mode,
   [string]$InstallRoot = '',
   [string]$TaskName = 'InvestorIntelligenceSealedFreshness',
-  # Off-slot hourly collector task (T02): v3.4.8 Install registers it ENABLED (it produces the T04a revenue and T05 price caches the seal reads);
+  # Off-slot hourly collector task (T02): v3.4.9 Install registers it ENABLED (it produces the T04a revenue and T05 price caches the seal reads);
   # -KeepCollectorDisabled registers it disabled (v3.4.5 behaviour). -EnableCollectorTask is kept for old command lines (now the default).
   [string]$CollectorTaskName = 'InvestorIntelligenceOffslotCollect',
   [switch]$EnableCollectorTask,
@@ -244,7 +244,7 @@ function Get-ZipInfo {
   $zip = [IO.Path]::GetFullPath($PackageZip)
   Assert-NoReparse $zip
   if ((Sha-File $zip) -cne $ExpectedSha256) { Fail 'V342W_PACKAGE_SHA_MISMATCH' }
-  $manifest = Join-Path (Split-Path -Parent $zip) 'investor-intelligence-3.4.8.manifest.json'
+  $manifest = Join-Path (Split-Path -Parent $zip) 'investor-intelligence-3.4.9.manifest.json'
   if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { Fail 'V342W_MANIFEST_MISSING' }
   [pscustomobject]@{ Zip = $zip; Manifest = $manifest; ManifestSha = (Sha-File $manifest) }
 }

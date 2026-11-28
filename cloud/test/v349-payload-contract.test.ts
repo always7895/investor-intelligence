@@ -46,6 +46,22 @@ describe("v3.4.8 <-> v3.4.9 payload contract", () => {
   const now = T0 + 60_000;
   const clone = (v: unknown): any => JSON.parse(JSON.stringify(v));
 
+  it("a v3.4.8 Worker drops the estimate block of a card with the new L4 label (the card still renders); a v3.4.9 Worker accepts the old L4 label", () => {
+    const ladders = JSON.parse(readFileSync(resolve(__dirname, "fixtures/v346-estimate-ladders.json"), "utf-8")).MU;
+    const card = (label: string) => ({ ticker: "AAOI", state: "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS", price_state: "NO_QUOTE", has_option_card: false, option_shard: null, name_zh: null, rank: null,
+      score: null, original_layer: null, annual_revenue_usd: null, prior_annual_revenue_usd: null, estimate_ladders: { ...clone(ladders), ord: { ...clone(ladders.ord), lv: 4, label } } });
+    const shard = (label: string) => ({ schema: "V345_COMPANY_VIEW_MODEL_V1", generated_at: GENERATED, report_sha256: sha, price_state: "NO_QUOTE", sec_annual_retrieved_at: GENERATED,
+      shard_index: 0, shard_count: 1, cards: { AAOI: card(label) } });
+    const refNew = parseCompanyRef(clone(shard("預收款/合約負債(不是訂單)")), sha, now) as { cards: { AAOI: { estimate_ladders?: unknown } } };
+    expect(refNew.cards.AAOI.estimate_ladders).toBeUndefined();
+    assertLineMessages(buildCompanyRef(refNew, "AAOI") as never);
+    for (const label of ["預收款/合約負債(不是訂單)", "合約負債下限(非完整訂單)"]) {
+      const cur = parseV345CompanyViewModel(clone(shard(label)), sha, now)!;
+      expect(cur.cards.AAOI!.estimate_ladders, label).toBeDefined();
+      assertLineMessages(buildCompanyCardFromViewModel(cur, "AAOI")! as never);
+    }
+  });
+
   it("each Worker parses AND renders the other's Top20 and company bodies", () => {
     const bad = { bd: ["NOPE", 1], op: "x" };
     for (const [rowExtra, cardExtra, label] of [[{}, {}, "v3.4.8 body"], [{ bd: BD_ALL }, { dc: DC_ALL }, "v3.4.9 body"], [bad, { dc: { ly: [1], f13: ["bad"] } }, "v3.4.9 body with invalid keys"]] as const) {
