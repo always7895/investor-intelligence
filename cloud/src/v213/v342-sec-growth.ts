@@ -11,6 +11,10 @@ import { v342OptionCardFor, v342OptionNotCoveredMessage, v342OriginalOptionsSour
 import { V342_COMPANY_USAGE_TEXT, V342_HELP_TEXT, V342_RICH_MENU_ACTIONS, buildV342MenuMessages, buildV342SystemStatusMessages } from "./v342-menu";
 import { buildV342Top20FlexMessages } from "./v342-top20-card";
 import { loadV342MacroSnapshot, v342MacroLineAnswer } from "./v342-macro";
+import {
+  buildCompanyCardFromViewModel, buildTop20FlexFromViewModel,
+  loadSealedCompanyViewModelFor, loadSealedTop20ViewModel,
+} from "./v345-view-models";
 export { V342_HELP_TEXT, V342_RICH_MENU_ACTIONS };
 
 export type V342UniverseState =
@@ -266,12 +270,21 @@ export async function readV342Sealed(env:Env):Promise<V342GrowthReport|null>{
  return parseV342SecGrowth(await view.json(["v213:top20-report:latest"]));
 }
 async function v342BareTickerAnswer(env:Env,ticker:string):Promise<LineOutboundMessage[]|null>{
- const doc=await readV342Sealed(env);
+ const view=await pinPublicSnapshot(env);
  const now=Date.now();
- const fresh=doc!=null&&Date.parse(doc.generated_at)<=now+300000&&Date.parse(doc.generated_at)>=now-14*3600000;
- const inUniverse=fresh&&doc!.universe.some(x=>x.ticker===ticker);
+ const vmHit=await loadSealedCompanyViewModelFor(view,ticker,now).catch(()=>null);
  let options:LineOutboundMessage[]|null=null;
  try{options=await v342OptionCardFor(env,ticker);}catch{options=null;}
+ if(vmHit){
+  const company=buildCompanyCardFromViewModel(vmHit.shard,ticker,{hasOptionCard:options!=null});
+  let notCovered:LineOutboundMessage|null=null;
+  if(!options){try{notCovered=await v342OptionNotCoveredMessage(env,ticker);}catch{notCovered=null;}}
+  const messages=[...(company??[]),...(options??[]),...(notCovered?[notCovered]:[])];
+  return messages.length>0&&messages.length<=5?messages:messages.slice(0,5);
+ }
+ const doc=await readV342Sealed(env);
+ const fresh=doc!=null&&Date.parse(doc.generated_at)<=now+300000&&Date.parse(doc.generated_at)>=now-14*3600000;
+ const inUniverse=fresh&&doc!.universe.some(x=>x.ticker===ticker);
  if(!inUniverse&&!options)return null;
  const company=inUniverse?buildV342CompanyMessages(doc!,ticker,{hasOptionCard:options!=null}):null;
  let notCovered:LineOutboundMessage|null=null;
@@ -292,7 +305,7 @@ async function v342SystemStatusAnswer(env:Env,isText:boolean):Promise<LineOutbou
  const rawOpt=view.integrity==="sealed"?await view.json<unknown>(["v213:options:v2"]).catch(()=>null):null;
  const opt=v342OriginalOptionsSourceStatus(rawOpt);
  return buildV342SystemStatusMessages({
-  version:"3.4.4",
+  version:"3.4.5",
   secStatus:sec?"已封存有效":"未取得有效封存或已逾時",
   secGeneratedAt:sec?.generated_at??null,
   macroStatus:macro.doc?"已封存有效":"本輪資料未收錄",
@@ -311,13 +324,29 @@ export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineO
  if(action.kind==="system-status")return v342SystemStatusAnswer(env,Boolean(action.text||env.V213_LINE_PRESENTATION==="text"));
  if(action.kind==="company-usage")return V342_COMPANY_USAGE_TEXT;
  if(action.kind==="bare")return v342BareTickerAnswer(env,action.ticker!);
- const doc=await readFreshV342Report(env);
- if(!doc)return MISSING_TEXT;
  if(action.kind==="top20"){
+  if(!action.text&&env.V213_LINE_PRESENTATION!=="text"){
+   const view=await pinPublicSnapshot(env);
+   const vm=await loadSealedTop20ViewModel(view,Date.now()).catch(()=>null);
+   if(vm){try{return buildTop20FlexFromViewModel(vm);}catch{/* fall back to report */}}
+  }
+  const doc=await readFreshV342Report(env);
+  if(!doc)return MISSING_TEXT;
   if(action.text||env.V213_LINE_PRESENTATION==="text")return buildV342Top20Messages(doc);
   // Flex is the answer; the text chunks stay only as the fallback when the Flex messages cannot be built.
   try{return buildV342Top20FlexMessages(doc);}catch{return buildV342Top20Messages(doc);}
  }
+ {
+  const view=await pinPublicSnapshot(env);
+  const vmHit=await loadSealedCompanyViewModelFor(view,action.ticker!,Date.now()).catch(()=>null);
+  if(vmHit){
+   const options=await v342OptionCardFor(env,action.ticker!).catch(()=>null);
+   const built=buildCompanyCardFromViewModel(vmHit.shard,action.ticker!,{hasOptionCard:options!=null});
+   if(built)return built;
+  }
+ }
+ const doc=await readFreshV342Report(env);
+ if(!doc)return MISSING_TEXT;
  const options=await v342OptionCardFor(env,action.ticker!).catch(()=>null);
  return buildV342CompanyMessages(doc,action.ticker!,{hasOptionCard:options!=null})??formatV342Company(doc,action.ticker!);
 }

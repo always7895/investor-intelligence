@@ -1,0 +1,841 @@
+#!/usr/bin/env python3
+"""v3.4.5 (T02) off-slot hourly collector runner.
+
+Decouples slow public-data collectors from the 01/09/17Z publication slots so
+slots stay fast (assemble + seal + PUT). Each collector writes atomically to
+``data/cache/<name>/latest.json`` with an explicit UTC age stamp and payload
+SHA-256; failures keep the previous valid cache intact and never touch KV,
+LINE, credentials or production state.
+
+Collectors:
+  - macro_industry  : scripts/industry_rotation.py (BLS PPI + SEC XBRL + TWSE/TPEx)
+  - public_events   : scripts/public_event_research.py (SEC 8-K/425/S-4 + TWSE/TPEx + DART RSS)
+  - zh_names        : scripts/build_zh_names.py (Wikidata + zhwiki + official config)
+  - identity_shards : scripts/build_identity_shards.py (--weekly, <= 1/week for blob reuse)
+  - sec_companyfacts: full SEC-listed universe companyfacts cache (<= 8 req/s)
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import urlparse
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import v342_cadence as cadence  # noqa: E402
+import v345_sec_lock as sec_lock  # noqa: E402
+
+CACHE_SCHEMA = "V345_OFFSLOT_CACHE_V1"
+MAX_SEC_RPS = 8.0
+DEFAULT_SEC_RPS = 6.5
+DEFAULT_SEC_BATCH_SIZE = 250
+SEC_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+SEC_TICKERS_EXCHANGE_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
+SEC_COMPANYFACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
+SEC_MAX_PAYLOAD_BYTES = 32 * 1024 * 1024
+ALLOWED_SEC_HOSTS = frozenset(("www.sec.gov", "data.sec.gov"))
+# R1-F5: the full-universe companyfacts cache (multi-GB) lives OUTSIDE the runtime root, in <install base>/Cache (sibling of
+# V213Runtime and V342State, created by the installer wrapper), so install backup, rollback copy and tree hashing never see it.
+COMPANYFACTS_CACHE_DIRNAME = "Cache"
+SEC_CACHE_MAX_BYTES = 4 * 1024 ** 3
+SEC_CACHE_MAX_AGE_DAYS = 30.0
+SEC_LOCK_WAIT_SECONDS = 60.0
+SUBPROCESS_COLLECTORS = ("macro_industry", "public_events", "zh_names", "identity_shards")
+
+COLLECTOR_SPECS: dict[str, dict[str, Any]] = {
+    "macro_industry": {
+        "refresh_hours": 20.0,
+        "max_age_hours": 24.0,
+        "timeout_seconds": 600,
+    },
+    "public_events": {
+        "refresh_hours": 6.0,
+        "max_age_hours": 24.0,
+        "timeout_seconds": 480,
+    },
+    "zh_names": {
+        "refresh_hours": 168.0,
+        "max_age_hours": 192.0,
+        "timeout_seconds": 600,
+    },
+    "identity_shards": {
+        "refresh_hours": 168.0,
+        "max_age_hours": 192.0,
+        "timeout_seconds": 480,
+    },
+    "sec_companyfacts": {
+        "refresh_hours": 1.0,
+        "max_age_hours": 168.0,
+        "timeout_seconds": 900,
+    },
+}
+COLLECTOR_ORDER = (
+    "macro_industry",
+    "public_events",
+    "zh_names",
+    "identity_shards",
+    "sec_companyfacts",
+)
+_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_utc(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not _UTC_RE.fullmatch(raw):
+        return None
+    try:
+        parsed = datetime.strptime(raw, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return parsed if _iso(parsed) == raw else None
+    except ValueError:
+        return None
+
+
+def _canon_bytes(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def _sha256_bytes(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _assert_inside(root: Path, target: Path) -> Path:
+    resolved_root = Path(root).resolve()
+    resolved_target = Path(target).resolve()
+    if resolved_target != resolved_root and resolved_root not in resolved_target.parents:
+        raise ValueError("OFFSLOT_PATH_OUTSIDE_ROOT")
+    return resolved_target
+
+
+def atomic_write_bytes(path: Path, raw: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=str(path.parent),
+            prefix=path.name + ".",
+            suffix=".tmp",
+            delete=False,
+        ) as stream:
+            temp = stream.name
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, str(path))
+        temp = None
+    finally:
+        if temp is not None:
+            try:
+                os.unlink(temp)
+            except FileNotFoundError:
+                pass
+
+
+def atomic_write_json(path: Path, value: Any) -> None:
+    atomic_write_bytes(path, _canon_bytes(value) + b"\n")
+
+
+def companyfacts_cache_dir(root: Path) -> Path:
+    return Path(root).resolve().parent / COMPANYFACTS_CACHE_DIRNAME / "sec_companyfacts"
+
+
+_CIK_FILE_RE = re.compile(r"^CIK(\d{10})\.json$")
+
+
+def prune_companyfacts_cache(
+    ciks_dir: Path,
+    entries: dict[str, Any],
+    now: datetime,
+    *,
+    max_bytes: int = SEC_CACHE_MAX_BYTES,
+    max_age_days: float = SEC_CACHE_MAX_AGE_DAYS,
+) -> dict[str, int]:
+    """Age pruning, then oldest-first size pruning of CIK files; drops the pruned CIKs from `entries` (in place)."""
+    rows: list[tuple[float, int, Path, str]] = []
+    for item in Path(ciks_dir).iterdir():
+        match = _CIK_FILE_RE.fullmatch(item.name)
+        if match is None or not item.is_file() or item.is_symlink():
+            continue
+        meta = item.stat()
+        rows.append((meta.st_mtime, meta.st_size, item, match.group(1)))
+    rows.sort(key=lambda row: row[0])
+    now_ts = now.timestamp()
+    removed_age = removed_size = 0
+    kept: list[tuple[float, int, Path, str]] = []
+    for row in rows:
+        if now_ts - row[0] > max_age_days * 86400.0:
+            row[2].unlink()
+            entries.pop(row[3], None)
+            removed_age += 1
+        else:
+            kept.append(row)
+    total = sum(row[1] for row in kept)
+    for row in kept:
+        if total <= max_bytes:
+            break
+        row[2].unlink()
+        entries.pop(row[3], None)
+        total -= row[1]
+        removed_size += 1
+    return {"removed_age": removed_age, "removed_size": removed_size, "bytes": max(total, 0)}
+
+
+def cache_path(root: Path, name: str) -> Path:
+    if not _NAME_RE.fullmatch(name):
+        raise ValueError("OFFSLOT_COLLECTOR_NAME_INVALID")
+    return _assert_inside(root, Path(root) / "data" / "cache" / name / "latest.json")
+
+
+def write_stamped_cache(
+    root: Path,
+    name: str,
+    payload: Any,
+    *,
+    now: datetime | None = None,
+    max_age_hours: float | None = None,
+    source_meta: dict[str, Any] | None = None,
+) -> Path:
+    """Write ``data/cache/<name>/latest.json`` atomically with UTC age stamp and payload SHA-256."""
+    spec = COLLECTOR_SPECS.get(name, {})
+    age_limit = float(max_age_hours if max_age_hours is not None else spec.get("max_age_hours", 24.0))
+    if age_limit <= 0:
+        raise ValueError("OFFSLOT_MAX_AGE_INVALID")
+    stamp = _iso(now or _utc_now())
+    payload_sha = _sha256_bytes(_canon_bytes(payload))
+    envelope: dict[str, Any] = {
+        "schema": CACHE_SCHEMA,
+        "collector": name,
+        "collected_at": stamp,
+        "max_age_hours": age_limit,
+        "payload_sha256": payload_sha,
+        "payload": payload,
+    }
+    if source_meta is not None:
+        envelope["meta"] = source_meta
+    target = cache_path(root, name)
+    atomic_write_json(target, envelope)
+    return target
+
+
+def load_fresh_cache(
+    root: Path,
+    name: str,
+    now: datetime | None = None,
+    *,
+    max_age_hours: float | None = None,
+) -> dict[str, Any] | None:
+    """Return the validated stamped cache envelope if present and within max age, else None."""
+    try:
+        target = cache_path(root, name)
+        if not target.is_file():
+            return None
+        doc = json.loads(target.read_bytes().decode("utf-8"))
+        if not isinstance(doc, dict) or doc.get("schema") != CACHE_SCHEMA or doc.get("collector") != name:
+            return None
+        collected = _parse_utc(doc.get("collected_at"))
+        if collected is None or "payload" not in doc:
+            return None
+        declared_age = doc.get("max_age_hours")
+        if not isinstance(declared_age, (int, float)) or isinstance(declared_age, bool) or declared_age <= 0:
+            return None
+        effective_hours = float(declared_age) if max_age_hours is None else min(float(declared_age), float(max_age_hours))
+        if effective_hours <= 0:
+            return None
+        ref_now = (now or _utc_now()).astimezone(timezone.utc)
+        age_seconds = (ref_now - collected).total_seconds()
+        if age_seconds < -300 or age_seconds > effective_hours * 3600.0:
+            return None
+        expected_sha = doc.get("payload_sha256")
+        if not isinstance(expected_sha, str) or expected_sha != _sha256_bytes(_canon_bytes(doc["payload"])):
+            return None
+        return doc
+    except (OSError, ValueError, TypeError, KeyError, UnicodeError):
+        return None
+
+
+def _is_fresh_for_refresh(root: Path, name: str, now: datetime, refresh_hours: float) -> bool:
+    if refresh_hours <= 0:
+        return False
+    return load_fresh_cache(root, name, now, max_age_hours=refresh_hours) is not None
+
+
+class SecRateLimiter:
+    """Strict <= 8 req/s rate limiter for SEC EDGAR fair access (default 6.5 req/s)."""
+
+    def __init__(
+        self,
+        max_rps: float = DEFAULT_SEC_RPS,
+        *,
+        clock_fn: Callable[[], float] = time.monotonic,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> None:
+        if isinstance(max_rps, bool) or not isinstance(max_rps, (int, float)) or max_rps <= 0 or max_rps > MAX_SEC_RPS:
+            raise ValueError("SEC_RATE_LIMIT_EXCEEDED")
+        self.max_rps = float(max_rps)
+        self.min_interval = 1.0 / self.max_rps
+        self._clock = clock_fn
+        self._sleep = sleep_fn
+        self._last_at: float | None = None
+        self.requests = 0
+
+    def acquire(self) -> float:
+        now = self._clock()
+        waited = 0.0
+        if self._last_at is not None:
+            gap = self.min_interval - (now - self._last_at)
+            if gap > 0:
+                self._sleep(gap)
+                waited = gap
+                now = self._clock()
+        self._last_at = now
+        self.requests += 1
+        return waited
+
+
+def _collector_env() -> dict[str, str]:
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    for var in ("SEC_CONTACT_EMAIL", "SEC_CORE_USER_AGENT", "SEC_USER_AGENT"):
+        if not env.get(var):
+            try:
+                import winreg
+
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+                    value, _ = winreg.QueryValueEx(key, var)
+                if isinstance(value, str) and value:
+                    env[var] = value
+            except (ImportError, OSError, ValueError):
+                pass
+    return env
+
+
+def _run_subprocess(cmd: list[str], cwd: Path, timeout: int, env: dict[str, str]) -> int:
+    proc = subprocess.run(
+        cmd,
+        cwd=str(cwd),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        env=env,
+    )
+    return proc.returncode
+
+
+def collect_macro_industry(
+    root: Path,
+    now: datetime,
+    *,
+    runner: Callable[[list[str], Path, int, dict[str, str]], int] = _run_subprocess,
+    force: bool = False,
+) -> dict[str, Any]:
+    spec = COLLECTOR_SPECS["macro_industry"]
+    if not force and _is_fresh_for_refresh(root, "macro_industry", now, spec["refresh_hours"]):
+        return {"collector": "macro_industry", "status": "SKIPPED_FRESH"}
+    native = _assert_inside(root, root / "data" / "v342-macro" / "industry_rotation_latest.json")
+    native.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable,
+        "-B",
+        str(root / "scripts" / "industry_rotation.py"),
+        "--refresh",
+        "--if-older-than-hours",
+        "0" if force else str(spec["refresh_hours"]),
+        "--output",
+        str(native),
+    ]
+    code = runner(cmd, root, int(spec["timeout_seconds"]), _collector_env())
+    if code != 0 or not native.is_file():
+        return {"collector": "macro_industry", "status": "FAILED", "exit_code": code}
+    payload = json.loads(native.read_bytes().decode("utf-8"))
+    write_stamped_cache(
+        root,
+        "macro_industry",
+        payload,
+        now=now,
+        max_age_hours=spec["max_age_hours"],
+        source_meta={"native_relative": "data/v342-macro/industry_rotation_latest.json"},
+    )
+    return {"collector": "macro_industry", "status": "OK"}
+
+
+def collect_public_events(
+    root: Path,
+    now: datetime,
+    *,
+    runner: Callable[[list[str], Path, int, dict[str, str]], int] = _run_subprocess,
+    force: bool = False,
+) -> dict[str, Any]:
+    spec = COLLECTOR_SPECS["public_events"]
+    if not force and _is_fresh_for_refresh(root, "public_events", now, spec["refresh_hours"]):
+        return {"collector": "public_events", "status": "SKIPPED_FRESH"}
+    native = _assert_inside(root, root / "data" / "cache" / "public_event_research_latest.json")
+    native.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable,
+        "-B",
+        str(root / "scripts" / "public_event_research.py"),
+        "--refresh-sec",
+        "--if-older-than-hours",
+        "0" if force else str(spec["refresh_hours"]),
+        "--output",
+        str(native),
+    ]
+    code = runner(cmd, root, int(spec["timeout_seconds"]), _collector_env())
+    if code != 0 or not native.is_file():
+        return {"collector": "public_events", "status": "FAILED", "exit_code": code}
+    payload = json.loads(native.read_bytes().decode("utf-8"))
+    write_stamped_cache(
+        root,
+        "public_events",
+        payload,
+        now=now,
+        max_age_hours=spec["max_age_hours"],
+        source_meta={"native_relative": "data/cache/public_event_research_latest.json"},
+    )
+    return {"collector": "public_events", "status": "OK", "events": len(payload.get("events", []))}
+
+
+def collect_zh_names(
+    root: Path,
+    now: datetime,
+    *,
+    runner: Callable[[list[str], Path, int, dict[str, str]], int] = _run_subprocess,
+    force: bool = False,
+) -> dict[str, Any]:
+    spec = COLLECTOR_SPECS["zh_names"]
+    if not force and _is_fresh_for_refresh(root, "zh_names", now, spec["refresh_hours"]):
+        return {"collector": "zh_names", "status": "SKIPPED_FRESH"}
+    native = _assert_inside(root, root / "data" / "cache" / "zh_names_latest.json")
+    native.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable,
+        "-B",
+        str(root / "scripts" / "build_zh_names.py"),
+        "--if-older-than-hours",
+        "0" if force else str(spec["refresh_hours"]),
+        "--output",
+        str(native),
+    ]
+    code = runner(cmd, root, int(spec["timeout_seconds"]), _collector_env())
+    if code != 0 or not native.is_file():
+        return {"collector": "zh_names", "status": "FAILED", "exit_code": code}
+    payload = json.loads(native.read_bytes().decode("utf-8"))
+    write_stamped_cache(
+        root,
+        "zh_names",
+        payload,
+        now=now,
+        max_age_hours=spec["max_age_hours"],
+        source_meta={"native_relative": "data/cache/zh_names_latest.json"},
+    )
+    return {"collector": "zh_names", "status": "OK", "names": len(payload.get("names", {}))}
+
+
+def collect_identity_shards(
+    root: Path,
+    now: datetime,
+    *,
+    runner: Callable[[list[str], Path, int, dict[str, str]], int] = _run_subprocess,
+    force: bool = False,
+) -> dict[str, Any]:
+    spec = COLLECTOR_SPECS["identity_shards"]
+    if not force and _is_fresh_for_refresh(root, "identity_shards", now, spec["refresh_hours"]):
+        return {"collector": "identity_shards", "status": "SKIPPED_FRESH"}
+    native = _assert_inside(root, root / "data" / "cache" / "identity_shards_latest.json")
+    native.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable,
+        "-B",
+        str(root / "scripts" / "build_identity_shards.py"),
+        "--weekly",
+        "--if-older-than-hours",
+        str(spec["refresh_hours"]),
+        "--output",
+        str(native),
+    ]
+    code = runner(cmd, root, int(spec["timeout_seconds"]), _collector_env())
+    if code not in (0, 2) or not native.is_file():
+        return {"collector": "identity_shards", "status": "FAILED", "exit_code": code}
+    doc = json.loads(native.read_bytes().decode("utf-8"))
+    meta_payload = {
+        "schema": doc.get("schema"),
+        "generated_at": doc.get("generated_at"),
+        "records": doc.get("records", 0),
+        "symbol_shards": len(doc.get("symbol_shards", {})),
+        "name_shards": len(doc.get("name_shards", {})),
+        "token_shards": len(doc.get("token_shards", {})),
+        "degraded": code == 2,
+        "native_sha256": _sha256_bytes(native.read_bytes()),
+    }
+    write_stamped_cache(
+        root,
+        "identity_shards",
+        meta_payload,
+        now=now,
+        max_age_hours=spec["max_age_hours"],
+        source_meta={"native_relative": "data/cache/identity_shards_latest.json"},
+    )
+    return {"collector": "identity_shards", "status": "DEGRADED_US_FALLBACK" if code == 2 else "OK"}
+
+
+def parse_sec_universe(raw: bytes) -> list[dict[str, Any]]:
+    """Parse SEC company_tickers.json or company_tickers_exchange.json into sorted unique CIK records."""
+    doc = json.loads(raw.decode("utf-8"))
+    by_cik: dict[int, dict[str, Any]] = {}
+    if isinstance(doc, dict) and isinstance(doc.get("fields"), list) and isinstance(doc.get("data"), list):
+        fields = doc["fields"]
+        if not {"cik", "ticker", "name"}.issubset(fields):
+            raise ValueError("SEC_UNIVERSE_SCHEMA_INVALID")
+        ci, ti, ni = fields.index("cik"), fields.index("ticker"), fields.index("name")
+        ei = fields.index("exchange") if "exchange" in fields else None
+        for row in doc["data"]:
+            if not isinstance(row, list) or len(row) <= max(ci, ti, ni):
+                continue
+            try:
+                cik = int(row[ci])
+            except (TypeError, ValueError):
+                continue
+            ticker = str(row[ti] or "").strip().upper()
+            name = str(row[ni] or "").strip()
+            exchange = str(row[ei] or "").strip() if ei is not None and len(row) > ei else ""
+            if cik <= 0 or not ticker:
+                continue
+            entry = by_cik.setdefault(cik, {"cik": cik, "tickers": [], "name": name, "exchange": exchange})
+            if ticker not in entry["tickers"]:
+                entry["tickers"].append(ticker)
+    elif isinstance(doc, dict):
+        for item in doc.values():
+            if not isinstance(item, dict):
+                continue
+            try:
+                cik = int(item.get("cik_str"))
+            except (TypeError, ValueError):
+                continue
+            ticker = str(item.get("ticker") or "").strip().upper()
+            name = str(item.get("title") or "").strip()
+            if cik <= 0 or not ticker:
+                continue
+            entry = by_cik.setdefault(cik, {"cik": cik, "tickers": [], "name": name, "exchange": ""})
+            if ticker not in entry["tickers"]:
+                entry["tickers"].append(ticker)
+    else:
+        raise ValueError("SEC_UNIVERSE_SCHEMA_INVALID")
+    result = []
+    for cik in sorted(by_cik):
+        row = by_cik[cik]
+        row["tickers"].sort()
+        result.append(row)
+    return result
+
+
+def sec_http_fetcher(limiter: SecRateLimiter) -> Callable[[str], bytes]:
+    from sec_contact_headers import sec_identity_headers
+
+    headers = sec_identity_headers()
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            raise ValueError("SEC_REDIRECT_REFUSED")
+
+    opener = urllib.request.build_opener(NoRedirect)
+
+    def fetch(url: str) -> bytes:
+        parsed = urlparse(url)
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname not in ALLOWED_SEC_HOSTS
+            or parsed.port not in (None, 443)
+            or parsed.username
+            or parsed.password
+            or parsed.fragment
+            or parsed.query
+        ):
+            raise ValueError("SEC_URL_REFUSED")
+        limiter.acquire()
+        with opener.open(urllib.request.Request(url, headers=headers), timeout=45) as resp:
+            raw = resp.read(SEC_MAX_PAYLOAD_BYTES + 1)
+        if len(raw) > SEC_MAX_PAYLOAD_BYTES:
+            raise ValueError("SEC_PAYLOAD_TOO_LARGE")
+        return raw
+
+    return fetch
+
+
+def collect_sec_companyfacts(
+    root: Path,
+    now: datetime,
+    *,
+    fetch: Callable[[str], bytes] | None = None,
+    limiter: SecRateLimiter | None = None,
+    batch_size: int = DEFAULT_SEC_BATCH_SIZE,
+    max_rps: float = DEFAULT_SEC_RPS,
+    item_ttl_hours: float = 168.0,
+    cache_dir: Path | None = None,
+    cache_max_bytes: int = SEC_CACHE_MAX_BYTES,
+    cache_max_age_days: float = SEC_CACHE_MAX_AGE_DAYS,
+    lock_wait_seconds: float = SEC_LOCK_WAIT_SECONDS,
+) -> dict[str, Any]:
+    """Incrementally cache SEC companyfacts for the full SEC-listed universe at <= 8 req/s.
+
+    Every SEC request holds the shared SEC fair-access lock (same lock as the publication slot); the bulk files live outside
+    the runtime root and are age/size pruned."""
+    if batch_size <= 0 or batch_size > 2000:
+        raise ValueError("SEC_BATCH_SIZE_INVALID")
+    rate = limiter or SecRateLimiter(max_rps=max_rps)
+    if rate.max_rps > MAX_SEC_RPS:
+        raise ValueError("SEC_RATE_LIMIT_EXCEEDED")
+    if fetch is None:
+        fetch = sec_http_fetcher(rate)
+        raw_fetch = fetch
+    else:
+        def raw_fetch(url: str) -> bytes:
+            rate.acquire()
+            return fetch(url)
+
+    runtime = Path(root).resolve()
+    base_dir = Path(cache_dir).resolve() if cache_dir is not None else companyfacts_cache_dir(runtime)
+    if base_dir == runtime or runtime in base_dir.parents:
+        raise ValueError("SEC_CACHE_INSIDE_RUNTIME")
+    ciks_dir = _assert_inside(base_dir, base_dir / "ciks")
+    ciks_dir.mkdir(parents=True, exist_ok=True)
+    tickers_file = _assert_inside(base_dir, base_dir / "company_tickers.json")
+
+    def locked_fetch(url: str) -> bytes:
+        with sec_lock.sec_fair_access(runtime, wait_seconds=lock_wait_seconds):
+            return raw_fetch(url)
+
+    need_tickers = True
+    if tickers_file.is_file():
+        mtime = datetime.fromtimestamp(tickers_file.stat().st_mtime, timezone.utc)
+        if 0 <= (now - mtime).total_seconds() < 24 * 3600:
+            need_tickers = False
+    if need_tickers:
+        try:
+            tickers_raw = locked_fetch(SEC_TICKERS_URL)
+        except sec_lock.SecLockBusy:
+            return {"collector": "sec_companyfacts", "status": "SKIPPED_SEC_BUSY"}
+        atomic_write_bytes(tickers_file, tickers_raw)
+    else:
+        tickers_raw = tickers_file.read_bytes()
+
+    universe = parse_sec_universe(tickers_raw)
+    if not universe:
+        raise ValueError("SEC_UNIVERSE_EMPTY")
+
+    prev = load_fresh_cache(root, "sec_companyfacts", now, max_age_hours=30 * 24.0)
+    prev_entries: dict[str, Any] = {}
+    prev_cursor = 0
+    if prev and isinstance(prev.get("payload"), dict):
+        if isinstance(prev["payload"].get("ciks"), dict):
+            prev_entries = dict(prev["payload"]["ciks"])
+        if isinstance(prev["payload"].get("cursor"), int) and prev["payload"]["cursor"] >= 0:
+            prev_cursor = prev["payload"]["cursor"] % len(universe)
+
+    fetched = 0
+    skipped_fresh = 0
+    failed = 0
+    ttl_seconds = item_ttl_hours * 3600.0
+    total = len(universe)
+    processed = 0
+    cursor = prev_cursor
+    busy = False
+
+    while processed < total and fetched < batch_size:
+        item = universe[cursor]
+        cik = item["cik"]
+        cik_key = f"{cik:010d}"
+        cik_file = _assert_inside(base_dir, ciks_dir / f"CIK{cik_key}.json")
+        meta = prev_entries.get(cik_key)
+        fresh = False
+        if isinstance(meta, dict) and cik_file.is_file():
+            stamp = _parse_utc(meta.get("collected_at"))
+            if stamp is not None and 0 <= (now - stamp).total_seconds() < ttl_seconds:
+                fresh = True
+        if fresh:
+            skipped_fresh += 1
+        else:
+            url = SEC_COMPANYFACTS_URL.format(cik=cik)
+            try:
+                raw = locked_fetch(url)
+                parsed = json.loads(raw.decode("utf-8"))
+                if not isinstance(parsed, dict) or int(parsed.get("cik", -1)) != cik:
+                    raise ValueError("SEC_COMPANYFACTS_CIK_MISMATCH")
+                atomic_write_bytes(cik_file, raw)
+                prev_entries[cik_key] = {
+                    "cik": cik,
+                    "tickers": item["tickers"],
+                    "collected_at": _iso(now),
+                    "sha256": _sha256_bytes(raw),
+                    "bytes": len(raw),
+                }
+                fetched += 1
+            except sec_lock.SecLockBusy:
+                busy = True
+                break
+            except (OSError, ValueError, TypeError, KeyError, UnicodeError):
+                failed += 1
+        cursor = (cursor + 1) % total
+        processed += 1
+
+    pruned = prune_companyfacts_cache(
+        ciks_dir, prev_entries, now, max_bytes=cache_max_bytes, max_age_days=cache_max_age_days
+    )
+    payload = {
+        "universe_count": total,
+        "cached_count": len(prev_entries),
+        "cache_pruned": pruned,
+        "cursor": cursor,
+        "max_rps": rate.max_rps,
+        "batch_size": batch_size,
+        "last_run": {
+            "fetched": fetched,
+            "skipped_fresh": skipped_fresh,
+            "failed": failed,
+            "requests": rate.requests,
+        },
+        "ciks": prev_entries,
+    }
+    write_stamped_cache(
+        root,
+        "sec_companyfacts",
+        payload,
+        now=now,
+        max_age_hours=COLLECTOR_SPECS["sec_companyfacts"]["max_age_hours"],
+        source_meta={"tickers_source": SEC_TICKERS_URL, "max_rps": rate.max_rps},
+    )
+    return {
+        "collector": "sec_companyfacts",
+        "status": "SKIPPED_SEC_BUSY" if busy else ("OK" if failed == 0 else "PARTIAL"),
+        "universe_count": total,
+        "cached_count": len(prev_entries),
+        "fetched": fetched,
+        "skipped_fresh": skipped_fresh,
+        "failed": failed,
+        "max_rps": rate.max_rps,
+    }
+
+
+def run_all(
+    root: Path,
+    *,
+    collectors: tuple[str, ...] = COLLECTOR_ORDER,
+    now: datetime | None = None,
+    sec_batch_size: int = DEFAULT_SEC_BATCH_SIZE,
+    sec_max_rps: float = DEFAULT_SEC_RPS,
+    force: bool = False,
+) -> dict[str, Any]:
+    ref_now = now or _utc_now()
+    results: list[dict[str, Any]] = []
+    # R1-F4: never run inside or across a publication slot window (start - 5 min to the slot task limit).
+    if cadence.overlaps_slot(ref_now, cadence.COLLECTOR_TASK_LIMIT_MINUTES):
+        return {
+            "schema": "V345_OFFSLOT_RUN_V1",
+            "ran_at": _iso(ref_now),
+            "results": [],
+            "failed": 0,
+            "skipped": "SLOT_WINDOW_OVERLAP",
+            "real_kv_puts": 0,
+        }
+    for name in collectors:
+        if name not in COLLECTOR_SPECS:
+            raise ValueError(f"UNKNOWN_COLLECTOR:{name}")
+        try:
+            if name in SUBPROCESS_COLLECTORS:
+                # SEC-touching subprocess collectors hold the shared SEC fair-access lock for the whole step.
+                fn = {
+                    "macro_industry": collect_macro_industry,
+                    "public_events": collect_public_events,
+                    "zh_names": collect_zh_names,
+                    "identity_shards": collect_identity_shards,
+                }[name]
+                try:
+                    with sec_lock.sec_fair_access(root, wait_seconds=SEC_LOCK_WAIT_SECONDS):
+                        res = fn(root, ref_now, force=force)
+                except sec_lock.SecLockBusy:
+                    res = {"collector": name, "status": "SKIPPED_SEC_BUSY"}
+            elif name == "sec_companyfacts":
+                res = collect_sec_companyfacts(
+                    root,
+                    ref_now,
+                    batch_size=sec_batch_size,
+                    max_rps=sec_max_rps,
+                )
+            else:
+                raise ValueError(f"UNKNOWN_COLLECTOR:{name}")
+        except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as err:
+            res = {"collector": name, "status": "FAILED", "error": type(err).__name__}
+        results.append(res)
+    failed = sum(1 for item in results if item.get("status") == "FAILED")
+    return {
+        "schema": "V345_OFFSLOT_RUN_V1",
+        "ran_at": _iso(ref_now),
+        "results": results,
+        "failed": failed,
+        "real_kv_puts": 0,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime-root", type=Path, default=ROOT)
+    parser.add_argument("--collectors", default=",".join(COLLECTOR_ORDER))
+    parser.add_argument("--sec-batch-size", type=int, default=DEFAULT_SEC_BATCH_SIZE)
+    parser.add_argument("--sec-max-rps", type=float, default=DEFAULT_SEC_RPS)
+    parser.add_argument("--force", action="store_true")
+    parser.add_argument("--offline-check", action="store_true")
+    args = parser.parse_args(argv)
+    root = args.runtime_root.resolve()
+    if not (root / "scripts" / "v345_collect.py").is_file():
+        print("V345_COLLECT_ROOT_INVALID", file=sys.stderr)
+        return 1
+    if args.sec_max_rps <= 0 or args.sec_max_rps > MAX_SEC_RPS:
+        print("V345_COLLECT_RATE_LIMIT_INVALID", file=sys.stderr)
+        return 1
+    selected = tuple(item.strip() for item in args.collectors.split(",") if item.strip())
+    if not selected or any(item not in COLLECTOR_SPECS for item in selected):
+        print("V345_COLLECT_SELECTOR_INVALID", file=sys.stderr)
+        return 1
+    if args.offline_check:
+        now = _utc_now()
+        status = {
+            name: (load_fresh_cache(root, name, now) is not None)
+            for name in selected
+        }
+        print(json.dumps({"status": "V345_OFFSLOT_CHECK_OK", "fresh": status, "max_rps": args.sec_max_rps}, sort_keys=True))
+        return 0
+    summary = run_all(
+        root,
+        collectors=selected,
+        sec_batch_size=args.sec_batch_size,
+        sec_max_rps=args.sec_max_rps,
+        force=args.force,
+    )
+    print(json.dumps(summary, sort_keys=True, separators=(",", ":")))
+    return 0 if summary["failed"] == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

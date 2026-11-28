@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""v3.4.5 (T02) seal-time pre-joined Top20 and company card view models.
+
+Pre-joins report ranks, universe rows, sealed option-shard availability and
+sourced Chinese names at seal time into compact <= 100 KB lazy blobs
+(``v213:vm:top20:v1`` and ``v213:vm:company:v1[:s1..s4]``) cryptographically
+bound to ``v213:top20-report:latest`` via ``report_sha256``. The Worker can
+then render cards with O(1) lookup and zero joins or report scans.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+VM_TOP20_KEY = "v213:vm:top20:v1"
+VM_COMPANY_KEY = "v213:vm:company:v1"
+VM_COMPANY_SHARD_KEYS = (
+    "v213:vm:company:v1",
+    "v213:vm:company:v1:s1",
+    "v213:vm:company:v1:s2",
+    "v213:vm:company:v1:s3",
+    "v213:vm:company:v1:s4",
+)
+VM_TOP20_SCHEMA = "V345_TOP20_VIEW_MODEL_V1"
+VM_COMPANY_SCHEMA = "V345_COMPANY_VIEW_MODEL_V1"
+VM_BLOB_MAX_BYTES = 100_000
+OPTION_SHARD_KEYS = (
+    "v213:options:v2",
+    "v213:options:v2:s1",
+    "v213:options:v2:s2",
+    "v213:options:v2:s3",
+    "v213:options:v2:s4",
+)
+
+
+def _jd(obj: Any) -> str:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def _sha256(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def option_shard_index(option_lazy: dict[str, str] | None) -> dict[str, str]:
+    """Map uppercase ticker -> logical option shard key from already-sealed option bodies."""
+    index: dict[str, str] = {}
+    if not isinstance(option_lazy, dict):
+        return index
+    for shard_key in OPTION_SHARD_KEYS:
+        body = option_lazy.get(shard_key)
+        if not isinstance(body, str) or not body:
+            continue
+        try:
+            doc = json.loads(body)
+        except ValueError:
+            continue
+        options = doc.get("options") if isinstance(doc, dict) else None
+        if not isinstance(options, dict):
+            continue
+        for ticker, cycles in options.items():
+            up = str(ticker).upper()
+            if up in index or not isinstance(cycles, dict):
+                continue
+            has_live = any(
+                isinstance(cycles.get(period), dict) and "unavailable" not in cycles[period]
+                for period in ("weekly", "monthly")
+            )
+            if has_live:
+                index[up] = shard_key
+    return index
+
+
+def _clean_zh(entry: Any) -> list[str] | None:
+    if (
+        isinstance(entry, (list, tuple))
+        and len(entry) == 2
+        and isinstance(entry[0], str)
+        and isinstance(entry[1], str)
+        and 0 < len(entry[0]) <= 40
+        and 0 < len(entry[1]) <= 24
+    ):
+        return [entry[0], entry[1]]
+    return None
+
+
+def build_top20_view_model(
+    report: dict[str, Any],
+    *,
+    report_sha256: str,
+    option_index: dict[str, str],
+    zh_names: dict[str, list[str]] | None = None,
+) -> dict[str, Any]:
+    cov = report["coverage"]
+    zh_map = zh_names or {}
+    rows = []
+    for row in report["ranks"]:
+        ticker = str(row["ticker"]).upper()
+        shard = option_index.get(ticker)
+        rows.append({
+            "rank": int(row["rank"]),
+            "ticker": ticker,
+            "score": float(row["score"]),
+            "original_layer": str(row["original_layer"]),
+            "revenue_yoy": float(row["revenue_yoy"]),
+            "net_income_margin": None if row.get("net_income_margin") is None else float(row["net_income_margin"]),
+            "annual_revenue_usd": float(row["annual_revenue_usd"]),
+            "prior_annual_revenue_usd": float(row["prior_annual_revenue_usd"]),
+            "filed": str(row["filed"]),
+            "period_end": str(row["period_end"]),
+            "price_state": "NO_QUOTE",
+            "has_option_card": shard is not None,
+            "option_shard": shard,
+            "name_zh": _clean_zh(zh_map.get(ticker)),
+        })
+    return {
+        "schema": VM_TOP20_SCHEMA,
+        "generated_at": str(report["generated_at"]),
+        "report_sha256": report_sha256,
+        "price_state": "NO_QUOTE",
+        "coverage": {
+            "frozen_industry_layer_count": int(cov["frozen_industry_layer_count"]),
+            "screened_symbol_count": int(cov["screened_symbol_count"]),
+            "sec_listing_identity_count": int(cov["sec_listing_identity_count"]),
+            "annual_two_period_sec_bound_count": int(cov["annual_two_period_sec_bound_count"]),
+            "latest_annual_filed_at": str(cov["latest_annual_filed_at"]),
+            "latest_annual_period_end": str(cov["latest_annual_period_end"]),
+            "sec_identity_retrieved_at": str(cov["sec_identity_retrieved_at"]),
+            "sec_annual_retrieved_at": str(cov["sec_annual_retrieved_at"]),
+        },
+        "rows": rows,
+    }
+
+
+def _company_card_entry(
+    row: dict[str, Any],
+    rank_row: dict[str, Any] | None,
+    option_index: dict[str, str],
+    zh_map: dict[str, list[str]],
+) -> dict[str, Any]:
+    ticker = str(row["ticker"]).upper()
+    shard = option_index.get(ticker)
+    card: dict[str, Any] = {
+        "ticker": ticker,
+        "state": str(row["state"]),
+        "price_state": "NO_QUOTE",
+        "has_option_card": shard is not None,
+        "option_shard": shard,
+        "name_zh": _clean_zh(zh_map.get(ticker)),
+        "rank": int(rank_row["rank"]) if rank_row is not None else None,
+        "score": float(rank_row["score"]) if rank_row is not None else None,
+        "original_layer": str(rank_row["original_layer"]) if rank_row is not None else None,
+        "annual_revenue_usd": float(rank_row["annual_revenue_usd"]) if rank_row is not None else None,
+        "prior_annual_revenue_usd": float(rank_row["prior_annual_revenue_usd"]) if rank_row is not None else None,
+    }
+    if row.get("exchange"):
+        card["exchange"] = str(row["exchange"])
+    if row["state"] == "SEC_10K_TWO_YEAR_BOUND":
+        card["revenue_yoy"] = float(row["revenue_yoy"])
+        card["net_income_margin"] = None if row.get("net_income_margin") is None else float(row["net_income_margin"])
+        card["filed"] = str(row["filed"])
+        card["period_end"] = str(row["period_end"])
+    return card
+
+
+def build_company_view_models(
+    report: dict[str, Any],
+    *,
+    report_sha256: str,
+    option_index: dict[str, str],
+    zh_names: dict[str, list[str]] | None = None,
+) -> dict[str, str]:
+    """Pack pre-joined company cards into <= 100 KB shard(s) keyed by uppercase ticker."""
+    zh_map = zh_names or {}
+    ranks_by_ticker = {str(r["ticker"]).upper(): r for r in report["ranks"]}
+    ordered = sorted(report["universe"], key=lambda item: str(item["ticker"]).upper())
+    all_cards = {
+        str(row["ticker"]).upper(): _company_card_entry(row, ranks_by_ticker.get(str(row["ticker"]).upper()), option_index, zh_map)
+        for row in ordered
+    }
+    base_meta = {
+        "schema": VM_COMPANY_SCHEMA,
+        "generated_at": str(report["generated_at"]),
+        "report_sha256": report_sha256,
+        "price_state": "NO_QUOTE",
+        "sec_annual_retrieved_at": str(report["coverage"]["sec_annual_retrieved_at"]),
+    }
+    single = _jd({**base_meta, "shard_index": 0, "shard_count": 1, "cards": all_cards})
+    if len(single.encode("utf-8")) <= VM_BLOB_MAX_BYTES:
+        return {VM_COMPANY_KEY: single}
+
+    # Split cleanly across VM_COMPANY_SHARD_KEYS when future waves expand the universe.
+    tickers = list(all_cards)
+    chunks: list[dict[str, Any]] = []
+    current: dict[str, Any] = {}
+    for ticker in tickers:
+        candidate = {**current, ticker: all_cards[ticker]}
+        probe = _jd({**base_meta, "shard_index": len(chunks), "shard_count": len(VM_COMPANY_SHARD_KEYS), "cards": candidate})
+        if len(probe.encode("utf-8")) <= VM_BLOB_MAX_BYTES:
+            current = candidate
+        else:
+            if not current:
+                return {}
+            chunks.append(current)
+            current = {ticker: all_cards[ticker]}
+    if current:
+        chunks.append(current)
+    if len(chunks) > len(VM_COMPANY_SHARD_KEYS):
+        return {}
+    out: dict[str, str] = {}
+    total = len(chunks)
+    for idx, cards in enumerate(chunks):
+        body = _jd({**base_meta, "shard_index": idx, "shard_count": total, "cards": cards})
+        if len(body.encode("utf-8")) > VM_BLOB_MAX_BYTES:
+            return {}
+        out[VM_COMPANY_SHARD_KEYS[idx]] = body
+    return out
+
+
+def build_view_model_lazy(
+    report: dict[str, Any],
+    *,
+    report_body: str,
+    option_lazy: dict[str, str] | None = None,
+    zh_names: dict[str, list[str]] | None = None,
+) -> dict[str, str]:
+    """Build all seal-time pre-joined view models (<= 100 KB each), or {} on any error."""
+    try:
+        report_sha = _sha256(report_body)
+        opt_index = option_shard_index(option_lazy)
+        top20_doc = build_top20_view_model(
+            report,
+            report_sha256=report_sha,
+            option_index=opt_index,
+            zh_names=zh_names,
+        )
+        top20_body = _jd(top20_doc)
+        if len(top20_body.encode("utf-8")) > VM_BLOB_MAX_BYTES:
+            return {}
+        company_blobs = build_company_view_models(
+            report,
+            report_sha256=report_sha,
+            option_index=opt_index,
+            zh_names=zh_names,
+        )
+        if not company_blobs:
+            return {}
+        return {VM_TOP20_KEY: top20_body, **company_blobs}
+    except Exception:
+        return {}

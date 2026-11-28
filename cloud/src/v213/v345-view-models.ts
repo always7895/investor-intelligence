@@ -1,0 +1,448 @@
+/**
+ * v3.4.5 (T02): Seal-time pre-joined Top20 and company card view-model reader and renderer.
+ * Eliminates Worker-side JSON parsing and array joins over the raw SEC report and option shards
+ * by reading the sealed lazy view models (`v213:vm:top20:v1`, `v213:vm:company:v1[:s1..s4]`)
+ * cryptographically bound to `v213:top20-report:latest` via `report_sha256`.
+ * Any missing, stale or digest-mismatched view model fails closed (returns null) so the caller
+ * falls back cleanly to the live report builders.
+ */
+import { assertLineMessages, type LineOutboundMessage } from "../line-messages";
+import { hasSealedManifestObject, type PublicSnapshotView } from "./public-snapshot";
+import {
+  LINE_THEME as T, chip, detailsButton, disclosureLine, divider, footnote, headerStyle,
+  kpiTile, labelValue, menuAction, noticeBanner, packCarousels, railTitle, shortAltText, uiBox, uiText,
+} from "./line-theme";
+import type { V342UniverseState } from "./v342-sec-growth";
+
+export const VM_TOP20_KEY = "v213:vm:top20:v1";
+export const VM_COMPANY_KEY = "v213:vm:company:v1";
+export const VM_COMPANY_SHARD_KEYS = [
+  "v213:vm:company:v1",
+  "v213:vm:company:v1:s1",
+  "v213:vm:company:v1:s2",
+  "v213:vm:company:v1:s3",
+  "v213:vm:company:v1:s4",
+] as const;
+
+export const VM_TOP20_SCHEMA = "V345_TOP20_VIEW_MODEL_V1";
+export const VM_COMPANY_SCHEMA = "V345_COMPANY_VIEW_MODEL_V1";
+
+const SHA = /^[0-9a-f]{64}$/;
+const TICKER = /^[A-Z0-9][A-Z0-9.-]{0,14}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const OPTION_SHARD_SET = new Set([
+  "v213:options:v2", "v213:options:v2:s1", "v213:options:v2:s2", "v213:options:v2:s3", "v213:options:v2:s4",
+]);
+const STATES = new Set<V342UniverseState>([
+  "SEC_10K_TWO_YEAR_BOUND",
+  "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS",
+  "SEC_US_LISTING_IDENTITY_UNVERIFIED",
+]);
+const MAX_AGE_MS = 14 * 3600 * 1000;
+const DISCLOSURE = ["價格／股價報酬／市值：NO_QUOTE（沒有已核准來源）", "不提供目標價或預測", "公開研究，非投資建議"];
+const ENCODER = new TextEncoder();
+
+export interface V345Top20ViewModelRow {
+  rank: number;
+  ticker: string;
+  score: number;
+  original_layer: string;
+  revenue_yoy: number;
+  net_income_margin: number | null;
+  annual_revenue_usd: number;
+  prior_annual_revenue_usd: number;
+  filed: string;
+  period_end: string;
+  price_state: "NO_QUOTE";
+  has_option_card: boolean;
+  option_shard: string | null;
+  name_zh: [string, string] | null;
+}
+
+export interface V345Top20ViewModel {
+  schema: typeof VM_TOP20_SCHEMA;
+  generated_at: string;
+  report_sha256: string;
+  price_state: "NO_QUOTE";
+  coverage: {
+    frozen_industry_layer_count: number;
+    screened_symbol_count: number;
+    sec_listing_identity_count: number;
+    annual_two_period_sec_bound_count: number;
+    latest_annual_filed_at: string;
+    latest_annual_period_end: string;
+    sec_identity_retrieved_at: string;
+    sec_annual_retrieved_at: string;
+  };
+  rows: V345Top20ViewModelRow[];
+}
+
+export interface V345CompanyCardViewModel {
+  ticker: string;
+  state: V342UniverseState;
+  price_state: "NO_QUOTE";
+  has_option_card: boolean;
+  option_shard: string | null;
+  name_zh: [string, string] | null;
+  rank: number | null;
+  score: number | null;
+  original_layer: string | null;
+  annual_revenue_usd: number | null;
+  prior_annual_revenue_usd: number | null;
+  exchange?: string;
+  revenue_yoy?: number;
+  net_income_margin?: number | null;
+  filed?: string;
+  period_end?: string;
+}
+
+export interface V345CompanyViewModelShard {
+  schema: typeof VM_COMPANY_SCHEMA;
+  generated_at: string;
+  report_sha256: string;
+  price_state: "NO_QUOTE";
+  sec_annual_retrieved_at: string;
+  shard_index: number;
+  shard_count: number;
+  cards: Record<string, V345CompanyCardViewModel>;
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const isDay = (v: unknown): v is string => {
+  if (typeof v !== "string" || !DAY.test(v)) return false;
+  const ms = Date.parse(v + "T00:00:00Z");
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === v;
+};
+const isUtc = (v: unknown): v is string => {
+  if (typeof v !== "string" || !UTC.test(v)) return false;
+  const ms = Date.parse(v);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 19) + "Z" === v;
+};
+const isValidZh = (v: unknown): v is [string, string] | null =>
+  v === null || (Array.isArray(v) && v.length === 2 && typeof v[0] === "string" && typeof v[1] === "string"
+    && v[0].length > 0 && v[0].length <= 40 && v[1].length > 0 && v[1].length <= 24);
+const isOptionShard = (v: unknown): v is string | null =>
+  v === null || (typeof v === "string" && OPTION_SHARD_SET.has(v));
+
+export async function sha256Hex(raw: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", ENCODER.encode(raw));
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function isFreshUtc(stamp: string, nowMs: number): boolean {
+  const ms = Date.parse(stamp);
+  return Number.isFinite(ms) && ms <= nowMs + 300_000 && ms >= nowMs - MAX_AGE_MS;
+}
+
+export function parseV345Top20ViewModel(
+  input: unknown,
+  expectedReportSha256: string,
+  nowMs: number = Date.now(),
+): V345Top20ViewModel | null {
+  if (
+    !isObj(input)
+    || input.schema !== VM_TOP20_SCHEMA
+    || !isUtc(input.generated_at)
+    || !isFreshUtc(input.generated_at, nowMs)
+    || typeof input.report_sha256 !== "string"
+    || !SHA.test(input.report_sha256)
+    || input.report_sha256 !== expectedReportSha256
+    || input.price_state !== "NO_QUOTE"
+    || !isObj(input.coverage)
+    || !Array.isArray(input.rows)
+    || input.rows.length !== 20
+  ) return null;
+
+  const cov = input.coverage;
+  if (
+    !isFiniteNum(cov.frozen_industry_layer_count)
+    || !isFiniteNum(cov.screened_symbol_count)
+    || !isFiniteNum(cov.sec_listing_identity_count)
+    || !isFiniteNum(cov.annual_two_period_sec_bound_count)
+    || !isDay(cov.latest_annual_filed_at)
+    || !isDay(cov.latest_annual_period_end)
+    || !isUtc(cov.sec_identity_retrieved_at)
+    || !isUtc(cov.sec_annual_retrieved_at)
+  ) return null;
+
+  const seen = new Set<string>();
+  for (let i = 0; i < 20; i++) {
+    const row = input.rows[i];
+    if (
+      !isObj(row)
+      || row.rank !== i + 1
+      || typeof row.ticker !== "string"
+      || !TICKER.test(row.ticker)
+      || seen.has(row.ticker)
+      || !isFiniteNum(row.score) || row.score < 0 || row.score > 100
+      || typeof row.original_layer !== "string" || !row.original_layer
+      || !isFiniteNum(row.revenue_yoy)
+      || !(row.net_income_margin === null || isFiniteNum(row.net_income_margin))
+      || !isFiniteNum(row.annual_revenue_usd) || row.annual_revenue_usd <= 0
+      || !isFiniteNum(row.prior_annual_revenue_usd) || row.prior_annual_revenue_usd <= 0
+      || !isDay(row.filed)
+      || !isDay(row.period_end)
+      || row.price_state !== "NO_QUOTE"
+      || typeof row.has_option_card !== "boolean"
+      || !isOptionShard(row.option_shard)
+      || (row.has_option_card !== (row.option_shard !== null))
+      || !isValidZh(row.name_zh)
+    ) return null;
+    seen.add(row.ticker);
+  }
+  return input as unknown as V345Top20ViewModel;
+}
+
+export function parseV345CompanyViewModel(
+  input: unknown,
+  expectedReportSha256: string,
+  nowMs: number = Date.now(),
+): V345CompanyViewModelShard | null {
+  if (
+    !isObj(input)
+    || input.schema !== VM_COMPANY_SCHEMA
+    || !isUtc(input.generated_at)
+    || !isFreshUtc(input.generated_at, nowMs)
+    || typeof input.report_sha256 !== "string"
+    || !SHA.test(input.report_sha256)
+    || input.report_sha256 !== expectedReportSha256
+    || input.price_state !== "NO_QUOTE"
+    || !isUtc(input.sec_annual_retrieved_at)
+    || !Number.isSafeInteger(input.shard_index) || (input.shard_index as number) < 0
+    || !Number.isSafeInteger(input.shard_count) || (input.shard_count as number) < 1
+    || (input.shard_index as number) >= (input.shard_count as number)
+    || !isObj(input.cards)
+  ) return null;
+
+  for (const [key, card] of Object.entries(input.cards)) {
+    if (
+      !TICKER.test(key)
+      || !isObj(card)
+      || card.ticker !== key
+      || !STATES.has(card.state as V342UniverseState)
+      || card.price_state !== "NO_QUOTE"
+      || typeof card.has_option_card !== "boolean"
+      || !isOptionShard(card.option_shard)
+      || (card.has_option_card !== (card.option_shard !== null))
+      || !isValidZh(card.name_zh)
+      || !(card.rank === null || (Number.isSafeInteger(card.rank) && (card.rank as number) >= 1 && (card.rank as number) <= 20))
+      || !(card.score === null || (isFiniteNum(card.score) && card.score >= 0 && card.score <= 100))
+      || !(card.original_layer === null || (typeof card.original_layer === "string" && card.original_layer.length > 0))
+      || !(card.annual_revenue_usd === null || (isFiniteNum(card.annual_revenue_usd) && card.annual_revenue_usd > 0))
+      || !(card.prior_annual_revenue_usd === null || (isFiniteNum(card.prior_annual_revenue_usd) && card.prior_annual_revenue_usd > 0))
+    ) return null;
+    if (card.state === "SEC_10K_TWO_YEAR_BOUND") {
+      if (
+        !isFiniteNum(card.revenue_yoy)
+        || !(card.net_income_margin === null || isFiniteNum(card.net_income_margin))
+        || !isDay(card.filed)
+        || !isDay(card.period_end)
+      ) return null;
+    }
+  }
+  return input as unknown as V345CompanyViewModelShard;
+}
+
+const pctSigned = (v: number) => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
+const pctPlain = (v: number) => (v * 100).toFixed(1) + "%";
+const usd = (v: number) => "US$" + Math.round(v).toLocaleString("en-US");
+
+export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboundMessage[] {
+  const c = vm.coverage;
+  const summary = {
+    type: "bubble", size: "mega",
+    header: uiBox([
+      uiBox([chip("總覽"), uiText("SEC 財報成長｜已封存公開研究", "xs", T.headerMuted, { gravity: "center", flex: 1 })],
+        { layout: "horizontal", spacing: "md" }),
+      uiText("SEC 財報成長 Top20", "xxl", T.headerText, { weight: "bold" }),
+      uiText(`本輪計算 ${vm.generated_at}`, "xs", T.headerSubtle),
+      uiText("價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
+    ], { ...headerStyle, spacing: "md" }),
+    body: uiBox([
+      uiBox([
+        kpiTile("候選", String(c.screened_symbol_count)),
+        kpiTile("SEC 身分", String(c.sec_listing_identity_count)),
+        kpiTile("雙年度可驗證", String(c.annual_two_period_sec_bound_count)),
+      ], { layout: "horizontal", spacing: "sm" }),
+      labelValue("最新年度申報", c.latest_annual_filed_at, { weight: "bold" }),
+      labelValue("財報所屬期末", c.latest_annual_period_end),
+      footnote(`研究範圍：原 B8.2 ${c.frozen_industry_layer_count} 產業層，${c.screened_symbol_count} 候選；不代表整個美國股市。`),
+      divider(),
+      railTitle("榜單一覽", "排名｜SEC 成長分｜年度營收 YoY"),
+      ...vm.rows.map((x) => uiText(`${x.rank}. ${x.ticker}｜${x.score.toFixed(2)}｜${pctSigned(x.revenue_yoy)}`, "xxs", T.muted)),
+    ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
+    footer: uiBox([
+      detailsButton("Top20 文字版", "Top20 文字"),
+      detailsButton("宏觀產業分析", "宏觀產業分析"),
+      menuAction("回功能選單", "選單"),
+      disclosureLine(["SEC 申報日不是行情日；方法：SEC-only NO_QUOTE", ...DISCLOSURE]),
+    ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
+  };
+
+  const rowBubbles = vm.rows.map((x) => {
+    const title = x.name_zh ? `${x.ticker} ${x.name_zh[0]}` : x.ticker;
+    return {
+      type: "bubble", size: "mega",
+      header: uiBox([
+        uiBox([chip(`#${x.rank}`), uiText("SEC 財報成長 Top20", "xs", T.headerMuted, { gravity: "center", flex: 1 }),
+          chip("NO_QUOTE", T.cycleCaution, T.cycleCautionText)], { layout: "horizontal", spacing: "md" }),
+        uiText(title, "xxl", T.headerText, { weight: "bold" }),
+        uiText(`原篩選層：${x.original_layer}`, "xs", T.headerSubtle),
+        uiText("價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
+      ], { ...headerStyle, spacing: "md" }),
+      body: uiBox([
+        uiBox([
+          kpiTile("SEC 成長分", x.score.toFixed(2)),
+          kpiTile("年度營收 YoY", pctSigned(x.revenue_yoy)),
+          kpiTile("淨利率", x.net_income_margin === null ? "未提供" : pctSigned(x.net_income_margin)),
+        ], { layout: "horizontal", spacing: "sm" }),
+        labelValue("本年度營收", usd(x.annual_revenue_usd), { weight: "bold" }),
+        labelValue("上一年度營收", usd(x.prior_annual_revenue_usd)),
+        divider(),
+        labelValue("10-K 申報日", x.filed),
+        labelValue("財務期間終點", x.period_end),
+        labelValue("股價／報酬／市值", "NO_QUOTE（無已核准來源）"),
+        ...(x.net_income_margin === null ? [footnote("淨利率：未取得相符 SEC 分子")] : []),
+      ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
+      footer: uiBox([
+        ...(x.has_option_card ? [detailsButton(`${x.ticker} 期權`, `${x.ticker} 期權`)] : []),
+        detailsButton(`${x.ticker} 公司分析`, `Top20 公司 ${x.ticker}`),
+        disclosureLine([`資料基準 ${c.sec_annual_retrieved_at}（擷取時間，非行情日期）`, ...DISCLOSURE]),
+      ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
+    };
+  });
+
+  const messages = packCarousels([summary, ...rowBubbles], (index) => index === 0
+    ? "SEC 財報成長 Top20 總覽｜NO_QUOTE｜非投資建議"
+    : `SEC 財報成長 Top20 接續 ${index}｜NO_QUOTE｜非投資建議`, vm.generated_at);
+  assertLineMessages(messages);
+  return messages;
+}
+
+export function buildCompanyCardFromViewModel(
+  shard: V345CompanyViewModelShard,
+  rawSymbol: string,
+  options: { hasOptionCard?: boolean } = {},
+): LineOutboundMessage[] | null {
+  const symbol = rawSymbol.toUpperCase();
+  const card = Object.prototype.hasOwnProperty.call(shard.cards, symbol) ? shard.cards[symbol] : undefined;
+  if (!card) return null;
+  const bound = card.state === "SEC_10K_TWO_YEAR_BOUND";
+  const stateText = bound ? "兩年度 SEC 10-K 財報 accession 核對"
+    : card.state === "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS" ? "有 SEC 掛牌身分，但缺可核對的兩期年度財報"
+    : "無法確認本輪 SEC 美國上市身分；未補造公司財務。";
+  const stateChip = bound ? "10-K 兩年度已核對"
+    : card.state === "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS" ? "缺兩期財報" : "身分未確認";
+  const title = card.name_zh ? `${symbol} ${card.name_zh[0]}` : symbol;
+  const hasOpt = options.hasOptionCard ?? card.has_option_card;
+
+  const header = uiBox([
+    uiBox([
+      chip(card.rank !== null ? `#${card.rank}/20` : "未入 Top20"),
+      uiText("SEC 公司分析", "xs", T.headerMuted, { gravity: "center", flex: 1 }),
+      chip(stateChip, bound ? T.paper : T.cycleCaution, bound ? T.onAccent : T.cycleCautionText),
+    ], { layout: "horizontal", spacing: "md" }),
+    uiText(title, "xxl", T.headerText, { weight: "bold" }),
+    ...(card.exchange ? [uiText(card.exchange, "xs", T.headerSubtle)] : []),
+    uiText("價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
+  ], { ...headerStyle, spacing: "md" });
+
+  const body: unknown[] = [uiText("研究狀態：" + stateText, "xs", T.muted)];
+  if (bound) {
+    body.push(uiBox([
+      kpiTile("年度營收 YoY", pctPlain(card.revenue_yoy!)),
+      kpiTile("淨利率", card.net_income_margin === null || card.net_income_margin === undefined ? "未取得" : pctPlain(card.net_income_margin)),
+      ...(card.score !== null ? [kpiTile("SEC 成長分", card.score.toFixed(2))] : []),
+    ], { layout: "horizontal", spacing: "sm" }));
+    if (card.net_income_margin === null || card.net_income_margin === undefined) {
+      body.push(footnote("毛利／淨利率資料：未取得相符 SEC 分子"));
+    }
+    body.push(
+      divider(),
+      labelValue("10-K 申報日", card.filed!, { weight: "bold" }),
+      labelValue("財務期間終點", card.period_end!),
+    );
+    if (card.rank !== null && card.annual_revenue_usd !== null && card.prior_annual_revenue_usd !== null && card.original_layer !== null) {
+      body.push(
+        labelValue("本年度營收", usd(card.annual_revenue_usd)),
+        labelValue("上一年度營收", usd(card.prior_annual_revenue_usd)),
+        labelValue("原篩選層", card.original_layer),
+      );
+    } else {
+      body.push(footnote("本輪未進入 Top20；不能推論公司營收為零。"));
+    }
+    body.push(footnote("原始證據：SEC companyfacts + submissions accession 雙年度匹配"));
+  } else {
+    body.push(noticeBanner("caution", "缺資料≠零成長", "不產生推測訂單或價格。"));
+  }
+
+  const footer = uiBox([
+    ...(hasOpt ? [detailsButton(`${symbol} 期權`, `${symbol} 期權`)] : []),
+    detailsButton("Top20 排行", "Top20"),
+    disclosureLine([
+      `資料基準 ${shard.sec_annual_retrieved_at}（擷取時間，非行情日期）`,
+      "股價／已實現報酬：NO_QUOTE",
+      "不提供目標價或預測",
+      "公開研究，非投資建議",
+    ]),
+  ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper });
+
+  const bubble = {
+    type: "bubble", size: "mega", header,
+    body: uiBox(body, { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
+    footer,
+  };
+  const messages: LineOutboundMessage[] = [{
+    type: "flex",
+    altText: shortAltText(`SEC 公司分析 ${symbol}｜${stateChip}｜NO_QUOTE｜非投資建議`, shard.generated_at),
+    contents: { type: "carousel", contents: [bubble] },
+  }];
+  assertLineMessages(messages);
+  return messages;
+}
+
+export async function loadSealedTop20ViewModel(
+  view: PublicSnapshotView,
+  nowMs: number = Date.now(),
+): Promise<V345Top20ViewModel | null> {
+  if (
+    view.kind !== "snapshot"
+    || view.integrity !== "sealed"
+    || !hasSealedManifestObject(view, "v213:top20-report:latest")
+    || !hasSealedManifestObject(view, VM_TOP20_KEY)
+  ) return null;
+  const rawReport = await view.text(["v213:top20-report:latest"]);
+  if (rawReport === null) return null;
+  const expectedSha = await sha256Hex(rawReport);
+  const rawVm = await view.json<unknown>([VM_TOP20_KEY]);
+  return parseV345Top20ViewModel(rawVm, expectedSha, nowMs);
+}
+
+export async function loadSealedCompanyViewModelFor(
+  view: PublicSnapshotView,
+  rawSymbol: string,
+  nowMs: number = Date.now(),
+): Promise<{ shard: V345CompanyViewModelShard; card: V345CompanyCardViewModel } | null> {
+  if (
+    view.kind !== "snapshot"
+    || view.integrity !== "sealed"
+    || !hasSealedManifestObject(view, "v213:top20-report:latest")
+    || !hasSealedManifestObject(view, VM_COMPANY_KEY)
+  ) return null;
+  const rawReport = await view.text(["v213:top20-report:latest"]);
+  if (rawReport === null) return null;
+  const expectedSha = await sha256Hex(rawReport);
+  const symbol = rawSymbol.toUpperCase();
+  for (const key of VM_COMPANY_SHARD_KEYS) {
+    if (!hasSealedManifestObject(view, key)) continue;
+    const shard = parseV345CompanyViewModel(await view.json<unknown>([key]), expectedSha, nowMs);
+    if (!shard) return null;
+    if (Object.prototype.hasOwnProperty.call(shard.cards, symbol)) {
+      return { shard, card: shard.cards[symbol]! };
+    }
+    if (shard.shard_count <= 1) break;
+  }
+  return null;
+}

@@ -8,6 +8,9 @@ param(
   [Parameter(Mandatory=$true)][ValidateSet('Install','Verify','Rollback','Uninstall','Contain','Quiesce')][string]$Mode,
   [string]$InstallRoot = '',
   [string]$TaskName = 'InvestorIntelligenceSealedFreshness',
+  # v3.4.5 (T02) off-slot hourly collector task: registered disabled by default; master enables.
+  [string]$CollectorTaskName = 'InvestorIntelligenceOffslotCollect',
+  [switch]$EnableCollectorTask,
   [string]$KvBaseUrl = 'https://api.cloudflare.com/client/v4',
   [string]$BackupDir = '',
   [string]$PackageZip = '',
@@ -34,6 +37,7 @@ $PRODUCTION_TASK = 'InvestorIntelligenceSealedFreshness'
 $PRODUCTION_KV = 'https://api.cloudflare.com/client/v4'
 $NS_ID = '96142af40b5d4213862d5483fe3a66da'   # public constant, same as scripts/sync_sealed_snapshot_kv.py NS
 $TRIGGER_START = '2026-01-01T00:00:00+00:00'
+$COLLECTOR_TRIGGER_START = '2026-01-01T00:20:00+00:00'
 $ALLOWED_RUNTIME_EXTRAS = @('data/', 'cloud/wrangler.v342.production.toml', 'PROGRESS.log', 'Microsoft/Windows/PowerShell/')   # runner-written: data tree, step log, PS module-analysis cache
 
 function Out-Line([string]$Text) { [Console]::Out.WriteLine($Text) }
@@ -46,10 +50,14 @@ function Detail([string]$Text) {
 function Split-Names([string[]]$Names) { @($Names | ForEach-Object { ([string]$_) -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 
 function Test-Name([string]$Name) { $Name -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' }
+# T02-FIX-R3 item 7: the off-slot collector task name follows the SAME prefix mechanism as the other managed tasks. Only the production
+# TaskName keeps the production collector name; any other -TaskName (the L1 harness uses IIHarness-<run>-...) derives it from that name
+# unless -CollectorTaskName is passed explicitly, so a non-production run can never register or remove the real collector task.
+if (-not $PSBoundParameters.ContainsKey('CollectorTaskName') -and $TaskName -cne 'InvestorIntelligenceSealedFreshness') { $CollectorTaskName = $TaskName + '-collect' }
 $LegacyTaskNames = Split-Names $LegacyTaskNames
 $PackageLegacyTaskNames = Split-Names $PackageLegacyTaskNames
-foreach ($n in (@($TaskName) + $LegacyTaskNames + $PackageLegacyTaskNames)) { if (-not (Test-Name $n)) { Fail 'V342W_TASK_NAME_INVALID' } }
-$Managed = @($TaskName) + $LegacyTaskNames + $PackageLegacyTaskNames
+foreach ($n in (@($TaskName, $CollectorTaskName) + $LegacyTaskNames + $PackageLegacyTaskNames)) { if (-not (Test-Name $n)) { Fail 'V342W_TASK_NAME_INVALID' } }
+$Managed = @($TaskName, $CollectorTaskName) + $LegacyTaskNames + $PackageLegacyTaskNames
 # R08-P2-5: a task that runs a script INSIDE the runtime (Taifex EOD fetch, daily 09:30Z) is not managed, but it is disabled during the
 # runtime swap and put back to its backed-up state afterwards (never re-registered).
 $SwapGuardTasks = @(Split-Names $SwapGuardTaskNames)
@@ -78,6 +86,13 @@ $StateDir = Join-Path $InstallRoot 'V342State'
 $EnableFile = Join-Path $StateDir 'publication-enabled.json'
 $RecordFile = Join-Path $StateDir 'install-record.json'
 $ManifestCopy = Join-Path $StateDir 'package-manifest.json'
+# R1-F5: the full-universe SEC companyfacts cache (multi-GB) lives here, OUTSIDE the runtime root, so install backup, rollback
+# copy and Tree-Hashes never touch it. Created by Install, never copied, hashed, removed or restored by this wrapper.
+$CacheDir = Join-Path $InstallRoot 'Cache'
+$RollbackStatePy = Join-Path $PSScriptRoot 'v342_rollback_state.py'
+# T02-FIX-R3 item 3: the downgrade helper needs the stable ranking_write_policy lock/safe-path module. It is taken from the KIT (the
+# checkout this wrapper runs from: <kit>/tools/golive/v342.ps1 -> <kit>/scripts), never required from the restored (older) runtime.
+$KitScriptsDir = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\scripts'))
 
 # ---- KV base URL: production default, or https / http loopback; a stray override is refused.
 $u = $null
@@ -226,7 +241,7 @@ function Get-ZipInfo {
   $zip = [IO.Path]::GetFullPath($PackageZip)
   Assert-NoReparse $zip
   if ((Sha-File $zip) -cne $ExpectedSha256) { Fail 'V342W_PACKAGE_SHA_MISMATCH' }
-  $manifest = Join-Path (Split-Path -Parent $zip) 'investor-intelligence-3.4.4.manifest.json'
+  $manifest = Join-Path (Split-Path -Parent $zip) 'investor-intelligence-3.4.5.manifest.json'
   if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { Fail 'V342W_MANIFEST_MISSING' }
   [pscustomobject]@{ Zip = $zip; Manifest = $manifest; ManifestSha = (Sha-File $manifest) }
 }
@@ -255,9 +270,31 @@ function Expand-Zip([string]$Zip, [string]$Dest) {
       if ($e.FullName.EndsWith('/')) { [void](New-Item -ItemType Directory -Force -Path $target); continue }
       $dir = Split-Path -Parent $target
       if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Force -Path $dir) }
-      [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $target, $false)
+      # R4: Windows can answer one write with ERROR_NO_SYSTEM_RESOURCES (1450, seen in the L1 run on a reinstall) under load. Retry only
+      # that IOException, a few times, removing the partial file this call created (overwrite stays $false, no check is relaxed).
+      for ($try = 1; ; $try++) {
+        try { [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $target, $false); break }
+        catch [IO.IOException] {
+          if ($try -ge 4 -or $_.Exception.Message -notmatch 'Insufficient system resources') { throw }
+          Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds (2 * $try)
+        }
+      }
     }
   } finally { $z.Dispose() }
+}
+function Invoke-RollbackStateDowngrade([string[]]$ScriptsDirs) {
+  # R1-F1/F2: put the durable state back into a shape v3.4.4 (f6463c5) can read: ledger cap 240 / used = min(used, 240) under the
+  # ledger lock (backup of the cap-600 file kept), same-day cadence reserved_tries spent*66 -> spent*60. Never prints a path.
+  if (-not (Test-Path -LiteralPath $RollbackStatePy -PathType Leaf)) { Fail 'V342W_ROLLBACK_STATE_HELPER_MISSING' }
+  # kit first; the restored runtime or the set-aside v3.4.5 copy are only fallbacks. Never silently skipped: no module anywhere = fail.
+  $ScriptsDir = ''
+  foreach ($d in $ScriptsDirs) { if ($d -and (Test-Path -LiteralPath (Join-Path $d 'ranking_write_policy.py') -PathType Leaf)) { $ScriptsDir = $d; break } }
+  if (-not $ScriptsDir) { Fail 'V342W_ROLLBACK_STATE_MODULE_MISSING' }
+  $r = Invoke-Native (Get-Python) @('-B', $RollbackStatePy, 'rollback-state', '--runtime-root', $RuntimeRoot, '--scripts-dir', $ScriptsDir)
+  if ($r.Code -ne 0) { Fail 'V342W_ROLLBACK_LEDGER_DOWNGRADE_FAILED' }
+  $o = $r.Out.Trim() | ConvertFrom-Json
+  'ledger_' + [string]$o.ledger + '_cadence_' + [string]$o.cadence
 }
 function Ledger-Cmd([string]$Command) {
   $r = Invoke-Native (Get-Python) @('-B', (Join-Path $RuntimeRoot 'scripts\v342_put_ledger.py'), $Command, '--runtime-root', $RuntimeRoot)
@@ -271,6 +308,31 @@ function Test-IsV342Task([string]$Name) {
   foreach ($a in @($t.Actions)) { if (([string]$a.Arguments) -like '*run_v342_scheduled_publication*') { return $true } }
   $false
 }
+function Test-IsV345CollectorTask([string]$Name) {
+  $t = Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue
+  if (-not $t) { return $false }
+  foreach ($a in @($t.Actions)) { if (([string]$a.Arguments) -like '*run_v345_offslot_collect*') { return $true } }
+  $false
+}
+function Register-OffslotCollectorTask {
+  # v3.4.5 (T02): register hourly off-slot collector task DISABLED by default; master enables explicitly.
+  $runner = Join-Path $RuntimeRoot 'scripts\run_v345_offslot_collect.ps1'
+  $py = Join-Path $RuntimeRoot 'scripts\v345_collect.py'
+  if (-not (Test-Path -LiteralPath $runner -PathType Leaf) -or -not (Test-Path -LiteralPath $py -PathType Leaf)) { return $false }
+  $start = [DateTime]::SpecifyKind([datetime]'2026-01-01T00:20:00', [DateTimeKind]::Utc)
+  $trigger = New-ScheduledTaskTrigger -Once -At $start.ToLocalTime() -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Days 3650)
+  $trigger.StartBoundary = $COLLECTOR_TRIGGER_START
+  $trigger.Enabled = $true
+  $trigger.RandomDelay = $null
+  $ps = Get-PS51
+  $argStr = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $runner + '" -RuntimeRoot "' + $RuntimeRoot + '"'
+  $action = New-ScheduledTaskAction -Execute $ps -Argument $argStr -WorkingDirectory $RuntimeRoot
+  $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -RunOnlyIfNetworkAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 45)
+  $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType $LogonType -RunLevel Limited
+  [void](Register-ScheduledTask -TaskName $CollectorTaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force)
+  if (-not $EnableCollectorTask) { [void](Disable-ScheduledTask -TaskName $CollectorTaskName) }
+  $true
+}
 function Do-Contain([switch]$Standalone) {
   # Standalone: $TaskName is only disabled when it IS the v3.4.2 task (before cutover the same name is the OLD writer);
   # inside Install-failure / Rollback / Uninstall the task states are restored or removed afterwards, so it is always disabled there.
@@ -279,6 +341,7 @@ function Do-Contain([switch]$Standalone) {
   if ($Standalone) { $own = Test-IsV342Task $TaskName }
   $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
   if ($t -and $own) { [void](Disable-ScheduledTask -TaskName $TaskName) }
+  if (Test-IsV345CollectorTask $CollectorTaskName) { [void](Disable-ScheduledTask -TaskName $CollectorTaskName) }
   if (Test-Path -LiteralPath $EnableFile) { Fail 'V342W_CONTAIN_ENABLE_FILE_PRESENT' }
   $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
   if ($t -and $own -and [string]$t.State -ne 'Disabled') { Fail 'V342W_CONTAIN_TASK_STILL_ENABLED' }
@@ -462,6 +525,7 @@ function Do-Rollback {
     foreach ($p in $o.PSObject.Properties) { $want[$p.Name] = [string]$p.Value }
     if (-not (Same-Hashes $want (Tree-Hashes (Join-Path $BackupDir 'runtime')))) { Fail 'V342W_BACKUP_RUNTIME_CORRUPT' }
   }
+  if (-not (Test-Path -LiteralPath $RollbackStatePy -PathType Leaf)) { Fail 'V342W_ROLLBACK_STATE_HELPER_MISSING' }   # N2: before any change
   # nothing has changed up to here: reparse scan and process check BEFORE Contain (a failure leaves every task and file as it was)
   Assert-NoReparseTree $RuntimeRoot
   foreach ($c in @(Get-ChildItem -LiteralPath $InstallRoot -Force)) { if ($c.Name -cmatch '^(V342\.(unconfirmed|previous|stage)\.|V342Src\.)') { Assert-NoReparseTree $c.FullName } }
@@ -482,6 +546,7 @@ function Do-Rollback {
   # The old runtime is kept as V342.previous.rbaside.<guid> until the backup copy is restored and verified (removed by step (i) below).
   # Remaining race: a process that opens a handle between the rename and the delete of the aside copy only makes that last delete fail,
   # after the runtime is already restored (rerun Rollback; the leftover is removed by step (i)).
+  $aside = $null
   if (Test-Path -LiteralPath $RuntimeRoot) {
     $aside = Join-Path $InstallRoot ('V342.previous.rbaside.' + [Guid]::NewGuid().ToString('N'))
     try { [IO.Directory]::Move($RuntimeRoot, $aside) }       # one atomic rename, never copy-then-delete
@@ -501,6 +566,25 @@ function Do-Rollback {
     }
   } catch {
     Out-Line 'V342GOLIVE ROLLBACK_SWAP_FAILED all managed tasks stay disabled; fix the cause and rerun Rollback (RUNBOOK 3 d)'
+    throw
+  }
+  # (i-a) R1-F1/F2: the PUT ledger is NOT restored from the backup (used counts must survive) but it must stay readable by the runtime
+  # that just came back: downgrade cap 600 -> 240 (and a same-day cadence-state) under the ledger lock, before any task can run.
+  $stateDowngrade = 'skipped'
+  try {
+    $dgScripts = @($KitScriptsDir)
+    if ($doc.runtime_present) { $dgScripts += (Join-Path $RuntimeRoot 'scripts') }
+    if ($aside) { $dgScripts += (Join-Path $aside 'scripts') }
+    # R3 item 4: a restored runtime that is itself v3.4.5-aware (its put ledger accepts cap 600; marker LEGACY_CAPS) needs no downgrade, and a
+    # downgrade would only undercount used (min(used, 240)) and make Verify report cap 240. Every older runtime (v3.4.4 and before) is downgraded.
+    $restoredLedgerPy = Join-Path $RuntimeRoot 'scripts' | Join-Path -ChildPath 'v342_put_ledger.py'
+    if ($doc.runtime_present -and (Test-Path -LiteralPath $restoredLedgerPy -PathType Leaf) -and (Select-String -LiteralPath $restoredLedgerPy -Pattern 'LEGACY_CAPS' -SimpleMatch -Quiet)) {
+      $stateDowngrade = 'skipped_restored_runtime_reads_cap600'
+    } else {
+      $stateDowngrade = Invoke-RollbackStateDowngrade $dgScripts
+    }
+  } catch {
+    Out-Line 'V342GOLIVE ROLLBACK_SWAP_FAILED ledger downgrade failed; all managed tasks stay disabled; rerun Rollback (RUNBOOK 3 d)'
     throw
   }
   # (i) V342.* children this install left behind (installer staging/previous/unconfirmed copies) that the backup did not record
@@ -536,7 +620,7 @@ function Do-Rollback {
   Restore-Tasks $BackupDir $rows
   $stateNote = ''
   if ((-not (Test-Path -LiteralPath (Join-Path $BackupDir 'v342state'))) -and (Test-Path -LiteralPath $StateDir)) { $stateNote = ' v342state=ledger_only_by_design' }
-  Out-Line ('V342GOLIVE ROLLBACK PASS runtime=' + $(if ($doc.runtime_present) { 'restored_byte_exact' } else { 'removed' }) + ' enable_file=' + $(if (Test-Path -LiteralPath $EnableFile) { 'restored' } else { 'absent' }) + ' tasks=' + $rows.Count + ' ledger=kept' + $stateNote)
+  Out-Line ('V342GOLIVE ROLLBACK PASS runtime=' + $(if ($doc.runtime_present) { 'restored_byte_exact' } else { 'removed' }) + ' enable_file=' + $(if (Test-Path -LiteralPath $EnableFile) { 'restored' } else { 'absent' }) + ' tasks=' + $rows.Count + ' ledger=kept_downgraded_to_v344 state=' + $stateDowngrade + $stateNote)
 }
 
 # ---------------------------------------------------------------- Verify
@@ -604,6 +688,26 @@ function Do-Verify {
     $isEnabled = ([string]$t.State -ne 'Disabled')
     Chk ('task_state_' + $(if ($ExpectContained) { 'disabled' } else { 'enabled' })) ($isEnabled -ne [bool]$ExpectContained)
   }
+  # v3.4.5 off-slot collector task (when present in the runtime; disabled by default)
+  if (Test-Path -LiteralPath (Join-Path $RuntimeRoot 'scripts\v345_collect.py') -PathType Leaf) {
+    $ct = Get-ScheduledTask -TaskName $CollectorTaskName -ErrorAction SilentlyContinue
+    Chk 'collector_task_registered' ([bool]$ct)
+    if ($ct) {
+      $cRunner = Join-Path $RuntimeRoot 'scripts\run_v345_offslot_collect.ps1'
+      $cExpArgs = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $cRunner + '" -RuntimeRoot "' + $RuntimeRoot + '"'
+      $cActs = @($ct.Actions)
+      Chk 'collector_task_action' ($cActs.Count -eq 1 -and ([string]$cActs[0].Arguments -ceq $cExpArgs))
+      $cEnabled = ([string]$ct.State -ne 'Disabled')
+      # R1-F13: the intended state is the install record's collector_enabled (written by Install), the switch only overrides it
+      $recordEnabled = $false
+      if (Test-Path -LiteralPath $RecordFile -PathType Leaf) {
+        $recRaw = Get-Content -LiteralPath $RecordFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($recRaw.PSObject.Properties.Name -contains 'collector_enabled') { $recordEnabled = [bool]$recRaw.collector_enabled }
+      }
+      $expectCollectorEnabled = (([bool]$EnableCollectorTask) -or $recordEnabled) -and (-not [bool]$ExpectContained)
+      Chk 'collector_task_state' ($cEnabled -eq $expectCollectorEnabled)
+    }
+  }
   # enable file + ledger (python, read only)
   $st = $null
   if (Test-Path -LiteralPath (Join-Path $RuntimeRoot 'scripts\v342_put_ledger.py') -PathType Leaf) {
@@ -612,7 +716,7 @@ function Do-Verify {
     if ($r.Code -eq 0) {
       $st = $r.Out | ConvertFrom-Json
       Chk ('enable_file_' + $(if ($ExpectContained) { 'absent' } else { 'present' })) ([bool]$st.enabled -ne [bool]$ExpectContained)
-      Chk 'ledger_sane' ([int]$st.used -ge 0 -and [int]$st.used -le [int]$st.cap -and [int]$st.cap -eq 240)
+      Chk 'ledger_sane' ([int]$st.used -ge 0 -and [int]$st.used -le [int]$st.cap -and [int]$st.cap -eq 600)
     }
   } else { Chk 'ledger_status' $false }
   Chk 'enable_file_matches_state' ((Test-Path -LiteralPath $EnableFile -PathType Leaf) -ne [bool]$ExpectContained)
@@ -685,7 +789,7 @@ function Print-WorkerCommands {
   Out-Line ('V342GOLIVE PRINT worker_deploy  : cd "' + $wr + '" ; node node_modules\wrangler\bin\wrangler.js deploy -c ' + $cfg)
   Out-Line ('V342GOLIVE PRINT worker_dryrun  : cd "' + $wr + '" ; node node_modules\wrangler\bin\wrangler.js deploy --dry-run --outdir <empty dir> -c ' + $cfg)
   Out-Line ('V342GOLIVE PRINT worker_versions: cd "' + $wr + '" ; node node_modules\wrangler\bin\wrangler.js deployments list -c ' + $cfg)
-  Out-Line ('V342GOLIVE PRINT worker_rollback: cd "' + $wr + '" ; node node_modules\wrangler\bin\wrangler.js rollback <prior version id> -c ' + $cfg)
+  Out-Line ('V342GOLIVE PRINT worker_rollback: ONLY AFTER kv_snapshot.py restore + verify PASS (snapshot:current back on the pre-install seal; a v3.4.5 seal breaks the v3.4.4 Worker), never before: cd "' + $wr + '" ; node node_modules\wrangler\bin\wrangler.js rollback <prior version id> -c ' + $cfg)
 }
 function Do-Install {
   if (-not $BackupDir) { Fail 'V342W_BACKUP_DIR_REQUIRED' }
@@ -706,6 +810,7 @@ function Do-Install {
   $zi = Get-ZipInfo
   Test-ZipEntries $zi.Zip
   [void](Get-Python)
+  if (-not (Test-Path -LiteralPath $RollbackStatePy -PathType Leaf)) { Fail 'V342W_ROLLBACK_STATE_HELPER_MISSING' }   # N2: before Do-Backup
   if ($PSVersionTable.PSVersion.Major -ne 5) { Fail 'V342W_POWERSHELL_51_REQUIRED' }
   $tt = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
   if ($tt -and [string]$tt.State -ceq 'Running') { Fail 'V342W_TASK_RUNNING' }
@@ -763,7 +868,11 @@ function Do-Install {
       if (-not (Test-KvEnvFile $CloudEnvFile)) { Fail 'V342W_KV_ENV_FILE_MISMATCH' }
     }
     Copy-Item -LiteralPath $zi.Manifest -Destination $ManifestCopy -Force
-    Write-Utf8 $RecordFile (([ordered]@{ schema = 'V342_WRAPPER_INSTALL_RECORD_V1'; package_sha256 = $ExpectedSha256; manifest_sha256 = $zi.ManifestSha; task = $TaskName; installed_utc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }) | ConvertTo-Json -Compress)
+    [void](New-Item -ItemType Directory -Force -Path $CacheDir)
+    if (Register-OffslotCollectorTask) {
+      Out-Line ('V342GOLIVE COLLECTOR_TASK registered=' + $CollectorTaskName + ' enabled=' + $(if ($EnableCollectorTask) { 'true' } else { 'false' }))
+    }
+    Write-Utf8 $RecordFile (([ordered]@{ schema = 'V342_WRAPPER_INSTALL_RECORD_V1'; package_sha256 = $ExpectedSha256; manifest_sha256 = $zi.ManifestSha; task = $TaskName; collector_task = $CollectorTaskName; collector_enabled = [bool]$EnableCollectorTask; installed_utc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }) | ConvertTo-Json -Compress)
     Do-Verify
     foreach ($n in $guardOff) { [void](Enable-ScheduledTask -TaskName $n); Out-Line ('V342GOLIVE SWAPGUARD restored ' + $n) }
   } catch {
@@ -797,6 +906,7 @@ function Do-Uninstall {
     $others = @(Get-ChildItem -LiteralPath $InstallRoot -Force | Where-Object { $_.Name -cne 'V213Runtime' -and $_.Name -cnotmatch '^(V342\.|V342Src\.)' } | ForEach-Object { $_.Name })
   }
   if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false }
+  if (Test-IsV345CollectorTask $CollectorTaskName) { Unregister-ScheduledTask -TaskName $CollectorTaskName -Confirm:$false }
   if (Test-Path -LiteralPath $RuntimeRoot) { Remove-Tree $RuntimeRoot }
   foreach ($f in @($RecordFile, $ManifestCopy)) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
   foreach ($c in @(Get-ChildItem -LiteralPath $InstallRoot -Force -ErrorAction SilentlyContinue)) {

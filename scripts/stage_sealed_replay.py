@@ -37,7 +37,14 @@ GUIDANCE_BINDING_KEY = "v213:revenue-guidance-binding:v1"
 SEAL_KEY = "v213:snapshot-seal:v1"
 LIVENESS_KEY = "last_successful_pipeline_timestamp"
 RUN_RE = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{12}\Z")
-LAZY_KEY_RE = re.compile(r"v213:(?:identity:v2:(?:sym:[A-Z0-9_]|name:(?:1[0-5]|[0-9])|tok:[0-7])|quotes:v1|options:v2:s[12]|options:v[12]|options-coverage:v1|bottleneck-top20:v3|revenue-guidance-binding:v1|prices:v1:(?:US|TAIWAN|SWEDEN|EUROPE|JAPAN|KOREA|UK|HK))\Z")
+LAZY_KEY_RE = re.compile(
+    r"v213:(?:identity:v2:(?:sym:[A-Z0-9_]|name:(?:1[0-5]|[0-9])|tok:[0-7])"
+    r"|quotes:v1|options:v2:s[1-4]|options:v[12]|options-coverage:v1"
+    r"|bottleneck-top20:v3|revenue-guidance-binding:v1"
+    r"|prices:v1:(?:(?:US|TAIWAN|SWEDEN|EUROPE|JAPAN|KOREA|UK|HK)(?::s[12])?|BENCHMARKS|FX)"
+    r"|vm:(?:top20:v1|company:v1(?::s[1-4])?|macro:v1)"
+    r"|13f:(?:salp|panel|summary):v1|scorecard:v1|estimates:v1(?::s[1-4])?)\Z"
+)
 
 Runner = Callable[[Path, Path], int]
 

@@ -5,7 +5,7 @@ partitions and the UTC-day PUT ledger (v342_put_ledger) remain separate mandator
 """
 from __future__ import annotations
 import argparse,hashlib,json,os,sys,tempfile
-from datetime import datetime,timezone
+from datetime import datetime,timedelta,timezone
 from pathlib import Path
 from typing import Literal
 import ranking_write_policy as old_budget
@@ -13,28 +13,52 @@ import ranking_write_policy as old_budget
 SCHEMA="V342_SEC_CADENCE_V1"
 UTC_SLOTS=(1,9,17)                       # three verified publication windows/day
 SCHEDULED_MAX=3
+# R1-F4: a slot occupies [start - SLOT_GUARD_BEFORE_MINUTES, start + SLOT_TASK_LIMIT_MINUTES] (the task limit is 55 min);
+# the off-slot collector task has a 45 min limit and must never run inside or across that window.
+SLOT_GUARD_BEFORE_MINUTES=5
+SLOT_TASK_LIMIT_MINUTES=55
+COLLECTOR_TASK_LIMIT_MINUTES=45
 RECOVERY_MAX=2                             # two attempts/day requiring original signed allowance
 EAGER_KEYS=14                              # 13 core + macro
 SEAL_KEYS=1
 POINTER_KEYS=1
 RETRY_ATTEMPTS=3
-OPTION_BLOBS=4                             # up to three options shards plus the coverage object (market partition)
-# ONE constant source for every per-cycle PUT figure (V343-R2): ranking 16 objects x 3 tries = 48, option blobs
-# 4 x 3 tries = 12 (market partition), 60 retry-inclusive launches per cycle in total.
+OPTION_BLOBS=4                             # up to three options shards plus the coverage object (options partition)
+VIEW_MODEL_BLOBS=2                         # v3.4.5 seal-time pre-joined Top20 + company card view models (estimate_blobs partition)
+CYCLE_BLOBS_MAX=OPTION_BLOBS+VIEW_MODEL_BLOBS
+# ONE constant source for every per-cycle PUT figure (T02 / v3.4.5):
+# - ranking: 16 objects x 3 tries = 48
+# - active non-ranking blobs per cycle: 4 options (12) + 2 view models (6) = 18
+# - total per cycle: 66 retry-inclusive launches (22 normal PUTs, fewer with blob reuse).
 RANKING_PUTS_PER_CYCLE=(EAGER_KEYS+SEAL_KEYS+POINTER_KEYS)*RETRY_ATTEMPTS
-MARKET_PUTS_PER_CYCLE=OPTION_BLOBS*RETRY_ATTEMPTS
+OPTION_PUTS_PER_CYCLE=OPTION_BLOBS*RETRY_ATTEMPTS
+VIEW_MODEL_PUTS_PER_CYCLE=VIEW_MODEL_BLOBS*RETRY_ATTEMPTS
+MARKET_PUTS_PER_CYCLE=CYCLE_BLOBS_MAX*RETRY_ATTEMPTS
 PUTS_PER_CYCLE=RANKING_PUTS_PER_CYCLE+MARKET_PUTS_PER_CYCLE
-RANKING_WORST=(SCHEDULED_MAX+RECOVERY_MAX)*RANKING_PUTS_PER_CYCLE   # ranking partition only
+LEGACY_PUTS_PER_CYCLE=(48,60)              # v3.4.2 (48) and v3.4.3/v3.4.4 (60) same-day lift compatibility
+RANKING_WORST=(SCHEDULED_MAX+RECOVERY_MAX)*RANKING_PUTS_PER_CYCLE   # ranking partition only (240 <= 400)
 RESERVED_WORST=(SCHEDULED_MAX+RECOVERY_MAX)*PUTS_PER_CYCLE           # reserved_tries ceiling (all partitions)
-PUT_LEDGER_CAP=240                         # UTC-day PUT ledger cap (v342_put_ledger.DAY_CAP); recovery is disabled
-OTHER_PARTITIONS_WORST=600                 # unchanged B8.2 cap
+# T02 re-partition: move the previously opaque OTHER_PARTITIONS_WORST (600) into named daily partitions
+# inside the unchanged B8.2 600 market/other budget (ACCOUNT_WORST = 240 + 600 = 840, MARGIN = 110 for friends).
+NAMED_PARTITIONS_WORST={
+ "options":90,                             # current 4 blobs (60/5 cycles) + 30 headroom for T17 global options
+ "market_prices":120,                      # 8 regional price shards x 3 tries = 24/cycle x 5 cycles
+ "estimate_blobs":150,                     # view models + bottleneck v3 + guidance binding + scorecard (10 blobs/cycle x 3 x 5)
+ "identity_shards":195,                    # weekly refresh of 61 shards x 3 tries = 183 (+12 headroom); 0/day on other 6 days via reuse
+ "leopold_13f":45,                         # 3 blobs x 3 tries = 9/cycle x 5 cycles (quarterly/weekly, blob-reused)
+}
+OTHER_PARTITIONS_WORST=sum(NAMED_PARTITIONS_WORST.values())          # 600 (0 unallocated)
+# UTC-day PUT ledger cap (v342_put_ledger.DAY_CAP; recovery disabled):
+# Covers v3.4.5 (3x66=198), steady-state v3.4.6-v3.4.9 (369), and weekly identity-refresh day (552; 570 with T17),
+# staying strictly below DAILY_TARGET_CEILING (800/day) and ACCOUNT_WORST (840/day).
+PUT_LEDGER_CAP=600
+DAILY_TARGET_CEILING=800
 ACCOUNT_WORST=RANKING_WORST+OTHER_PARTITIONS_WORST
 ACCOUNT_CEILING=950
 MARGIN=ACCOUNT_CEILING-ACCOUNT_WORST
-assert (RANKING_PUTS_PER_CYCLE,MARKET_PUTS_PER_CYCLE,PUTS_PER_CYCLE)==(48,12,60)
-assert RANKING_WORST==240 and ACCOUNT_WORST==840 and MARGIN==110 and RESERVED_WORST==300
-# Only the three scheduled slots can spend (recovery is disabled): 3 x 60 = 180 <= ledger cap 240. Re-enabling
-# recovery would need 5 x 60 = 300, so the ledger cap must be raised together with it.
+assert (RANKING_PUTS_PER_CYCLE,OPTION_PUTS_PER_CYCLE,VIEW_MODEL_PUTS_PER_CYCLE,MARKET_PUTS_PER_CYCLE,PUTS_PER_CYCLE)==(48,12,6,18,66)
+assert OTHER_PARTITIONS_WORST==600 and RANKING_WORST==240 and ACCOUNT_WORST==840 and MARGIN==110 and RESERVED_WORST==330
+assert ACCOUNT_WORST<=840 and PUT_LEDGER_CAP<DAILY_TARGET_CEILING and PUT_LEDGER_CAP<=ACCOUNT_WORST
 assert SCHEDULED_MAX*PUTS_PER_CYCLE<=PUT_LEDGER_CAP
 assert RANKING_WORST<=400                # original B8.2 ranking partition
 
@@ -46,6 +70,15 @@ def utc(now:datetime)->datetime:
 def slot(now:datetime)->int|None:
  u=utc(now)
  return u.hour if u.hour in UTC_SLOTS and u.minute<10 else None
+def overlaps_slot(now:datetime,run_minutes:int=COLLECTOR_TASK_LIMIT_MINUTES)->bool:
+ """True when a run starting at `now` and lasting up to `run_minutes` touches any slot window (day before, same day, day after)."""
+ u=utc(now);end=u+timedelta(minutes=run_minutes)
+ for offset in (-1,0,1):
+  day=(u+timedelta(days=offset)).replace(hour=0,minute=0,second=0,microsecond=0)
+  for hour in UTC_SLOTS:
+   begin=day+timedelta(hours=hour)
+   if u<begin+timedelta(minutes=SLOT_TASK_LIMIT_MINUTES) and end>begin-timedelta(minutes=SLOT_GUARD_BEFORE_MINUTES):return True
+ return False
 def empty(day:str)->dict:
  return {"schema":SCHEMA,"utc_day":day,"scheduled_slots":[],"recovery_count":0,"reserved_tries":0}
 def read_state(path:Path,now:datetime)->dict:
@@ -66,8 +99,8 @@ def read_state(path:Path,now:datetime)->dict:
   if x["utc_day"]==today:
    spent=len(x["scheduled_slots"])+x["recovery_count"]
    assert type(x["reserved_tries"])==int
-   # A same-day state written by v3.4.2 reserved 48 per slot; it is lifted to the 60 now spent per slot.
-   assert x["reserved_tries"] in (spent*PUTS_PER_CYCLE,spent*RANKING_PUTS_PER_CYCLE)
+   # A same-day state written by v3.4.2 (48/slot) or v3.4.3/v3.4.4 (60/slot) is lifted to PUTS_PER_CYCLE.
+   assert x["reserved_tries"] in (spent*PUTS_PER_CYCLE,*(spent*old for old in LEGACY_PUTS_PER_CYCLE))
    x["reserved_tries"]=spent*PUTS_PER_CYCLE
  except (ValueError,TypeError,KeyError,AssertionError,OverflowError):
   raise CadenceDenied("CADENCE_LEDGER_INVALID") from None
@@ -130,10 +163,13 @@ def proof()->dict:
   "eager_objects":EAGER_KEYS,"seal_objects":SEAL_KEYS,"pointer_objects":POINTER_KEYS,
   "objects_per_cycle":EAGER_KEYS+SEAL_KEYS+POINTER_KEYS,"retry_attempts":RETRY_ATTEMPTS,
   "retry_inclusive_puts_per_cycle":PUTS_PER_CYCLE,
-  "ranking_puts_per_cycle":RANKING_PUTS_PER_CYCLE,"market_option_blob_puts_per_cycle":MARKET_PUTS_PER_CYCLE,
+  "ranking_puts_per_cycle":RANKING_PUTS_PER_CYCLE,"market_option_blob_puts_per_cycle":OPTION_PUTS_PER_CYCLE,
+  "view_model_blob_puts_per_cycle":VIEW_MODEL_PUTS_PER_CYCLE,"market_puts_per_cycle":MARKET_PUTS_PER_CYCLE,
   "ranking_max_attempts_day":RANKING_WORST,
   "unchanged_ranking_partition_limit":400,
   "unchanged_other_products_partition_limit":OTHER_PARTITIONS_WORST,
+  "named_other_partitions_daily_worst":dict(NAMED_PARTITIONS_WORST),
+  "daily_target_ceiling":DAILY_TARGET_CEILING,
   "deterministic_partition_worst_case_daily":ACCOUNT_WORST,
   "account_target":ACCOUNT_CEILING,"headroom_margin":MARGIN,
   "put_ledger":"V342_UTC_DAY_PUT_LEDGER_V1_RESERVED_BEFORE_EVERY_PUT","put_ledger_cap":PUT_LEDGER_CAP,

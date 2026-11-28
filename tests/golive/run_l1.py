@@ -95,6 +95,10 @@ def wrapper(mode, base: Path, task, extra=None, bk=None, pkg=True, kvenv=True, e
     OUTPUTS.append(r)
     r["lines"] = [l for l in r["out"].splitlines() if l.startswith("V342GOLIVE")]
     r["text"] = "\n".join(r["lines"])
+    # R4: failure checks print only text[-300:]; keep the FAILED / code= line visible there
+    failed = [l for l in r["lines"] if l.startswith("V342GOLIVE FAILED")]
+    if failed and failed[-1] not in r["text"][-300:]:
+        r["text"] += "\n" + failed[-1][:280]
     if mode == "Install" and not dry and not keep_trigger and r["rc"] == 0 and "INSTALL PASS" in r["text"]:
         r["trigger_neutralized"] = neutralize_trigger(task)
     return r
@@ -121,6 +125,71 @@ def ledger(base: Path):
 def ledger_bytes(base: Path):
     p = base / "V342State" / "put-ledger.json"
     return p.read_bytes() if p.exists() else None
+
+
+LEDGER_V345_CAP = 600
+# R3 item 1: per cycle the SEC seal is 15 objects + the pointer (16 PUTs) plus the 2 seal-time view-model blobs (Top20 + company cards,
+# blob:v1:, estimate_blobs partition) = 18 PUTs; v342_cadence.PUTS_PER_CYCLE = 48 ranking + 18 market/other = 66 retry-inclusive reserved tries.
+VIEW_MODEL_BLOBS = 2
+FIRST_CYCLE_PUTS = 16 + VIEW_MODEL_BLOBS
+RESERVED_TRIES_PER_SLOT = 66
+LEDGER_V344_CAP = 240
+_BAK_RE = re.compile(r"^put-ledger\.json\.cap-(240|600)\.\d{4}-\d{2}-\d{2}\.bak$")
+
+
+WRAPPER_STATE_FILES = ("install-record.json", "package-manifest.json", "publication-enabled.json")
+
+
+def state_dir_names_ok(base: Path, installed=False):
+    """v3.4.5: V342State may hold the ledger, its lock and the day-named cap backups (put-ledger.json.cap-<old>.<utc_day>.bak).
+    installed=True (state while an install is active) also allows the wrapper's own records and the enable file."""
+    extra = WRAPPER_STATE_FILES if installed else ()
+    return all(p.name in ("put-ledger.json", "put-ledger.json.lock") + extra or _BAK_RE.match(p.name) for p in (base / "V342State").iterdir())
+
+
+def v344_ledger_reads(base: Path):
+    """Frozen oracle: logic of f6463c5 scripts/v342_put_ledger.py _load (cap exactly 240, used <= 240, no duplicate keys,
+    valid day, size <= 1024). Returns (ok, doc)."""
+    p = base / "V342State" / "put-ledger.json"
+    try:
+        raw = p.read_bytes()
+        if len(raw) > 1024:
+            return False, None
+
+        def pairs(items):
+            out = {}
+            for k, v in items:
+                if k in out:
+                    raise ValueError("dup")
+                out[k] = v
+            return out
+        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs)
+        if (not isinstance(doc, dict) or set(doc) != {"schema", "utc_day", "used", "cap"} or doc["schema"] != "V342_UTC_DAY_PUT_LEDGER_V1"
+                or not isinstance(doc["utc_day"], str) or type(doc["used"]) is not int or type(doc["cap"]) is not int
+                or doc["cap"] != LEDGER_V344_CAP or not 0 <= doc["used"] <= LEDGER_V344_CAP):
+            return False, doc
+        dt.datetime.strptime(doc["utc_day"], "%Y-%m-%d")
+        return True, doc
+    except (OSError, ValueError, TypeError, UnicodeError):
+        return False, None
+
+
+def v344_cadence_reads(base: Path):
+    """Frozen oracle: f6463c5 v342_cadence.read_state, same-day reserved_tries must be spent*60 or spent*48. Absent file or another day is fine."""
+    c = cadence(base)
+    if c is None:
+        return True
+    if c.get("utc_day") != dt.datetime.now(dt.timezone.utc).date().isoformat():
+        return True
+    spent = len(c["scheduled_slots"]) + c["recovery_count"]
+    return c["reserved_tries"] in (spent * 60, spent * 48)
+
+
+def downgraded_ledger_ok(base: Path, before):
+    """After a Rollback (manual or automatic): v3.4.4 reads it, cap 240, used = min(used, 240), same utc_day as the v3.4.5 ledger."""
+    ok, doc = v344_ledger_reads(base)
+    return bool(ok and before and doc["cap"] == LEDGER_V344_CAP and doc["used"] == min(before["used"], LEDGER_V344_CAP)
+                and doc["utc_day"] == before["utc_day"]), doc
 
 
 def cadence(base: Path):
@@ -239,6 +308,9 @@ def create_tasks(names_enabled: dict, interactive_old: str):
 
 def cleanup_tasks(names):
     sb = X["sb"]
+    # harness-prefixed names only (R3 item 7); the wrapper-derived off-slot collector task is <task>-collect
+    names = [n for n in names if n.startswith("IIHarness-")]
+    names = names + [n + "-collect" for n in names]
     ps_text(sb, "\n".join("Unregister-ScheduledTask -TaskName '%s' -Confirm:$false -ErrorAction SilentlyContinue" % n for n in names), "rm.ps1")
 
 
@@ -404,7 +476,7 @@ def c00_setup():
     X["real_tasks"] = real_task_names()
     X["real_before"] = real_digest()
     X["clone_before"] = tree_hashes(X["clone"])
-    X["pkgdir_before"] = {p.name: sha_file(p) for p in X["zip"].parent.glob("investor-intelligence-3.4.4.*")}
+    X["pkgdir_before"] = {p.name: sha_file(p) for p in X["zip"].parent.glob("investor-intelligence-3.4.5.*")}
     check("package_sha", sha_file(X["zip"]) == X["sha"])
     # KV snapshot of the seeded fake (the rollback fixture)
     snap = S / "snap0"
@@ -516,7 +588,7 @@ def c03_install_main():
     if r["rc"] != 0:
         raise RuntimeError("install failed; later cases impossible")
     R = base / "V213Runtime"
-    man = json.loads((X["zip"].parent / "investor-intelligence-3.4.4.manifest.json").read_text(encoding="utf-8"))
+    man = json.loads((X["zip"].parent / "investor-intelligence-3.4.5.manifest.json").read_text(encoding="utf-8"))
     th = tree_hashes(R)
     bad = [f["path"] for f in man["files"] if th.get(f["path"]) != f["sha256"]]
     check("harness_independent_manifest_equal", not bad, bad[:3])
@@ -529,7 +601,7 @@ def c03_install_main():
     check("new_task_replaced_old_action", "run_v342_scheduled_publication.ps1" in tk[T]["xml"] and "cmd.exe" not in tk[T]["xml"])
     check("enable_file_present", (base / "V342State" / "publication-enabled.json").exists())
     lg = ledger(base)
-    check("ledger_initialised", lg is not None and lg["used"] == 0 and lg["cap"] == 240 and lg["utc_day"] == dt.datetime.now(dt.timezone.utc).date().isoformat(), lg)
+    check("ledger_initialised", lg is not None and lg["used"] == 0 and lg["cap"] == LEDGER_V345_CAP and lg["utc_day"] == dt.datetime.now(dt.timezone.utc).date().isoformat(), lg)
     check("old_data_carried", (R / "data/state.json").read_text(encoding="utf-8") == '{"old":true}')
     check("old_runtime_retained_for_rollback", any(p.name.startswith("V342.previous.") for p in base.iterdir()))
     check("backup_complete", (bk / "BACKUP-COMPLETE.json").exists() and tree_hashes(bk / "runtime") == X["pre_runtime"])
@@ -645,9 +717,9 @@ def c05_install_twice_idempotent():
     check("install2_enable_file", (base / "V342State" / "publication-enabled.json").exists())
 
 
-def base_cycle_checks(r, prior_run, kv, label, expect_puts=16):
+def base_cycle_checks(r, prior_run, kv, label, expect_puts=FIRST_CYCLE_PUTS):
     check(label + "_rc0_complete", r["rc"] == 0 and r["status"] == "COMPLETE" and r["json_status"] == "PUBLISHED_READBACK_CONFIRMED", (r["rc"], r["status"], r["code"], r["outcome"]))
-    check(label + "_16_puts_all_200", len(r["puts"]) == expect_puts and len(r["ok_puts"]) == expect_puts, len(r["puts"]))
+    check(label + "_18_puts_all_200_16_seal_plus_2_view_models", len(r["puts"]) == expect_puts and len(r["ok_puts"]) == expect_puts, len(r["puts"]))
     if r["puts"]:
         last = r["puts"][-1]["key"]
         check(label + "_pointer_put_last", last == "snapshot:current" and all(e["key"] != "snapshot:current" for e in r["puts"][:-1]))
@@ -701,7 +773,7 @@ def c06_first_cycle_from_empty_data():
     lg = ledger(base)
     check("c1_ledger_day_rolled_and_counts_launches", lg["utc_day"] == D1.isoformat() and lg["used"] == len(r["puts"]), lg)
     cd = cadence(base)
-    check("c1_cadence_slot_1_spent", cd and cd["scheduled_slots"] == [1] and cd["reserved_tries"] == 60, cd)
+    check("c1_cadence_slot_1_spent", cd and cd["scheduled_slots"] == [1] and cd["reserved_tries"] == RESERVED_TRIES_PER_SLOT, cd)
     # the objects of the new run are all present and self-consistent with the pointer
     d = kv.dump()["keys"]
     objs = [k for k in d if k.startswith("snapshot:%s:" % new)]
@@ -752,13 +824,13 @@ def c09_cap_minus_one_then_stop():
     reseed()
     fresh_slot(base)
     lp = base / "V342State" / "put-ledger.json"
-    lp.write_text(json.dumps({"cap": 240, "schema": "V342_UTC_DAY_PUT_LEDGER_V1", "used": 239, "utc_day": D1.isoformat()}, sort_keys=True, separators=(",", ":")), encoding="ascii")
+    lp.write_text(json.dumps({"cap": LEDGER_V345_CAP, "schema": "V342_UTC_DAY_PUT_LEDGER_V1", "used": LEDGER_V345_CAP - 1, "utc_day": D1.isoformat()}, sort_keys=True, separators=(",", ":")), encoding="ascii")
     r = cycle(base, clk(D1, "17:02"))
     check("cap1_cycle_fails_closed", r["rc"] != 0 and r["status"] == "FAILED", (r["rc"], r["status"]))
     check("cap1_exactly_one_put_launched", len(r["puts"]) == 1, len(r["puts"]))
     check("cap1_pointer_not_advanced", pointer_run(kv) == X["prior_run"] and not any(e["key"] == "snapshot:current" for e in r["puts"]))
     lg = ledger(base)
-    check("cap1_ledger_at_cap_not_over", lg["used"] == 240, lg)
+    check("cap1_ledger_at_cap_not_over", lg["used"] == LEDGER_V345_CAP and lg["cap"] == LEDGER_V345_CAP, lg)
     X["run_after_cap"] = pointer_run(kv)
 
 
@@ -771,7 +843,7 @@ def c10_utc_rollover():
     # yesterday's files are full, today's first slot must publish and today's counters start from zero.
     reseed()
     fresh_slot(base)
-    (base / "V342State" / "put-ledger.json").write_text(json.dumps({"cap": 240, "schema": "V342_UTC_DAY_PUT_LEDGER_V1", "used": 240, "utc_day": prev}, sort_keys=True, separators=(",", ":")), encoding="ascii")
+    (base / "V342State" / "put-ledger.json").write_text(json.dumps({"cap": LEDGER_V345_CAP, "schema": "V342_UTC_DAY_PUT_LEDGER_V1", "used": LEDGER_V345_CAP, "utc_day": prev}, sort_keys=True, separators=(",", ":")), encoding="ascii")
     cp = base / "V213Runtime/data/v342-publication/cadence-state.json"
     cp.parent.mkdir(parents=True, exist_ok=True)
     cp.write_text(json.dumps({"recovery_count": 0, "reserved_tries": 180, "scheduled_slots": [1, 9, 17], "schema": "V342_SEC_CADENCE_V1", "utc_day": prev}, sort_keys=True, separators=(",", ":")), encoding="utf-8")
@@ -827,7 +899,7 @@ def c12_persistent_5xx_fails_closed():
     check("5xx_pointer_not_written", not any(e["key"] == "snapshot:current" for e in r["puts"]) and pointer_run(kv) == X["prior_run"])
     lg = ledger(base)
     check("5xx_ledger_counts_all_launches", lg["used"] - u0 == len(r["puts"]), (lg["used"] - u0, len(r["puts"])))
-    check("5xx_bounded_by_cycle_cap", len(r["puts"]) <= 60, len(r["puts"]))
+    check("5xx_bounded_by_cycle_cap", len(r["puts"]) <= RESERVED_TRIES_PER_SLOT, len(r["puts"]))
 
 
 @case
@@ -909,14 +981,14 @@ def c17_cap_reached_zero_puts():
     base, kv = X["base"], X["kv"]
     D5 = X["D"][5]
     lp = base / "V342State" / "put-ledger.json"
-    lp.write_text(json.dumps({"cap": 240, "schema": "V342_UTC_DAY_PUT_LEDGER_V1", "used": 240, "utc_day": D5.isoformat()}, sort_keys=True, separators=(",", ":")), encoding="ascii")
+    lp.write_text(json.dumps({"cap": LEDGER_V345_CAP, "schema": "V342_UTC_DAY_PUT_LEDGER_V1", "used": LEDGER_V345_CAP, "utc_day": D5.isoformat()}, sort_keys=True, separators=(",", ":")), encoding="ascii")
     reseed()
     before = pointer_run(kv)
     fresh_slot(base)
     r = cycle(base, clk(D5, "09:02"), direct=True)
     check("cap_reached_cycle_fails_closed", r["rc"] != 0 and r["status"] == "FAILED", (r["rc"], r["status"], r["code"], r["outcome"], r["out"][-200:]))
     check("cap_reached_zero_puts", not r["puts"] and pointer_run(kv) == before, len(r["puts"]))
-    check("cap_reached_ledger_not_over", ledger(base)["used"] == 240)
+    check("cap_reached_ledger_not_over", ledger(base)["used"] == LEDGER_V345_CAP)
 
 
 @case
@@ -937,9 +1009,12 @@ def audit(tag):
     bad = [p for p in created if not any(re.match(a, p) for a in allowed)]
     check("audit_%s_all_created_files_in_declared_dirs" % tag, not bad, bad[:5])
     check("audit_%s_clone_unchanged" % tag, tree_hashes(X["clone"]) == X["clone_before"])
-    check("audit_%s_package_dir_unchanged" % tag, {p.name: sha_file(p) for p in X["zip"].parent.glob("investor-intelligence-3.4.4.*")} == X["pkgdir_before"])
+    check("audit_%s_package_dir_unchanged" % tag, {p.name: sha_file(p) for p in X["zip"].parent.glob("investor-intelligence-3.4.5.*")} == X["pkgdir_before"])
     real_after = real_digest()
     check("audit_%s_real_tasks_and_live_runtime_untouched" % tag, real_after == X["real_before"], real_after)
+    # R3 item 7: no task OUTSIDE the harness prefix may be created (the first v3.4.5 L1 run registered the real collector task name)
+    stray = sorted(set(real_task_names()) - set(X["real_tasks"]))
+    check("audit_%s_no_task_outside_harness_prefix_created" % tag, not stray, stray)
     # directories that production code may write inside the runtime: report them (informational in the evidence)
     R = S / "main/V213Runtime"
     if tag == "mid":
@@ -1000,6 +1075,8 @@ def c19_static_flag_gate():
 def c20_rollback_byte_exact_and_kv_restore():
     base, T, kv = X["base"], X["T"], X["kv"]
     lb = ledger_bytes(base)
+    ledger_pre = ledger(base)
+    check("rollback_precondition_ledger_is_cap_600", ledger_pre is not None and ledger_pre["cap"] == LEDGER_V345_CAP, ledger_pre)
     r = wrapper("Rollback", base, T, bk=X["bk1"], pkg=False)
     check("rollback_rc0", r["rc"] == 0 and "ROLLBACK PASS runtime=restored_byte_exact" in r["text"], r["text"][-300:])
     check("rollback_runtime_byte_exact", tree_hashes(base / "V213Runtime") == X["pre_runtime"])
@@ -1010,9 +1087,15 @@ def c20_rollback_byte_exact_and_kv_restore():
     check("rollback_old_writers_reenabled_as_they_were", all(post[n]["state"] == pre[n]["state"] for n in X["legacy"][T] + X["pkglegacy"][T]))
     check("rollback_enable_file_absent", not (base / "V342State" / "publication-enabled.json").exists())
     check("p0_3_rollback_removed_all_V342_dot_children", not [p.name for p in base.iterdir() if p.name.startswith("V342.")], [p.name for p in base.iterdir()])
-    check("p0_3_rollback_state_dir_is_ledger_only_by_design", {p.name for p in (base / "V342State").iterdir()} <= {"put-ledger.json", "put-ledger.json.lock"})
+    check("p0_3_rollback_state_dir_is_ledger_plus_backup_only_by_design", state_dir_names_ok(base), sorted(p.name for p in (base / "V342State").iterdir()))
     check("rollback_pass_line_reports_enable_file_absent", "ROLLBACK PASS" in r["text"] and "enable_file=absent" in r["text"], r["text"][-300:])
-    check("rollback_ledger_kept_not_reset", ledger_bytes(base) == lb)
+    dg_ok, dg_doc = downgraded_ledger_ok(base, ledger_pre)
+    check("rollback_ledger_downgraded_readable_by_v344_not_reset", dg_ok, dg_doc)
+    bak = base / "V342State" / ("put-ledger.json.cap-600.%s.bak" % ledger_pre["utc_day"])
+    check("rollback_cap600_ledger_kept_as_day_named_bak", bak.exists() and bak.read_bytes() == lb)
+    check("rollback_cadence_state_readable_by_v344", v344_cadence_reads(base), cadence(base))
+    check("rollback_text_reports_state_downgrade", "ledger_DOWNGRADED" in r["text"], r["text"][-300:])
+    X["ledger_after_rollback_doc"] = dg_doc
     # KV restore of the captured pre-cutover keys (direct API, <=16 PUTs, byte compare by GET)
     kv.clear()
     rr = run([sys.executable, "-I", "-B", str(X["clone"] / "tools/golive/kv_snapshot.py"), "restore", "--dir", str(X["snap0"]), "--base-url", kv.base,
@@ -1035,13 +1118,15 @@ def c20_rollback_byte_exact_and_kv_restore():
 @case
 def c21_reinstall_after_rollback_keeps_ledger():
     base, T = X["base"], X["T"]
-    lb = ledger_bytes(base)
+    dg = X.get("ledger_after_rollback_doc")
     day = X["D"][5]
     bk = X["sb"].root / "bk" / "b3"
     r = wrapper("Install", base, T, bk=bk, env_extra={"V342_CLOCK_UTC": clk(day, "12:00")})
     check("reinstall_rc0_verify_pass", r["rc"] == 0 and "VERIFY PASS" in r["text"], r["text"][-300:])
-    check("reinstall_ledger_not_reset", ledger_bytes(base) == lb)
-    check("reinstall_ledger_still_at_cap_for_the_day", ledger(base)["used"] == 240)
+    lg = ledger(base)
+    check("reinstall_ledger_migrated_to_600_not_reset", lg is not None and dg is not None and lg["cap"] == LEDGER_V345_CAP
+          and lg["utc_day"] == dg["utc_day"] and lg["used"] == dg["used"], (lg, dg))
+    check("reinstall_state_dir_names_ok", state_dir_names_ok(base, installed=True), sorted(p.name for p in (base / "V342State").iterdir()))
 
 
 @case
@@ -1051,9 +1136,10 @@ def c22_uninstall_leaves_nothing():
     r = wrapper("Uninstall", base, T, pkg=False)
     check("uninstall_rc0", r["rc"] == 0 and "UNINSTALL PASS" in r["text"], r["text"][-300:])
     kids = sorted(p.name for p in base.iterdir())
-    check("uninstall_only_v342state_remains", kids == ["V342State"], kids)
+    # R3 item 6: the SEC companyfacts cache (InstallRoot\Cache, R1-F5, multi-GB, outside the runtime root) is DATA like V342State: Uninstall keeps it
+    check("uninstall_only_v342state_and_cache_remain", kids == ["Cache", "V342State"], kids)
     st = sorted(p.name for p in (base / "V342State").iterdir())
-    check("uninstall_state_is_ledger_only", set(st) <= {"put-ledger.json", "put-ledger.json.lock"} and "put-ledger.json" in st, st)
+    check("uninstall_state_is_ledger_plus_backup_only", state_dir_names_ok(base) and "put-ledger.json" in st, st)
     check("uninstall_ledger_bytes_kept", ledger_bytes(base) == lb)
     tk = tasks_dump([T] + X["legacy"][T] + X["pkglegacy"][T])
     check("uninstall_new_task_gone", not tk[T]["exists"])
@@ -1204,10 +1290,38 @@ def c32_p0_2_p0_3_reinstall_failure_and_uninstall_keep_data():
     check("uninstall_pass", u["rc"] == 0 and "UNINSTALL PASS" in u["text"], u["text"][-300:])
     check("p0_2_userdata_byte_unchanged", tree_hashes(base / "UserData") == seeded["UserData"])
     check("p0_2_other_sibling_byte_unchanged", tree_hashes(base / "Other") == seeded["Other"])
-    check("p0_2_only_expected_children_remain", children(base) == ["Other", "UserData", "V342State"], children(base))
+    check("p0_2_only_expected_children_remain", children(base) == ["Cache", "Other", "UserData", "V342State"], children(base))
     check("uninstall_removed_runtime_task_and_V342_children", not (base / "V213Runtime").exists() and not tasks_dump([T])[T]["exists"])
     check("uninstall_ledger_untouched_enable_file_gone", ledger_bytes(base) == ledger_b and not (base / "V342State" / "publication-enabled.json").exists())
-    check("uninstall_state_dir_ledger_only", {p.name for p in (base / "V342State").iterdir()} <= {"put-ledger.json", "put-ledger.json.lock"})
+    check("uninstall_state_dir_ledger_plus_backup_only", state_dir_names_ok(base), sorted(p.name for p in (base / "V342State").iterdir()))
+
+
+@case
+def c34_n1_init_migrates_then_install_fails_auto_rollback_downgrades():
+    """R2-N1: a v3.4.4 ledger (cap 240, used 7) exists, Install runs `init` (migrates to cap 600), then the installer fails (S4U without
+    elevation, after init), the automatic rollback runs Invoke-RollbackStateDowngrade and the frozen f6463c5 loader accepts the result."""
+    w = mk_world("q4n1")
+    base, T, names = w["base"], w["T"], w["names"]
+    today = dt.datetime.now(dt.timezone.utc).date().isoformat()
+    sd = base / "V342State"
+    sd.mkdir(parents=True)
+    legacy_doc = {"cap": LEDGER_V344_CAP, "schema": "V342_UTC_DAY_PUT_LEDGER_V1", "used": 7, "utc_day": today}
+    (sd / "put-ledger.json").write_text(json.dumps(legacy_doc, sort_keys=True, separators=(",", ":")), encoding="ascii")
+    ok0, _ = v344_ledger_reads(base)
+    check("n1_precondition_v344_ledger_readable", ok0)
+    pre_rt = tree_hashes(base / "V213Runtime")
+    pre = tasks_dump(names)
+    bk = X["sb"].root / "bk" / "q4n1"
+    r = wrapper("Install", base, T, bk=bk, logon="S4U")          # fails after init: S4U without elevation
+    check("n1_install_fails_and_auto_rolls_back", r["rc"] != 0 and "INSTALL FAILED" in r["text"] and "ROLLBACK PASS" in r["text"], r["text"][-300:])
+    check("n1_auto_rollback_reports_downgrade", "ledger_DOWNGRADED" in r["text"] or "ledger_ALREADY_LEGACY" in r["text"], r["text"][-300:])
+    ok1, doc1 = v344_ledger_reads(base)
+    check("n1_f6463c5_loader_accepts_ledger_after_auto_rollback", ok1 and doc1["cap"] == LEDGER_V344_CAP and doc1["used"] == 7 and doc1["utc_day"] == today, doc1)
+    check("n1_state_dir_names_ok", state_dir_names_ok(base), sorted(p.name for p in sd.iterdir()))
+    check("n1_cadence_state_readable_by_v344", v344_cadence_reads(base), cadence(base))
+    check("n1_runtime_byte_exact", tree_hashes(base / "V213Runtime") == pre_rt)
+    check("n1_tasks_back_in_prior_state", states_equal(pre, tasks_dump(names), names))
+    check("n1_no_enable_file", not (sd / "publication-enabled.json").exists())
 
 
 @case
@@ -1400,7 +1514,7 @@ def c38_r06_n3busy_operation_mutex_busy_is_a_failed_run_and_the_slot_stays_unspe
     r2 = cycle(base, clk(day, "01:06"), timeout=1500)
     puts = r2["puts"]
     log("C3I_OBJECT_PUT_BYTES largest_first=" + json.dumps(sorted([e.get("bytes") or 0 for e in puts], reverse=True)))     # R08-P2-2: sizes of the 16 PUTs (15 objects + pointer)
-    check("n3_released_and_rerun_inside_the_window_publishes_slot_was_not_spent", r2["rc"] == 0 and len(puts) == 16 and (cadence(base) or {}).get("scheduled_slots") == [1], (r2["rc"], len(puts), r2["outcome"], r2["out"][-200:]))
+    check("n3_released_and_rerun_inside_the_window_publishes_slot_was_not_spent", r2["rc"] == 0 and len(puts) == FIRST_CYCLE_PUTS and (cadence(base) or {}).get("scheduled_slots") == [1], (r2["rc"], len(puts), r2["outcome"], r2["out"][-200:]))
     wrapper("Uninstall", base, T, pkg=False, worker=False)
 
 
@@ -1520,7 +1634,7 @@ def c41_r06_p2_g_rollback_and_uninstall_remove_leftover_V342Src_directories():
     (left / "y" / "g.txt").write_text("leftover2", encoding="utf-8")
     u = wrapper("Uninstall", base, T, pkg=False, worker=False)
     check("src_uninstall_passes_and_reports_the_removal", u["rc"] == 0 and "UNINSTALL PASS" in u["text"] and any("REMOVED V342Src." in l for l in u["lines"]) and not left.exists(), u["text"][-300:])
-    check("src_uninstall_left_only_state_dir", [p.name for p in base.iterdir()] == ["V342State"], [p.name for p in base.iterdir()])
+    check("src_uninstall_left_only_state_dir", sorted(p.name for p in base.iterdir()) == ["Cache", "V342State"], sorted(p.name for p in base.iterdir()))
 
 
 
@@ -1667,16 +1781,16 @@ def c24_scheduler_fresh_install_and_real_run():
         except Exception as e:  # noqa
             diag["diag_error"] = type(e).__name__
         check("sched_run_did_work_cadence_decision_reached", not no_work, "no cadence file: production mutex state read before the run=%s (a later foreign holder cannot be excluded)" % foreign_at_start)
-        check("sched_16_puts_pointer_last", len(puts) == 16 and puts[-1]["key"] == "snapshot:current", (len(puts), diag))
+        check("sched_18_puts_pointer_last", len(puts) == FIRST_CYCLE_PUTS and puts[-1]["key"] == "snapshot:current", (len(puts), diag))
         check("sched_pointer_advanced", pointer_run(kv) != X["prior_run"])
-        check("sched_ledger_counts", ledger(base)["used"] == 16 and ledger(base)["utc_day"] == day.isoformat(), ledger(base))
+        check("sched_ledger_counts", ledger(base)["used"] == FIRST_CYCLE_PUTS and ledger(base)["utc_day"] == day.isoformat(), ledger(base))
         check("sched_cadence_slot_1", (cadence(base) or {}).get("scheduled_slots") == [1], cadence(base))
         # second launch through the scheduler in the same slot: no work, no PUT
         kv.clear()
         res2 = sched_start_and_wait(T)
         check("sched_second_run_finished_zero", res2 is not None and res2[1] == "0", res2)
         puts2 = [e for e in kv.log() if e["method"] == "PUT"]
-        check("sched_second_run_zero_puts_ledger_unchanged", not puts2 and ledger(base)["used"] == 16)
+        check("sched_second_run_zero_puts_ledger_unchanged", not puts2 and ledger(base)["used"] == FIRST_CYCLE_PUTS)
         pr = decision_probe(base, "dup")
         check("sched_cadence_decision_for_the_same_slot_is_DUPLICATE_from_the_probe_own_output", pr == "DUPLICATE_SCHEDULED_SLOT", pr)
     finally:

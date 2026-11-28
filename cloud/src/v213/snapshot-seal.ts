@@ -19,9 +19,9 @@ export const SNAPSHOT_OPTIONAL_KEYS = ["v213:macro-industry:latest"] as const;
 /** Lazy sealed payloads: listed in the manifest with their digest, stored once under the content-addressed key
  *  `blob:v1:<sha256>` and verified only when a reader asks for them (identity shards, quotes, options). They never
  *  count toward the eager read of every question and are re-written only when their bytes change. */
-export const SNAPSHOT_LAZY_KEY_RE = /^v213:(?:identity:v2:(?:sym:[A-Z0-9_]|name:(?:1[0-5]|[0-9])|tok:[0-7])|quotes:v1|options:v2:s[12]|options:v[12]|options-coverage:v1|bottleneck-top20:v3|revenue-guidance-binding:v1|prices:v1:(?:US|TAIWAN|SWEDEN|EUROPE|JAPAN|KOREA|UK|HK))$/;
+export const SNAPSHOT_LAZY_KEY_RE = /^v213:(?:identity:v2:(?:sym:[A-Z0-9_]|name:(?:1[0-5]|[0-9])|tok:[0-7])|quotes:v1|options:v2:s[1-4]|options:v[12]|options-coverage:v1|bottleneck-top20:v3|revenue-guidance-binding:v1|prices:v1:(?:(?:US|TAIWAN|SWEDEN|EUROPE|JAPAN|KOREA|UK|HK)(?::s[12])?|BENCHMARKS|FX)|vm:(?:top20:v1|company:v1(?::s[1-4])?|macro:v1)|13f:(?:salp|panel|summary):v1|scorecard:v1|estimates:v1(?::s[1-4])?)$/;
 export const SNAPSHOT_LAZY_BLOB_PREFIX = "blob:v1:";
-const MAX_LAZY_KEYS = 80;
+const MAX_LAZY_KEYS = 128;
 const MAX_LAZY_TOTAL = 33_554_432;
 const MAX_MANIFEST = 32_768;
 const ENCODER = new TextEncoder();

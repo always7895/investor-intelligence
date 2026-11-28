@@ -19,7 +19,7 @@ class LedgerBase(unittest.TestCase):
   (self.root/"scripts/v342_put_ledger.py").write_text("#",encoding="utf-8")
   self.path=pl.ledger_path(self.root)
  def write(self,**over):
-  doc={"schema":pl.LEDGER_SCHEMA,"utc_day":"2026-11-24","used":0,"cap":240};doc.update(over)
+  doc={"schema":pl.LEDGER_SCHEMA,"utc_day":"2026-11-24","used":0,"cap":pl.DAY_CAP};doc.update(over)
   self.path.parent.mkdir(parents=True,exist_ok=True)
   self.path.write_text(json.dumps(doc),encoding="utf-8")
  def used(self):
@@ -32,12 +32,43 @@ class PutLedgerTests(LedgerBase):
   for expected in (1,2,3):
    self.assertTrue(pl.reserve(self.path,NOW));self.assertEqual(self.used(),expected)
  def test_cap_minus_one_allows_exactly_one_more(self):
-  self.write(used=239)
-  self.assertTrue(pl.reserve(self.path,NOW));self.assertEqual(self.used(),240)
-  self.assertFalse(pl.reserve(self.path,NOW));self.assertEqual(self.used(),240)
+  self.write(used=pl.DAY_CAP-1)
+  self.assertTrue(pl.reserve(self.path,NOW));self.assertEqual(self.used(),pl.DAY_CAP)
+  self.assertFalse(pl.reserve(self.path,NOW));self.assertEqual(self.used(),pl.DAY_CAP)
  def test_cap_reached_refuses_without_change(self):
-  self.write(used=240)
-  self.assertFalse(pl.reserve(self.path,NOW));self.assertEqual(self.used(),240)
+  self.write(used=pl.DAY_CAP)
+  self.assertFalse(pl.reserve(self.path,NOW));self.assertEqual(self.used(),pl.DAY_CAP)
+ def test_legacy_cap_240_migrates_once_atomically_with_backup(self):
+  old_raw=json.dumps({"schema":pl.LEDGER_SCHEMA,"utc_day":"2026-11-24","used":42,"cap":240},sort_keys=True,separators=(",",":"))
+  self.path.parent.mkdir(parents=True,exist_ok=True)
+  self.path.write_text(old_raw,encoding="utf-8")
+  doc=pl.read(self.path,NOW)
+  self.assertEqual((doc["used"],doc["cap"]),(42,pl.DAY_CAP))
+  backup=self.path.with_name(f"{self.path.name}.cap-240.2026-11-24.bak")
+  self.assertTrue(backup.is_file())
+  self.assertEqual(backup.read_text(encoding="utf-8"),old_raw)
+  disk=json.loads(self.path.read_text(encoding="utf-8"))
+  self.assertEqual((disk["used"],disk["cap"]),(42,pl.DAY_CAP))
+  # Second read/reserve does not overwrite the backup and continues counting from 42
+  self.assertTrue(pl.reserve(self.path,NOW))
+  self.assertEqual(self.used(),43)
+  self.assertEqual(backup.read_text(encoding="utf-8"),old_raw)
+ def test_legacy_cap_240_from_prior_day_migrates_and_rolls_to_zero(self):
+  old_raw=json.dumps({"schema":pl.LEDGER_SCHEMA,"utc_day":"2026-11-23","used":180,"cap":240},sort_keys=True,separators=(",",":"))
+  self.path.parent.mkdir(parents=True,exist_ok=True)
+  self.path.write_text(old_raw,encoding="utf-8")
+  doc=pl.read(self.path,NOW)
+  self.assertEqual((doc["utc_day"],doc["used"],doc["cap"]),("2026-11-24",0,pl.DAY_CAP))
+  self.assertTrue(self.path.with_name(f"{self.path.name}.cap-240.2026-11-23.bak").is_file())
+  self.assertTrue(pl.reserve(self.path,NOW))
+  self.assertEqual(self.used(),1)
+ def test_legacy_cap_240_future_dated_still_refuses_without_migrating(self):
+  old_raw=json.dumps({"schema":pl.LEDGER_SCHEMA,"utc_day":"2026-11-25","used":0,"cap":240},sort_keys=True,separators=(",",":"))
+  self.path.parent.mkdir(parents=True,exist_ok=True)
+  self.path.write_text(old_raw,encoding="utf-8")
+  with self.assertRaisesRegex(pl.LedgerDenied,"PUT_LEDGER_CLOCK_REGRESSION"):pl.read(self.path,NOW)
+  self.assertEqual(self.path.read_text(encoding="utf-8"),old_raw)
+  self.assertFalse(list(self.path.parent.glob(self.path.name+".cap-*.bak")))
  def test_unknown_outcome_stays_counted_no_refund_api(self):
   pl.init(self.path,NOW);self.assertTrue(pl.reserve(self.path,NOW))
   self.assertFalse(any(hasattr(pl,n) for n in ("release","refund","unreserve")))
@@ -64,7 +95,7 @@ class PutLedgerTests(LedgerBase):
   self.assertFalse(pl.reserve(self.path,NOW))
   with self.assertRaisesRegex(pl.LedgerDenied,"PUT_LEDGER_CLOCK_REGRESSION"):pl.read(self.path,NOW)
  def test_utc_rollover_resets_only_at_the_new_day(self):
-  self.write(utc_day="2026-11-24",used=240)
+  self.write(utc_day="2026-11-24",used=pl.DAY_CAP)
   self.assertFalse(pl.reserve(self.path,NOW))
   nxt=datetime(2026,11,25,0,0,1,tzinfo=timezone.utc)
   self.assertTrue(pl.reserve(self.path,nxt))
@@ -103,12 +134,12 @@ class InstallDayInitTests(LedgerBase):
   cadence_file=self.root/"data/v342-publication/cadence-state.json"
   cadence_file.parent.mkdir(parents=True)
   cadence_file.write_text(json.dumps({"schema":"V342_SEC_CADENCE_V1","utc_day":"2026-11-24","scheduled_slots":[1],
-   "recovery_count":0,"reserved_tries":60},sort_keys=True,separators=(",",":")),encoding="utf-8")
-  self.assertEqual(pl.cadence_seed(self.root,NOW),60)
+   "recovery_count":0,"reserved_tries":66},sort_keys=True,separators=(",",":")),encoding="utf-8")
+  self.assertEqual(pl.cadence_seed(self.root,NOW),66)
   with patch.dict(os.environ,{clock.ENV:"2026-11-24T01:02:00Z"}):
    self.path.unlink(missing_ok=True)
    self.assertEqual(pl.main(["init","--runtime-root",str(self.root)]),0)
-   self.assertEqual(self.used(),60)
+   self.assertEqual(self.used(),66)
  def test_cli_enable_requires_a_ledger_and_status_reports(self):
   with patch.dict(os.environ,{clock.ENV:"2026-11-24T01:02:00Z"}):
    self.assertEqual(pl.main(["enable","--runtime-root",str(self.root)]),1)
@@ -172,11 +203,11 @@ class SyncPutGateTests(LedgerBase):
    with self.assertRaises(subprocess.TimeoutExpired):self.put()
   self.assertEqual(self.used(),1)
  def test_cap_minus_one_then_cap_stops_with_no_launch(self):
-  self.write(used=239)
+  self.write(used=pl.DAY_CAP-1)
   with patch.object(sync,"ACTIVE_WRITE_RESERVATION",self.reservation()):
    self.put();self.assertEqual(len(self.launches),1)
    with self.assertRaises(sync.WriteBudgetUnavailable):self.put()
-  self.assertEqual(len(self.launches),1);self.assertEqual(self.used(),240)
+  self.assertEqual(len(self.launches),1);self.assertEqual(self.used(),pl.DAY_CAP)
  def test_missing_enable_file_stops_with_no_launch(self):
   pl.disable(self.root)
   with patch.object(sync,"ACTIVE_WRITE_RESERVATION",self.reservation()):

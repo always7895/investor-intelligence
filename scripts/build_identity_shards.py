@@ -66,7 +66,9 @@ ZH_NAMES = ROOT / "data" / "cache" / "zh_names_latest.json"
 ZH_SOURCES = {"OFFICIAL", "ZHWIKI", "WIKIDATA_LABEL"}
 SCHEMA = "v213-identity-shard-v2"
 NAME_BUCKETS = 16
-TOKEN_BUCKETS = 8  # lazy-object budget: the seal admits 80 lazy keys and the identity shards already use 52
+TOKEN_BUCKETS = 8  # lazy-object budget: 37 sym + 16 name + 8 tok = 61 identity keys (seal admits MAX_LAZY_KEYS = 128)
+IDENTITY_MAX_AGE_DAYS = 8  # mirrors publish_sealed_snapshot.IDENTITY_MAX_AGE
+WEEKLY_REFRESH_HOURS = 168.0  # refresh at most weekly so blob:v1:<sha256> reuse holds across 01/09/17Z slots
 USER_AGENT = "Mozilla/5.0 (InvestorIntelligence public identity directory)"  # Euronext refuses clients without a browser agent
 FEEDS = {
     "nasdaq-listed": "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt",
@@ -542,8 +544,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", type=Path, default=OUTPUT)
     parser.add_argument("--if-older-than-hours", type=float, default=0.0)
+    parser.add_argument("--weekly", action="store_true",
+                        help="enforce at-most-weekly refresh (168h, inside IDENTITY_MAX_AGE=8d) for blob:v1:<sha> reuse")
     args = parser.parse_args(argv)
-    if args.if_older_than_hours > 0 and args.output.exists():
+    min_age_hours = max(args.if_older_than_hours, WEEKLY_REFRESH_HOURS) if args.weekly else args.if_older_than_hours
+    if min_age_hours > 0 and args.output.exists():
         try:
             previous = json.loads(args.output.read_bytes().decode("utf-8"))
             stamp = previous["generated_at"]
@@ -554,7 +559,7 @@ def main(argv: list[str] | None = None) -> int:
             degraded = any(isinstance(feed, dict) and feed.get("id") == SEC_FEED and feed.get("fallback_for") == list(US_FEEDS)
                            for feed in previous_feeds)  # a degraded file is never fresh: the next run retries the primary feeds
             no_tokens = not isinstance(previous.get("token_shards"), dict)  # built before the leading-word shards existed
-            if age < args.if_older_than_hours and not zh_changed and not degraded and not no_tokens:
+            if age < min_age_hours and not zh_changed and not degraded and not no_tokens:
                 print(json.dumps({"status": "SKIPPED_FRESH", "age_hours": round(age, 1)}))
                 return 0
         except (OSError, ValueError, KeyError):

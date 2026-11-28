@@ -31,7 +31,7 @@ def main(argv=None)->int:
   run=matches[-1]
  objects=read_json(run/"objects.json")
  pointer=read_json(run/"pointer.raw.json")
- if len(objects) not in (15,17,18,19):raise PlanDenied("OBJECT_SET_INVALID")
+ if not (15<=len(objects)<=15+cadence.CYCLE_BLOBS_MAX):raise PlanDenied("OBJECT_SET_INVALID")
  sealed=products.parts(objects,pointer)
  selected=products.write_plan(objects,pointer,{},datetime.now(timezone.utc),attempts=3)
  attempts=selected["counts"]["ranking"]

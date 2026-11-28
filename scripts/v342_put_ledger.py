@@ -30,7 +30,8 @@ import v342_clock as clock
 
 LEDGER_SCHEMA = "V342_UTC_DAY_PUT_LEDGER_V1"
 ENABLE_SCHEMA = "V342_PUBLICATION_ENABLE_V1"
-DAY_CAP = cadence.PUT_LEDGER_CAP   # 240: 3 scheduled slots x 60 PUTs (ranking 48 + option blobs 12) = 180 (recovery disabled)
+DAY_CAP = cadence.PUT_LEDGER_CAP   # 600: single constant source from v342_cadence (recovery disabled)
+LEGACY_CAPS = frozenset({240})     # known prior release caps migrated once to DAY_CAP on load
 STATE_DIRNAME = "V342State"
 LEDGER_NAME = "put-ledger.json"
 ENABLE_NAME = "publication-enabled.json"
@@ -66,32 +67,108 @@ def _pairs(items):
     return out
 
 
-def _load(path: Path, now: datetime) -> dict:
-    """Validated ledger for today. Missing/corrupt/future = LedgerDenied."""
+def _write_raw_atomic(path: Path, raw: bytes) -> None:
     policy._safe_path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = None
     try:
-        with path.open("rb") as stream:
-            raw = stream.read(MAX_BYTES + 1)
-    except FileNotFoundError:
-        raise LedgerDenied("PUT_LEDGER_MISSING") from None
+        with tempfile.NamedTemporaryFile(mode="wb", dir=str(path.parent),
+                                         prefix=path.name + ".", suffix=".tmp", delete=False) as stream:
+            temp = stream.name
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, str(path))
+        temp = None
+    finally:
+        if temp is not None:
+            try:
+                os.unlink(temp)
+            except FileNotFoundError:
+                pass
+
+
+def _parse_ledger_raw(raw: bytes) -> dict:
     if len(raw) > MAX_BYTES:
         raise LedgerDenied("PUT_LEDGER_INVALID")
     try:
         doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs)
         if (not isinstance(doc, dict) or set(doc) != {"schema", "utc_day", "used", "cap"}
                 or doc["schema"] != LEDGER_SCHEMA or not isinstance(doc["utc_day"], str)
-                or type(doc["used"]) is not int or type(doc["cap"]) is not int
-                or doc["cap"] != DAY_CAP or not 0 <= doc["used"] <= DAY_CAP):
+                or type(doc["used"]) is not int or type(doc["cap"]) is not int):
+            raise ValueError()
+        cap = doc["cap"]
+        cap_valid = cap == DAY_CAP or (cap in LEGACY_CAPS and cap < DAY_CAP)
+        if not cap_valid or not 0 <= doc["used"] <= cap:
             raise ValueError()
         if datetime.strptime(doc["utc_day"], "%Y-%m-%d").strftime("%Y-%m-%d") != doc["utc_day"]:
             raise ValueError()
     except (ValueError, TypeError, UnicodeError):
         raise LedgerDenied("PUT_LEDGER_INVALID") from None
+    return doc
+
+
+def _migrate_cap_once(path: Path, raw: bytes, doc: dict) -> dict:
+    """Back up the old ledger file next to `path` and atomically rewrite `cap` to DAY_CAP."""
+    old_cap = doc["cap"]
+    # F9 (R1): the backup name carries the ledger day and is rewritten under the ledger lock, so a second migration
+    # (for example after a rollback downgrade restored cap 240) never keeps a stale first backup.
+    backup = path.with_name(f"{path.name}.cap-{old_cap}.{doc['utc_day']}.bak")
+    policy._safe_path(backup)
+    _write_raw_atomic(backup, raw)
+    migrated = {"schema": LEDGER_SCHEMA, "utc_day": doc["utc_day"], "used": doc["used"], "cap": DAY_CAP}
+    _write(path, migrated)
+    return migrated
+
+
+def _load(path: Path, now: datetime, *, locked: bool = False) -> dict:
+    """Validated ledger for today. Missing/corrupt/future = LedgerDenied.
+
+    Accepts a known older cap (e.g. 240 from v3.4.2-v3.4.4) and migrates the file
+    to DAY_CAP once via atomic rewrite, leaving a backup next to the ledger file.
+    """
+    policy._safe_path(path)
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_BYTES + 1)
+    except FileNotFoundError:
+        raise LedgerDenied("PUT_LEDGER_MISSING") from None
+    doc = _parse_ledger_raw(raw)
+    today = _day(now)
+    if doc["utc_day"] > today:
+        raise LedgerDenied("PUT_LEDGER_CLOCK_REGRESSION")
+    if doc["cap"] != DAY_CAP:
+        if locked:
+            doc = _migrate_cap_once(path, raw, doc)
+        else:
+            with _lock(path):
+                with path.open("rb") as stream:
+                    raw2 = stream.read(MAX_BYTES + 1)
+                doc = _parse_ledger_raw(raw2)
+                if doc["utc_day"] > today:
+                    raise LedgerDenied("PUT_LEDGER_CLOCK_REGRESSION")
+                if doc["cap"] != DAY_CAP:
+                    doc = _migrate_cap_once(path, raw2, doc)
+    if doc["utc_day"] < today:
+        return {"schema": LEDGER_SCHEMA, "utc_day": today, "used": 0, "cap": DAY_CAP}
+    return doc
+
+
+def peek(path: Path, now: datetime) -> dict:
+    """READ-ONLY view for `status`/Verify (F8 R1): never migrates, never writes. A legacy cap is reported as stored."""
+    path = Path(path)
+    policy._safe_path(path)
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_BYTES + 1)
+    except FileNotFoundError:
+        raise LedgerDenied("PUT_LEDGER_MISSING") from None
+    doc = _parse_ledger_raw(raw)
     today = _day(now)
     if doc["utc_day"] > today:
         raise LedgerDenied("PUT_LEDGER_CLOCK_REGRESSION")
     if doc["utc_day"] < today:
-        return {"schema": LEDGER_SCHEMA, "utc_day": today, "used": 0, "cap": DAY_CAP}
+        doc = {"schema": LEDGER_SCHEMA, "utc_day": today, "used": 0, "cap": doc["cap"]}
     return doc
 
 
@@ -129,7 +206,7 @@ def reserve(path: Path, now: datetime) -> bool:
     path = Path(path)
     try:
         with _lock(path):
-            doc = _load(path, now)
+            doc = _load(path, now, locked=True)
             if doc["used"] + 1 > DAY_CAP:
                 return False
             doc["used"] += 1
@@ -152,7 +229,7 @@ def init(path: Path, now: datetime, seed_used: int = 0) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     with _lock(path):
         if path.exists():
-            _load(path, now)          # an existing ledger must be valid; it is never overwritten
+            _load(path, now, locked=True)  # an existing ledger must be valid; older caps migrate once
             return "EXISTS"
         _write(path, {"schema": LEDGER_SCHEMA, "utc_day": _day(now), "used": seed_used, "cap": DAY_CAP})
         return "CREATED"
@@ -226,9 +303,10 @@ def main(argv=None) -> int:
             disable(root)
             print("V342_PUBLICATION_DISABLED")
         else:
-            doc = read(ledger_path(root), now)
+            doc = peek(ledger_path(root), now)      # read only: a legacy cap is reported, never migrated here
             print(json.dumps({"enabled": enabled(root), "utc_day": doc["utc_day"],
-                              "used": doc["used"], "cap": doc["cap"]}, sort_keys=True))
+                              "used": doc["used"], "cap": doc["cap"],
+                              "cap_state": "CURRENT" if doc["cap"] == DAY_CAP else "LEGACY_CAP"}, sort_keys=True))
         return 0
     except (LedgerDenied, cadence.CadenceDenied, OSError, ValueError) as error:
         code = str(error) if isinstance(error, LedgerDenied) else "V342_PUT_LEDGER_FAILED"

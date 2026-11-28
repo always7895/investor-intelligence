@@ -35,13 +35,16 @@ import top20_carry_forward as carry
 import v342_cadence as cadence
 import v342_clock as clock
 import v342_put_ledger as put_ledger
+import v345_collect as offslot
+import v345_sec_lock as sec_lock
 import sync_sealed_snapshot_kv as sync
 import time
 
 ROOT=Path(__file__).resolve().parents[1]
 RUN_ID=re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{12}$")
 OPTION_BLOBS_MAX=cadence.OPTION_BLOBS            # up to three options shards plus the coverage object
-MARKET_PUTS_MAX=cadence.MARKET_PUTS_PER_CYCLE     # four option blobs, retry inclusive (market partition)
+CYCLE_BLOBS_MAX=cadence.CYCLE_BLOBS_MAX          # active non-ranking blobs per cycle (options + view models)
+MARKET_PUTS_MAX=cadence.MARKET_PUTS_PER_CYCLE    # non-ranking blobs, retry inclusive (market/other partition)
 OPTIONS_STEP_SECONDS=1320
 # Hard slot time budget (V343-R2). The scheduled task limit is 55 min (3300 s); refresh (600 s) + options (1320 s) +
 # assemble (90 s) alone is 2010 s, so the budget bounds the optional work: the options step gets only what is left
@@ -83,6 +86,8 @@ def config(root:Path)->dict:
         x.get("retry_inclusive_puts_per_cycle")!=cadence.PUTS_PER_CYCLE or
         x.get("conservative_partition_total_upper_bound")!=840 or
         x.get("minimum_margin")!=110 or
+        x.get("utc_day_put_ledger_cap")!=cadence.PUT_LEDGER_CAP or
+        x.get("named_other_partitions_daily_worst")!=dict(cadence.NAMED_PARTITIONS_WORST) or
         proof["deterministic_partition_worst_case_daily"]!=840):
         raise CycleDenied("V342_CADENCE_CONFIG_DRIFT")
     return x
@@ -140,7 +145,12 @@ def invoke_step(cmd:list[str],cwd:Path,*,seconds:int,env:dict|None=None)->None:
 def real_refresh(root:Path)->None:
     command=["powershell.exe","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass",
              "-File",str(root/"scripts/run_v342_sec_refresh.ps1")]
-    invoke_step(command,root,seconds=600)
+    # R1-F4: the SEC refresh holds the shared SEC fair-access lock (also taken by the off-slot collector) for the whole step.
+    try:
+        with sec_lock.sec_fair_access(root):
+            invoke_step(command,root,seconds=600)
+    except sec_lock.SecLockBusy:
+        raise CycleDenied("V342_SEC_LOCK_BUSY") from None
 
 def macro_env()->dict:
     """Environment of the macro step: the SEC contact variables fall back to the Windows user scope (the SEC refresh script
@@ -170,9 +180,10 @@ def real_macro(root:Path,*,seconds:int=MACRO_STEP_SECONDS)->bool:
     target=root/"data/v342-macro/industry_rotation_latest.json"
     try:
         target.parent.mkdir(parents=True,exist_ok=True)
-        invoke_step([sys.executable,"-B",str(root/"scripts/industry_rotation.py"),"--refresh",
-                     "--if-older-than-hours",str(MACRO_REFRESH_HOURS),"--output",str(target)],root,
-                    seconds=max(1,min(MACRO_STEP_SECONDS,int(seconds))),env=macro_env())
+        with sec_lock.sec_fair_access(root,wait_seconds=30):      # R1-F4: same shared SEC lock; busy = best effort skip
+            invoke_step([sys.executable,"-B",str(root/"scripts/industry_rotation.py"),"--refresh",
+                         "--if-older-than-hours",str(MACRO_REFRESH_HOURS),"--output",str(target)],root,
+                        seconds=max(1,min(MACRO_STEP_SECONDS,int(seconds))),env=macro_env())
         return target.is_file()
     except (CycleDenied,subprocess.TimeoutExpired,OSError,ValueError):
         return False
@@ -210,6 +221,23 @@ def fallback_run(root:Path,run:Path)->Path|None:
         return other if other.is_dir() else None
     except (OSError,ValueError,TypeError,KeyError):
         return None
+
+def would_retain_no_change(run:Path)->bool:
+    """True when the in-process sync is certain to retain the last good snapshot as NO_CHANGE (zero PUTs).
+    Mirrors the sync's own decision (same previous snapshot, same candidate, same publication_due): the blob-first
+    upload must not spend PUTs on view-model / option blobs whose digests changed with the seal clock when the
+    ranking itself is unchanged inside the heartbeat window. Any doubt returns False (blobs are uploaded as before)."""
+    try:
+        objects=json.loads((run/"objects.json").read_text(encoding="utf-8"))
+        pointer=json.loads((run/"pointer.raw.json").read_text(encoding="utf-8"))
+        parts=products.parts(objects,pointer)
+        if parts["core_run_id"]!=pointer["run_id"]:return False
+        candidate=carry.ranking_from_objects(objects,pointer)
+        previous=carry.confirmed_snapshot(run.parent)
+        if candidate is None or previous is None:return False
+        return write_policy.publication_due(previous["ranking"],candidate,datetime.now(timezone.utc))=="NO_CHANGE"
+    except Exception:
+        return False
 
 def upload_option_blobs(root:Path,run:Path)->bool:
     """Blob-first: PUT and read back the option blobs under the market partition only, record them in the blob
@@ -266,9 +294,12 @@ def valid_plan(run:Path)->tuple[dict,str,int]:
         objects=json.loads((run/"objects.json").read_text(encoding="utf-8"))
         ptr=(run/"pointer.raw.json").read_text(encoding="utf-8")
         pointer=json.loads(ptr)
-        if not RUN_ID.fullmatch(str(pointer.get("run_id",""))) or len(objects) not in (15,17,18,19):
+        if not RUN_ID.fullmatch(str(pointer.get("run_id",""))) or not (15<=len(objects)<=15+CYCLE_BLOBS_MAX):
             raise ValueError()
         parts=products.parts(objects,pointer)
+        seal_key=f"snapshot:{pointer['run_id']}:{products.SEAL_KEY}"
+        if set(objects)!=set(parts["physical"])|{seal_key}:
+            raise ValueError()
         rank=carry.ranking_from_objects(objects,pointer)
         if rank is None or len(rank.get("records",[]))!=20:raise ValueError()
         report=json.loads(parts["core"]["v213:top20-report:latest"])
@@ -360,10 +391,13 @@ def cycle(root:Path|None=None,*,mode:str="scheduled",now:datetime|None=None)->di
         raise CycleDenied("V342_CADENCE_ALREADY_SPENT")
     started=time.monotonic()
     real_refresh(root)
-    left=SLOT_BUDGET_SECONDS-TAIL_RESERVE_SECONDS-(time.monotonic()-started)
-    if left>=MACRO_MIN_SECONDS:
-        try:real_macro(root,seconds=min(MACRO_STEP_SECONDS,int(left)))
-        except Exception:pass      # best effort by contract: no macro failure can block the SEC seal
+    # T02 off-slot cache: when v345_collect.py already refreshed macro_industry within its max age,
+    # skip the slow in-slot collector so the slot stays fast (assemble + seal + PUT).
+    if offslot.load_fresh_cache(root,"macro_industry",now) is None:
+        left=SLOT_BUDGET_SECONDS-TAIL_RESERVE_SECONDS-(time.monotonic()-started)
+        if left>=MACRO_MIN_SECONDS:
+            try:real_macro(root,seconds=min(MACRO_STEP_SECONDS,int(left)))
+            except Exception:pass      # best effort by contract: no macro failure can block the SEC seal
     left=SLOT_BUDGET_SECONDS-TAIL_RESERVE_SECONDS-(time.monotonic()-started)
     if left>=OPTIONS_MIN_SECONDS:real_options(root,seconds=int(left))
     run=real_assemble(root)
@@ -385,7 +419,9 @@ def cycle(root:Path|None=None,*,mode:str="scheduled",now:datetime|None=None)->di
     # SEC-only 15-object seal.
     options_published=False
     if run_object_count(run)>15:
-        if time.monotonic()-started<=OPTIONS_PUBLISH_DEADLINE_SECONDS and upload_option_blobs(root,run):
+        if would_retain_no_change(run):
+            pass      # unchanged ranking inside the heartbeat window: the sync retains with zero PUTs, so no blob is uploaded
+        elif time.monotonic()-started<=OPTIONS_PUBLISH_DEADLINE_SECONDS and upload_option_blobs(root,run):
             options_published=True
         else:
             other=fallback_run(root,run)

@@ -7,6 +7,8 @@ from pathlib import Path
 SCRATCH=Path(__file__).resolve().parents[1]  # installed runtime root
 OUT=SCRATCH/"data/v342-sec-core/output"
 import publish_sealed_snapshot as pub
+import v345_collect as offslot
+import v345_view_models as vm_builder
 def sha(data:bytes):return hashlib.sha256(data).hexdigest()
 def jd(x):return json.dumps(x,ensure_ascii=False,separators=(",",":"),allow_nan=False)
 OPTIONS_FILE=SCRATCH/"data/v342-options/market_quotes_options.json"
@@ -76,11 +78,21 @@ def macro_body(now_stamp):
     """Real macro industry body (the v3.4.0 builder over the fresh rotation file), or None. NEVER raises: the SEC core must not
     depend on it, and None seals the honest hold object instead (the Worker then shows the honest macro card).
 
+    Prefers the fresh off-slot cache (data/cache/macro_industry/latest.json) when present and within its max age,
+    falling back to macro_file() (data/v342-macro/industry_rotation_latest.json).
     The rotation's company ranking is left out (the v3.4.0 potential ranking is a later wave), so no potential_ranking is sealed.
     A body above the limit first drops the deep analyses; still above = None. Same object key, so the eager count stays 14."""
     try:
         builder=pub.macro_builder
-        candidates,deep,rotation=builder.load_rotation_candidates(macro_file())
+        now_dt=datetime.strptime(now_stamp,"%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        cached=offslot.load_fresh_cache(SCRATCH,"macro_industry",now_dt)
+        if cached is not None and isinstance(cached.get("payload"),dict):
+            temp_path=OUT/"v345-macro-cached-rotation.json"
+            temp_path.parent.mkdir(parents=True,exist_ok=True)
+            temp_path.write_text(jd(cached["payload"]),encoding="utf-8")
+            candidates,deep,rotation=builder.load_rotation_candidates(temp_path)
+        else:
+            candidates,deep,rotation=builder.load_rotation_candidates(macro_file())
         if rotation is None:return None
         scoped={k:v for k,v in rotation.items() if k!="company_ranking"}
         qualified,disqualified=builder.evaluate_candidates(candidates)
@@ -91,6 +103,28 @@ def macro_body(now_stamp):
         return None
     except Exception:
         return None
+def view_model_lazy(report,option_bodies):
+    """Seal-time pre-joined Top20 + company card view models (<= 100 KB each), or {} (never blocks SEC core)."""
+    try:
+        zh={}
+        try:
+            tickers=[str(row["ticker"]).upper() for row in report.get("universe",[])]
+            zh=pub.build_zh_names.names_for(
+                tickers,
+                identity_path=SCRATCH/"data/cache/identity_shards_latest.json",
+                names_path=SCRATCH/"data/cache/zh_names_latest.json",
+                official_path=SCRATCH/"config/company-zh-names-v1.json",
+            )
+        except Exception:
+            zh={}
+        return vm_builder.build_view_model_lazy(
+            report,
+            report_body=jd(report),
+            option_lazy=option_bodies,
+            zh_names=zh,
+        )
+    except Exception:
+        return {}
 def write_run(report,source_bytes,now_dt,lazy,salt=""):
     now=now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     pub.GENERATED_AT=now
@@ -135,7 +169,8 @@ def write_run(report,source_bytes,now_dt,lazy,salt=""):
     (directory/"objects.json").write_text(jd(objects),encoding="utf-8")
     (directory/"pointer.raw.json").write_text(pointer,encoding="utf-8")
     summary={"schema":"V342_SEC_INSTALLED_SEAL_V1","run_id":run_id,"object_count":len(objects),
-             "eager_object_count":len(pub.OBJECT_KEYS)+1,"option_blob_count":len(lazy or {}),"seal_sha256":sealdigest,
+             "eager_object_count":len(pub.OBJECT_KEYS)+1,"option_blob_count":sum(1 for k in (lazy or {}) if k.startswith("v213:options")),
+             "view_model_blob_count":sum(1 for k in (lazy or {}) if k.startswith("v213:vm:")),"seal_sha256":sealdigest,
              "macro_body_sealed":macro is not None,"macro_body_bytes":len(macro.encode("utf-8")) if macro is not None else 0,
              "report_sha256":sha(source_bytes),"real_kv_puts":0,
              "real_cloudflare_calls":0,"publish_authorized":False,
@@ -150,15 +185,17 @@ def main():
     # ASSEMBLY clock is independent of immutable annual filing/as-of evidence
     utc=datetime.now(timezone.utc).replace(microsecond=0)
     data=source.read_bytes()
-    lazy=option_lazy(report,utc)
+    opt_lazy=option_lazy(report,utc)
+    vm_lazy=view_model_lazy(report,opt_lazy)
+    lazy={**opt_lazy,**vm_lazy}
     primary,count=write_run(report,data,utc,lazy)
     latest={"local_seal_relative":str(primary.relative_to(SCRATCH)),"local_object_count":count,"real_puts":0}
     if lazy:
-        # SEC-only fallback seal (15 objects) used when the option blobs cannot be uploaded; own run id.
+        # SEC-only fallback seal (15 objects) used when lazy blobs cannot be uploaded; own run id.
         fallback,_=write_run(report,data,utc,{},salt="V343-NO-OPTIONS")
         latest["fallback_seal_relative"]=str(fallback.relative_to(SCRATCH))
     OUT.mkdir(parents=True,exist_ok=True)
     (OUT/"v342-seal-latest.json").write_text(jd(latest)+chr(10),encoding="utf-8")
     print(json.dumps({"status":"SEALED_OFFLINE_HOLD","eager":len(pub.OBJECT_KEYS)+1,
-                      "local_objects":count,"option_keys":len(lazy),"real_puts":0}))
+                      "local_objects":count,"option_keys":len(opt_lazy),"view_model_keys":len(vm_lazy),"real_puts":0}))
 if __name__=="__main__":main()

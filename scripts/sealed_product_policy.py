@@ -16,7 +16,7 @@ SEAL_KEY = "v213:snapshot-seal:v1"
 PIPELINE_KEY = "last_successful_pipeline_timestamp"
 CORE_PERIOD_SECONDS = 12 * 3600
 RANKING_KEYS = frozenset({"v213:bottleneck-top20:v3", "v213:revenue-guidance-binding:v1"})
-PERIOD_SECONDS = {"market": 2 * 3600, "prices": 3 * 3600, "identity": 24 * 3600}
+PERIOD_SECONDS = {"market": 2 * 3600, "prices": 3 * 3600, "identity": 7 * 86400}
 MAX_AGE_SECONDS = {"market": 6 * 3600, "prices": 4 * 86400, "identity": 8 * 86400}
 
 
@@ -47,9 +47,17 @@ def product(logical: str) -> str | None:
     if logical.startswith("v213:prices:v1:"):
         return "prices"
     if logical in {"v213:quotes:v1", "v213:options:v1", "v213:options:v2", "v213:options:v2:s1",
-                   "v213:options:v2:s2", "v213:options-coverage:v1"}:
+                   "v213:options:v2:s2", "v213:options:v2:s3", "v213:options:v2:s4",
+                   "v213:options-coverage:v1"}:
         return "market"
     return None
+
+
+def is_market_partition_blob(logical: str) -> bool:
+    """True for every non-ranking lazy blob charged to the named 600/day market/other partition."""
+    return product(logical) is not None or logical.startswith((
+        "v213:vm:", "v213:13f:", "v213:scorecard:", "v213:estimates:",
+    ))
 
 
 def core_keys() -> tuple[str, ...]:
@@ -118,7 +126,7 @@ def write_plan(objects: dict[str, str], pointer: dict, ledger: dict[str, float],
     reused, assignment = set(), {}
     for key in objects:
         logical = detail["physical"].get(key) if detail else None
-        bucket = "market" if logical and product(logical) else "ranking"
+        bucket = "market" if logical and is_market_partition_blob(logical) else "ranking"
         if key == seal_key:
             bucket = control_product
         if logical == PIPELINE_KEY:

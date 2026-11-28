@@ -1,0 +1,194 @@
+{
+  "schema_version": 1,
+  "purpose": "Non-options public market, consensus, filing, identity and macro data sources for the shared LINE Bot (T02 / v3.4.5). Catalog membership never grants a licence or activates a source without passing scripts/public_data_provider_gate.py.",
+  "automatic_activation": false,
+  "owner_watchlist_inheritance": false,
+  "ibkr_or_broker_account_fallback": false,
+  "paid_fallback": false,
+  "providers": [
+    {
+      "id": "yahoo_finance_daily_quotes",
+      "name": "Yahoo Finance daily adjusted close and equity quotes (unofficial; operator-accepted display, D1)",
+      "authority": "Yahoo Finance",
+      "jurisdictions": ["US", "TW", "SE", "EU", "JP", "KR", "UK", "HK"],
+      "data_roles": ["daily_adjusted_close", "equity_quotes", "benchmark_returns"],
+      "official_url": "https://finance.yahoo.com/",
+      "rights_evidence_url": "https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html",
+      "rights_status": "operator_accepted_unlicensed",
+      "automated_access_allowed": null,
+      "rights_reviewed_at": "2026-11-26",
+      "review_notes": "NOT a rights review and NOT a licence: Yahoo grants no redistribution right for daily equity quotes or historical adjusted close data. The operator decided on 2026-11-26 (OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126, D1: 恢復，所有好友, recorded in docs/PUBLIC_OPTIONS_PROVIDER_RIGHTS_REVIEW.md) to restore daily prices, returns and price-growth scenarios for all friends, accepting that exposure. Pinned in scripts/public_data_provider_gate.py; LINE answers must disclose unofficial/delayed status and no target price claim.",
+      "adapter_status": "candidate_implemented",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "review_valid_through": "2027-11-26",
+      "admitted_scopes": [
+        {"jurisdiction": "US", "venue": "YAHOO_FINANCE_EQUITY", "data_kind": "equity_daily_adjusted_close", "publication_scope": "public_line_display"},
+        {"jurisdiction": "TW", "venue": "YAHOO_FINANCE_EQUITY", "data_kind": "equity_daily_adjusted_close", "publication_scope": "public_line_display"},
+        {"jurisdiction": "SE", "venue": "YAHOO_FINANCE_EQUITY", "data_kind": "equity_daily_adjusted_close", "publication_scope": "public_line_display"},
+        {"jurisdiction": "EU", "venue": "YAHOO_FINANCE_EQUITY", "data_kind": "equity_daily_adjusted_close", "publication_scope": "public_line_display"},
+        {"jurisdiction": "JP", "venue": "YAHOO_FINANCE_EQUITY", "data_kind": "equity_daily_adjusted_close", "publication_scope": "public_line_display"},
+        {"jurisdiction": "KR", "venue": "YAHOO_FINANCE_EQUITY", "data_kind": "equity_daily_adjusted_close", "publication_scope": "public_line_display"},
+        {"jurisdiction": "UK", "venue": "YAHOO_FINANCE_EQUITY", "data_kind": "equity_daily_adjusted_close", "publication_scope": "public_line_display"},
+        {"jurisdiction": "HK", "venue": "YAHOO_FINANCE_EQUITY", "data_kind": "equity_daily_adjusted_close", "publication_scope": "public_line_display"}
+      ],
+      "operator_decision": {
+        "decision_id": "OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126",
+        "decision_item": "D1",
+        "decided_at": "2026-11-26",
+        "record": "docs/PUBLIC_OPTIONS_PROVIDER_RIGHTS_REVIEW.md"
+      }
+    },
+    {
+      "id": "yahoo_finance_earnings_trend",
+      "name": "Yahoo Finance earningsTrend analyst consensus estimates (unofficial; operator-accepted display, D2)",
+      "authority": "Yahoo Finance",
+      "jurisdictions": ["GLOBAL"],
+      "data_roles": ["analyst_revenue_consensus", "analyst_eps_consensus"],
+      "official_url": "https://finance.yahoo.com/",
+      "rights_evidence_url": "https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html",
+      "rights_status": "operator_accepted_unlicensed",
+      "automated_access_allowed": null,
+      "rights_reviewed_at": "2026-11-26",
+      "review_notes": "NOT a rights review and NOT a licence: Yahoo grants no redistribution right for earningsTrend analyst consensus estimates. The operator decided on 2026-11-26 (OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126, D2: 共識與財測, all friends, recorded in docs/PUBLIC_OPTIONS_PROVIDER_RIGHTS_REVIEW.md) to include analyst consensus (MIN_ANALYSTS=3) in the revenue estimate ladder, accepting that exposure. Pinned in scripts/public_data_provider_gate.py; never labelled as observed revenue.",
+      "adapter_status": "candidate_implemented",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "review_valid_through": "2027-11-26",
+      "admitted_scopes": [
+        {"jurisdiction": "GLOBAL", "venue": "YAHOO_EARNINGS_TREND", "data_kind": "analyst_consensus", "publication_scope": "public_line_display"}
+      ],
+      "operator_decision": {
+        "decision_id": "OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126",
+        "decision_item": "D2",
+        "decided_at": "2026-11-26",
+        "record": "docs/PUBLIC_OPTIONS_PROVIDER_RIGHTS_REVIEW.md"
+      }
+    },
+    {
+      "id": "twse_openapi_public",
+      "name": "TWSE OpenAPI listed companies, monthly revenue and MOPS notices (D6)",
+      "authority": "Taiwan Stock Exchange Corporation",
+      "jurisdictions": ["TW"],
+      "data_roles": ["listing_directory", "monthly_revenue", "material_notices"],
+      "official_url": "https://openapi.twse.com.tw/",
+      "rights_evidence_url": "https://data.gov.tw/license",
+      "rights_status": "reviewed_public_access",
+      "automated_access_allowed": true,
+      "rights_reviewed_at": "2026-11-26",
+      "review_notes": "TWSE OpenAPI public open-data endpoints (t187ap03_L listing directory, t187ap05_L monthly revenue, t187ap04_L material notices) published under Taiwan Open Government Data License v1 (OGDLv1) allowing free automated access and public display with source attribution. Approved under operator D6 (2026-11-26).",
+      "adapter_status": "adapter_reviewed",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "review_valid_through": "2027-11-26",
+      "admitted_scopes": [
+        {"jurisdiction": "TW", "venue": "TWSE_OPENAPI", "data_kind": "listing_directory", "publication_scope": "public_line_display"},
+        {"jurisdiction": "TW", "venue": "TWSE_OPENAPI", "data_kind": "issuer_monthly_revenue", "publication_scope": "public_line_display"},
+        {"jurisdiction": "TW", "venue": "TWSE_OPENAPI", "data_kind": "exchange_notice_metadata", "publication_scope": "public_line_display"}
+      ]
+    },
+    {
+      "id": "tpex_openapi_public",
+      "name": "TPEx OpenAPI OTC listed companies, monthly revenue and MOPS notices (D6)",
+      "authority": "Taipei Exchange (TPEx)",
+      "jurisdictions": ["TW"],
+      "data_roles": ["listing_directory", "monthly_revenue", "material_notices"],
+      "official_url": "https://www.tpex.org.tw/openapi/",
+      "rights_evidence_url": "https://data.gov.tw/license",
+      "rights_status": "reviewed_public_access",
+      "automated_access_allowed": true,
+      "rights_reviewed_at": "2026-11-26",
+      "review_notes": "TPEx OpenAPI public open-data endpoints (mopsfin_t187ap03_O listing directory, mopsfin_t187ap05_O monthly revenue, mopsfin_t187ap04_O material notices) published under Taiwan Open Government Data License v1 (OGDLv1) allowing free automated access and public display with attribution. Approved under operator D6 (2026-11-26).",
+      "adapter_status": "adapter_reviewed",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "review_valid_through": "2027-11-26",
+      "admitted_scopes": [
+        {"jurisdiction": "TW", "venue": "TPEX_OPENAPI", "data_kind": "listing_directory", "publication_scope": "public_line_display"},
+        {"jurisdiction": "TW", "venue": "TPEX_OPENAPI", "data_kind": "issuer_monthly_revenue", "publication_scope": "public_line_display"},
+        {"jurisdiction": "TW", "venue": "TPEX_OPENAPI", "data_kind": "exchange_notice_metadata", "publication_scope": "public_line_display"}
+      ]
+    },
+    {
+      "id": "fss_dart_public_filings",
+      "name": "Korea FSS DART statutory corporate disclosures and Open DART API (D3/T04b)",
+      "authority": "Financial Supervisory Service (Korea)",
+      "jurisdictions": ["KR"],
+      "data_roles": ["statutory_filings", "exchange_notice_metadata"],
+      "official_url": "https://opendart.fss.or.kr/",
+      "rights_evidence_url": "https://opendart.fss.or.kr/guide/main.do?apiGrpCd=DS001",
+      "rights_status": "reviewed_public_access",
+      "automated_access_allowed": true,
+      "rights_reviewed_at": "2026-11-26",
+      "review_notes": "Statutory Korean corporate filing repository (FSS DART). Public RSS metadata is unauthenticated; structured financial statement Open DART API requires a free registered API key with statutory source attribution. Runtime display stays disabled until T04b delivers the reviewed DART financial adapter.",
+      "adapter_status": "candidate_implemented",
+      "runtime_enabled": false,
+      "line_display_eligible": false,
+      "review_valid_through": "2027-11-26",
+      "admitted_scopes": [
+        {"jurisdiction": "KR", "venue": "FSS_DART", "data_kind": "statutory_financial_filings", "publication_scope": "public_line_display"},
+        {"jurisdiction": "KR", "venue": "FSS_DART", "data_kind": "exchange_notice_metadata", "publication_scope": "public_line_display"}
+      ]
+    },
+    {
+      "id": "fsa_edinet_public_filings",
+      "name": "Japan FSA EDINET v2 statutory corporate disclosures (D3/T04b)",
+      "authority": "Financial Services Agency (Japan)",
+      "jurisdictions": ["JP"],
+      "data_roles": ["statutory_filings"],
+      "official_url": "https://disclosure2.edinet-fsa.go.jp/",
+      "rights_evidence_url": "https://disclosure2dl.edinet-fsa.go.jp/guide/static/disclosure/WZEK0110.html",
+      "rights_status": "reviewed_public_access",
+      "automated_access_allowed": true,
+      "rights_reviewed_at": "2026-11-26",
+      "review_notes": "Japan FSA EDINET v2 statutory corporate filing API (free subscription key, public statutory disclosure attribution). Runtime display stays disabled until T04b delivers the reviewed EDINET adapter.",
+      "adapter_status": "not_implemented",
+      "runtime_enabled": false,
+      "line_display_eligible": false,
+      "review_valid_through": "2027-11-26",
+      "admitted_scopes": [
+        {"jurisdiction": "JP", "venue": "FSA_EDINET", "data_kind": "statutory_financial_filings", "publication_scope": "public_line_display"}
+      ]
+    },
+    {
+      "id": "wikidata_zh_labels",
+      "name": "Wikidata SPARQL entity labels and Chinese Wikipedia zh-tw display titles (D6)",
+      "authority": "Wikimedia Foundation / Wikidata",
+      "jurisdictions": ["GLOBAL"],
+      "data_roles": ["issuer_zh_names", "entity_identity"],
+      "official_url": "https://query.wikidata.org/sparql",
+      "rights_evidence_url": "https://www.wikidata.org/wiki/Wikidata:Licensing",
+      "rights_status": "reviewed_public_access",
+      "automated_access_allowed": true,
+      "rights_reviewed_at": "2026-11-26",
+      "review_notes": "Wikidata structured data is CC0 1.0 Public Domain Dedication; Chinese Wikipedia displaytitle API is CC BY-SA 4.0 with attribution and descriptive User-Agent. Approved under operator D6 (2026-11-26) for Traditional Chinese company names (scripts/build_zh_names.py, weekly off-slot refresh).",
+      "adapter_status": "adapter_reviewed",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "review_valid_through": "2027-11-26",
+      "admitted_scopes": [
+        {"jurisdiction": "GLOBAL", "venue": "WIKIDATA_SPARQL", "data_kind": "issuer_zh_names", "publication_scope": "public_line_display"}
+      ]
+    },
+    {
+      "id": "bls_public_data_ppi",
+      "name": "US Bureau of Labor Statistics Public Data API v2 (PPI series, D6)",
+      "authority": "U.S. Bureau of Labor Statistics",
+      "jurisdictions": ["US"],
+      "data_roles": ["macro_ppi_series", "industry_rotation_inputs"],
+      "official_url": "https://api.bls.gov/publicAPI/v2/timeseries/data/",
+      "rights_evidence_url": "https://www.bls.gov/developers/api_faqs.htm",
+      "rights_status": "reviewed_public_access",
+      "automated_access_allowed": true,
+      "rights_reviewed_at": "2026-11-26",
+      "review_notes": "U.S. federal government work in the public domain (17 U.S.C. 105); BLS Public Data API explicitly permits free automated timeseries queries within published daily limits with attribution. Approved under operator D6 (2026-11-26) for macro industry rotation (scripts/industry_rotation.py).",
+      "adapter_status": "adapter_reviewed",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "review_valid_through": "2027-11-26",
+      "admitted_scopes": [
+        {"jurisdiction": "US", "venue": "BLS_PUBLIC_API", "data_kind": "macro_ppi_series", "publication_scope": "public_line_display"}
+      ]
+    }
+  ]
+}

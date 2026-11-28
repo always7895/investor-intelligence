@@ -98,7 +98,7 @@ export default {
     const url=new URL(request.url);
     if(url.pathname==="/health"&&request.method==="GET")return json({
       ok:true,service:"investor-intelligence-v342-sec-only",
-      product_version:"3.4.4",owner_only:lineAccessMode(env)==="owner_only",
+      product_version:"3.4.5",owner_only:lineAccessMode(env)==="owner_only",
       line_access_mode:lineAccessMode(env),friend_queue_configured:friendGateConfigured(env),ai_required:false,
       free_form_qa_enabled:false,source_method:"SEC_10K_ACC_BOUND_NO_QUOTE",
       sec_screened_universe:"FROZEN_13_LAYER_SEC_COHORT",

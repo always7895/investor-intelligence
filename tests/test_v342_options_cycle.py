@@ -164,8 +164,8 @@ class BlobCapAndBoundsTests(SealPlanTests):
         plan = products.write_plan(objects, pointer, {}, self.now, attempts=3)
         self.assertEqual(plan["counts"], {"ranking": 48, "market": 12})
         self.assertEqual(cycle.valid_plan(directory)[2], 48)
-        # normal 16 + 4 = 20 PUTs per cycle; retry-inclusive 48 + 12 = 60 per cycle, 180 per day, inside the 240 UTC-day PUT cap
-        self.assertEqual(cycle.MARKET_PUTS_MAX, 12)
+        # normal 16 + 4 = 20 PUTs per cycle; retry-inclusive 48 + 12 = 60 per cycle, 180 per day, inside the UTC-day PUT cap
+        self.assertEqual(cycle.MARKET_PUTS_MAX, cadence.MARKET_PUTS_PER_CYCLE)
         self.assertLessEqual(3 * (plan["counts"]["ranking"] + plan["counts"]["market"]), pl.DAY_CAP)
         self.assertEqual(3 * (plan["counts"]["ranking"] + plan["counts"]["market"]), 180)
         with TemporaryDirectory() as tmp:
@@ -182,18 +182,18 @@ class BlobCapAndBoundsTests(SealPlanTests):
         self.assertTrue(all(0 < v < 4000 for v in sizes.values()))
 
     def test_worst_case_17_object_day_stays_inside_every_bound(self):
-        # retry-inclusive worst case per cycle: ranking 16 x 3 = 48, option blobs 4 x 3 = 12 -> 60 launches (one constant source)
+        # retry-inclusive worst case per cycle: ranking 16 x 3 = 48, non-ranking blobs 6 x 3 = 18 (4 options + 2 view models) -> 66 launches
         per_cycle = cadence.RANKING_PUTS_PER_CYCLE + cycle.MARKET_PUTS_MAX
-        self.assertEqual((cadence.RANKING_PUTS_PER_CYCLE, cycle.MARKET_PUTS_MAX, per_cycle, cadence.PUTS_PER_CYCLE), (48, 12, 60, 60))
-        self.assertLessEqual(3 * per_cycle, pl.DAY_CAP)                       # 180 <= 240 UTC-day PUT ledger cap
-        self.assertLessEqual(cadence.RANKING_WORST + 600, cadence.ACCOUNT_CEILING)   # 240 + 600 market partition = 840 <= 950; the 4-blob plan uses 12 per slot
+        self.assertEqual((cadence.RANKING_PUTS_PER_CYCLE, cycle.MARKET_PUTS_MAX, per_cycle, cadence.PUTS_PER_CYCLE), (48, 18, 66, 66))
+        self.assertLessEqual(3 * per_cycle, pl.DAY_CAP)                       # 198 <= 600 UTC-day PUT ledger cap
+        self.assertLessEqual(cadence.RANKING_WORST + cadence.OTHER_PARTITIONS_WORST, cadence.ACCOUNT_CEILING)   # 240 + 600 = 840 <= 950
         self.assertLessEqual(cadence.RANKING_WORST + 3 * cycle.MARKET_PUTS_MAX, cadence.ACCOUNT_CEILING)
         with TemporaryDirectory() as tmp:
             ledger = Path(tmp) / "put-ledger.json"
             now = datetime(2026, 11, 26, 1, 1, tzinfo=timezone.utc)
             pl.init(ledger, now)
             self.assertTrue(all(pl.reserve(ledger, now) for _ in range(3 * per_cycle)))
-            self.assertEqual(pl.read(ledger, now)["used"], 180)
+            self.assertEqual(pl.read(ledger, now)["used"], 3 * per_cycle)
         # the first slot after deploy: a 17-object plan passes valid_plan with ranking exactly at the bound
         directory, *_ = self.run_dir({"v213:options:v2": OPT, "v213:options-coverage:v1": COV}, salt="first")
         self.assertEqual(cycle.valid_plan(directory)[2], 48)

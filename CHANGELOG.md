@@ -2,6 +2,15 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v3.4.5 — T02 platform capacity (candidate, not released)
+
+- Capacity: per-cycle SEC PUT budget 66 (cadence `reserved_tries` spent*66), UTC-day PUT ledger cap 600 (v3.4.2-v3.4.4 ledgers at cap 240 are migrated once under the ledger lock, backup `put-ledger.json.cap-<old>.<utc_day>.bak`), lazy keys up to 128 per publication.
+- Rollback downgrade: `tools/golive/v342_rollback_state.py` (run by `v342.ps1` Do-Rollback and the Install-failure auto rollback) rewrites the ledger to cap 240 / used = min(used, 240) on the same UTC day and a same-day cadence-state spent*66 to spent*60, so the restored v3.4.4 runtime reads both. Return to v3.4.4 by Rollback only.
+- Off-slot SEC companyfacts collector (`scripts/v345_collect.py`, `scripts/run_v345_offslot_collect.ps1`, shared lock `scripts/v345_sec_lock.py`): registered DISABLED by default, never runs in the 00/01/08/09/16/17 :20 windows; cache under `<install base>\Cache\sec_companyfacts` outside the runtime.
+- View models: `scripts/v345_view_models.py` and `cloud/src/v213/v345-view-models.ts`.
+- Rights pins: `config/public-data-provider-rights-v1.json` and `scripts/public_data_provider_gate.py` (gate not yet wired into the collector).
+- `/health` reports `product_version: "3.4.5"`. Package and installer names move to `3.4.5`. Go-live L1 harness updated to the cap-600 / rollback-downgrade contract.
+
 ## v3.4.4 — UI restore 1: Top20 Flex, macro industry product, rich-menu contract (candidate, not released)
 
 - Top20 Flex restored: `Top20` / `每日TOP20榜單` answers with the v3.4.0 Flex visual design (`v342-top20-card.ts`: summary bubble + 20 company bubbles packed into 5 carousels, validated by `assertLineMessages`, honest `NO_QUOTE` / `未提供` fields, zero fabricated price/return/forecast). Plain text remains only for `Top20 文字`, `V213_LINE_PRESENTATION=text`, or fallback on Flex build failure. Removed the stale header claim that options are paused/out of scope.
