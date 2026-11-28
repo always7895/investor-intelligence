@@ -84,6 +84,8 @@ def load_rights_pins(path: Path = RIGHTS_PIN_PATH) -> dict[str, dict[str, Any]]:
         raise NonUsSourceError("RIGHTS_PIN_SCHEMA_INVALID")
     out: dict[str, dict[str, Any]] = {}
     for row in doc["sources"]:
+        if row.get("module") not in (None, "t04a"):
+            continue
         sid = row.get("source_id")
         hosts = row.get("allowed_hosts")
         if not isinstance(sid, str) or not isinstance(hosts, list) or not set(hosts).issubset(ALLOWED_HOSTS):
