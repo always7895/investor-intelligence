@@ -73,6 +73,8 @@ ATM_HEAD_CHARS = 8_000     # shortcut: an ATM program is recognised only when it
 _COVER = re.compile(r"(?:aggregate\s+(?:initial\s+)?offering\s+price|aggregate\s+amount)\s+(?:of\s+)?(?:up\s+to\s+)?(?:approximately\s+)?\$\s?([\d,]+(?:\.\d+)?)\s*(million|billion)?", re.I)
 _SOLD = re.compile(r"\b(?:sold|issued|received|raised|generated|sales\s+of)\b", re.I)
 _MONEY = re.compile(r"\$\s?([\d,]+(?:\.\d+)?)\s*(million|billion)?", re.I)
+_PROCEEDS = re.compile(r"(?:proceeds\s+(?:to\s+(?:us|the\s+company)\s+)?(?:of|totall?ing|was|were)\s+(?:approximately\s+)?\$\s?([\d,]+(?:\.\d+)?)\s*(million|billion)?"
+                       r"|\$\s?([\d,]+(?:\.\d+)?)\s*(million|billion)?\s+(?:in|of)\s+(?:aggregate\s+)?(?:gross\s+|net\s+)?proceeds)", re.I)
 _TAG = re.compile(r"AtTheMarket|AtMarket|ATMOffering|AtmOffering|ATMProgram|AtmProgram|ATM[A-Z]")
 
 
@@ -139,12 +141,31 @@ def tagged_atm_sales(facts: Any, recent: Any, cik: int, today: date) -> list[Any
     return [best[0], None, best[1], "tag", path]
 
 
+def _excerpt(sentence: str, lo: int, hi: int) -> str:
+    """At most ~200 characters of the sentence cut at word boundaries with an ellipsis, always containing sentence[lo:hi] (the shown amount)."""
+    if len(sentence) <= 200:
+        return sentence
+    start = 0 if hi <= 200 else sentence.rfind(" ", 0, max(0, lo - 80)) + 1
+    end = start + 200 if hi - start <= 200 else hi
+    tail = sentence[start:end]
+    if end < len(sentence) and (k := tail.rfind(" ")) >= hi - start:
+        tail = tail[:k]
+    return ("…" if start else "") + tail + ("…" if end < len(sentence) else "")
+
+
 def atm_sales_sentence(raw: bytes | str) -> tuple[str, float | None] | None:
-    """The first sentence of a 10-Q that names an at-the-market / sales-agreement program, says shares were sold or proceeds received and states an amount; else None."""
+    """The first sentence of a 10-Q that names an at-the-market / sales-agreement program and says shares were sold or proceeds received; else None.
+    The amount is the one tied to sold / gross-proceeds wording, never the program cap ("up to $500 million"); no such wording means no amount."""
     import serenity_data_t09a as t09a
     for sentence in re.split(r"(?<=[.;])\s+(?=[A-Z])", plain(raw)):
-        if len(sentence) <= 700 and t09a._ATM.search(sentence) and _SOLD.search(sentence) and (m := _MONEY.search(sentence)):
-            return sentence[:200], _usd(m[1], m[2])
+        if len(sentence) <= 700 and t09a._ATM.search(sentence) and _SOLD.search(sentence):
+            if m := _PROCEEDS.search(sentence):
+                amount, (lo, hi) = _usd(m[1] or m[3], m[2] or m[4]), m.span()
+            else:
+                amount, lo, hi = None, 0, 0
+            if amount is None and not _MONEY.search(sentence):
+                continue
+            return _excerpt(sentence, lo, hi), amount
     return None
 
 

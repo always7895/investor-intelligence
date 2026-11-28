@@ -184,6 +184,17 @@ class AtmText(unittest.TestCase):
         self.assertEqual((got[0], got[2], got[3], got[4]), ("2026-11-05", 45.2e6, "text", DOC10))
         self.assertIn("sold 1,200,000 shares", got[1])
         self.assertIsNone(t12.quarterly_atm_sales(q, 5, TODAY, None, lambda url: TENQ_QUIET.encode()))
+        cap = "<p>We are party to a sales agreement for the sale of up to $500 million of common stock in at-the-market offerings; we sold shares during the quarter under the at-the-market program for gross proceeds of $55.0 million.</p>"
+        self.assertEqual(t12.atm_sales_sentence(cap)[1], 55.0e6)                                  # the cap is never the amount
+        vague = "<p>The at-the-market sales agreement allows sales of up to $500 million and shares were sold during the quarter.</p>"
+        self.assertIsNone(t12.atm_sales_sentence(vague)[1])                                       # ambiguous: no amount
+        long = "<p>" + "Under the at-the-market sales agreement with several agents covering many classes of securities " * 3 + "we sold 278,114 shares for gross proceeds of $55.0 million and more.</p>"
+        text, amount = t12.atm_sales_sentence(long)
+        self.assertTrue(amount == 55.0e6 and "$55.0 million" in text and len(text) <= 202 and text.startswith("…"), text)
+        text = t12.atm_sales_sentence("<p>The at-the-market program sold shares " + "of common stock " * 30 + "for gross proceeds of $9 million.</p>")[0]
+        self.assertTrue("$9 million" in text, text)
+        text = t12.atm_sales_sentence("<p>The at-the-market program sold shares for gross proceeds of $9 million " + "under many terms " * 30 + "end.</p>")[0]
+        self.assertTrue(text.endswith("…") and "$9 million" in text and " " + text[-2] != "  ", text)
         old = recent([("10-Q", "2026-05-05", "0000000001-26-000011", "q.htm")])
         self.assertIsNone(t12.quarterly_atm_sales(old, 5, TODAY, FACTS_TAG, None))                      # a 10-Q older than 135 days is no current disclosure
 
