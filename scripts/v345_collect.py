@@ -279,8 +279,9 @@ def load_fresh_cache(
     now: datetime | None = None,
     *,
     max_age_hours: float | None = None,
+    ignore_age: bool = False,
 ) -> dict[str, Any] | None:
-    """Return the validated stamped cache envelope if present and within max age, else None."""
+    """Return the validated stamped cache envelope if present and within max age, else None. ignore_age: schema + sha only (accumulated ledgers)."""
     try:
         target = cache_path(root, name)
         if not target.is_file():
@@ -299,7 +300,7 @@ def load_fresh_cache(
             return None
         ref_now = (now or _utc_now()).astimezone(timezone.utc)
         age_seconds = (ref_now - collected).total_seconds()
-        if age_seconds < -300 or age_seconds > effective_hours * 3600.0:
+        if age_seconds < -300 or (not ignore_age and age_seconds > effective_hours * 3600.0):
             return None
         expected_sha = doc.get("payload_sha256")
         if not isinstance(expected_sha, str) or expected_sha != _sha256_bytes(_canon_bytes(doc["payload"])):
@@ -849,7 +850,7 @@ def collect_nonus_revenue(
                 return raw(url)
         return raw(url)
 
-    prev = load_fresh_cache(root, "nonus_revenue", now, max_age_hours=spec["max_age_hours"]) or {}
+    prev = load_fresh_cache(root, "nonus_revenue", now, ignore_age=True) or {}  # ledgers accumulate: never dropped for age; the max age stamps the derived bases written below
     ledger = prev.get("payload", {}) if isinstance(prev.get("payload"), dict) else {}
     sec6k: dict[str, dict[str, Any]] = {t: dict(v) for t, v in (ledger.get("sec6k") or {}).items()}
     tw_months: dict[str, dict[str, Any]] = {s: dict(v) for s, v in (ledger.get("tw_months") or {}).items()}

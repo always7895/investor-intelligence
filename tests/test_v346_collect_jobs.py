@@ -82,6 +82,20 @@ class NonUsRevenueJobTests(unittest.TestCase):
         again = offslot.load_fresh_cache(self.root, "nonus_revenue", later)["payload"]["tw_months"]
         self.assertTrue(all(set(months[s]) <= set(again[s]) for s in months))          # nothing is lost on a re-run
 
+    def test_ledgers_older_than_the_max_age_are_kept_and_extended(self):
+        self.run_job()
+        before = offslot.load_fresh_cache(self.root, "nonus_revenue", NOW)["payload"]
+        later = NOW + timedelta(hours=80)                                                # > 72 h max age: only the derived bases expire
+
+        def offline(url: str) -> bytes:
+            raise OSError("offline")
+
+        offslot.collect_nonus_revenue(self.root, later, fetch=offline, sleep_fn=lambda s: None, force=True)
+        after = offslot.load_fresh_cache(self.root, "nonus_revenue", later)["payload"]
+        self.assertTrue(before["tw_months"] and before["sec6k"]["TSM"])
+        self.assertEqual(after["tw_months"], before["tw_months"])                        # kept although the fetch failed
+        self.assertEqual(after["sec6k"]["TSM"], before["sec6k"]["TSM"])
+
     def test_no_sleep_while_the_sec_lock_is_held(self):
         held: list[bool] = []
 
