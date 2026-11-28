@@ -2,6 +2,15 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v3.4.8 — quotes, rotation, non-US lookup (candidate, not released)
+
+- `/health` reports `product_version: "3.4.8"`; package and installer names move to `3.4.8`.
+- T11a/T11b (all-SEC universe, quarterly rotation with hysteresis): F05 universe ranks carry `SEC 分數代理，未經人工層級驗證` until the anchor audit passes (>= 70% of the 40 anchors in the same layer; `classified_pct` is no gate); F06 a cycle is complete only when no record is older than the 7-day floor and none is `FETCH_FAILED`, a partial run keeps the last complete rotation and the last good record.
+- 8a: the sealed T05 quote (price, quote date, market cap, 6M/1Y return) rides in the existing Top20 and company view-model blobs (`q`, or `nq` with the named reason) and renders on Top20 rows and the company card; the report-level `price_state` stays `NO_QUOTE`, so a v3.4.7 Worker reads a v3.4.8 seal and a v3.4.8 Worker reads a v3.4.7 seal (`cloud/test/v348-quote.test.ts`).
+- 8b: PS_HISTORY_SHORT came from the companyfacts collector: the 4 GiB size eviction dropped about two thirds of the universe, cohort files included, so the P/S band flip-flopped between slots. The capturer cohort is fetched first every run and is exempt from the size eviction (R1 F02). A P/S band too wide to show stays rejected with its reason (R1 F03: no narrower fallback); a quoted name with short P/S history says so instead of 無報價.
+- 5b: the T11b rotation block (`rot`: reason per rank move, proxy label) rides in the Top20 view model, shows on Top20 rows and under the macro Top5. 6 (T13): the reviewed non-US lookup (`lk` in the company blob: LSE, Nordic, JP, KR, TW, CA; IQE / IQE.L, SIVE / SIVE.ST) answers; an unknown symbol gets `UNKNOWN_SYMBOL`; ISIN stays empty (no source in tree).
+- R1: a symbol whose last bar is older than 7 days is `NO_QUOTE` (`QUOTE_STALE`); the v3.4.7 contract test renders the v3.4.8 body with `lk` and `rot`. The heartbeat cron moves to v3.4.9.
+
 ## v3.4.7 — Serenity / Leopold rules (candidate, not released)
 
 - `/health` reports `product_version: "3.4.7"`. Package and installer names move to `3.4.7`; the L1 harness expects the `investor-intelligence-3.4.7.*` names.
