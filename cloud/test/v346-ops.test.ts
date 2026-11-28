@@ -67,4 +67,16 @@ describe("T14 signed render-check dry run",()=>{
   expect(out).toMatchObject({ok:true,line_calls:0,routes:V346_RENDER_ROUTES.length,failed:[]});
   expect(fetchSpy).not.toHaveBeenCalled();
  });
+ it("never swaps globalThis.fetch: concurrent requests keep the real fetcher (F4)",async()=>{
+  const fetchSpy=vi.fn(async()=>new Response("{}"));vi.stubGlobal("fetch",fetchSpy);
+  const env=makeEnv();await pair(env);
+  const run=v342Worker.fetch(req("/v213/admin/render-check",true),env,ctx);
+  let swapped=false;
+  for(let i=0;i<50;i++){await new Promise(r=>setTimeout(r,0));if(globalThis.fetch!==fetchSpy)swapped=true;}
+  await globalThis.fetch("https://example.invalid/concurrent");
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  expect(swapped).toBe(false);
+  expect(((await (await run).json()) as any).ok).toBe(true);
+  expect(globalThis.fetch).toBe(fetchSpy);
+ });
 });

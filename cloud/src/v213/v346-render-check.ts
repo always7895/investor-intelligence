@@ -1,5 +1,5 @@
 /** T14: signed dry run. Drives every menu route through the real LINE event path from the current seal.
- * Replies are captured by a scoped fetch stub (any other URL throws), and tenant/security KV is an in-memory stand-in: 0 LINE calls, 0 KV writes. */
+ * Replies are captured by a scoped fetcher on the dry env (any other URL throws), and tenant/security KV is an in-memory stand-in: 0 LINE calls; the route's admin nonce is the only KV write (1 PUT per call). */
 import { processAuthorizedLineEvent, type V211Env } from "../v211/worker";
 import { V342_RICH_MENU_ACTIONS } from "./v342-menu";
 
@@ -15,21 +15,21 @@ function memoryKv(): KVNamespace {
 
 export async function renderCheckV346(env: V211Env): Promise<{ ok: boolean; routes: number; failed: string[]; line_calls: 0 }> {
   const failed: string[] = [];
-  const real = globalThis.fetch;
   for (const text of V346_RENDER_ROUTES) {
     let replies = 0;
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    // Scoped fetcher on the dry env only: globalThis.fetch is never touched, so concurrent requests are unaffected.
+    const stub = (async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) !== REPLY_URL) throw new Error("RENDER_CHECK_NETWORK_FORBIDDEN");
       replies += (JSON.parse(String(init?.body)) as { messages: unknown[] }).messages.length;
       return new Response("{}", { status: 200 });
     }) as typeof fetch;
     try {
-      const dry = { ...env, TENANT_PRIVATE_CACHE: memoryKv(), EPHEMERAL_SECURITY_CACHE: memoryKv(), LINE_CHANNEL_ACCESS_TOKEN: "RENDER_CHECK_DRY_RUN" } as V211Env;
+      const dry = { ...env, TENANT_PRIVATE_CACHE: memoryKv(), EPHEMERAL_SECURITY_CACHE: memoryKv(), LINE_CHANNEL_ACCESS_TOKEN: "RENDER_CHECK_DRY_RUN", LINE_REPLY_FETCH: stub } as V211Env;
       const stubCtx = { waitUntil: () => { throw new Error("RENDER_CHECK_JOB_LANE_FORBIDDEN"); } } as unknown as ExecutionContext;
       await processAuthorizedLineEvent(dry, stubCtx,
         { type: "message", replyToken: "RENDER_CHECK", message: { id: "RENDER_CHECK", type: "text", text } } as never, "render-check");
       if (replies === 0) failed.push(text);
-    } catch { failed.push(text); } finally { globalThis.fetch = real; }
+    } catch { failed.push(text); }
   }
   return { ok: failed.length === 0, routes: V346_RENDER_ROUTES.length, failed, line_calls: 0 };
 }

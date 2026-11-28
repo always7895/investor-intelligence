@@ -8,7 +8,7 @@ export type LineOutboundMessage =
 export async function replyMessages(env: LineEnv, replyToken: string, messages: readonly LineOutboundMessage[]): Promise<void> {
   const localized = localizeLineMessages(messages);
   assertLineMessages(localized);
-  const response = await fetch("https://api.line.me/v2/bot/message/reply", {
+  const response = await (env.LINE_REPLY_FETCH ?? fetch)("https://api.line.me/v2/bot/message/reply", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${env.LINE_CHANNEL_ACCESS_TOKEN}` },
     body: JSON.stringify({ replyToken, messages: localized }),
