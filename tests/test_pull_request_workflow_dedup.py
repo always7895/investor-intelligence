@@ -17,7 +17,7 @@ def trigger_header(path: Path) -> str:
 class PullRequestWorkflowDedupTests(unittest.TestCase):
     def test_every_retired_workflow_has_only_manual_dispatch(self):
         files = sorted((ROOT / ".github/workflows").glob("*.yml"))
-        self.assertEqual(len(files), 18)
+        self.assertEqual(len(files), 13)
         for path in files:
             with self.subTest(workflow=path.name):
                 header = trigger_header(path)

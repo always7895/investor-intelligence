@@ -20,7 +20,7 @@ class ManualOptionCalculatorGateTests(unittest.TestCase):
             "cloud/src/manual-options.ts",
             "cloud/src/worker.ts",
             "cloud/test/manual-options.test.ts",
-            "docs/MANUAL_OPTION_CALCULATOR.md",
+            "SECURITY.md",
         ):
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)

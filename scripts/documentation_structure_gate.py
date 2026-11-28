@@ -13,9 +13,9 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-INDEX = "docs/README.md"
+INDEX = "README.md"
 BUDGETS = {"AGENTS.md": 6000, "skills/serenity-public-research/SKILL.md": 4000,
-           "state/STATUS.md": 12000, "README.md": 9000, "README.zh-TW.md": 5000}
+           "state/STATUS.md": 12000, "README.md": 9000}
 EXCLUDED = {"_workspace", "_archive", ".git", "node_modules"}
 INLINE = re.compile(r'!?\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^\s)]+)(?:\s+"[^"\n]*")?\s*\)')
 REFERENCE = re.compile(r'^ {0,3}\[[^\]\n]+\]:\s*(<[^>\n]+>|\S+)', re.M)

@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AttributionTests(unittest.TestCase):
     def test_attribution_policy_and_user_overlay_are_explicit(self) -> None:
-        policy = (ROOT / "docs" / "METHODOLOGY_ATTRIBUTION.md").read_text(encoding="utf-8")
+        policy = (ROOT / "README.md").read_text(encoding="utf-8")
         serenity = (ROOT / "skills" / "serenity-bottleneck.md").read_text(encoding="utf-8")
         aschenbrenner = (ROOT / "skills" / "aschenbrenner-infra.md").read_text(encoding="utf-8")
         overlay = (ROOT / "skills" / "user-long-term-overlay.md").read_text(encoding="utf-8")

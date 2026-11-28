@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "cloud/src/manual-options.ts"
 WORKER = "cloud/src/worker.ts"
-DOC = "docs/MANUAL_OPTION_CALCULATOR.md"
+DOC = "SECURITY.md"
 TEST = "cloud/test/manual-options.test.ts"
 
 

@@ -166,19 +166,6 @@ class CandidateAdmissionReadinessTests(unittest.TestCase):
             tmp.unlink(missing_ok=True)
             out.unlink(missing_ok=True)
 
-    # ------------------------------------------------------------------
-    # 6) Inventory document + README link gate
-    # ------------------------------------------------------------------
-    def test_inventory_document_and_readme_link_exist(self):
-        doc = ROOT / "docs" / "COMPANY_EVIDENCE_CANDIDATES_INVENTORY_V1.md"
-        self.assertTrue(doc.is_file())
-        text = doc.read_text(encoding="utf-8")
-        for token in ("GE Vernova", "6501", "6508", "ENR", "ADMISSION", "runtime admitted"):
-            self.assertIn(token, text)
-        readme = (ROOT / "docs" / "README.md").read_text(encoding="utf-8")
-        self.assertIn("COMPANY_EVIDENCE_CANDIDATES_INVENTORY_V1.md", readme)
-
-
 # ============================================================================
 # Multi-lineage (task #16): approved DOE + MLGW sources bound alongside issuer
 # ============================================================================

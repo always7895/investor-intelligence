@@ -1,12 +1,12 @@
 # Investor Intelligence
 
-[繁體中文](README.zh-TW.md) · [Documentation](docs/README.md) · [Changelog](CHANGELOG.md) · [Status](state/STATUS.md) · [Go-live runbook](RUNBOOK-V342.md) · [Support](SUPPORT.md)
+[Changelog](CHANGELOG.md) · [Status](state/STATUS.md) · [Go-live runbook](RUNBOOK-V342.md) · [Security](SECURITY.md) · [Agent rules](AGENTS.md)
 
 Privacy-first public-market research shown in LINE. It ranks bottleneck-industry issuers from SEC-filed evidence. It does **not** execute broker trades, expose a private portfolio, guarantee returns or buy paid data when a free source fails.
 
 ## Version
 
-**v3.4.2**, AI-free SEC-core Top20, re-ranked unattended; live since 2026-11-26. Live state is recorded only in [STATUS](state/STATUS.md); this README never proves a deployment. The wire-contract `product_version` stays `2.1.3`. v3.4.3 (option cards, company card, bare ticker) is in progress.
+**v3.5.0**, AI-free SEC-core Top20, re-ranked unattended. Live state is recorded only in [STATUS](state/STATUS.md); this README never proves a deployment. The wire-contract `product_version` stays `2.1.3`.
 
 ## What it does
 
@@ -17,7 +17,7 @@ Privacy-first public-market research shown in LINE. It ranks bottleneck-industry
 
 ## Develop
 
-Prerequisites: 64-bit CPython 3.12.10 (locked), Node.js 20 or newer, Git, PowerShell. See [dependency locking](docs/DEPENDENCY_LOCKING.md).
+Prerequisites: 64-bit CPython 3.12.10 (locked), Node.js 20 or newer, Git, PowerShell. Dependencies are hash-locked (`requirements-ci.txt`, `cloud/package-lock.json`).
 
 ```powershell
 $env:PYTHONUTF8 = '1'
@@ -33,4 +33,12 @@ Use [RUNBOOK-V342](RUNBOOK-V342.md) and `tools/golive/v342.ps1`. Compare the pac
 
 ## Security and help
 
-LINE is public-input only; IBKR is local read-only and never reaches the Worker, LINE or KV; no owner IDs, account details or credentials are stored. Questions: [SUPPORT](SUPPORT.md); vulnerabilities: [SECURITY](SECURITY.md); contributions: [CONTRIBUTING](CONTRIBUTING.md).
+LINE is public-input only; IBKR is local read-only and never reaches the Worker, LINE or KV; no owner IDs, account details or credentials are stored. Vulnerabilities and the normative boundary markers: [SECURITY](SECURITY.md).
+
+## Methodology attribution
+
+A **Source view** is a dated summary of what the named source published (never an invented quote or rule). A **System operationalization** is a rule this project wrote (thresholds, gates, weights) and is labelled "not a verbatim rule or recommendation from Serenity or Leopold Aschenbrenner". A **User preference overlay** (a holding period of at least two years) is the owner's preference, computed after the research score, and never changes it.
+
+## Documentation index
+
+Every Markdown file is linked here (`scripts/documentation_structure_gate.py`): [AGENTS](AGENTS.md) · [CLAUDE](CLAUDE.md) · [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [RUNBOOK-V342](RUNBOOK-V342.md) · [STATUS](state/STATUS.md) · [public options provider rights review](docs/PUBLIC_OPTIONS_PROVIDER_RIGHTS_REVIEW.md) · [options source review](docs/OPTIONS_SOURCE_REVIEW.md) · [current status pointer](docs/CURRENT_STATUS_BILINGUAL.md) · [TSEM research note](docs/research/TSEM-20260909.md) · skills: [Serenity research](skills/serenity-public-research/SKILL.md) ([Aschenbrenner context](skills/serenity-public-research/references/ASCHENBRENNER_CONTEXT.md), [cross validation](skills/serenity-public-research/references/CROSS_VALIDATION.md), [research method](skills/serenity-public-research/references/RESEARCH_METHOD.md), [Serenity logic](skills/serenity-public-research/references/SERENITY_LOGIC.md)), [Aschenbrenner infra](skills/aschenbrenner-infra.md), [Serenity bottleneck](skills/serenity-bottleneck.md), [user long-term overlay](skills/user-long-term-overlay.md).

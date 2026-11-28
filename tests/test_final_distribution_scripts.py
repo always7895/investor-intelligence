@@ -163,7 +163,6 @@ class FinalDistributionScriptTests(unittest.TestCase):
             "sync-v21-public-snapshot.ps1",
             "cloud/src/v21/worker.ts",
             "cloud/wrangler.v21.production.template.toml",
-            "docs/V2_1_0_FINAL.zh-TW.md",
         }
         self.assertTrue(expected.issubset(required))
 

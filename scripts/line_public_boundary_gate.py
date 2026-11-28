@@ -282,7 +282,7 @@ def audit_repository(root: Path = ROOT) -> list[str]:
         if not isinstance(symbols.get("symbols"), list):
             findings.append("config/line-public-symbols.json: symbols must be an array")
 
-        architecture = read(root, "docs/LINE_PUBLIC_OPTIONS_ONLY_ARCHITECTURE.md")
+        architecture = read(root, "SECURITY.md")
         for needle in (
             "Only `disabled` and `allowlist` are supported admission modes.",
             "silently ignored before any reply, tenant/event KV write or rate-limit write",
@@ -299,13 +299,13 @@ def audit_repository(root: Path = ROOT) -> list[str]:
             require(
                 architecture,
                 needle,
-                "docs/LINE_PUBLIC_OPTIONS_ONLY_ARCHITECTURE.md",
+                "SECURITY.md",
                 findings,
             )
         forbid(
             architecture,
             "`public` mode",
-            "docs/LINE_PUBLIC_OPTIONS_ONLY_ARCHITECTURE.md",
+            "SECURITY.md",
             findings,
         )
 

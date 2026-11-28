@@ -30,7 +30,7 @@ class DocumentationBoundaryGateTests(unittest.TestCase):
 
     def test_stale_private_sync_route_is_rejected(self) -> None:
         documents = dict(self.documents)
-        path = "docs/LINE_BOT_QA_SPEC.md"
+        path = "SECURITY.md"
         documents[path] += "\n/internal/private-sync\n"
         findings = self.gate.audit_loaded(
             documents,
@@ -42,7 +42,7 @@ class DocumentationBoundaryGateTests(unittest.TestCase):
 
     def test_missing_line_normative_marker_is_rejected(self) -> None:
         documents = dict(self.documents)
-        path = "docs/PRIVACY_MULTI_TENANT_POLICY.md"
+        path = "SECURITY.md"
         documents[path] = documents[path].replace(
             "LINE_IBKR_BRIDGE=FORBIDDEN",
             "LINE_IBKR_BRIDGE=REMOVED_FOR_TEST",
@@ -57,7 +57,7 @@ class DocumentationBoundaryGateTests(unittest.TestCase):
 
     def test_missing_zero_cost_marker_is_rejected(self) -> None:
         documents = dict(self.documents)
-        path = "docs/ZERO_COST_POLICY.md"
+        path = "SECURITY.md"
         documents[path] = documents[path].replace(
             "CLOUD_INFERENCE=DISABLED",
             "CLOUD_INFERENCE=OPTIONAL_FOR_TEST",
@@ -77,7 +77,7 @@ class DocumentationBoundaryGateTests(unittest.TestCase):
 
     def test_missing_public_options_marker_is_rejected(self) -> None:
         documents = dict(self.documents)
-        path = "docs/OPTIONS_RECOMMENDATION_SPEC.md"
+        path = "SECURITY.md"
         documents[path] = documents[path].replace(
             "LINE_POSITION_ELIGIBILITY=FORBIDDEN",
             "LINE_POSITION_ELIGIBILITY=ENABLED_FOR_TEST",

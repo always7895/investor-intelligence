@@ -1,6 +1,6 @@
 # Options source review (development checkpoint)
 
-For the broader stock/news/macro source audit and explicit local collector, see [Public source coverage / 全來源覆蓋](SOURCE_COVERAGE_MATRIX.md). Broader coverage does not upgrade option quote eligibility.
+For the broader stock/news/macro source audit and explicit local collector, see Public source coverage / 全來源覆蓋 (retired in v3.5.0). Broader coverage does not upgrade option quote eligibility.
 
 No new provider is activated by this review. Free access does not establish redistribution rights. Public LINE remains isolated from brokerage accounts. Existing prohibited-provider decisions remain intact pending explicit, evidenced policy review.
 
@@ -15,7 +15,7 @@ python scripts/import_option_observations.py --source alpaca_indicative --input 
 
 - TAIFEX: official schema https://openapi.taifex.com.tw/swagger.json defines `DailyMarketReportOpt`, including trade date, contract month/week, strike, call/put, bid/ask, volume, open interest and session. Daily date is not an intraday quote timestamp; week codes are not invented expiry dates. Missing `-` observations remain null. Futures are not substituted for options.
 - Alpaca: https://docs.alpaca.markets/us/reference/optionlatestquotes documents the latest quotes map. The adapter accepts **indicative exports only**, explicitly labels OPRA_DERIVED/INDICATIVE_NOT_NBBO, preserves timestamps and does not infer multiplier or Greeks. Operators must not import OPRA-entitled data under an indicative label.
-- TAIFEX general website terms do not grant blanket reuse. The later [dataset-specific review](PUBLIC_SOURCE_RIGHTS_REVIEW_20260909.md) maps dataset11320 to the daily OpenAPI under Open Government Data License v1 with attribution. This is not permission for general scraping, commercial/realtime feeds or US options; the importer itself never grants publication eligibility.
+- TAIFEX general website terms do not grant blanket reuse. The later dataset-specific review (PUBLIC_SOURCE_RIGHTS_REVIEW_20260909, retired in v3.5.0) maps dataset11320 to the daily OpenAPI under Open Government Data License v1 with attribution. This is not permission for general scraping, commercial/realtime feeds or US options; the importer itself never grants publication eligibility.
 - All output records carry `publication_eligible=false` and `executable_quote=false`. Import time never replaces retrieval/quote time. Invalid rows, duplicates, stale/future quotes, nonfinite/negative/crossed prices, fractional counts, unsupported sessions and malformed contracts are covered by regression tests. Stale valid records remain labelled observations, not current recommendations.
 - The CLI returns nonzero for partial, failed or empty imports; failures contain only row index/category, not raw source text. Authorized exports remain local and must never be committed.
 
@@ -87,7 +87,7 @@ least privilege, no password, five minute limit, `StartWhenAvailable` left at th
   margin of two and a half hours, not an official guarantee. Every item carries its own `trade_date`, and a run that finds
   an earlier date records that date; nothing is inferred from the run time.
 - Rights: dataset 11320 is under 政府資料開放授權條款-第1版 (free, attribution), reviewed in
-  [PUBLIC_SOURCE_RIGHTS_REVIEW_20260909](PUBLIC_SOURCE_RIGHTS_REVIEW_20260909.md). The task selects only `taifex_options_eod`
+  PUBLIC_SOURCE_RIGHTS_REVIEW_20260909 (retired in v3.5.0). The task selects only `taifex_options_eod`
   (dataset 11320); dataset 11321 (Delta) is not collected by any schedule and its rights remain an open item.
 - Honest limits: collection only. Output is `publication_eligible=false`, `line_quote_eligible=false`,
   `executable_quote=false`; nothing reads the file for publication, KV or LINE. The task runs only while the owning user is
@@ -97,7 +97,7 @@ least privilege, no password, five minute limit, `StartWhenAvailable` left at th
 
 ### O10 activation plan (PLAN ONLY: registers nothing, enables nothing)
 
-This section is a source-bound plan that a Sonnet 5.5 review and then the operator's explicit current-session authorization must clear before anything is registered. Registering or enabling the task changes the installed runtime's schedules and is a separate authorization; the operator gave it on 2026-10-11 for rollout v10 (`state/STATUS.md`), which has not run, so nothing is registered. `scripts/register_taifex_options_eod_task.ps1` (O10 local collection task above) renders the template and registers the task enabled in one step; the values below are its defaults unless the operator passes `-DailyTime` or `-DataRoot`. Collected rows stay local (`publication_eligible=false`); while public display is blocked by O11/O12 ([scope decision, design only](PUBLIC_EOD_OPTIONS_SCOPE_DECISION.md)) the operator may reasonably decline activation.
+This section is a source-bound plan that a Sonnet 5.5 review and then the operator's explicit current-session authorization must clear before anything is registered. Registering or enabling the task changes the installed runtime's schedules and is a separate authorization; the operator gave it on 2026-10-11 for rollout v10 (`state/STATUS.md`), which has not run, so nothing is registered. `scripts/register_taifex_options_eod_task.ps1` (O10 local collection task above) renders the template and registers the task enabled in one step; the values below are its defaults unless the operator passes `-DailyTime` or `-DataRoot`. Collected rows stay local (`publication_eligible=false`); while public display is blocked by O11/O12 (scope decision, design only (retired in v3.5.0)) the operator may reasonably decline activation.
 
 O10 template arguments (byte-equal to the XML): `-I -B -X utf8 "__SOURCE_ROOT__/scripts/fetch_public_source_observations.py" --fetch --source taifex_options_eod --output "__LOCAL_OUTPUT__"`
 
@@ -133,7 +133,7 @@ EOD/Delta values. All public admissions remain NONE. JP/HK/EU/AU adapter work (O
 for a pinned official wire specification from a separate bounded research task; no
 provider format is invented and no adapter or rights decision is added here.
 
-The public-EOD options (keep local-only versus a date-only reference surface) are laid out for the operator in [PUBLIC_EOD_OPTIONS_SCOPE_DECISION](PUBLIC_EOD_OPTIONS_SCOPE_DECISION.md); it is design only, grants no rights or admission and changes no code or catalog.
+The public-EOD options (keep local-only versus a date-only reference surface) are laid out for the operator in PUBLIC_EOD_OPTIONS_SCOPE_DECISION (retired in v3.5.0); it is design only, grants no rights or admission and changes no code or catalog.
 
 ## Nasdaq Nordic contract terms (V13, Stockholm listings such as SIVE.ST)
 
