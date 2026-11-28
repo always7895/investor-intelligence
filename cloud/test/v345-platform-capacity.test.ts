@@ -135,7 +135,7 @@ describe("T02 widened SNAPSHOT_LAZY_KEY_RE and MAX_LAZY_KEYS", () => {
       "v213:vm:top20:v1", "v213:vm:company:v1", "v213:vm:company:v1:s1", "v213:vm:company:v1:s4", "v213:vm:macro:v1",
       "v213:13f:salp:v1", "v213:13f:panel:v1", "v213:13f:summary:v1",
       "v213:scorecard:v1", "v213:estimates:v1", "v213:estimates:v1:s4",
-      "v213:prices:v1:US:s1", "v213:prices:v1:TAIWAN:s2", "v213:prices:v1:BENCHMARKS", "v213:prices:v1:FX",
+      "v213:prices:v1:US:s1", "v213:prices:v1:TAIWAN:s2", "v213:prices:v1:CANADA", "v213:prices:v1:BENCHMARKS", "v213:prices:v1:FX",
       "v213:options:v2:s3", "v213:options:v2:s4",
     ];
     for (const k of admitted) expect(SNAPSHOT_LAZY_KEY_RE.test(k), k).toBe(true);

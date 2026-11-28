@@ -82,6 +82,7 @@ class LazyKeyAndIdentityWeeklyTests(unittest.TestCase):
             "v213:prices:v1:US",
             "v213:prices:v1:US:s1",
             "v213:prices:v1:US:s2",
+            "v213:prices:v1:CANADA",
             "v213:prices:v1:BENCHMARKS",
             "v213:prices:v1:FX",
             "v213:options:v2:s3",
@@ -107,9 +108,9 @@ class LazyKeyAndIdentityWeeklyTests(unittest.TestCase):
             self.assertFalse(live_fetch.LAZY_KEY.fullmatch(key), f"live bad {key}")
             self.assertFalse(replay_mod.LAZY_KEY_RE.fullmatch(key), f"replay bad {key}")
 
-        # Total maximum matching keys across all admitted families = 113 <= 128
-        possible = 37 + 16 + 8 + 1 + 2 + 4 + 1 + 1 + 1 + (8 * 3 + 2) + 7 + 3 + 1 + 5
-        self.assertEqual(possible, 113)
+        # Total maximum matching keys across all admitted families = 116 <= 128 (9 price markets incl. CANADA)
+        possible = 37 + 16 + 8 + 1 + 2 + 4 + 1 + 1 + 1 + (9 * 3 + 2) + 7 + 3 + 1 + 5
+        self.assertEqual(possible, 116)
         self.assertLessEqual(possible, max_lazy)
 
     def test_identity_shards_weekly_refresh_preserves_blob_reuse(self) -> None:

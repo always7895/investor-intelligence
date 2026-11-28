@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "purpose": "Public daily equity-price and FX reference provider catalog for T05/v3.4.6. Catalog membership never authorizes runtime use without a valid rights pin or reviewed public access.",
+  "automatic_activation": false,
+  "owner_watchlist_inheritance": false,
+  "ibkr_or_broker_account_fallback": false,
+  "paid_fallback": false,
+  "providers": [
+    {
+      "id": "yahoo_finance_daily_prices",
+      "name": "Yahoo Finance daily adjusted close and split/dividend chart (unofficial; operator-accepted display)",
+      "authority": "Yahoo Finance",
+      "jurisdictions": ["US", "TW", "SE", "EU", "JP", "KR", "CA"],
+      "data_roles": ["daily_adjusted_close", "split_events", "fx_fallback_twd"],
+      "official_url": "https://finance.yahoo.com/",
+      "rights_evidence_url": "https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html",
+      "rights_status": "operator_accepted_unlicensed",
+      "automated_access_allowed": null,
+      "rights_reviewed_at": "2026-11-26",
+      "review_notes": "NOT a rights review and NOT a vendor licence: no redistribution grant for Yahoo Finance daily chart data exists and none was obtained. Under Operator Decision D1 (2026-11-26, OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126, '恢復，所有好友'), Yahoo daily prices, returns and price-growth scenario inputs are restored for all friends accepting that exposure. Pinned to this provider id, decision and scope in scripts/public_prices_provider_gate.py. Revert: set runtime_enabled and line_quote_eligible to false together.",
+      "adapter_status": "candidate_implemented",
+      "runtime_enabled": true,
+      "line_quote_eligible": true,
+      "audience": "all_friends",
+      "review_valid_through": "2027-11-26",
+      "admitted_scopes": [
+        {"jurisdiction": "GLOBAL", "venue": "YAHOO_CHART_1D", "instrument_kind": "equity_daily_adjusted_close", "quote_basis": "daily_adjusted_close", "publication_scope": "public_line_quote"}
+      ],
+      "operator_decision": {
+        "decision_id": "OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126",
+        "item": "D1",
+        "decided_at": "2026-11-26",
+        "record": "_archive/rollout-v330-20261108/OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126.txt"
+      }
+    },
+    {
+      "id": "eu_ecb_fx_reference",
+      "name": "European Central Bank daily Euro foreign exchange reference rates",
+      "authority": "European Central Bank",
+      "jurisdictions": ["EU", "GLOBAL"],
+      "data_roles": ["fx_reference_rates"],
+      "official_url": "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html",
+      "rights_evidence_url": "https://www.ecb.europa.eu/services/using-our-site/disclaimer/html/index.en.html",
+      "rights_status": "reviewed_public_access",
+      "automated_access_allowed": true,
+      "rights_reviewed_at": "2026-11-26",
+      "review_notes": "ECB euro foreign exchange reference rates are published for informational use under ECB disclaimer terms with attribution; informational only, never execution prices.",
+      "adapter_status": "adapter_reviewed",
+      "runtime_enabled": true,
+      "line_quote_eligible": true,
+      "audience": "all_friends",
+      "review_valid_through": "2027-11-26",
+      "admitted_scopes": [
+        {"jurisdiction": "GLOBAL", "venue": "ECB_REFERENCE_RATES", "instrument_kind": "fx_reference_rate", "quote_basis": "ecb_daily_reference", "publication_scope": "public_line_quote"}
+      ]
+    }
+  ]
+}

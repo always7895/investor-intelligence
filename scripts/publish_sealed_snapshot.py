@@ -104,7 +104,7 @@ MARKET_OBSERVATIONS_PATH = ROOT / "data" / "cache" / "market_quotes_options.json
 MARKET_OBSERVATIONS_MAX_AGE = timedelta(hours=5)  # the Worker ignores observations older than 6 h
 PRICE_SHARDS_PATH = ROOT / "data" / "cache" / "price_shards_latest.json"
 PRICE_SHARD_MAX_AGE = timedelta(days=3)  # the Worker ignores a market shard older than 4 days (weekends, holidays)
-PRICE_MARKETS = ("US", "TAIWAN", "SWEDEN", "EUROPE", "JAPAN", "KOREA", "UK", "HK")
+PRICE_MARKETS = ("US", "TAIWAN", "SWEDEN", "EUROPE", "JAPAN", "KOREA", "UK", "HK", "CANADA")
 OBJECT_KEYS = [
     "v21:top20:latest", "scores:latest", "source_views:latest", "source_plan:latest",
     "reports:latest", "reports:morning:latest", "reports:evening:latest",

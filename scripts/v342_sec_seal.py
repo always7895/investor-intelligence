@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Local-only SEC growth snapshot, using original pinned v213 seal math without any KV PUT."""
 from __future__ import annotations
-import hashlib,json,sys
+import hashlib,json,os,sys
 from datetime import datetime,timezone
 from pathlib import Path
 SCRATCH=Path(__file__).resolve().parents[1]  # installed runtime root
@@ -13,6 +13,8 @@ def sha(data:bytes):return hashlib.sha256(data).hexdigest()
 def jd(x):return json.dumps(x,ensure_ascii=False,separators=(",",":"),allow_nan=False)
 OPTIONS_FILE=SCRATCH/"data/v342-options/market_quotes_options.json"
 OPTIONS_FILTERED=OUT/"v342-options-filtered.json"
+PRICE_CACHE_FILE=SCRATCH/"data/cache/prices/latest.json"
+PRICE_BLOB_MAX_BYTES=100_000           # T05: each sealed price shard stays at or below 100 KB
 OPTION_KEYS=("v213:options:v2","v213:options-coverage:v1")
 def option_scope(report):
     """Option keys kept in the sealed document: the 61 SEC cohort tickers, every Stockholm (.ST) key and the ADR map."""
@@ -68,6 +70,22 @@ def option_lazy(report,now):
         coverage=lazy.get("v213:options-coverage:v1")
         if coverage is None or len(coverage.encode("utf-8"))>OPTION_BLOB_MAX_BYTES or any(len(b.encode("utf-8"))>OPTION_BLOB_MAX_BYTES for b in lazy.values()):return {}
         return lazy
+    except Exception:
+        return {}
+def price_lazy(now,path=None):
+    """T05: {logical key: body} for v213:prices:v1:<MARKET> lazy shards (<= 100 KB each), or {}.
+    Reads only the off-slot cached file (never calls network, never raises, never blocks SEC seal)."""
+    try:
+        import build_t05_prices_fx as t05
+        import public_prices_provider_gate as pgate
+        if not pgate.price_provider_admitted(t05.PROVIDER_ID,SCRATCH,today=now.astimezone(timezone.utc).date()):
+            return {}
+        target=Path(path) if path is not None else PRICE_CACHE_FILE
+        if not target.is_file():return {}
+        doc=json.loads(target.read_text(encoding="utf-8"))
+        shards,_=t05.build_sealed_price_shards(doc,now,max_bytes=PRICE_BLOB_MAX_BYTES)
+        if any(len(b.encode("utf-8"))>PRICE_BLOB_MAX_BYTES for b in shards.values()):return {}
+        return shards
     except Exception:
         return {}
 def macro_file():
@@ -187,7 +205,8 @@ def main():
     data=source.read_bytes()
     opt_lazy=option_lazy(report,utc)
     vm_lazy=view_model_lazy(report,opt_lazy)
-    lazy={**opt_lazy,**vm_lazy}
+    price_blobs=price_lazy(utc) if os.environ.get("V346_SEAL_PRICES")=="1" else {}
+    lazy={**opt_lazy,**vm_lazy,**price_blobs}
     primary,count=write_run(report,data,utc,lazy)
     latest={"local_seal_relative":str(primary.relative_to(SCRATCH)),"local_object_count":count,"real_puts":0}
     if lazy:
