@@ -149,6 +149,7 @@ def build_top20_view_model(
     zh_names: dict[str, list[str]] | None = None,
     ladders: dict[str, Any] | None = None,
     quotes: dict[str, dict[str, Any]] | None = None,
+    badges: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     cov = report["coverage"]
     zh_map = zh_names or {}
@@ -172,6 +173,7 @@ def build_top20_view_model(
             "option_shard": shard,
             "name_zh": _clean_zh(zh_map.get(ticker)),
             **(quotes or {}).get(ticker, {}),
+            **({"bd": (badges or {})[ticker]} if (badges or {}).get(ticker) else {}),
             **({"est": est} if isinstance((ladders or {}).get(ticker), dict) and (est := compact_estimate(ladders[ticker])) is not None else {}),
         })
     return {
@@ -328,6 +330,7 @@ def build_view_model_lazy(
     quotes: dict[str, dict[str, Any]] | None = None,
     lookup: dict[str, Any] | None = None,
     deep: dict[str, dict[str, Any]] | None = None,
+    badges: dict[str, list[str]] | None = None,
 ) -> dict[str, str]:
     """Build all seal-time pre-joined view models (<= 100 KB each), or {} on any error. `extras` (v3.4.7: l13f) are additive top-level
     blocks of the Top20 view model, dropped before the row estimates are when the blob would exceed the limit."""
@@ -335,7 +338,8 @@ def build_view_model_lazy(
         report_sha = _sha256(report_body)
         opt_index = option_shard_index(option_lazy)
         top20_body = ""
-        for rows_ladders, rows_extras, rows_quotes in ((ladders, extras, quotes), (ladders, None, quotes), (None, None, quotes), (None, None, None)):  # extras go first, then the row estimates, quotes last
+        for rows_ladders, rows_extras, rows_quotes, rows_badges in ((ladders, extras, quotes, badges), (ladders, None, quotes, badges), (ladders, None, quotes, None),
+                                                                    (None, None, quotes, None), (None, None, None, None)):  # extras go first, then the row estimates, quotes last; the row badges (v3.4.9) are small and go after the extras
             top20_body = _jd({**build_top20_view_model(
                 report,
                 report_sha256=report_sha,
@@ -343,6 +347,7 @@ def build_view_model_lazy(
                 zh_names=zh_names,
                 ladders=rows_ladders,
                 quotes=rows_quotes,
+                badges=rows_badges,
             ), **(rows_extras or {})})
             if len(top20_body.encode("utf-8")) <= VM_BLOB_MAX_BYTES:
                 break

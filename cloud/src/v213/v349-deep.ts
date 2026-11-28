@@ -136,3 +136,13 @@ function atmLines(a: V349Atm): unknown[] {
   }
   return out;
 }
+
+const BADGE_TEXT: Record<string, string> = { "13F": "13F", ATM: "ATM", MA: "併購", ORD: "訂單消息" };
+/** Top20 row markers: a known code each, in the sealed order, at most once; an invalid list is dropped (never fatal). */
+export function cleanBadges(row: { bd?: unknown }): void {
+  if (row.bd === undefined) return;
+  const ok = Array.isArray(row.bd) && row.bd.length >= 1 && row.bd.length <= 4 && row.bd.every((b, i, all) => typeof b === "string" && b in BADGE_TEXT && all.indexOf(b) === i);
+  if (!ok) delete row.bd;
+}
+/** "13F｜ATM｜併購｜訂單消息" of a row, or "" without markers. */
+export const badgeText = (bd: readonly string[] | undefined): string => (bd ?? []).map(b => BADGE_TEXT[b]).join("｜");

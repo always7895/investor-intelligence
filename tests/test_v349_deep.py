@@ -101,5 +101,28 @@ class Blob(unittest.TestCase):
         self.assertTrue(all(len(b.encode()) <= vm.VM_BLOB_MAX_BYTES for b in got.values()))
 
 
+class Badges(unittest.TestCase):
+    def test_a_marker_exists_only_for_a_sourced_line_and_a_shelf_alone_is_no_atm(self):
+        self.assertEqual(blocks.badges(None), [])
+        self.assertEqual(blocks.badges({"ly": ["memory", "x"]}), [])
+        self.assertEqual(blocks.badges({"f13": ["2026-09-30", "ADD", 0.1, 1]}), ["13F"])
+        self.assertEqual(blocks.badges({"atm": {"sh": ["S-3", "2026-06-01", "5/1/a.htm", 5e8]}}), [])
+        self.assertEqual(blocks.badges({"atm": {"p": ["2026-10-01", "5/1/a.htm", 0, None]}}), [])
+        self.assertEqual(blocks.badges({"atm": {"p": ["2026-10-01", "5/1/a.htm", 1, None]}}), ["ATM"])
+        self.assertEqual(blocks.badges({"atm": {"q": ["2026-11-05", None, 1.0, "tag", None]}}), ["ATM"])
+        self.assertEqual(blocks.badges({"ca": ["ALL_STOCK", "PENDING", None, "MRVL", None]}), ["MA"])
+        self.assertEqual(blocks.badges({"on": [["2026-11-20", "s", 1.0, None, "5/1/a.htm"]], "ma": [["425", "2026-11-02", "5/1/a.htm"]], "f13": ["2026-09-30", "ADD", 0.1, 1]}), ["13F", "MA", "ORD"])
+
+    def test_bd_rides_on_the_top20_rows_in_the_same_blob_and_leaves_every_other_field_alone(self):
+        top = [r["ticker"] for r in REPORT["ranks"]]
+        plain = vm.build_view_model_lazy(REPORT, report_body=json.dumps(REPORT), option_lazy={})
+        rich = vm.build_view_model_lazy(REPORT, report_body=json.dumps(REPORT), option_lazy={}, badges={top[0]: ["13F", "ORD"], "NOT_A_ROW": ["ATM"]})
+        self.assertEqual(set(plain), set(rich))
+        before, after = json.loads(plain[vm.VM_TOP20_KEY]), json.loads(rich[vm.VM_TOP20_KEY])
+        self.assertEqual(after["rows"][0]["bd"], ["13F", "ORD"])
+        self.assertTrue(all("bd" not in r for r in after["rows"][1:]))
+        self.assertEqual([{k: v for k, v in r.items() if k != "bd"} for r in after["rows"]], before["rows"])
+
+
 if __name__ == "__main__":
     unittest.main()

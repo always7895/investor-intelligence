@@ -139,3 +139,12 @@ def _from_records(key: str):
 
 def _filing_sources() -> list[tuple[str, Any]]:
     return [("ma", _from_records("ma")), ("atm", _from_records("atm")), ("on", _from_records("on"))]
+
+
+def badges(dc: dict[str, Any] | None) -> list[str]:
+    """Top20 row markers of one dc, in a fixed order: 13F / ATM (an ATM prospectus or a disclosed ATM sale; a shelf alone is none) / MA (a merger filing or a
+    registered deal) / ORD (order news). The marker only says that a sourced line exists on the company card."""
+    dc = dc or {}
+    atm = dc.get("atm") or {}
+    flags = (("13F", bool(dc.get("f13"))), ("ATM", bool((atm.get("p") or [0, 0, 0])[2] or atm.get("q"))), ("MA", bool(dc.get("ma") or dc.get("ca"))), ("ORD", bool(dc.get("on"))))
+    return [code for code, on in flags if on]

@@ -148,7 +148,7 @@ def nonus_lookup(report):
         return t13.build([str(row["ticker"]) for row in report["universe"]],identity,json.loads((SCRATCH/"config/serenity-ticker-map-v1.json").read_text(encoding="utf-8")))
     except Exception:
         return None
-def view_model_lazy(report,option_bodies,ladders=None,extras=None,quotes=None,lookup=None,deep=None):
+def view_model_lazy(report,option_bodies,ladders=None,extras=None,quotes=None,lookup=None,deep=None,badges=None):
     """Seal-time pre-joined Top20 + company card view models (<= 100 KB each), or {} (never blocks SEC core)."""
     try:
         zh={}
@@ -172,6 +172,7 @@ def view_model_lazy(report,option_bodies,ladders=None,extras=None,quotes=None,lo
             quotes=quotes,
             lookup=lookup,
             deep=deep,
+            badges=badges,
         )
     except Exception:
         return {}
@@ -244,7 +245,8 @@ def main():
     lookup=nonus_lookup(report) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.4.8 T13: reviewed non-US identity rows inside the company blob (no new blob)
     caps={t:v["q"]["mc"] for t,v in (quotes or {}).items() if "mc" in v.get("q",{})}
     deep=blocks349.deep_cards(SCRATCH,utc,[str(row["ticker"]) for row in report["universe"]],caps) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.4.9 T12: sourced deep-card block per company (additive, same blob, dropped first)
-    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices),extras,quotes,lookup,deep)
+    badges={t:b for t,dc in (deep or {}).items() if (b:=blocks349.badges(dc))}   # v3.4.9 (13): 13F / ATM / MA / ORD markers of the Top20 rows (same blob, small)
+    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices),extras,quotes,lookup,deep,badges)
     price_blobs=price_lazy(utc,doc=prices) if cadence.v346_flag("V346_SEAL_PRICES") else {}
     lazy={**opt_lazy,**vm_lazy,**price_blobs}
     primary,count=write_run(report,data,utc,lazy)

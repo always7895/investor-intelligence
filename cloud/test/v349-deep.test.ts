@@ -104,6 +104,28 @@ describe("the company card on the production route", () => {
   });
 });
 
+describe("Top20 row markers (bd)", () => {
+  it("each marker shows on its row and in the overview line; a row without one shows none; an invalid list is dropped", async () => {
+    const env = await sealedEnvWithViewModels({ bd: { MU: ["13F"], SNDK: ["13F", "ATM", "MA", "ORD"], ALAB: ["MA"], CRDO: ["NOPE", "ATM"], SEI: ["ATM", "ATM"] } });
+    const top = await ask(env, "Top20");
+    expect(top).toContain("1. MU｜");
+    expect(top).toMatch(/MU｜[\d.]+｜[+\-\d.]+%｜13F"/);
+    expect(top).toMatch(/SNDK｜[\d.]+｜[+\-\d.]+%｜13F｜ATM｜併購｜訂單消息"/);
+    expect(top).toMatch(/ALAB｜[\d.]+｜[+\-\d.]+%｜併購"/);
+    expect(top.split("標記：").length - 1).toBe(3);                    // MU, SNDK, ALAB only: the invalid CRDO and the duplicate SEI lists are dropped
+    expect(top).not.toMatch(/CRDO｜[\d.]+｜[+\-\d.]+%｜/);
+  });
+
+  it("every row with every marker stays inside the LINE size limits, and a v3.4.8 body (no bd) shows no marker", async () => {
+    const all: Record<string, string[]> = {};
+    const ranks = JSON.parse(readFileSync(resolve(__dirname, "../../tests/golive/fixtures/kv-prior/k013.bin"), "utf-8")).ranks as Array<{ ticker: string }>;
+    for (const r of ranks) all[r.ticker] = ["13F", "ATM", "MA", "ORD"];
+    const top = await ask(await sealedEnvWithViewModels({ bd: all }), "Top20");
+    expect(top.split("標記：").length - 1).toBe(20);
+    expect(await ask(await sealedEnvWithViewModels(), "Top20")).not.toContain("標記：");
+  });
+});
+
 const REAL = process.env.REAL_VM_DIR;
 describe.skipIf(!REAL)("real sealed blobs (REAL_VM_DIR)", () => {
   it("every company card of the live-cache seal renders on its route within the limits; a card with dc shows its sourced lines", async () => {

@@ -14,7 +14,7 @@ import {
 } from "./line-theme";
 import { dataTimeText } from "./report-age";
 import type { V342UniverseState } from "./v342-sec-growth";
-import { cleanDeep, deepLines, type V349Deep } from "./v349-deep";
+import { badgeText, cleanBadges, cleanDeep, deepLines, type V349Deep } from "./v349-deep";
 
 export const VM_TOP20_KEY = "v213:vm:top20:v1";
 export const VM_COMPANY_KEY = "v213:vm:company:v1";
@@ -65,6 +65,8 @@ export interface V345Top20ViewModelRow {
   /** v3.4.8 (8a): sealed T05 daily-close quote, or the named reason there is none; both absent on v3.4.7 seals (NO_QUOTE as before). */
   q?: V345Quote;
   nq?: string;
+  /** v3.4.9 (13): markers of the sourced lines the company card has ("13F", "ATM", "MA", "ORD"); absent on v3.4.8 seals. */
+  bd?: Array<"13F" | "ATM" | "MA" | "ORD">;
 }
 
 /** price (local currency), currency, quote date, market cap in USD, 6M and 1Y return in percent (T05 daily closes, never real time). */
@@ -251,6 +253,7 @@ export function parseV345Top20ViewModel(
     // an invalid estimate is dropped, never fatal: the sealed SEC row stays readable
     if (row.est !== undefined && !validTop20Est(row.est)) delete row.est;
     cleanQuote(row);
+    cleanBadges(row);
     seen.add(row.ticker);
   }
   // an invalid rotation block is dropped, never fatal
@@ -451,7 +454,7 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
       footnote(`研究範圍：原 B8.2 ${c.frozen_industry_layer_count} 產業層，${c.screened_symbol_count} 候選；不代表整個美國股市。`),
       divider(),
       railTitle("榜單一覽", "排名｜SEC 成長分｜年度營收 YoY"),
-      ...vm.rows.map((x) => uiText(`${x.rank}. ${x.ticker}｜${x.score.toFixed(2)}｜${pctSigned(x.revenue_yoy)}`, "xxs", T.muted)),
+      ...vm.rows.map((x) => uiText(`${x.rank}. ${x.ticker}｜${x.score.toFixed(2)}｜${pctSigned(x.revenue_yoy)}${x.bd ? `｜${badgeText(x.bd)}` : ""}`, "xxs", T.muted)),
     ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
     footer: uiBox([
       detailsButton("Top20 文字版", "Top20 文字"),
@@ -485,6 +488,7 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
         labelValue("財務期間終點", x.period_end),
         ...quoteLines(x, x.est ? "NO_QUOTE（無已核准即時報價；預估用日收盤 P/S）" : "NO_QUOTE（無已核准來源）"),
         ...(rotationLine(vm.rot, x.ticker) ? [footnote(rotationLine(vm.rot, x.ticker)!)] : []),
+        ...(x.bd ? [footnote(`標記：${badgeText(x.bd)}（公司分析內有附日期與來源的對應申報或揭露）`)] : []),
         ...(x.net_income_margin === null ? [footnote("淨利率：未取得相符 SEC 分子")] : []),
         ...(x.est ? [footnote(top20EstimateLine(x.est))] : []),
       ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
