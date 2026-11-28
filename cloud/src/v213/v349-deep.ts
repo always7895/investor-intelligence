@@ -111,13 +111,13 @@ export function deepLines(dc: V349Deep | undefined): unknown[] {
       out.push(footnote(`公司公告摘錄：${sentence}`));
       out.push(secLink("公告原文", p));
     }
-    out.push(footnote("公司公告摘錄，不是訂單總額，也不代表財測"));
+    out.push(footnote("公司公告摘錄（含未交貨訂單 / backlog 敘述），不代表財測"));
   }
   if (dc.atm) out.push(...atmLines(dc.atm));
   if (dc.f13) {
     const [period, action, pct, value] = dc.f13;
     out.push(labelValue("13F 持倉變動（線索）", `${ACTION[action] ?? action}${pct === null ? "" : ` ${pct >= 0 ? "+" : ""}${(pct * 100).toFixed(1)}%`}｜US$ ${short(value)}`));
-    out.push(footnote(`Situational Awareness LP 13F-HR，季末 ${period}；季末部位，非即時，非公司事實`));
+    out.push(footnote(`Situational Awareness LP 13F-HR，季末 ${period}；季末部位，非即時，非公司事實；金額含買權名目價值`));
   }
   for (const [date, headline, p, reviewed] of dc.ev ?? []) {
     out.push(footnote(`${date}｜${headline}｜${reviewed ? "已審核" : "內容待查"}`));

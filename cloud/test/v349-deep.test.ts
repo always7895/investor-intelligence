@@ -86,7 +86,7 @@ describe("the company card on the production route", () => {
       expect(text.includes("權利矩陣"), `${name} rights matrix`).toBe(!!dc?.op?.r);
       expect(text).not.toMatch(/Gamma|Theta|Vega/i);                    // Greeks are delta only (the existing model); no other Greek is invented
       for (const [filed, sentence, , customer, path] of dc?.on ?? []) {
-        expect(text).toContain(filed); expect(text).toContain("公司公告摘錄"); expect(text).toContain(sentence);
+        expect(text).toContain(filed); expect(text).toContain("公司公告摘錄"); expect(text).toContain(sentence); expect(text).toContain("含未交貨訂單 / backlog 敘述"); expect(text).not.toContain("不是訂單總額");
         expect(text).toContain("https://www.sec.gov/Archives/edgar/data/" + path);
         if (customer) expect(text).toContain((/\b(?:from|by) /.test(sentence) ? "客戶 " : "相對方 ") + customer);   // Dell sells to the registrant: counterparty, not customer
       }
@@ -96,7 +96,7 @@ describe("the company card on the production route", () => {
       if (dc?.atm?.q?.[1]) { expect(text).toContain("gross proceeds of $45.2 million"); expect(text).toContain("公司文件摘錄｜US$ 45.2M"); }
       if (dc?.atm) expect(text.replaceAll("註冊上限不是已售或剩餘金額", "")).not.toMatch(/剩餘|尚未售出|仍可發行/);   // no remaining-balance claim (only the disclaimer names it)
       for (const [form, filed, path] of dc?.ma ?? []) { expect(text).toContain(form); expect(text).toContain(filed); expect(text).toContain("https://www.sec.gov/Archives/edgar/data/" + path); }
-      if (dc?.f13) { expect(text).toContain(dc.f13[0]); expect(text).toContain("非公司事實"); }
+      if (dc?.f13) { expect(text).toContain(dc.f13[0]); expect(text).toContain("非公司事實"); expect(text).toContain("含買權名目價值"); }
       for (const [date, headline, path] of dc?.ev ?? []) {
         expect(text).toContain(date); expect(text).toContain(headline);
         expect(text.includes("https://www.sec.gov/Archives/edgar/data/" + path), `${name} link ${date}`).toBe(path !== null);
