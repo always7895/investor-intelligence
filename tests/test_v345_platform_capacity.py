@@ -463,11 +463,12 @@ class NonOptionsRightsPinTests(unittest.TestCase):
         ):
             self.assertIn(pid, doc, pid)
 
-    def test_installer_wrapper_declares_disabled_by_default_collector_task_and_600_cap(self) -> None:
+    def test_installer_wrapper_declares_the_collector_task_enabled_unless_kept_disabled_and_600_cap(self) -> None:
         ps = (ROOT / "tools/golive/v342.ps1").read_text(encoding="utf-8")
         self.assertIn("CollectorTaskName = 'InvestorIntelligenceOffslotCollect'", ps)
         self.assertIn("[switch]$EnableCollectorTask", ps)
-        self.assertIn("if (-not $EnableCollectorTask) { [void](Disable-ScheduledTask -TaskName $CollectorTaskName) }", ps)
+        self.assertIn("[switch]$KeepCollectorDisabled", ps)
+        self.assertIn("if (-not $CollectorEnabled) { [void](Disable-ScheduledTask -TaskName $CollectorTaskName) }", ps)
         self.assertIn("[int]$st.cap -eq 600", ps)
         self.assertTrue((ROOT / "scripts/run_v345_offslot_collect.ps1").is_file())
 

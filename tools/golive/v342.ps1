@@ -8,9 +8,11 @@ param(
   [Parameter(Mandatory=$true)][ValidateSet('Install','Verify','Rollback','Uninstall','Contain','Quiesce')][string]$Mode,
   [string]$InstallRoot = '',
   [string]$TaskName = 'InvestorIntelligenceSealedFreshness',
-  # v3.4.5 (T02) off-slot hourly collector task: registered disabled by default; master enables.
+  # Off-slot hourly collector task (T02): v3.4.6 Install registers it ENABLED (it produces the T04a revenue and T05 price caches the seal reads);
+  # -KeepCollectorDisabled registers it disabled (v3.4.5 behaviour). -EnableCollectorTask is kept for old command lines (now the default).
   [string]$CollectorTaskName = 'InvestorIntelligenceOffslotCollect',
   [switch]$EnableCollectorTask,
+  [switch]$KeepCollectorDisabled,
   [string]$KvBaseUrl = 'https://api.cloudflare.com/client/v4',
   [string]$BackupDir = '',
   [string]$PackageZip = '',
@@ -58,6 +60,7 @@ $LegacyTaskNames = Split-Names $LegacyTaskNames
 $PackageLegacyTaskNames = Split-Names $PackageLegacyTaskNames
 foreach ($n in (@($TaskName, $CollectorTaskName) + $LegacyTaskNames + $PackageLegacyTaskNames)) { if (-not (Test-Name $n)) { Fail 'V342W_TASK_NAME_INVALID' } }
 $Managed = @($TaskName, $CollectorTaskName) + $LegacyTaskNames + $PackageLegacyTaskNames
+$CollectorEnabled = ([bool]$EnableCollectorTask) -or (-not [bool]$KeepCollectorDisabled)
 # R08-P2-5: a task that runs a script INSIDE the runtime (Taifex EOD fetch, daily 09:30Z) is not managed, but it is disabled during the
 # runtime swap and put back to its backed-up state afterwards (never re-registered).
 $SwapGuardTasks = @(Split-Names $SwapGuardTaskNames)
@@ -315,7 +318,7 @@ function Test-IsV345CollectorTask([string]$Name) {
   $false
 }
 function Register-OffslotCollectorTask {
-  # v3.4.5 (T02): register hourly off-slot collector task DISABLED by default; master enables explicitly.
+  # Registers the hourly off-slot collector task; enabled unless -KeepCollectorDisabled.
   $runner = Join-Path $RuntimeRoot 'scripts\run_v345_offslot_collect.ps1'
   $py = Join-Path $RuntimeRoot 'scripts\v345_collect.py'
   if (-not (Test-Path -LiteralPath $runner -PathType Leaf) -or -not (Test-Path -LiteralPath $py -PathType Leaf)) { return $false }
@@ -330,7 +333,7 @@ function Register-OffslotCollectorTask {
   $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -RunOnlyIfNetworkAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 45)
   $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType $LogonType -RunLevel Limited
   [void](Register-ScheduledTask -TaskName $CollectorTaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force)
-  if (-not $EnableCollectorTask) { [void](Disable-ScheduledTask -TaskName $CollectorTaskName) }
+  if (-not $CollectorEnabled) { [void](Disable-ScheduledTask -TaskName $CollectorTaskName) }
   $true
 }
 function Do-Contain([switch]$Standalone) {
@@ -870,9 +873,9 @@ function Do-Install {
     Copy-Item -LiteralPath $zi.Manifest -Destination $ManifestCopy -Force
     [void](New-Item -ItemType Directory -Force -Path $CacheDir)
     if (Register-OffslotCollectorTask) {
-      Out-Line ('V342GOLIVE COLLECTOR_TASK registered=' + $CollectorTaskName + ' enabled=' + $(if ($EnableCollectorTask) { 'true' } else { 'false' }))
+      Out-Line ('V342GOLIVE COLLECTOR_TASK registered=' + $CollectorTaskName + ' enabled=' + $(if ($CollectorEnabled) { 'true' } else { 'false' }))
     }
-    Write-Utf8 $RecordFile (([ordered]@{ schema = 'V342_WRAPPER_INSTALL_RECORD_V1'; package_sha256 = $ExpectedSha256; manifest_sha256 = $zi.ManifestSha; task = $TaskName; collector_task = $CollectorTaskName; collector_enabled = [bool]$EnableCollectorTask; installed_utc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }) | ConvertTo-Json -Compress)
+    Write-Utf8 $RecordFile (([ordered]@{ schema = 'V342_WRAPPER_INSTALL_RECORD_V1'; package_sha256 = $ExpectedSha256; manifest_sha256 = $zi.ManifestSha; task = $TaskName; collector_task = $CollectorTaskName; collector_enabled = [bool]$CollectorEnabled; installed_utc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }) | ConvertTo-Json -Compress)
     Do-Verify
     foreach ($n in $guardOff) { [void](Enable-ScheduledTask -TaskName $n); Out-Line ('V342GOLIVE SWAPGUARD restored ' + $n) }
   } catch {

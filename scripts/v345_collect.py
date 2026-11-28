@@ -13,6 +13,11 @@ Collectors:
   - zh_names        : scripts/build_zh_names.py (Wikidata + zhwiki + official config)
   - identity_shards : scripts/build_identity_shards.py (--weekly, <= 1/week for blob reuse)
   - sec_companyfacts: full SEC-listed universe companyfacts cache (<= 8 req/s)
+  - nonus_revenue   : v3.4.6 T04a 6-K quarterly revenue (FPI issuers) and the TWSE/TPEx monthly ledger -> revenue_trend_basis (daily)
+  - prices_fx       : v3.4.6 T05 Yahoo daily closes + ECB FX -> data/cache/prices/latest.json (daily; the seal reads it)
+
+Every run stops at an overall deadline, never sleeps while holding the SEC fair-access lock, and checks the public-data rights gate
+before each source (a source the gate does not admit is skipped with a named reason).
 """
 from __future__ import annotations
 
@@ -53,6 +58,25 @@ SEC_CACHE_MAX_BYTES = 4 * 1024 ** 3
 SEC_CACHE_MAX_AGE_DAYS = 30.0
 SEC_LOCK_WAIT_SECONDS = 60.0
 SUBPROCESS_COLLECTORS = ("macro_industry", "public_events", "zh_names", "identity_shards")
+COLLECTOR_DEADLINE_SECONDS = (cadence.COLLECTOR_TASK_LIMIT_MINUTES - 5) * 60.0   # 40 min inside the 45 min task limit
+NONUS_MAX_RPS = 2.0
+NONUS_MAX_REQUESTS = 250
+NONUS_6K_LOOKBACK_DAYS = 800
+NONUS_INDEX_FILES_PER_FILING = 3
+NONUS_COVER_MAX_BYTES = 40_000      # a primary document above this is the release itself (no exhibit lookup when it parsed to nothing)
+NONUS_QUARTERS_WANTED = 8           # newest-first: stop an issuer once 8 distinct quarters are held (basis needs 5, the backtest more)
+NONUS_ISSUER_REQUESTS = 90
+# Rights gate (config/public-data-provider-rights-v1.json) claims each collector needs: (provider_id, jurisdiction, venue, data_kind).
+# SEC EDGAR is not a catalog provider (it is covered by config/nonus-revenue-rights-v1.json); a collector with only SEC/price sources has no claim here.
+_TWSE = ("twse_openapi_public", "TW", "TWSE_OPENAPI")
+_TPEX = ("tpex_openapi_public", "TW", "TPEX_OPENAPI")
+GATE_CLAIMS: dict[str, tuple[tuple[str, str, str, str], ...]] = {
+    "macro_industry": (("bls_public_data_ppi", "US", "BLS_PUBLIC_API", "macro_ppi_series"), (*_TWSE, "issuer_monthly_revenue"), (*_TPEX, "issuer_monthly_revenue")),
+    "public_events": ((*_TWSE, "exchange_notice_metadata"), (*_TPEX, "exchange_notice_metadata")),
+    "zh_names": (("wikidata_zh_labels", "GLOBAL", "WIKIDATA_SPARQL", "issuer_zh_names"),),
+    "identity_shards": ((*_TWSE, "listing_directory"), (*_TPEX, "listing_directory")),
+    "nonus_revenue": ((*_TWSE, "issuer_monthly_revenue"), (*_TPEX, "issuer_monthly_revenue")),
+}
 
 COLLECTOR_SPECS: dict[str, dict[str, Any]] = {
     "macro_industry": {
@@ -80,6 +104,16 @@ COLLECTOR_SPECS: dict[str, dict[str, Any]] = {
         "max_age_hours": 168.0,
         "timeout_seconds": 900,
     },
+    "nonus_revenue": {
+        "refresh_hours": 20.0,
+        "max_age_hours": 72.0,
+        "timeout_seconds": 900,
+    },
+    "prices_fx": {
+        "refresh_hours": 20.0,
+        "max_age_hours": 96.0,
+        "timeout_seconds": 900,
+    },
 }
 COLLECTOR_ORDER = (
     "macro_industry",
@@ -87,6 +121,8 @@ COLLECTOR_ORDER = (
     "zh_names",
     "identity_shards",
     "sec_companyfacts",
+    "nonus_revenue",
+    "prices_fx",
 )
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -551,7 +587,7 @@ def parse_sec_universe(raw: bytes) -> list[dict[str, Any]]:
     return result
 
 
-def sec_http_fetcher(limiter: SecRateLimiter) -> Callable[[str], bytes]:
+def sec_http_fetcher() -> Callable[[str], bytes]:
     from sec_contact_headers import sec_identity_headers
 
     headers = sec_identity_headers()
@@ -574,7 +610,6 @@ def sec_http_fetcher(limiter: SecRateLimiter) -> Callable[[str], bytes]:
             or parsed.query
         ):
             raise ValueError("SEC_URL_REFUSED")
-        limiter.acquire()
         with opener.open(urllib.request.Request(url, headers=headers), timeout=45) as resp:
             raw = resp.read(SEC_MAX_PAYLOAD_BYTES + 1)
         if len(raw) > SEC_MAX_PAYLOAD_BYTES:
@@ -597,6 +632,8 @@ def collect_sec_companyfacts(
     cache_max_bytes: int = SEC_CACHE_MAX_BYTES,
     cache_max_age_days: float = SEC_CACHE_MAX_AGE_DAYS,
     lock_wait_seconds: float = SEC_LOCK_WAIT_SECONDS,
+    deadline: float | None = None,
+    clock_fn: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
     """Incrementally cache SEC companyfacts for the full SEC-listed universe at <= 8 req/s.
 
@@ -608,12 +645,7 @@ def collect_sec_companyfacts(
     if rate.max_rps > MAX_SEC_RPS:
         raise ValueError("SEC_RATE_LIMIT_EXCEEDED")
     if fetch is None:
-        fetch = sec_http_fetcher(rate)
-        raw_fetch = fetch
-    else:
-        def raw_fetch(url: str) -> bytes:
-            rate.acquire()
-            return fetch(url)
+        fetch = sec_http_fetcher()
 
     runtime = Path(root).resolve()
     base_dir = Path(cache_dir).resolve() if cache_dir is not None else companyfacts_cache_dir(runtime)
@@ -624,8 +656,9 @@ def collect_sec_companyfacts(
     tickers_file = _assert_inside(base_dir, base_dir / "company_tickers.json")
 
     def locked_fetch(url: str) -> bytes:
+        rate.acquire()  # the rate-limit sleep happens here, before the lock is taken (C5: no sleep inside the SEC lock)
         with sec_lock.sec_fair_access(runtime, wait_seconds=lock_wait_seconds):
-            return raw_fetch(url)
+            return fetch(url)
 
     need_tickers = True
     if tickers_file.is_file():
@@ -663,7 +696,7 @@ def collect_sec_companyfacts(
     cursor = prev_cursor
     busy = False
 
-    while processed < total and fetched < batch_size:
+    while processed < total and fetched < batch_size and (deadline is None or clock_fn() < deadline):
         item = universe[cursor]
         cik = item["cik"]
         cik_key = f"{cik:010d}"
@@ -738,6 +771,183 @@ def collect_sec_companyfacts(
     }
 
 
+def rights_gate(root: Path, name: str, now: datetime) -> list[str]:
+    """Provider ids this collector needs that the public-data rights gate does not admit today (empty list = go)."""
+    claims = GATE_CLAIMS.get(name)
+    if not claims:
+        return []
+    import public_data_provider_gate as gate
+
+    policy = gate.load_public_data_policy(Path(root), today=now.date())
+    return sorted({
+        c[0] for c in claims
+        if gate.public_data_source_admission(
+            {"provider_id": c[0], "jurisdiction": c[1], "venue": c[2], "data_kind": c[3], "publication_scope": "public_line_display"}, policy,
+        ) is not None
+    })
+
+
+_FPI_CURRENCY = {"TSM": "TWD", "ASX": "TWD", "CCJ": "CAD"}
+
+
+def _sec_6k_observations(t04a: Any, ticker: str, cik: int, filing: dict[str, str], get: Callable[[str], bytes]) -> list[dict[str, Any]]:
+    """Quarterly revenue observations of one 6-K: the primary document first, then at most a few other .htm files of the filing."""
+    base = f"https://www.sec.gov/Archives/edgar/data/{cik}/{filing['acc'].replace('-', '')}/"
+    names = [filing["primary"]]
+    tried_index = False
+    while names:
+        name = names.pop(0)
+        url = base + name
+        raw = get(url)
+        obs = t04a.parse_sec_6k_exhibit(raw, filed=filing["filed"], source_url=url, accession=filing["acc"],
+                                        default_currency=_FPI_CURRENCY.get(ticker, "USD"))
+        if obs:
+            return obs
+        if not tried_index:
+            tried_index = True
+            if len(raw) > NONUS_COVER_MAX_BYTES:
+                return []
+            items = json.loads(get(base + "index.json").decode("utf-8")).get("directory", {}).get("item", [])
+            names = [i["name"] for i in items if str(i.get("name", "")).lower().endswith((".htm", ".html"))
+                     and "-index" not in i["name"] and i["name"] != filing["primary"]][:NONUS_INDEX_FILES_PER_FILING]
+    return []
+
+
+def collect_nonus_revenue(
+    root: Path,
+    now: datetime,
+    *,
+    fetch: Callable[[str], bytes] | None = None,
+    force: bool = False,
+    deadline: float | None = None,
+    clock_fn: Callable[[], float] = time.monotonic,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    max_rps: float = NONUS_MAX_RPS,
+) -> dict[str, Any]:
+    """T04a daily job: FPI quarterly revenue from SEC 6-K exhibits and the TWSE/TPEx monthly ledger -> `revenue_trend_basis` per symbol.
+
+    Cache `data/cache/nonus_revenue/latest.json`: payload.bases {SYMBOL: basis} (what scripts/ladder_inputs.py reads), payload.reasons,
+    and the incremental ledgers (parsed 6-K accessions, TW months). Re-runs fetch only new 6-Ks, so the cold start is the only big run.
+    """
+    spec = COLLECTOR_SPECS["nonus_revenue"]
+    if not force and _is_fresh_for_refresh(root, "nonus_revenue", now, spec["refresh_hours"]):
+        return {"collector": "nonus_revenue", "status": "SKIPPED_FRESH"}
+    import nonus_revenue_t04a as t04a
+
+    limiter = SecRateLimiter(max_rps=max_rps, sleep_fn=sleep_fn)
+    raw = fetch or (lambda url: t04a.fetch_public_bytes(url)[0])
+    state = {"requests": 0, "failed": 0}
+    runtime = Path(root).resolve()
+
+    def get(url: str) -> bytes:
+        if state["requests"] >= NONUS_MAX_REQUESTS or (deadline is not None and clock_fn() >= deadline):
+            raise TimeoutError("NONUS_BUDGET_EXHAUSTED")
+        state["requests"] += 1
+        limiter.acquire()  # sleeps here, never inside the SEC lock
+        if (urlparse(url).hostname or "").endswith("sec.gov"):
+            with sec_lock.sec_fair_access(runtime, wait_seconds=SEC_LOCK_WAIT_SECONDS):
+                return raw(url)
+        return raw(url)
+
+    prev = load_fresh_cache(root, "nonus_revenue", now, max_age_hours=spec["max_age_hours"]) or {}
+    ledger = prev.get("payload", {}) if isinstance(prev.get("payload"), dict) else {}
+    sec6k: dict[str, dict[str, Any]] = {t: dict(v) for t, v in (ledger.get("sec6k") or {}).items()}
+    tw_months: dict[str, dict[str, Any]] = {s: dict(v) for s, v in (ledger.get("tw_months") or {}).items()}
+    bases: dict[str, Any] = {}
+    reasons: dict[str, str] = {}
+    results: dict[str, dict[str, Any]] = {}
+    since = (now.date() - timedelta(days=NONUS_6K_LOOKBACK_DAYS)).isoformat()
+    busy = False
+
+    for ticker, cik in t04a.T04A_FPI_ISSUERS.items():
+        done = sec6k.setdefault(ticker, {})
+        try:
+            recent = json.loads(get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json").decode("utf-8"))["filings"]["recent"]
+            todo = [{"acc": a, "filed": f, "primary": p} for a, form, f, p in
+                    zip(recent["accessionNumber"], recent["form"], recent["filingDate"], recent["primaryDocument"])
+                    if form in ("6-K", "6-K/A") and f >= since and p and (a not in done or 0 < done[a].get("failed", 0) < 3)]
+            first = state["requests"]
+            for filing in todo:
+                if (len({o["end"] for v in done.values() for o in v.get("obs", [])}) >= NONUS_QUARTERS_WANTED
+                        or state["requests"] - first >= NONUS_ISSUER_REQUESTS):
+                    break
+                try:
+                    done[filing["acc"]] = {"filed": filing["filed"], "obs": _sec_6k_observations(t04a, ticker, cik, filing, get)}
+                except (sec_lock.SecLockBusy, TimeoutError):
+                    raise
+                except (OSError, ValueError, KeyError, TypeError, t04a.NonUsSourceError):
+                    state["failed"] += 1
+                    done[filing["acc"]] = {"filed": filing["filed"], "obs": [], "failed": done.get(filing["acc"], {}).get("failed", 0) + 1}
+        except sec_lock.SecLockBusy:
+            busy = True
+        except TimeoutError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError):
+            state["failed"] += 1
+        for acc in [a for a, v in done.items() if v.get("filed", "") < since]:
+            del done[acc]   # keep the ledger inside the look-back window
+        obs = [o for v in done.values() for o in v.get("obs", [])]
+        results[ticker] = t04a.build_basis_from_quarters(
+            obs, report_day=now.date(), source_label="SEC 6-K exhibits",
+            source_url=f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}&type=6-K")
+    for source_id, url, suffix in (("TWSE", t04a.TWSE_MONTHLY_URL, ".TW"), ("TPEX", t04a.TPEX_MONTHLY_URL, ".TWO")):
+        symbols = [s for s in t04a.T04A_TW_ISSUERS if s.endswith(suffix)]
+        try:
+            fresh = t04a.parse_tw_monthly_feed(get(url), source_id=source_id, source_url=url, symbols=symbols)
+        except (TimeoutError, OSError, ValueError, t04a.NonUsSourceError):
+            state["failed"] += 1
+            fresh = {}
+        for sym, rec in fresh.items():
+            tw_months[sym] = t04a.merge_monthly_history(tw_months.get(sym), rec["months"])
+        for sym in symbols:
+            results[sym] = t04a.aggregate_tw_monthly_to_trend_basis(
+                sym, tw_months.get(sym, {}), report_day=now.date(), source_id=source_id, source_url=url)
+    for sym, res in results.items():
+        if res.get("status") == "OK" and res.get("revenue_trend_basis") is not None:
+            bases[sym] = res["revenue_trend_basis"]
+        else:
+            reasons[sym] = str(res.get("reason") or "NO_DATA")
+    payload = {"bases": bases, "reasons": reasons, "sec6k": sec6k, "tw_months": tw_months, "requests": state["requests"],
+               "coverage": t04a.summarize_t04a_coverage(results, results.keys())}
+    write_stamped_cache(root, "nonus_revenue", payload, now=now, max_age_hours=spec["max_age_hours"],
+                        source_meta={"max_rps": limiter.max_rps})
+    return {"collector": "nonus_revenue", "status": "SKIPPED_SEC_BUSY" if busy else ("OK" if state["failed"] == 0 else "PARTIAL"),
+            "bases": len(bases), "targets": len(results), "requests": state["requests"], "failed": state["failed"]}
+
+
+def collect_prices_fx_job(root: Path, now: datetime, *, force: bool = False, collect: Callable[..., dict[str, Any]] | None = None) -> dict[str, Any]:
+    """T05 daily job: Yahoo daily closes + ECB FX (<= 2 req/s, provider gate inside) -> data/cache/prices/latest.json, the file the seal reads."""
+    spec = COLLECTOR_SPECS["prices_fx"]
+    import build_t05_prices_fx as t05
+
+    target = _assert_inside(root, Path(root) / "data" / "cache" / "prices" / "latest.json")
+    if not force and target.is_file():
+        try:
+            stamp = _parse_utc(json.loads(target.read_text(encoding="utf-8")).get("generated_at"))
+        except (OSError, ValueError):
+            stamp = None
+        if stamp is not None and 0 <= (now - stamp).total_seconds() < spec["refresh_hours"] * 3600.0:
+            return {"collector": "prices_fx", "status": "SKIPPED_FRESH"}
+    shares: dict[str, Any] = {}
+    try:
+        import ladder_inputs  # noqa: PLC0415  (lazy: it imports this module)
+
+        index = ladder_inputs.facts_index(Path(root), now)
+        for sym in t05.load_capturer_symbols(Path(root) / "config" / "bottleneck-layers-v3.json"):
+            _, path = index.get(sym.upper(), (None, None))
+            info = t05.extract_sec_dei_shares(json.loads(path.read_text(encoding="utf-8"))) if path and path.is_file() else None
+            if info:
+                shares[sym] = info
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        doc = (collect or t05.collect_prices_fx)(now=now, shares_map=shares, root=Path(root))
+    except t05.price_gate.PublicPricesProviderError:
+        return {"collector": "prices_fx", "status": "SKIPPED_RIGHTS_GATE", "providers": [t05.PROVIDER_ID]}
+    t05.write_cache_atomic(target, doc)
+    return {"collector": "prices_fx", "status": "OK", "quoted": doc["summary"]["quoted"], "no_quote": doc["summary"]["no_quote"]}
+
+
 def run_all(
     root: Path,
     *,
@@ -746,9 +956,16 @@ def run_all(
     sec_batch_size: int = DEFAULT_SEC_BATCH_SIZE,
     sec_max_rps: float = DEFAULT_SEC_RPS,
     force: bool = False,
+    deadline_seconds: float = COLLECTOR_DEADLINE_SECONDS,
+    clock_fn: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
     ref_now = now or _utc_now()
     results: list[dict[str, Any]] = []
+    deadline = clock_fn() + deadline_seconds   # overall budget: nothing starts after it, subprocess timeouts shrink to what is left
+
+    def bounded_runner(cmd: list[str], cwd: Path, timeout: int, env: dict[str, str]) -> int:
+        return _run_subprocess(cmd, cwd, max(1, min(timeout, int(deadline - clock_fn()))), env)
+
     # R1-F4: never run inside or across a publication slot window (start - 5 min to the slot task limit).
     if cadence.overlaps_slot(ref_now, cadence.COLLECTOR_TASK_LIMIT_MINUTES):
         return {
@@ -762,6 +979,13 @@ def run_all(
     for name in collectors:
         if name not in COLLECTOR_SPECS:
             raise ValueError(f"UNKNOWN_COLLECTOR:{name}")
+        if clock_fn() >= deadline:
+            results.append({"collector": name, "status": "SKIPPED_DEADLINE"})
+            continue
+        denied = rights_gate(root, name, ref_now)
+        if denied:
+            results.append({"collector": name, "status": "SKIPPED_RIGHTS_GATE", "providers": denied})
+            continue
         try:
             if name in SUBPROCESS_COLLECTORS:
                 # SEC-touching subprocess collectors hold the shared SEC fair-access lock for the whole step.
@@ -773,7 +997,7 @@ def run_all(
                 }[name]
                 try:
                     with sec_lock.sec_fair_access(root, wait_seconds=SEC_LOCK_WAIT_SECONDS):
-                        res = fn(root, ref_now, force=force)
+                        res = fn(root, ref_now, force=force, runner=bounded_runner)
                 except sec_lock.SecLockBusy:
                     res = {"collector": name, "status": "SKIPPED_SEC_BUSY"}
             elif name == "sec_companyfacts":
@@ -782,7 +1006,13 @@ def run_all(
                     ref_now,
                     batch_size=sec_batch_size,
                     max_rps=sec_max_rps,
+                    deadline=deadline,
+                    clock_fn=clock_fn,
                 )
+            elif name == "nonus_revenue":
+                res = collect_nonus_revenue(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
+            elif name == "prices_fx":
+                res = collect_prices_fx_job(root, ref_now, force=force)
             else:
                 raise ValueError(f"UNKNOWN_COLLECTOR:{name}")
         except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as err:

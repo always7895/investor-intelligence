@@ -37,6 +37,16 @@ def facts_index(root: Path, now: datetime) -> dict[str, tuple[str, Path]]:
     return out
 
 
+def collector_cache(root: Path, now: datetime) -> dict[str, Any]:
+    """Payload of the off-slot `nonus_revenue` job (T04a: FPI 6-K quarters, TW monthly ledger), or {} when absent or older than 4 days."""
+    doc = offslot.load_fresh_cache(root, "nonus_revenue", now, max_age_hours=96.0)
+    return doc["payload"] if doc and isinstance(doc.get("payload"), dict) else {}
+
+
+def collector_bases(root: Path, now: datetime) -> dict[str, Any]:
+    return {str(s).upper(): b for s, b in (collector_cache(root, now).get("bases") or {}).items() if isinstance(b, dict)}
+
+
 def _instants(facts: dict[str, Any], tag: str, unit: str = "USD", instant: bool = True) -> list[dict[str, Any]]:
     rows = ((((facts.get("facts") or {}).get("us-gaap") or {}).get(tag) or {}).get("units") or {}).get(unit) or []
     best: dict[str, dict[str, Any]] = {}
@@ -101,7 +111,9 @@ def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: d
     layers = {c["symbol"]: lay["id"] for lay in json.loads((root / "config/bottleneck-layers-v3.json").read_text(encoding="utf-8"))["layers"]
               for c in lay["capturers"]}
     index = facts_index(root, now)
-    bases = report.get("revenue_trend_basis") or {}
+    cached = collector_cache(root, now)
+    bases = {**collector_bases(root, now), **(report.get("revenue_trend_basis") or {})}   # the sealed (T03) basis wins over the T04a one
+    cached_reasons = cached.get("reasons") or {}
     ranks = {r["ticker"]: r for r in report.get("ranks", [])}
     try:
         cons = consensus.load_cache(root / "data/cache/revenue_consensus_quarterly.json")
@@ -146,7 +158,7 @@ def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: d
                 inp.update(annual={"end": r["period_end"], "revenue": r["annual_revenue_usd"], "prior": r["prior_annual_revenue_usd"]}, rev_ccy="USD")
                 inp.pop("why_no_data", None)
             if not inp.get("quarters") and not inp.get("annual"):
-                inp["why_no_data"] = inp.get("why_no_data") or next((v for k, v in NO_SOURCE.items() if sym.endswith(k)), "NO_PERIODIC_REVENUE_SOURCE")
+                inp["why_no_data"] = cached_reasons.get(sym) or inp.get("why_no_data") or next((v for k, v in NO_SOURCE.items() if sym.endswith(k)), "NO_PERIODIC_REVENUE_SOURCE")
             hist = cons.get(sym)
             if isinstance(hist, list) and hist:
                 inp["consensus"] = hist[-1]
