@@ -74,6 +74,8 @@ describe("sealed quote on the production route", () => {
 describe("v3.4.7 <-> v3.4.8 payload contract", () => {
   let parseTop20Ref: (input: unknown, sha: string, nowMs?: number) => unknown;
   let parseCompanyRef: (input: unknown, sha: string, nowMs?: number) => unknown;
+  let buildTop20Ref: (vm: unknown) => unknown;
+  let buildCompanyRef: (shard: unknown, symbol: string) => unknown;
   beforeAll(async () => {
     rmSync(REF_DIR, { recursive: true, force: true }); mkdirSync(REF_DIR, { recursive: true });
     execFileSync("git", ["archive", "--format=tar", "-o", resolve(REF_DIR, "ref.tar"), V347_REF, "cloud/src", "config"], { cwd: resolve(__dirname, "../..") });
@@ -81,10 +83,11 @@ describe("v3.4.7 <-> v3.4.8 payload contract", () => {
     expect(existsSync(resolve(REF_DIR, "cloud/src/v213/v345-view-models.ts"))).toBe(true);
     const mod = await import(/* @vite-ignore */ resolve(REF_DIR, "cloud/src/v213/v345-view-models.ts"));
     parseTop20Ref = mod.parseV345Top20ViewModel; parseCompanyRef = mod.parseV345CompanyViewModel;
+    buildTop20Ref = mod.buildTop20FlexFromViewModel; buildCompanyRef = mod.buildCompanyCardFromViewModel;
   });
   afterAll(() => rmSync(REF_DIR, { recursive: true, force: true }));
 
-  it("each Worker parses the other's Top20 and company bodies (price_state stays the NO_QUOTE literal; q and nq are additive)", () => {
+  it("each Worker parses AND renders the other's Top20 and company bodies (price_state stays the NO_QUOTE literal; q, nq, rot and lk are additive)", () => {
     const sha = "d".repeat(64);
     const base = { schema: "V345_TOP20_VIEW_MODEL_V1", generated_at: GENERATED, report_sha256: sha, price_state: "NO_QUOTE",
       coverage: { frozen_industry_layer_count: 13, screened_symbol_count: 61, sec_listing_identity_count: 36, annual_two_period_sec_bound_count: 28,
@@ -100,9 +103,18 @@ describe("v3.4.7 <-> v3.4.8 payload contract", () => {
       const card = { ticker: "AAOI", state: "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS", price_state: "NO_QUOTE", has_option_card: false, option_shard: null, name_zh: null, rank: null,
         score: null, original_layer: null, annual_revenue_usd: null, prior_annual_revenue_usd: null, ...extra };
       const shard = { schema: "V345_COMPANY_VIEW_MODEL_V1", generated_at: GENERATED, report_sha256: sha, price_state: "NO_QUOTE", sec_annual_retrieved_at: GENERATED,
-        shard_index: 0, shard_count: 1, cards: { AAOI: card } };
-      expect(parseCompanyRef(JSON.parse(JSON.stringify(shard)), sha, now), `ref reads card ${label}`).not.toBeNull();
+        shard_index: 0, shard_count: 1, cards: { AAOI: card }, lk: JSON.parse(readFileSync(resolve(__dirname, "../../tests/fixtures/v348-lookup-lk.json"), "utf-8")) };   // 6: top-level lookup block
+      const refTop = parseTop20Ref(JSON.parse(JSON.stringify(body)), sha, now);
+      const refShard = parseCompanyRef(JSON.parse(JSON.stringify(shard)), sha, now);
+      expect(refShard, `ref reads card ${label}`).not.toBeNull();
       expect(parseV345CompanyViewModel(JSON.parse(JSON.stringify(shard)), sha, now), `cur reads card ${label}`).not.toBeNull();
+      // render level: the v3.4.7 card and Top20 builders produce valid LINE messages from the v3.4.8 body
+      const refCard = buildCompanyRef(refShard, "AAOI") as never[] | null;
+      expect(refCard, `ref renders card ${label}`).not.toBeNull();
+      assertLineMessages(refCard as never);
+      const refFlex = buildTop20Ref(refTop) as never[];
+      expect(refFlex.length, `ref renders Top20 ${label}`).toBeGreaterThan(0);
+      assertLineMessages(refFlex as never);
     }
   });
 });
