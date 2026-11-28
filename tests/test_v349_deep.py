@@ -124,5 +124,54 @@ class Badges(unittest.TestCase):
         self.assertEqual([{k: v for k, v in r.items() if k != "bd"} for r in after["rows"]], before["rows"])
 
 
+def cycle(expiry="2026-12-18", dte=20, iv=0.5, delta=0.3, basis="QUOTED_IV", roles=("CONSERVATIVE", "BALANCED")):
+    return {"expiry": expiry, "dte": dte, "suggestions": [{"role": r, "iv": None if iv is None else iv + i / 100, "delta": delta + i / 100, "delta_basis": basis} for i, r in enumerate(roles)]}
+
+
+OPTION_DOC = {"options": {
+    "AAA": {"weekly": cycle("2026-11-30", 2), "monthly": cycle()},
+    "BBB": {"weekly": {"unavailable": "Nasdaq 期權鏈讀取失敗"}, "monthly": cycle(iv=None, basis="HISTORICAL_VOL")},
+    "CCC": {"weekly": {"expiry": "2026-11-30", "dte": 2, "suggestions": []}, "monthly": {"unavailable": "期權鏈讀取失敗"}},
+    "SIVE.ST": {"weekly": {"unavailable": "Nasdaq Nordic 期權鏈讀取或解析失敗"}, "monthly": {"unavailable": "Nasdaq Nordic 期權鏈讀取或解析失敗"}},
+}}
+
+
+class Options(unittest.TestCase):
+    def setUp(self):
+        self.r = Root()
+        self.addCleanup(self.r.tmp.cleanup)
+        shutil.copy(ROOT / "config" / "public-options-provider-candidates.json", self.r.root / "config")
+        self.bodies = {"v213:options:v2": json.dumps(OPTION_DOC)}
+
+    def test_a_us_name_has_weekly_and_monthly_with_iv_delta_and_the_existing_model_label_or_a_named_reason(self):
+        got = blocks.options(self.r.root, self.bodies, ["AAA", "BBB", "CCC", "DDD"])
+        self.assertEqual(got["AAA"]["w"], ["ok", "2026-11-30", 2, 0.51, 0.31, "QUOTED_IV"])        # the BALANCED suggestion, not the first
+        self.assertEqual(got["AAA"]["m"][:3], ["ok", "2026-12-18", 20])
+        self.assertEqual(got["BBB"]["w"], ["no", "Nasdaq 期權鏈讀取失敗"])                           # the sealed reason, verbatim
+        self.assertEqual(got["BBB"]["m"], ["ok", "2026-12-18", 20, None, 0.31, "HISTORICAL_VOL"])    # no IV was observed: None, not a guess
+        self.assertEqual(got["CCC"], {"w": ["no", "本輪沒有符合條件的履約價"], "m": ["no", "期權鏈讀取失敗"]})
+        self.assertEqual(got["DDD"], {"w": ["no", blocks.NO_ROW_REASON], "m": ["no", blocks.NO_ROW_REASON]})   # every US name answers: a block or a reason
+
+    def test_a_non_us_name_gets_the_rights_matrix_reason_and_no_crawler(self):
+        got = blocks.options(self.r.root, self.bodies, ["SIVE.ST", "2330.TW", "4062.T", "XFAB.PA", "ZZZ.XX"])
+        self.assertEqual(got["SIVE.ST"], {"r": ["SE", "nasdaq_nordic_option_chain", "operator_accepted_unlicensed", "Nasdaq Nordic 期權鏈讀取或解析失敗"]})
+        self.assertEqual(got["2330.TW"]["r"][:3], ["TW", "taifex_public_options", "reviewed_public_access"])
+        self.assertEqual(got["4062.T"]["r"][:3], ["JP", "jpx_ose_public_derivatives", "licence_required"])
+        self.assertEqual(got["XFAB.PA"]["r"][0], "EU")
+        self.assertEqual(got["ZZZ.XX"], {"w": ["no", blocks.NO_ROW_REASON], "m": ["no", blocks.NO_ROW_REASON]})   # an unknown suffix is not guessed to be a market
+
+    def test_deep_cards_carry_op_only_with_option_bodies_and_never_raise_on_a_broken_body(self):
+        self.assertNotIn("op", blocks.deep_cards(self.r.root, NOW, ["MU"]).get("MU", {}))
+        self.assertEqual(blocks.deep_cards(self.r.root, NOW, ["MU"], None, self.bodies)["MU"]["op"]["w"], ["no", blocks.NO_ROW_REASON])
+        self.assertNotIn("op", blocks.deep_cards(self.r.root, NOW, ["MU"], None, {"v213:options:v2": "{broken"}).get("MU", {}))
+
+    def test_every_us_name_of_the_report_universe_answers(self):
+        tickers = [str(r["ticker"]) for r in REPORT["universe"]]
+        got = blocks.options(self.r.root, self.bodies, tickers)
+        us = [t for t in tickers if "." not in t]
+        self.assertTrue(us and all(set(got[t]) == {"w", "m"} and all(c[0] in ("ok", "no") for c in got[t].values()) for t in us))
+        self.assertTrue(all("r" in got[t] for t in tickers if t.rsplit(".", 1)[-1] in blocks.SUFFIX_JURISDICTION))
+
+
 if __name__ == "__main__":
     unittest.main()

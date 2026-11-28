@@ -24,27 +24,34 @@ async function ask(env: unknown, query: string, at = T0 + 3600_000): Promise<str
 describe("dc validation", () => {
   it("drops every invalid or unknown key on its own and the whole block when nothing is left", () => {
     const card: any = { dc: { ly: ["memory", "記憶體"], f13: ["2026-09-30", "ADD", 0.5, 4e8], ev: [["2026-11-02", "標題", PATH, 1]], ca: ["ALL_STOCK", "PENDING", null, "MRVL", PATH],
-      ma: [["425", "2026-11-02", PATH]], atm: { p: ["2026-10-01", PATH, 1, 1.5e8], zz: 1 },
+      ma: [["425", "2026-11-02", PATH]], atm: { p: ["2026-10-01", PATH, 1, 1.5e8], zz: 1 }, op: { w: ["no", "reason"], q: 1 },
       on: [["2026-11-20", "We received a purchase order for $85 million.", 85e6, null, PATH]], bad: [1], xx: "y" } };
     cleanDeep(card);
-    expect(Object.keys(card.dc)).toEqual(["ly", "f13", "ev", "ca", "ma", "atm", "on"]);
+    expect(Object.keys(card.dc)).toEqual(["ly", "f13", "ev", "ca", "ma", "atm", "op", "on"]);
+    expect(Object.keys(card.dc.op)).toEqual(["w"]);
     expect(Object.keys(card.dc.atm)).toEqual(["p"]);
     const broken: any = { dc: { ly: ["memory"], f13: ["2026-13-45", "ADD", 0.5, 4e8], ev: [["2026-11-02", "標題", "https://evil.example/x", 1]], ca: ["a", "b", null, "MRVL", "../x"], ma: [["10-K", "2026-11-02", PATH]],
       atm: { sh: ["S-3", "2026-06-01", PATH, -5], p: ["x", PATH, 1, null], q: ["2026-11-05", null, 5, "text", null], ab: ["ATM_SAFE", 1] },
-      on: [["2026-11-20", "a sentence with neither an amount nor a customer", null, null, PATH]] } };
+      on: [["2026-11-20", "a sentence with neither an amount nor a customer", null, null, PATH]],
+      op: { w: ["ok", "2026-11-30", 2, 99, 0.3, "NOT_A_BASIS"], r: ["SWEDEN", null, "x", null] } } };
     cleanDeep(broken);
     expect(broken.dc).toBeUndefined();
     const notObj: any = { dc: [1] }; cleanDeep(notObj); expect(notObj.dc).toBeUndefined();
   });
 });
 
-const NAMES = ["MU", "SNDK", "ALAB", "CRDO", "SEI", "AAOI", "NVDA", "WDC", "STX", "FN"];
+const NAMES = ["MU", "SNDK", "ALAB", "CRDO", "SEI", "AAOI", "NVDA", "WDC", "STX", "FN", "AMD", "MRVL", "SIVE.ST", "3006.TW"];
 const ATM_FULL = { sh: ["S-3", "2026-06-01", "1633978/000000000126000021/s3.htm", 5e8], p: ["2026-10-01", "1633978/000000000126000020/atm.htm", 1, 1.5e8],
   q: ["2026-11-05", "During the three months ended September 30, 2026, we sold 1,200,000 shares under the at-the-market program for gross proceeds of $45.2 million.", 45.2e6, "text", "1633978/000000000126000010/q.htm"],
   ab: ["ATM_OVERHANG", 15] };
 const ON = [["2026-11-20", "The Company received a purchase order from Amazon Web Services, Inc. for $85 million of optical modules.", 85e6, null, "723125/000000000126000050/d1ex991.htm"],
   ["2026-11-10", "ACME announced a follow-on order from Lockheed Martin Corporation for production units.", null, "Lockheed Martin Corporation", "723125/000000000126000052/k101.htm"]];
+const OP_US = { w: ["ok", "2026-11-30", 2, 0.5935, 0.392, "QUOTED_IV"], m: ["ok", "2026-12-18", 20, 0.8947, 0.299, "QUOTED_IV"] };
 const DEEP: Record<string, any> = {
+  AMD: { op: OP_US },
+  MRVL: { op: { w: ["no", "Nasdaq 期權鏈讀取失敗"], m: ["ok", "2026-12-18", 20, null, 0.323, "HISTORICAL_VOL"] } },
+  "SIVE.ST": { op: { r: ["SE", "nasdaq_nordic_option_chain", "operator_accepted_unlicensed", "Nasdaq Nordic 期權鏈讀取或解析失敗"] } },
+  "2330.TW": { op: { r: ["TW", "taifex_public_options", "reviewed_public_access", null] } },
   FN: { on: ON },
   WDC: { atm: ATM_FULL },
   NVDA: { atm: { sh: ["S-3ASR", "2026-05-01", "1045810/000000000126000030/asr.htm", null], p: ["2026-09-01", "1045810/000000000126000031/plain.htm", 0, null] } },
@@ -72,6 +79,10 @@ describe("the company card on the production route", () => {
       expect(text.includes("最新 424B5"), `${name} 424B5`).toBe(!!dc?.atm?.p);
       expect(text.includes("10-Q 揭露 ATM 銷售"), `${name} 10-Q sale`).toBe(!!dc?.atm?.q);
       expect(text.includes("最新訂單消息"), `${name} order news`).toBe(!!dc?.on);
+      expect(text.includes("每週期權"), `${name} weekly`).toBe(!!dc?.op?.w);
+      expect(text.includes("每月期權"), `${name} monthly`).toBe(!!dc?.op?.m);
+      expect(text.includes("權利矩陣"), `${name} rights matrix`).toBe(!!dc?.op?.r);
+      expect(text).not.toMatch(/Gamma|Theta|Vega/i);                    // Greeks are delta only (the existing model); no other Greek is invented
       for (const [filed, sentence, , customer, path] of dc?.on ?? []) {
         expect(text).toContain(filed); expect(text).toContain("公司公告摘錄"); expect(text).toContain(sentence);
         expect(text).toContain("https://www.sec.gov/Archives/edgar/data/" + path);
@@ -92,9 +103,23 @@ describe("the company card on the production route", () => {
     }
   });
 
+  it("US weekly and monthly show IV and delta with the existing model label or the named reason; a non-US name shows its rights-matrix reason", async () => {
+    const env = await sealedEnvWithViewModels({ deep: { AMD: DEEP.AMD, MRVL: DEEP.MRVL, "SIVE.ST": DEEP["SIVE.ST"] } });
+    const amd = await ask(env, "Top20 公司 AMD");
+    expect(amd).toContain("2026-11-30（2 天）｜IV 59.4%｜Delta 0.39（來源 IV 模型）");
+    expect(amd).toContain("2026-12-18（20 天）｜IV 89.5%｜Delta 0.30（來源 IV 模型）");
+    expect(amd).toContain("延遲報價，非即時");
+    const mrvl = await ask(env, "Top20 公司 MRVL");
+    expect(mrvl).toContain("本輪無資料：Nasdaq 期權鏈讀取失敗");
+    expect(mrvl).toContain("IV 未提供｜Delta 0.32（逐腿歷史波動率模型）");
+    const sive = await ask(env, "Top20 公司 SIVE.ST");
+    expect(sive).toContain("瑞典市場：營運者接受（未授權）的延遲來源；本輪讀取失敗（Nasdaq Nordic 期權鏈讀取或解析失敗）");
+    expect(sive).not.toContain("每週期權");
+  });
+
   it("a card with every key stays inside the LINE size limits, and an invalid block is dropped without failing the card", async () => {
     const worst = { ly: ["memory", "記憶體（HBM／DRAM／NAND）"], f13: ["2026-09-30", "ADD", 0.4957, 4.4e8], ca: ["ALL_STOCK", "PENDING", "first half of calendar year 2028", "MRVL", PATH],
-      ev: [["2026-11-02", "x".repeat(40), PATH, 1], ["2026-11-01", "y".repeat(40), PATH, 0]], ma: [["DEFM14A", "2026-11-10", PATH], ["425", "2026-11-02", PATH]], atm: ATM_FULL, on: ON };
+      ev: [["2026-11-02", "x".repeat(40), PATH, 1], ["2026-11-01", "y".repeat(40), PATH, 0]], ma: [["DEFM14A", "2026-11-10", PATH], ["425", "2026-11-02", PATH]], atm: ATM_FULL, on: ON, op: OP_US };
     const env = await sealedEnvWithViewModels({ deep: { MU: worst, SNDK: { f13: ["bad", "ADD", 1, 1] } } });
     const mu = await ask(env, "Top20 公司 MU");
     expect(mu).toContain("瓶頸層");

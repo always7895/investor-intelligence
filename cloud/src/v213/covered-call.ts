@@ -583,7 +583,7 @@ function collarShown(cycle: CoveredCallCycle): Shown<CollarData> {
 }
 const ccNone = (cycle: CoveredCallCycle) => cycle.strategies?.cc?.unavailable ?? "本輪沒有符合條件的備兌買權";
 
-const BASIS_ZH = {
+export const BASIS_ZH = {
   QUOTE_IMPLIED: "買賣報價 IV 模型", HISTORICAL_VOL: "逐腿歷史波動率模型",
   QUOTED_IV: "來源 IV 模型", QUOTED: "來源 Delta",
 } as const;

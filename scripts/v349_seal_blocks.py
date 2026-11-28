@@ -81,11 +81,58 @@ def actions(root: Path, now: datetime) -> dict[str, list[Any]]:
     return out
 
 
-def deep_cards(root: Path, now: datetime, tickers: list[str], market_caps: dict[str, float] | None = None) -> dict[str, dict[str, Any]]:
+OPTION_SHARD_KEYS = ("v213:options:v2", "v213:options:v2:s1", "v213:options:v2:s2")
+SUFFIX_JURISDICTION = {"T": "JP", "KS": "KR", "KQ": "KR", "TW": "TW", "TWO": "TW", "ST": "SE", "PA": "EU", "DE": "DE", "TO": "CA", "L": "UK", "HK": "HK", "AS": "EU"}
+NO_ROW_REASON = "本輪封存資料未收錄此股期權"
+
+
+def _cycle(row: Any) -> list[Any]:
+    """['ok', expiry, dte, iv | None, delta | None, delta basis | None] of the BALANCED suggestion of one sealed cycle (else the first), or ['no', reason]."""
+    if not isinstance(row, dict) or "unavailable" in row:
+        return ["no", str((row or {}).get("unavailable") or NO_ROW_REASON)[:40]]
+    pick = next((x for x in row.get("suggestions") or [] if x.get("role") == "BALANCED"), None) or next(iter(row.get("suggestions") or []), None)
+    if pick is None:
+        return ["no", "本輪沒有符合條件的履約價"]
+    num = lambda v, n: round(float(v), n) if isinstance(v, (int, float)) and not isinstance(v, bool) else None   # noqa: E731
+    return ["ok", str(row["expiry"]), int(row["dte"]), num(pick.get("iv"), 4), num(pick.get("delta"), 3), pick.get("delta_basis")]
+
+
+def rights_reason(root: Path, jurisdiction: str, sealed_reason: str | None) -> list[Any]:
+    """[jurisdiction, provider id | None, rights status, sealed read failure | None] from the options provider rights matrix: the enabled provider of the market,
+    else the first listed one, else NO_PROVIDER. The service never crawls a provider whose status does not allow it."""
+    doc = _load(root / "config" / "public-options-provider-candidates.json")
+    rows = [p for p in doc["providers"] if jurisdiction in p["jurisdictions"]]
+    pick = next((p for p in rows if p.get("runtime_enabled")), None) or next(iter(rows), None)
+    return [jurisdiction, pick["id"] if pick else None, pick["rights_status"] if pick else "NO_PROVIDER", sealed_reason]
+
+
+def options(root: Path, option_bodies: dict[str, str] | None, tickers: list[str]) -> dict[str, dict[str, Any]]:
+    """{TICKER: {"w": cycle, "m": cycle}} for a US name (weekly and monthly, IV and delta with the existing model label, or the sealed reason it has none) and
+    {"r": rights reason} for a non-US name (no crawler is added). Built from the option bodies the same seal already carries."""
+    rows: dict[str, Any] = {}
+    for key in OPTION_SHARD_KEYS:
+        body = (option_bodies or {}).get(key)
+        if isinstance(body, str) and body:
+            for t, cycles in (json.loads(body).get("options") or {}).items():
+                rows.setdefault(str(t).upper(), cycles)
+    out: dict[str, dict[str, Any]] = {}
+    for t in (x.upper() for x in tickers):
+        suffix = t.rsplit(".", 1)[1] if "." in t else ""
+        cycles = rows.get(t) if isinstance(rows.get(t), dict) else {}
+        if suffix in SUFFIX_JURISDICTION:
+            sealed = next((c["unavailable"] for c in cycles.values() if isinstance(c, dict) and "unavailable" in c), None)
+            out[t] = {"r": rights_reason(root, SUFFIX_JURISDICTION[suffix], str(sealed)[:40] if sealed else None)}
+        else:
+            out[t] = {"w": _cycle(cycles.get("weekly")), "m": _cycle(cycles.get("monthly"))}
+    return out
+
+
+def deep_cards(root: Path, now: datetime, tickers: list[str], market_caps: dict[str, float] | None = None, option_bodies: dict[str, str] | None = None) -> dict[str, dict[str, Any]]:
     """{TICKER: dc} for the given tickers; a source that cannot be read leaves its key out (named nowhere, claimed nowhere). Never raises.
-    `market_caps` (sealed T05 quotes, USD) only sizes an ATM against the market cap."""
+    `market_caps` (sealed T05 quotes, USD) only sizes an ATM against the market cap; `option_bodies` (the sealed option shards) give the option summary `op`."""
     sources: list[tuple[str, Any]] = [("ly", layers), ("f13", f13), ("ev", events), ("ca", actions)]
     sources += _filing_sources()
+    sources.append(("op", lambda r, n: options(r, option_bodies, tickers) if option_bodies else {}))
     parts: dict[str, dict[str, Any]] = {}
     for key, fn in sources:
         try:

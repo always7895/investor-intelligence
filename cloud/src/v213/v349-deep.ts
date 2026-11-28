@@ -3,6 +3,7 @@
  * Every line states its own date and, for SEC documents, links the filing; a key that fails validation is dropped on its own (never fatal), and
  * a card without a key says nothing about it. A v3.4.8 Worker ignores `dc`; this reader ignores any key it does not know.
  */
+import { BASIS_ZH } from "./covered-call";
 import { LINE_THEME as T, divider, footnote, labelValue, uiText } from "./line-theme";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -25,7 +26,12 @@ export interface V349Deep {
   atm?: V349Atm;
   /** [filed, the company's own sentence, amount USD | null, customer | null, EDGAR path]: 8-K Item 1.01 / 7.01 / 8.01 and Ex.99 excerpts about an order, supply agreement, backlog or award. */
   on?: Array<[string, string, number | null, string | null, string]>;
+  op?: V349Options;
 }
+/** Option summary: a US name has w (weekly) and m (monthly) as ["ok", expiry, dte, IV | null, delta | null, delta basis | null] or ["no", reason]; a non-US name has
+ * r = [jurisdiction, provider id | null, rights status, sealed read failure | null] from the options rights matrix. */
+export type V349Cycle = ["ok", string, number, number | null, number | null, string | null] | ["no", string];
+export interface V349Options { w?: V349Cycle; m?: V349Cycle; r?: [string, string | null, string, string | null] }
 /** Shelf (S-3 / S-3ASR, registered ceiling), newest 424B5 (ATM flag, program size), 10-Q disclosed ATM sale and the thesis_phase block reason. */
 export interface V349Atm {
   sh?: [string, string, string, number | null];
@@ -44,12 +50,21 @@ const validAtm: Record<string, (v: unknown) => boolean> = {
     && (v[3] === "tag" ? v[1] === null && v[2] !== null : v[1] !== null),
   ab: v => arr(v, 2, 2) && typeof v[0] === "string" && ATM_FLAGS.has(v[0]) && (v[1] === null || (isNum(v[1]) && v[1] >= 0 && v[1] < 1e6)),
 };
+const validCycle = (v: unknown) => arr(v, 2, 6) && (v[0] === "no" ? v.length === 2 && txt(v[1], 40)
+  : v[0] === "ok" && v.length === 6 && isDay(v[1]) && Number.isSafeInteger(v[2]) && (v[2] as number) >= 0 && (v[2] as number) <= 800
+    && (v[3] === null || (isNum(v[3]) && v[3] > 0 && v[3] < 20)) && (v[4] === null || (isNum(v[4]) && v[4] >= 0 && v[4] <= 1))
+    && (v[5] === null || (typeof v[5] === "string" && v[5] in BASIS_ZH)));
+const validOp: Record<string, (v: unknown) => boolean> = {
+  w: validCycle, m: validCycle,
+  r: v => arr(v, 4, 4) && txt(v[0], 3) && (v[1] === null || txt(v[1], 40)) && txt(v[2], 40) && (v[3] === null || txt(v[3], 40)),
+};
 const F13_ACTIONS = new Set(["NEW", "ADD", "TRIM", "EXIT", "UNCHANGED"]);
 const valid: Record<string, (v: unknown) => boolean> = {
   ly: v => arr(v, 2, 2) && txt(v[0], 24) && txt(v[1], 24),
   f13: v => arr(v, 4, 4) && isDay(v[0]) && typeof v[1] === "string" && F13_ACTIONS.has(v[1]) && (v[2] === null || (isNum(v[2]) && v[2] >= -1 && v[2] <= 1000)) && isNum(v[3]) && v[3] >= 0,
   ev: v => arr(v, 1, 2) && v.every(e => arr(e, 4, 4) && isDay(e[0]) && txt(e[1], 40) && path(e[2]) && (e[3] === 0 || e[3] === 1)),
   atm: v => isObj(v) && cleanKeys(v, validAtm) > 0,
+  op: v => isObj(v) && cleanKeys(v, validOp) > 0 && (v.r === undefined || (v.w === undefined && v.m === undefined)),
   on: v => arr(v, 1, 2) && v.every(e => arr(e, 5, 5) && isDay(e[0]) && txt(e[1], 260) && posOrNull(e[2]) && (e[3] === null || txt(e[3], 60))
     && (e[2] !== null || e[3] !== null) && typeof e[4] === "string" && SEC_PATH.test(e[4])),
   ma: v => arr(v, 1, 2) && v.every(e => arr(e, 3, 3) && typeof e[0] === "string" && MA_FORMS.has(e[0]) && isDay(e[1]) && typeof e[2] === "string" && SEC_PATH.test(e[2])),
@@ -89,6 +104,7 @@ export function deepLines(dc: V349Deep | undefined): unknown[] {
     out.push(labelValue("併購相關申報", `${form}｜${filed}`, { weight: "bold" }));
     out.push(secLink("申報原文（申報不等於交易成立）", p));
   }
+  if (dc.op) out.push(...optionLines(dc.op));
   if (dc.on) {
     for (const [filed, sentence, amount, customer, p] of dc.on) {
       out.push(labelValue("最新訂單消息", `${filed}${amount === null ? "" : `｜US$ ${short(amount)}`}${customer === null ? "" : `｜客戶 ${customer}`}`, { weight: "bold" }));
@@ -146,3 +162,25 @@ export function cleanBadges(row: { bd?: unknown }): void {
 }
 /** "13F｜ATM｜併購｜訂單消息" of a row, or "" without markers. */
 export const badgeText = (bd: readonly string[] | undefined): string => (bd ?? []).map(b => BADGE_TEXT[b]).join("｜");
+
+const RIGHTS_ZH: Record<string, string> = {
+  licence_required: "需另行授權", automated_access_prohibited: "禁止自動存取", review_before_enable: "權利審查未完成", reviewed_public_access: "公開資料，但本服務未建置來源",
+  operator_accepted_unlicensed: "營運者接受（未授權）的延遲來源", NO_PROVIDER: "權利矩陣沒有此市場的來源",
+};
+const JURISDICTION_ZH: Record<string, string> = { SE: "瑞典", TW: "台灣", JP: "日本", KR: "韓國", EU: "歐洲", DE: "德國", CA: "加拿大", UK: "英國", HK: "香港" };
+
+/** Weekly and monthly option summary (delayed observation, IV and delta with the label of the existing model) or, for a non-US name, the rights-matrix reason. */
+function optionLines(o: V349Options): unknown[] {
+  if (o.r) {
+    const [jurisdiction, , status, failure] = o.r;
+    return [labelValue("期權", `${JURISDICTION_ZH[jurisdiction] ?? jurisdiction}市場：${RIGHTS_ZH[status] ?? status}${failure ? `；本輪讀取失敗（${failure}）` : "；本服務不抓取"}`),
+      footnote("權利矩陣：config/public-options-provider-candidates.json；不是沒有期權，也不是已涵蓋")];
+  }
+  const cycle = (title: string, c: V349Cycle | undefined) => {
+    if (!c) return [];
+    if (c[0] === "no") return [labelValue(title, `本輪無資料：${c[1]}`)];
+    const [, expiry, dte, iv, delta, basis] = c;
+    return [labelValue(title, `${expiry}（${dte} 天）｜IV ${iv === null ? "未提供" : `${(iv * 100).toFixed(1)}%`}｜Delta ${delta === null ? "未提供" : delta.toFixed(2)}${basis ? `（${BASIS_ZH[basis as keyof typeof BASIS_ZH]}）` : ""}`)];
+  };
+  return [...cycle("每週期權", o.w), ...cycle("每月期權", o.m), footnote("延遲報價，非即時；平衡型一檔；Greeks 僅 Delta（沿用既有模型標記），非建議")];
+}
