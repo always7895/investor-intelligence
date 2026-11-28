@@ -25,6 +25,9 @@ FRESH_QUARTER_DAYS = 400      # a latest quarter older than this is a STALE_FILE
 SCORE_RULES = ("R01_REV_GROWTH_20", "R02_REV_ACCEL_10PP", "R03_GM_EXPAND_2PP", "R04_RPO_GROWTH_20", "R05_DILUTION_BELOW_5")
 SHARDS = 8
 RD_TAGS = [("us-gaap", "ResearchAndDevelopmentExpense"), ("us-gaap", "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost")]
+PROXY_LABEL = "SEC 分數代理，未經人工層級驗證"   # shown with every universe rank until the anchor audit passes
+ANCHOR_PASS_PCT = 70.0                          # share of the hand-listed anchors the classifier must put in the same layer
+CANDIDATE_STATES = frozenset(("LAYERED", "CANDIDATE_NOT_ASSIGNED", "CANDIDATE_AMBIGUOUS_NO_TEXT", "CANDIDATE_NO_FINANCIALS"))
 CLASSIFIED_STATES = frozenset(("LAYERED", "CANDIDATE_NOT_ASSIGNED", "CANDIDATE_AMBIGUOUS_NO_TEXT", "OUT_OF_SCOPE_SIC", "CANDIDATE_NO_FINANCIALS"))
 
 
@@ -150,7 +153,9 @@ def summary(records: dict[str, dict[str, Any]], universe_count: int) -> dict[str
         if rec["l"]:
             layers[rec["l"]] = layers.get(rec["l"], 0) + 1
     classified = sum(n for state, n in states.items() if state in CLASSIFIED_STATES)
+    candidates = sum(n for state, n in states.items() if state in CANDIDATE_STATES)
     return {"universe": universe_count, "records": len(records), "classified": classified, "classified_pct": round(100 * classified / universe_count, 2) if universe_count else 0.0,
+            "layered": states.get("LAYERED", 0), "layered_pct": round(100 * states.get("LAYERED", 0) / candidates, 2) if candidates else 0.0,   # of the SIC candidates, not of the universe
             "states": dict(sorted(states.items())), "layers": dict(sorted(layers.items())), "ranked_all": len(ranked(records)), "ranked_layered": len(ranked(records, layered_only=True))}
 
 
@@ -171,6 +176,14 @@ def anchor_audit(records: dict[str, dict[str, Any]], tickers: dict[str, int], la
             else:
                 missing.append({"symbol": cap["symbol"], "expected": layer["id"], "got": got, "state": rec["st"] if rec else "NOT_CLASSIFIED"})
     return {"anchors": len(rows), "same_layer": hits, "same_layer_pct": round(100 * hits / len(rows), 1) if rows else None, "misses": missing}
+
+
+def gate(summary_: dict[str, Any], audit: dict[str, Any]) -> dict[str, Any]:
+    """F05: universe ranks are shown unlabelled only when the anchor audit passes (>= 70% of the anchors in the same layer); classified_pct is
+    no gate (out-of-scope SIC counts as classified). shortcut: layered_pct is reported but has no bar of its own, set one after a reviewed quarter."""
+    pct = audit.get("same_layer_pct")
+    ok = pct is not None and pct >= ANCHOR_PASS_PCT
+    return {"pass": ok, "anchor_pct": pct, "anchors": audit.get("anchors"), "layered_pct": summary_.get("layered_pct"), "label": None if ok else PROXY_LABEL}
 
 
 def shard_of(ticker: str) -> int:

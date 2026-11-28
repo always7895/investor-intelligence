@@ -176,6 +176,48 @@ class JobTests(unittest.TestCase):
         self.assertEqual(res["status"], "PARTIAL")
         self.assertIsNone(offslot.load_fresh_cache(self.root, "sec_universe", NOW)["payload"]["summary"].get("missing"))
 
+    def test_weekly_refresh_stopped_by_the_deadline_is_partial_and_keeps_the_last_complete_rotation(self):
+        self.put_universe(30)
+        self.assertTrue(self.run_job()["complete"])
+        first = offslot.load_fresh_cache(self.root, "sec_universe", NOW)["payload"]
+        self.assertTrue(first["rotation"]["companies"]["rows"])
+        later = NOW + timedelta(days=8)   # every record is now older than the 7-day floor
+        ticks = iter(range(100))
+        res = offslot.collect_sec_universe(self.root, later, fetch=self.fetch(), limiter=offslot.SecRateLimiter(max_rps=8.0, clock_fn=lambda: sum(self.sleeps), sleep_fn=self.sleeps.append),
+                                           cache_dir=self.cache, macro={}, deadline=5.0, clock_fn=lambda: next(ticks))
+        self.assertEqual((res["status"], res["processed"], res["complete"]), ("PARTIAL", 5, False))
+        part = offslot.load_fresh_cache(self.root, "sec_universe", later)["payload"]
+        self.assertFalse(part["complete"])
+        self.assertEqual(part["rotation"]["companies"]["rows"], first["rotation"]["companies"]["rows"])   # not dropped
+        self.assertIn("v213:universe:v1:s0", offslot.load_fresh_cache(self.root, "sec_universe_shards", later)["payload"])
+
+    def test_one_transient_failure_keeps_the_good_record_and_the_rotation_then_a_retry_completes(self):
+        self.put_universe(10)
+        self.assertTrue(self.run_job()["complete"])
+        good = offslot.load_fresh_cache(self.root, "sec_universe", NOW)["payload"]["records"][f"{1002:010d}"]
+        later = NOW + timedelta(days=8)
+        run = lambda fail: offslot.collect_sec_universe(self.root, later, fetch=self.fetch(fail=fail), limiter=offslot.SecRateLimiter(max_rps=8.0, clock_fn=lambda: sum(self.sleeps), sleep_fn=self.sleeps.append),  # noqa: E731
+                                                       cache_dir=self.cache, macro={})
+        res = run({1002})
+        payload = offslot.load_fresh_cache(self.root, "sec_universe", later)["payload"]
+        self.assertEqual((res["status"], res["failed"], res["complete"]), ("PARTIAL", 1, False))
+        self.assertEqual(({k: v for k, v in payload["records"][f"{1002:010d}"].items() if k != "f"}), good)      # last good record kept, one failure counted
+        self.assertTrue(payload["rotation"]["companies"]["rows"])
+        again = run(set())
+        self.assertEqual((again["status"], again["complete"]), ("OK", True))
+
+    def test_gate_labels_ranks_as_a_proxy_until_the_anchor_audit_passes(self):
+        summary = {"layered_pct": 7.7}
+        low, high = t11.gate(summary, {"anchors": 40, "same_layer_pct": 30.0}), t11.gate(summary, {"anchors": 40, "same_layer_pct": 70.0})
+        self.assertEqual((low["pass"], low["label"]), (False, "SEC 分數代理，未經人工層級驗證"))
+        self.assertEqual((high["pass"], high["label"]), (True, None))
+        self.assertFalse(t11.gate(summary, {})["pass"])
+        self.put_universe(20)
+        self.run_job()
+        payload = offslot.load_fresh_cache(self.root, "sec_universe", NOW)["payload"]
+        self.assertEqual(payload["rotation"]["companies"]["label"], t11.PROXY_LABEL)   # the synthetic universe holds no anchors
+        self.assertEqual(payload["gate"]["layered_pct"], payload["summary"]["layered_pct"])
+
     def test_lookup_shards_are_eight_small_bodies_with_one_row_per_company(self):
         records = {f"{i:010d}": t11.build_record(i, f"TK{i}", "Company number %d" % i, "3674", t11.facts_metrics(GROWER, i, NOW.date()), TEXT_MEMORY, MAPPING, "d") for i in range(8000)}
         shards = t11.lookup_shards(records)

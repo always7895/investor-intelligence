@@ -823,7 +823,9 @@ UNIVERSE_TEXT_DOCS = ("10-K", "10-K405", "10-KT", "10-K/A")
 
 def _universe_save(root: Path, now: datetime, state: dict[str, Any], base_dir: Path, universe_count: int, complete: bool) -> None:
     import sec_universe_t11a as t11
-    payload = {**state, "summary": t11.summary(state["records"], universe_count), "complete": complete, "mapping_sha256": t11.mapping_sha256()}
+    summary = t11.summary(state["records"], universe_count)
+    payload = {**state, "summary": summary, "complete": complete, "mapping_sha256": t11.mapping_sha256(),
+               "gate": t11.gate(summary, (state.get("receipt") or {}).get("anchor_audit") or {})}
     write_stamped_cache(root, "sec_universe", payload, now=now, max_age_hours=COLLECTOR_SPECS["sec_universe"]["max_age_hours"],
                         source_meta={"tickers_source": SEC_TICKERS_URL, "max_rps": DEFAULT_SEC_RPS})
 
@@ -875,6 +877,8 @@ def collect_sec_universe(
     universe = parse_sec_universe(tickers_file.read_bytes())
     prev = load_fresh_cache(root, "sec_universe", now, ignore_age=True)
     state = {"records": dict(prev["payload"].get("records", {}))} if prev and isinstance(prev.get("payload"), dict) else {"records": {}}
+    if prev and isinstance(prev.get("payload"), dict) and prev["payload"].get("rotation"):
+        state["rotation"] = prev["payload"]["rotation"]   # F06: a partial run keeps the last complete rotation instead of dropping it
     records: dict[str, dict[str, Any]] = state["records"]
     day = now.date().isoformat()
     floor = (now - timedelta(days=UNIVERSE_RECORD_MAX_AGE_DAYS)).date().isoformat()
@@ -901,6 +905,10 @@ def collect_sec_universe(
         except (OSError, ValueError, TypeError, KeyError, UnicodeError):
             old = records.get(key) or {}
             fails = int(old.get("f", 0)) + 1
+            if old.get("st") not in (None, "FETCH_FAILED", "NO_SUBMISSIONS") and fails < UNIVERSE_FAILURES_MAX:
+                records[key] = {**old, "f": fails}   # F06: one transient failure keeps the last good record (older than the floor, so the cycle stays partial and retries)
+                failed += 1
+                continue
             records[key] = {"c": cik, "t": item["tickers"][0] if item["tickers"] else None, "n": item["name"][:40], "s": None, "l": None, "b": None, "h": 0, "sc": 0.0,
                             "sb": "NO_REVENUE_BASIS", "q": None, "y": None, "stale": False, "st": "NO_SUBMISSIONS" if fails >= UNIVERSE_FAILURES_MAX else "FETCH_FAILED",
                             "f": fails, "u": day if fails >= UNIVERSE_FAILURES_MAX else None}
@@ -934,11 +942,15 @@ def collect_sec_universe(
         done += 1
         if done % UNIVERSE_SAVE_EVERY == 0:
             _universe_save(root, now, state, base_dir, len(universe), False)
-    complete = not busy and all((records.get(f"{i['cik']:010d}") or {}).get("u") for i in universe)
+    # F06: complete = no record older than the cycle floor and no FETCH_FAILED (a deadline-stopped run leaves old records, so it is partial)
+    complete = not busy and all((r := records.get(f"{i['cik']:010d}")) and (r.get("u") or "") >= floor and r.get("st") != "FETCH_FAILED" for i in universe)
     state["receipt"] = {"mapping_sha256": t11.mapping_sha256(), "anchor_audit": t11.anchor_audit(records, {t: i["cik"] for i in universe for t in i["tickers"]})}
     if complete:
         import rotation_t11b as t11b
         state["rotation"] = t11b.advance_from_records(records, (prev or {}).get("payload", {}).get("rotation"), macro if macro is not None else _macro_payload(root, now), now)
+    if state.get("rotation"):   # F05: ranks carry the proxy label until the anchor audit passes
+        label = t11.gate(t11.summary(records, len(universe)), state["receipt"]["anchor_audit"])["label"]
+        state["rotation"] = {k: ({**v, "label": label} if isinstance(v, dict) else v) for k, v in state["rotation"].items()}
     _universe_save(root, now, state, base_dir, len(universe), complete)
     if complete:
         write_stamped_cache(root, "sec_universe_shards", t11.lookup_shards(records), now=now, max_age_hours=COLLECTOR_SPECS["sec_universe"]["max_age_hours"])
