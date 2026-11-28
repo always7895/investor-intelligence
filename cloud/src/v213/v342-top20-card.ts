@@ -7,6 +7,7 @@
 import { assertLineMessages, type LineOutboundMessage } from "../line-messages";
 import { LINE_THEME as T, chip, detailsButton, disclosureLine, divider, footnote, headerStyle, kpiTile, labelValue, menuAction,
   packCarousels, railTitle, uiBox, uiText } from "./line-theme";
+import { dataTimeText } from "./report-age";
 import type { V342GrowthReport, V342GrowthRow } from "./v342-sec-growth";
 
 const pct = (v: number) => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
@@ -22,6 +23,7 @@ function summaryBubble(report: V342GrowthReport) {
         { layout: "horizontal", spacing: "md" }),
       uiText("SEC 財報成長 Top20", "xxl", T.headerText, { weight: "bold" }),
       uiText(`本輪計算 ${report.generated_at}`, "xs", T.headerSubtle),
+      uiText(dataTimeText(report.generated_at), "xs", T.headerSubtle, { wrap: true }),
       uiText("價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
     ], { ...headerStyle, spacing: "md" }),
     body: uiBox([

@@ -12,6 +12,7 @@ import {
   LINE_THEME as T, chip, detailsButton, disclosureLine, divider, footnote, headerStyle,
   kpiTile, labelValue, menuAction, noticeBanner, packCarousels, railTitle, shortAltText, uiBox, uiText,
 } from "./line-theme";
+import { dataTimeText } from "./report-age";
 import type { V342UniverseState } from "./v342-sec-growth";
 
 export const VM_TOP20_KEY = "v213:vm:top20:v1";
@@ -365,6 +366,7 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
         { layout: "horizontal", spacing: "md" }),
       uiText("SEC 財報成長 Top20", "xxl", T.headerText, { weight: "bold" }),
       uiText(`本輪計算 ${vm.generated_at}`, "xs", T.headerSubtle),
+      uiText(dataTimeText(vm.generated_at), "xs", T.headerSubtle, { wrap: true }),
       uiText("價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
     ], { ...headerStyle, spacing: "md" }),
     body: uiBox([
@@ -455,6 +457,7 @@ export function buildCompanyCardFromViewModel(
     ], { layout: "horizontal", spacing: "md" }),
     uiText(title, "xxl", T.headerText, { weight: "bold" }),
     ...(card.exchange ? [uiText(card.exchange, "xs", T.headerSubtle)] : []),
+    uiText(dataTimeText(shard.generated_at), "xs", T.headerSubtle, { wrap: true }),
     uiText("價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
   ], { ...headerStyle, spacing: "md" });
 

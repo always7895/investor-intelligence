@@ -6,6 +6,7 @@ import type { ParsedQuery } from "../core";
 import type { LineOutboundMessage } from "../line-messages";
 import type { StorageEnv } from "../storage";
 import { hasSealedManifestObject, pinPublicSnapshot } from "./public-snapshot";
+import { dataTimeText } from "./report-age";
 import { buildV342CompanyMessages } from "./v342-company-card";
 import { v342OptionCardFor, v342OptionNotCoveredMessage, v342OriginalOptionsSourceStatus } from "./v342-options-legacy";
 import { V342_COMPANY_USAGE_TEXT, V342_HELP_TEXT, V342_RICH_MENU_ACTIONS, buildV342MenuMessages, buildV342SystemStatusMessages } from "./v342-menu";
@@ -177,6 +178,7 @@ function reportLines(report:V342GrowthReport):string[]{
  const c=report.coverage;
  return [
   "【SEC 財報成長 Top20｜已封存公開研究，非投資建議】",
+  dataTimeText(report.generated_at),
   "本輪計算："+report.generated_at+"｜最新年度申報："+c.latest_annual_filed_at+
     "｜財報所屬期末："+c.latest_annual_period_end,
   `研究範圍：原 B8.2 ${c.frozen_industry_layer_count} 產業層／${c.screened_symbol_count} 候選，
@@ -207,7 +209,7 @@ export function formatV342Company(report:V342GrowthReport,raw:string):string{
  const summary=row.state==="SEC_10K_TWO_YEAR_BOUND"?"兩年度 SEC 10-K 財報 accession 核對":
   row.state==="SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS"?"有 SEC 掛牌身分，但缺可核對的兩期年度財報":
   "無法確認本輪 SEC 美國上市身分；未補造公司財務。";
- const lines=[`【SEC 公司分析｜${symbol}】`,`研究狀態：${summary}`,
+ const lines=[`【SEC 公司分析｜${symbol}】`,dataTimeText(report.generated_at),`研究狀態：${summary}`,
    `資料基準：${report.coverage.sec_annual_retrieved_at}（擷取時間，非行情日期）`,
    "股價／已實現報酬：NO_QUOTE；不提供目標價或預測。"];
  if(row.state==="SEC_10K_TWO_YEAR_BOUND"){

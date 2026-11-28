@@ -1,11 +1,8 @@
 // T02 (v3.4.5) Platform Capacity: widened SNAPSHOT_LAZY_KEY_RE / MAX_LAZY_KEYS (128) and
 // seal-time pre-joined Top20 + company card view models (zero Worker joins). Offline only.
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { asKv, MemoryKv } from "./fake-kv";
-import { sealUnboundReport } from "./sealed-report-migration";
-import { SNAPSHOT_LAZY_KEY_RE, SNAPSHOT_SEAL_KEY } from "../src/v213/snapshot-seal";
+import { NOW, sealedEnvWithViewModels } from "./v345-vm-fixture";
+import { SNAPSHOT_LAZY_KEY_RE } from "../src/v213/snapshot-seal";
 import { pinPublicSnapshot } from "../src/v213/public-snapshot";
 import { assertLineMessages } from "../src/line-messages";
 import { parseQuery } from "../src/core";
@@ -14,117 +11,8 @@ import {
   buildCompanyCardFromViewModel, buildTop20FlexFromViewModel,
   loadSealedCompanyViewModelFor, loadSealedTop20ViewModel,
   parseV345CompanyViewModel, parseV345Top20ViewModel,
-  sha256Hex, VM_COMPANY_KEY, VM_COMPANY_SCHEMA, VM_TOP20_KEY, VM_TOP20_SCHEMA,
+  VM_COMPANY_SCHEMA, VM_TOP20_SCHEMA,
 } from "../src/v213/v345-view-models";
-
-type Doc = Record<string, any>;
-const secReport = JSON.parse(readFileSync(resolve(__dirname, "../../tests/golive/fixtures/kv-prior/k013.bin"), "utf-8")) as Doc;
-const GENERATED = "2026-11-27T01:00:00Z";
-const NOW = Date.parse("2026-11-27T01:05:00Z");
-const RUN = "20261127T010000Z-abcdef123456";
-
-function freshReport(): Doc {
-  const r = JSON.parse(JSON.stringify(secReport)) as Doc;
-  r.generated_at = GENERATED;
-  r.coverage.sec_identity_retrieved_at = "2026-11-27T00:55:00Z";
-  r.coverage.sec_annual_retrieved_at = "2026-11-27T00:55:00Z";
-  return r;
-}
-
-function buildVmBodies(report: Doc, reportSha: string) {
-  const top20 = {
-    schema: VM_TOP20_SCHEMA,
-    generated_at: report.generated_at,
-    report_sha256: reportSha,
-    price_state: "NO_QUOTE",
-    coverage: {
-      frozen_industry_layer_count: report.coverage.frozen_industry_layer_count,
-      screened_symbol_count: report.coverage.screened_symbol_count,
-      sec_listing_identity_count: report.coverage.sec_listing_identity_count,
-      annual_two_period_sec_bound_count: report.coverage.annual_two_period_sec_bound_count,
-      latest_annual_filed_at: report.coverage.latest_annual_filed_at,
-      latest_annual_period_end: report.coverage.latest_annual_period_end,
-      sec_identity_retrieved_at: report.coverage.sec_identity_retrieved_at,
-      sec_annual_retrieved_at: report.coverage.sec_annual_retrieved_at,
-    },
-    rows: report.ranks.map((row: Doc) => ({
-      rank: row.rank,
-      ticker: row.ticker,
-      score: row.score,
-      original_layer: row.original_layer,
-      revenue_yoy: row.revenue_yoy,
-      net_income_margin: row.net_income_margin,
-      annual_revenue_usd: row.annual_revenue_usd,
-      prior_annual_revenue_usd: row.prior_annual_revenue_usd,
-      filed: row.filed,
-      period_end: row.period_end,
-      price_state: "NO_QUOTE",
-      has_option_card: row.ticker === "AAOI",
-      option_shard: row.ticker === "AAOI" ? "v213:options:v2" : null,
-      name_zh: row.ticker === "AAOI" ? ["應用光電", "ZHWIKI"] : null,
-    })),
-  };
-  const rankMap = new Map<string, Doc>(report.ranks.map((r: Doc) => [r.ticker, r]));
-  const cards: Record<string, any> = {};
-  for (const row of report.universe) {
-    const rk = rankMap.get(row.ticker);
-    cards[row.ticker] = {
-      ticker: row.ticker,
-      state: row.state,
-      price_state: "NO_QUOTE",
-      has_option_card: row.ticker === "AAOI",
-      option_shard: row.ticker === "AAOI" ? "v213:options:v2" : null,
-      name_zh: row.ticker === "AAOI" ? ["應用光電", "ZHWIKI"] : null,
-      rank: rk ? rk.rank : null,
-      score: rk ? rk.score : null,
-      original_layer: rk ? rk.original_layer : null,
-      annual_revenue_usd: rk ? rk.annual_revenue_usd : null,
-      prior_annual_revenue_usd: rk ? rk.prior_annual_revenue_usd : null,
-      ...(row.exchange ? { exchange: row.exchange } : {}),
-      ...(row.state === "SEC_10K_TWO_YEAR_BOUND"
-        ? { revenue_yoy: row.revenue_yoy, net_income_margin: row.net_income_margin, filed: row.filed, period_end: row.period_end }
-        : {}),
-    };
-  }
-  const company = {
-    schema: VM_COMPANY_SCHEMA,
-    generated_at: report.generated_at,
-    report_sha256: reportSha,
-    price_state: "NO_QUOTE",
-    sec_annual_retrieved_at: report.coverage.sec_annual_retrieved_at,
-    shard_index: 0,
-    shard_count: 1,
-    cards,
-  };
-  return { top20: JSON.stringify(top20), company: JSON.stringify(company) };
-}
-
-async function sealedEnvWithViewModels(opts: { tamperSha?: boolean; omitVm?: boolean } = {}) {
-  const kv = new MemoryKv();
-  const reportObj = freshReport();
-  const reportText = JSON.stringify(reportObj);
-  kv.values.set("v213:top20-report:latest", reportText);
-  kv.values.set("last_successful_pipeline_timestamp", GENERATED);
-  await sealUnboundReport(kv, RUN);
-
-  if (!opts.omitVm) {
-    const reportSha = opts.tamperSha ? "0".repeat(64) : await sha256Hex(reportText);
-    const { top20, company } = buildVmBodies(reportObj, reportSha);
-    const sealKey = `snapshot:${RUN}:${SNAPSHOT_SEAL_KEY}`;
-    const seal = JSON.parse(kv.values.get(sealKey)!);
-    for (const [logical, body] of [[VM_TOP20_KEY, top20], [VM_COMPANY_KEY, company]] as const) {
-      const digest = await sha256Hex(body);
-      seal.objects[logical] = { sha256: digest, utf8_bytes: new TextEncoder().encode(body).byteLength };
-      kv.values.set(`blob:v1:${digest}`, body);
-    }
-    const sealText = JSON.stringify(seal);
-    kv.values.set(sealKey, sealText);
-    const pointer = JSON.parse(kv.values.get("snapshot:current")!);
-    pointer.seal_sha256 = await sha256Hex(sealText);
-    kv.values.set("snapshot:current", JSON.stringify(pointer));
-  }
-  return { PUBLIC_CACHE: asKv(kv), V213_LINE_PRESENTATION: "flex" } as any;
-}
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW); });
 afterEach(() => { vi.useRealTimers(); });

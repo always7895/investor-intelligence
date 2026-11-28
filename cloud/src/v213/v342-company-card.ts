@@ -5,6 +5,7 @@
 import { assertLineMessages, type LineOutboundMessage } from "../line-messages";
 import { LINE_THEME as T, chip, detailsButton, disclosureLine, divider, footnote, headerStyle, kpiTile, labelValue,
   noticeBanner, shortAltText, uiBox, uiText } from "./line-theme";
+import { dataTimeText } from "./report-age";
 import type { V342GrowthReport } from "./v342-sec-growth";
 
 const pct = (v: number) => (v * 100).toFixed(1) + "%";
@@ -31,6 +32,7 @@ export function buildV342CompanyMessages(report: V342GrowthReport, raw: string, 
     ], { layout: "horizontal", spacing: "md" }),
     uiText(symbol, "xxl", T.headerText, { weight: "bold" }),
     ...(row.exchange ? [uiText(row.exchange, "xs", T.headerSubtle)] : []),
+    uiText(dataTimeText(report.generated_at), "xs", T.headerSubtle, { wrap: true }),
     uiText("價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
   ], { ...headerStyle, spacing: "md" });
   const body: unknown[] = [uiText("研究狀態：" + stateText, "xs", T.muted)];
