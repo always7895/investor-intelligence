@@ -2,6 +2,12 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v3.4.6 R1 — review fixes (candidate, not released)
+
+- Per-cycle PUT budget 93 (price shards counted: `v342_cadence.PRICE_MARKETS`, `CYCLE_BLOBS_MAX` 15; market_prices partition 135, options 75); the L0 budget test reads the cycle constants. Rollback tool accepts spent*93 as well as spent*66.
+- Collector: T04a revenue and T05 price/FX jobs, 40 min deadline, no sleep in the SEC lock, rights gate per source; Install enables the collector task.
+- render-check no longer swaps `globalThis.fetch`; slot-failure alert is keyed by UTC hour; price growth gets its own walk-forward backtest and a plausibility gate.
+
 ## v3.4.5 — T02 platform capacity (candidate, not released)
 
 - Capacity: per-cycle SEC PUT budget 66 (cadence `reserved_tries` spent*66), UTC-day PUT ledger cap 600 (v3.4.2-v3.4.4 ledgers at cap 240 are migrated once under the ledger lock, backup `put-ledger.json.cap-<old>.<utc_day>.bak`), lazy keys up to 128 per publication.
