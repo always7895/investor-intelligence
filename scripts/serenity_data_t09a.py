@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 POLICY = ROOT / "config" / "thesis-phase-policy-v1.json"
 PERIODIC_FORMS = frozenset(("10-K", "10-K405", "10-KT", "10-Q", "10-QT", "20-F", "40-F", "10-K/A", "10-Q/A"))
 TERMINAL_FORMS = {"25": "FORM_25", "25-NSE": "FORM_25", "15-12B": "FORM_15_12", "15-12G": "FORM_15_12", "15-15D": "FORM_15_12"}
-INDEX_FORMS = PERIODIC_FORMS | frozenset(TERMINAL_FORMS) | {"424B5", "S-3", "S-3ASR", "S-3/A", "NT 10-K", "NT 10-Q", "8-K"}
+INDEX_FORMS = PERIODIC_FORMS | frozenset(TERMINAL_FORMS) | {"424B5", "S-3", "S-3ASR", "S-3/A", "NT 10-K", "NT 10-Q"}
 MAX_SILENCE_DAYS = 550   # a filer with no periodic report for 18 months and no terminal form is treated as gone (shortcut: the real delisting form may be missing from the index)
 OFFERING_FORMS = ("424B5", "S-3", "S-3ASR", "S-3/A")
 # 8-K item codes that break a thesis by themselves (SEC Form 8-K instructions): the item number is the primary-source citation.

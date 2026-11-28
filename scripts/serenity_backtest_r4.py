@@ -3,7 +3,8 @@
 
 Input rows are built elsewhere from SEC filings only: {cik, asof, features, outcome, terminal}. `features` come from
 serenity_rules_r4.features (rows filed up to `asof`), `outcome` is the forward four-quarter revenue growth (None when unknown) and
-`terminal` marks a Form 25 / 15-12 inside the window (outcome then -1.0 in the pessimistic treatment). Prices are not part of this
+`terminal` marks a Form 25 / 15-12 inside the window (outcome then -1.0 in the pessimistic treatment); `silent` marks a member with no outcome,
+no terminal form and no periodic filing for a year (-1.0 only in the third treatment; a row without the key is not silent). Prices are not part of this
 release's data (public SEC/BLS only), so price rules are reported UNVALIDATED, never silently kept.
 """
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Any
 import serenity_rules_r4 as r4
 
 MIN_GROUP_PER_QUARTER = 5
-TREATMENTS = ("PESSIMISTIC_TERMINAL_MINUS_100", "EXCLUDE_TERMINAL")
+TREATMENTS = ("PESSIMISTIC_TERMINAL_MINUS_100", "EXCLUDE_TERMINAL", "PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100")
 
 
 def _clip(value: float, bounds: list[float]) -> float:
@@ -28,7 +29,7 @@ def _clip(value: float, bounds: list[float]) -> float:
 def _usable(rows: list[dict[str, Any]], treatment: str, bounds: list[float]) -> list[dict[str, Any]]:
     out = []
     for row in rows:
-        if row.get("terminal"):
+        if row.get("terminal") or (row.get("silent") and treatment == TREATMENTS[2]):  # silent = no filing, no terminal form: counted as gone only in the third treatment
             if treatment == "EXCLUDE_TERMINAL":
                 continue
             out.append({**row, "y": -1.0})
@@ -84,7 +85,10 @@ def _decide(per_treatment: dict[str, dict[str, Any]], expect: str) -> tuple[str,
             reasons.append(f"TEST_SIGN:{name}")
         if test["share_expected_sign"] < 2 / 3:
             reasons.append(f"TEST_QUARTERS_BELOW_2_3:{name}")
-    return ("KEPT" if not reasons else "DROPPED"), reasons
+    if reasons:
+        return "DROPPED", reasons
+    ci = per_treatment[TREATMENTS[0]]["test_mean_ci95"]
+    return ("KEPT_MARGINAL" if ci is None or ci[0] <= 0 <= ci[1] else "KEPT"), reasons  # F09: a CI95 spanning 0 is kept only as marginal
 
 
 def evaluate_rule(rows: list[dict[str, Any]], group_of, expect: str, protocol: dict[str, Any]) -> dict[str, Any]:

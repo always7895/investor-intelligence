@@ -150,6 +150,20 @@ class PanelTests(unittest.TestCase):
         self.assertNotIn(lp.CIK, [f["cik"] for f in panel["filers"]])
 
 
+class FetcherTests(unittest.TestCase):
+    def test_archives_are_limited_to_the_fund_and_the_declared_panel(self):
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"SEC_CONTACT_EMAIL": "no-reply@invalid.example"}):
+            fetch = lp.sec_fetcher(("0000000111",))
+            for url in ("https://www.sec.gov/Archives/edgar/data/999/000000000126000001/x.xml",      # a CIK that is neither the fund nor a panel filer
+                        "https://www.sec.gov/Archives/edgar/data/111/000000000126000001/x.xml?a=1",  # query string
+                        "http://www.sec.gov/Archives/edgar/data/111/x.xml",                          # not https
+                        "https://example.com/Archives/edgar/data/111/x.xml"):
+                with self.assertRaisesRegex(ValueError, "LEOPOLD_SEC_URL_REFUSED"):
+                    fetch(url)
+
+
 class ReviewTests(unittest.TestCase):
     def test_review_is_not_overdue_once_the_q3_13f_supersedes_the_event(self):
         regime = lp.load_regime_events()

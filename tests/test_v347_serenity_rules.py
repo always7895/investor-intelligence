@@ -200,6 +200,17 @@ class BacktestTests(unittest.TestCase):
         got = bt.run_backtest(killed, CFG)["rules"]["R01_REV_GROWTH_20"]["treatments"]
         self.assertGreater(got["PESSIMISTIC_TERMINAL_MINUS_100"]["test"]["mean_spread"], got["EXCLUDE_TERMINAL"]["test"]["mean_spread"])
 
+    def test_silent_members_count_as_gone_only_in_the_third_treatment(self):
+        silent = [dict(row, outcome=None, silent=True) if (row["features"]["revenue_yoy"] < 0 and row["asof"] >= "2024-01-01" and int(row["cik"]) % 2) else row for row in self.rows]
+        got = bt.run_backtest(silent, CFG)["rules"]["R01_REV_GROWTH_20"]["treatments"]
+        self.assertGreater(got[bt.TREATMENTS[2]]["test"]["mean_spread"], got[bt.TREATMENTS[0]]["test"]["mean_spread"])
+        self.assertEqual(got[bt.TREATMENTS[1]]["test"]["n_pass"], got[bt.TREATMENTS[0]]["test"]["n_pass"])   # the other treatments still drop them
+
+    def test_a_ci_spanning_zero_is_kept_only_as_marginal(self):
+        good = {"fit": {"enough": True, "mean_spread": 0.1}, "test": {"enough": True, "mean_spread": 0.1, "share_expected_sign": 1.0}}
+        verdict = lambda ci: bt._decide({name: dict(good, test_mean_ci95=ci) for name in bt.TREATMENTS}, "higher")[0]  # noqa: E731
+        self.assertEqual((verdict([0.02, 0.2]), verdict([-0.01, 0.2]), verdict(None)), ("KEPT", "KEPT_MARGINAL", "KEPT_MARGINAL"))
+
     def test_too_few_names_is_not_enough_to_keep(self):
         few = [row for row in self.rows if int(row["cik"]) < 3]
         got = bt.run_backtest(few, CFG)["rules"]["R01_REV_GROWTH_20"]

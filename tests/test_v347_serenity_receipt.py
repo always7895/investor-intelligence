@@ -31,14 +31,17 @@ class ReceiptTests(unittest.TestCase):
         verdicts = RECEIPT["verdicts"]
         for rule in CFG["rules"]:
             self.assertIn(rule["id"], verdicts)
-        self.assertEqual(set(RECEIPT["kept"]) | set(RECEIPT["dropped"]) | set(RECEIPT["unvalidated"]) | {"CAPTURE_SCORE_TOP_QUINTILE", "H6_NO_THESIS_KILLER"} & set(verdicts), set(verdicts))
-        self.assertEqual({v for k, v in verdicts.items() if k in RECEIPT["kept"]}, {"KEPT"})
+        listed = [rid for key in ("kept", "kept_marginal", "dropped", "unvalidated", "undefined") for rid in RECEIPT[key]]
+        self.assertEqual(sorted(listed), sorted(verdicts))                       # every verdict sits in exactly one list
+        for key, name in (("kept", "KEPT"), ("kept_marginal", "KEPT_MARGINAL"), ("dropped", "DROPPED"), ("unvalidated", "UNVALIDATED"), ("undefined", "UNDEFINED")):
+            self.assertEqual({verdicts[rid] for rid in RECEIPT[key]} - {name}, set(), key)
         self.assertEqual(RECEIPT["counts"], {v: list(verdicts.values()).count(v) for v in sorted(set(verdicts.values()))})
+        self.assertEqual(set(RECEIPT["undefined"]), {"R11", "R12"})
         for rid in ("R06_REL_MOMENTUM_6M", "R07_PRICE_2Y_POSITIVE", "R08_REL_MOMENTUM_SOXX_6M", "R09_MAX_DRAWDOWN_12M", "R13_INDEPENDENT_13F_POSITION_CHANGE"):
             self.assertEqual(verdicts[rid], "UNVALIDATED")
 
     def test_kept_means_the_protocol_conditions_hold_under_both_treatments(self):
-        for rid in RECEIPT["kept"]:
+        for rid in RECEIPT["kept"] + RECEIPT["kept_marginal"]:
             item = {**RECEIPT["backtest"]["rules"], **RECEIPT["backtest"]["extra_lines"]}[rid]
             expect = next((r["expect"] for r in CFG["rules"] if r["id"] == rid), "higher")
             sign = 1 if expect == "higher" else -1
@@ -53,6 +56,9 @@ class ReceiptTests(unittest.TestCase):
         self.assertLess(by_asof["2019-03-31"]["survivor_share"], 0.5)           # a today's-ticker-file universe would have lost over half of the 2019 filers
         self.assertGreater(RECEIPT["provenance"]["dead_rows"], 1000)
         self.assertGreater(RECEIPT["provenance"]["terminal_rows"], 100)
+        self.assertEqual(RECEIPT["provenance"]["silent_rows"], sum(1 for r in ROWS if r["silent"]))   # F08: silent failures are counted, not dropped
+        self.assertGreater(RECEIPT["provenance"]["silent_rows"], 0)
+        self.assertTrue(RECEIPT["provenance"]["inputs"]["master_gz_sha256"] and (ROOT / "scripts" / "serenity_build_rows_r4.py").is_file())
         self.assertEqual((min(r["asof"] for r in ROWS), max(r["asof"] for r in ROWS)), ("2019-03-31", "2025-09-30"))
         for row in ROWS[:2000]:                                                  # a feature quarter is never newer than its as-of date
             self.assertLessEqual(row["features"]["asof"], row["asof"])
