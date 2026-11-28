@@ -275,7 +275,7 @@ class F4CollectorSlotOverlapAndSharedLockTests(SandboxBase):
         self.assertIn(f"-ExecutionTimeLimit (New-TimeSpan -Minutes {cadence.COLLECTOR_TASK_LIMIT_MINUTES})", PS1)
 
     def test_run_all_skips_without_running_any_collector_when_the_window_touches_a_slot(self) -> None:
-        names = ("collect_macro_industry", "collect_public_events", "collect_zh_names", "collect_identity_shards", "collect_sec_companyfacts", "collect_nonus_revenue", "collect_prices_fx_job")
+        names = ("collect_macro_industry", "collect_public_events", "collect_zh_names", "collect_identity_shards", "collect_sec_companyfacts", "collect_nonus_revenue", "collect_prices_fx_job", "collect_leopold_13f")
         with mock.patch.multiple(offslot, **{n: mock.DEFAULT for n in names}) as mocks:
             for slot_time in (self.at(1, 20), self.at(9, 20), self.at(17, 20)):
                 res = offslot.run_all(self.root, now=slot_time)
@@ -286,7 +286,7 @@ class F4CollectorSlotOverlapAndSharedLockTests(SandboxBase):
                 m.return_value = {"status": "OK"}
             res = offslot.run_all(self.root, now=self.at(3, 20))
             self.assertNotIn("skipped", res)
-            self.assertEqual(len(res["results"]), 7)
+            self.assertEqual(len(res["results"]), 8)
 
     def test_sec_companyfacts_returns_busy_and_fetches_nothing_while_the_shared_lock_is_held(self) -> None:
         calls: list[str] = []

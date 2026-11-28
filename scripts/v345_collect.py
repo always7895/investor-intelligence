@@ -15,6 +15,7 @@ Collectors:
   - sec_companyfacts: full SEC-listed universe companyfacts cache (<= 8 req/s)
   - nonus_revenue   : v3.4.6 T04a 6-K quarterly revenue (FPI issuers) and the TWSE/TPEx monthly ledger -> revenue_trend_basis (daily)
   - prices_fx       : v3.4.6 T05 Yahoo daily closes + ECB FX -> data/cache/prices/latest.json (daily; the seal reads it)
+  - leopold_13f     : v3.4.7 T10 Leopold 13F history, QoQ, panel and 13D/G reconciliation -> data/cache/leopold_13f_t10_latest.json (daily; the seal's l13f block reads it)
 
 Every run stops at an overall deadline, never sleeps while holding the SEC fair-access lock, and checks the public-data rights gate
 before each source (a source the gate does not admit is skipped with a named reason).
@@ -115,6 +116,11 @@ COLLECTOR_SPECS: dict[str, dict[str, Any]] = {
         "max_age_hours": 96.0,
         "timeout_seconds": 900,
     },
+    "leopold_13f": {
+        "refresh_hours": 20.0,
+        "max_age_hours": 96.0,
+        "timeout_seconds": 900,
+    },
 }
 COLLECTOR_ORDER = (
     "macro_industry",
@@ -124,6 +130,7 @@ COLLECTOR_ORDER = (
     "sec_companyfacts",
     "nonus_revenue",
     "prices_fx",
+    "leopold_13f",
 )
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -311,12 +318,17 @@ def load_fresh_cache(
         return None
 
 
+def _doc_cache_path(root: Path, name: str) -> Path:
+    """The two jobs whose cache is the consumer's own file (not a stamped envelope): the seal reads it as written."""
+    return cache_path(root, "prices") if name == "prices_fx" else _assert_inside(root, Path(root) / "data" / "cache" / "leopold_13f_t10_latest.json")
+
+
 def offline_fresh(root: Path, name: str, now: datetime) -> bool:
     """Freshness the way each job writes it: prices_fx writes data/cache/prices/latest.json (generated_at), every other job a stamped cache."""
-    if name != "prices_fx":
+    if name not in ("prices_fx", "leopold_13f"):
         return load_fresh_cache(root, name, now) is not None
     try:
-        stamp = _parse_utc(json.loads(cache_path(root, "prices").read_text(encoding="utf-8")).get("generated_at"))
+        stamp = _parse_utc(json.loads(_doc_cache_path(root, name).read_text(encoding="utf-8")).get("generated_at"))
     except (OSError, ValueError):
         return False
     return stamp is not None and -300 <= (now - stamp).total_seconds() <= COLLECTOR_SPECS[name]["max_age_hours"] * 3600.0
@@ -975,6 +987,72 @@ def collect_prices_fx_job(root: Path, now: datetime, *, force: bool = False, dea
     return {"collector": "prices_fx", "status": "OK", "quoted": doc["summary"]["quoted"], "no_quote": doc["summary"]["no_quote"]}
 
 
+LEOPOLD_13F_MIN_SECONDS = 300.0
+LEOPOLD_13F_MAX_REQUESTS = 400   # one full run is about 150 (8 fund periods, 13D/G, 7 panel filers x 2 periods); the cap stops a runaway, not a normal run
+LEOPOLD_13F_MAX_RPS = 4.0
+
+
+def collect_leopold_13f(
+    root: Path,
+    now: datetime,
+    *,
+    fetch: Callable[[str], bytes] | None = None,
+    force: bool = False,
+    deadline: float | None = None,
+    clock_fn: Callable[[], float] = time.monotonic,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    max_rps: float = LEOPOLD_13F_MAX_RPS,
+) -> dict[str, Any]:
+    """T10 daily job: Leopold 13F history, QoQ, fixed panel and 13D/G reconciliation -> data/cache/leopold_13f_t10_latest.json, the file the
+    seal's l13f block reads. SEC only (no catalog provider, so no rights-gate claim); every request takes the SEC fair-access lock and the limiter.
+    A run that does not end COMPLETE keeps the previous file (the block is withheld anyway) and is retried by the next hourly run.
+    """
+    spec = COLLECTOR_SPECS["leopold_13f"]
+    if deadline is not None and deadline - clock_fn() < LEOPOLD_13F_MIN_SECONDS:
+        return {"collector": "leopold_13f", "status": "SKIPPED_DEADLINE"}
+    target = _doc_cache_path(root, "leopold_13f")
+    if not force and _doc_fresh_within(target, now, spec["refresh_hours"]):
+        return {"collector": "leopold_13f", "status": "SKIPPED_FRESH"}
+    import leopold_13f_t10 as t10
+
+    panel = t10.load_panel()
+    raw = fetch or t10.sec_fetcher(tuple(f["cik"] for f in panel["filers"]))
+    limiter = SecRateLimiter(max_rps=max_rps, sleep_fn=sleep_fn)
+    runtime = Path(root).resolve()
+    state = {"requests": 0}
+
+    def get(url: str) -> bytes:
+        if state["requests"] >= LEOPOLD_13F_MAX_REQUESTS or (deadline is not None and clock_fn() >= deadline):
+            raise TimeoutError("LEOPOLD_13F_BUDGET_EXHAUSTED")
+        state["requests"] += 1
+        limiter.acquire()  # sleeps here, never inside the SEC lock
+        with sec_lock.sec_fair_access(runtime, wait_seconds=SEC_LOCK_WAIT_SECONDS):
+            return raw(url)
+
+    try:
+        submissions = get(t10.SUBMISSIONS)
+        index = t10.ticker_index(runtime / "data" / "cache" / "v21" / "company_tickers_exchange.json")
+        document = t10.build(lambda url: submissions if url == t10.SUBMISSIONS else get(url), index, now)
+        t10.build_extras(get, document, json.loads(submissions.decode("utf-8")), index, now, panel=panel)
+    except sec_lock.SecLockBusy:
+        return {"collector": "leopold_13f", "status": "SKIPPED_SEC_BUSY", "requests": state["requests"]}
+    except (OSError, ValueError, KeyError, TypeError, UnicodeError, TimeoutError, t10.ET.ParseError) as err:
+        return {"collector": "leopold_13f", "status": "FAILED_SOURCE", "error": type(err).__name__, "requests": state["requests"]}
+    if document.get("refresh_status") != "COMPLETE":
+        return {"collector": "leopold_13f", "status": "PARTIAL_KEPT_PREVIOUS", "refresh_status": document.get("refresh_status"), "requests": state["requests"]}
+    atomic_write_bytes(target, json.dumps(document, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+    return {"collector": "leopold_13f", "status": "OK", "period": document["filing"]["period"], "requests": state["requests"],
+            "extras": document.get("extras_status")}
+
+
+def _doc_fresh_within(target: Path, now: datetime, hours: float) -> bool:
+    try:
+        stamp = _parse_utc(json.loads(target.read_text(encoding="utf-8")).get("generated_at"))
+    except (OSError, ValueError):
+        return False
+    return stamp is not None and 0 <= (now - stamp).total_seconds() < hours * 3600.0
+
+
 def run_all(
     root: Path,
     *,
@@ -1040,6 +1118,8 @@ def run_all(
                 res = collect_nonus_revenue(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
             elif name == "prices_fx":
                 res = collect_prices_fx_job(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
+            elif name == "leopold_13f":
+                res = collect_leopold_13f(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
             else:
                 raise ValueError(f"UNKNOWN_COLLECTOR:{name}")
         except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as err:
