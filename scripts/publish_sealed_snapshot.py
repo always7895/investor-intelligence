@@ -1007,7 +1007,10 @@ def captured_bottleneck_v3_body(raw: bytes, now: datetime, effective_inputs=None
                     validated_rule_engine.evaluate(fund, entry.get("market"), cutoff=generated.date(), symbol=entry["symbol"]))}
                    if isinstance(doc.get("screener_shadow"), list) else {}),
                 "serenity": None if not sig else pick(sig, ("mentions", "bullish", "bearish", "stance", "latest_at", "latest_url")),
-                "leopold": None if not pos else {"long_weight": pos["long_weight"], "status": pos["status"]},
+                "leopold": None if not pos else {"long_weight": pos["long_weight"], "status": pos["status"],
+                                                 # v3.4.7 T10 additive card inputs (the v3.4.6 Worker validates only the two fields above)
+                                                 **({"qoq": pick(pos["qoq"], ("action", "shares_change_pct"))} if isinstance(pos.get("qoq"), dict) else {}),
+                                                 **({"panel": pick(pos["panel"], ("holders", "adds", "trims"))} if isinstance(pos.get("panel"), dict) else {})},
             })
         industries = _public_industry_rows(doc["industries"], constraints_zh)
         market_window = _public_market_window(doc.get("market_window"))

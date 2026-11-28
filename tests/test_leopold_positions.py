@@ -77,7 +77,7 @@ class CusipMapTests(unittest.TestCase):
             self.assertTrue(entry["issuer"] and entry["verification"] and "note" in entry, cusip)
             if entry["ticker"] is None:
                 self.assertTrue(entry["reason"], cusip)
-        self.assertEqual(len(cusip_map), 34)
+        self.assertEqual(len(cusip_map), 58)  # all eight 13F periods 2024-12-31 .. 2026-09-30 (v3.4.7 T10), not only the two fixtures
 
     def test_match_route(self):
         cusip_map = leopold.load_cusip_map()
@@ -129,7 +129,9 @@ class CurrencyTests(unittest.TestCase):
 
     def test_regime_config_shape(self):
         event = leopold.load_regime_events()[0]
-        self.assertEqual((event["factor"], event["date"], event["review_by"], event["primary_confirmation"]), (0.25, "2026-07-30", "2026-11-20", None))
+        self.assertEqual((event["factor"], event["date"], event["review_by"]), (0.25, "2026-07-30", "2026-11-20"))
+        self.assertEqual(event["primary_confirmation"]["accession"], "0000935836-26-000610")  # the 2026-09-30 13F closes the review
+        self.assertEqual(event["review"]["status"], "RESOLVED_BY_13F")
         self.assertEqual(event["lineage"], "PRESS_ONE_LINEAGE")
         self.assertEqual(len(event["re_reports"]), 2)
         self.assertEqual(len(event["originator_urls_not_read"]), 1)
