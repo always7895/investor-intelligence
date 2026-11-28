@@ -101,8 +101,6 @@ Install failing at any step prints `INSTALL FAILED`, contains, restores runtime 
 
 Start with `Set-Location <clone root>` and the location check of section 0.
 
-**v3.4.6 flags (order rule).** `V346_SEAL_LADDERS` and `V346_SEAL_PRICES` default ON (one constant source: `v342_cadence.v346_flag`); the Worker v3.4.6 is deployed and read back first, and only the next slot seals prices and ladders (a v3.4.5 Worker refuses a CANADA price shard). Rollback to v3.4.5: set both to `0` in the slot environment and let one slot seal without them, or restore the KV pre-image (7.2), BEFORE any Worker rollback (7.3).
-
 Not green by 00:57Z (Quiesce, Install, Verify or the Worker deploy failed): do not wait. First find the state, then run only the steps that apply:
 - **No `$Bk` folder exists** (Quiesce itself was refused, for example `V342W_QUIESCE_WRITER_RUNNING`): nothing was changed; do NOTHING to any task. If you already ran step a) by mistake, undo it with `Enable-ScheduledTask -TaskName InvestorIntelligenceSealedFreshness` (before cutover that name is the OLD writer, and standalone Contain leaves it alone since the wrapper checks the task is the v3.4.2 one).
 - **`$Bk` exists but holds neither `quiesce\QUIESCE-COMPLETE.json` nor `quiesce\PRE-COMPLETE.json`** (Quiesce died while taking the first snapshot): d) refuses `V342W_BACKUP_INCOMPLETE` and nothing had changed; do nothing else.
@@ -175,6 +173,8 @@ Any `FAILED` or a slot that did not publish: Contain (section 7) first, then dia
 ## 7. Contain and rollback (order matters)
 
 Start with `Set-Location <clone root>` and the location check of section 0.
+
+**v3.4.6 flags (order rule).** `V346_SEAL_LADDERS` and `V346_SEAL_PRICES` default ON (one constant source: `v342_cadence.v346_flag`); the Worker v3.4.6 is deployed and read back first, and only the next slot seals prices and ladders (a v3.4.5 Worker refuses a CANADA price shard). Rollback to v3.4.5: set both to `0` in the slot environment and let one slot seal without them, or restore the KV pre-image (7.2), BEFORE any Worker rollback (7.3).
 
 ```powershell
 # 7.1 CONTAIN: removes the enable file, disables the new task, reads both back; zero PUTs afterwards (L1 c16)
