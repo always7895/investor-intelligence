@@ -46,6 +46,14 @@ class QoqTests(unittest.TestCase):
         gone = lp.qoq_transitions(before, {})
         self.assertEqual({r["ticker"] for r in gone if r["action"] == "EXIT"}, {"AAA", "BBB", "CCC"})  # DDD held only puts: not a long exit
 
+    def test_status_follows_long_plus_call_exposure(self):
+        filings = [("13F-HR", "0000000001-26-000002", "2026-08-14", "2026-06-30"), ("13F-HR", "0000000001-26-000001", "2026-05-15", "2026-03-31")]
+        tables = {"0000000001-26-000001": table([("AAA", 100, 1000, None)]),
+                  "0000000001-26-000002": table([("AAA", 100, 1000, None), ("CCC", 7, 70, "Call"), ("DDD", 3, 30, "Put")])}
+        document = lp.build(make_fetch(filings, tables), INDEX, NOW.replace(month=11, day=28), cusip_map=CMAP, regime_events=[])
+        status = {p["ticker"]: p["status"] for p in document["positions"]}
+        self.assertEqual(status, {"AAA": "HELD", "CCC": "NEW", "DDD": "HELD"})   # N07: a call-only new line is NEW; a put-only line is no new exposure
+
     def test_lag_deadline_rolls_off_the_weekend(self):
         on_time = lp.filing_lag("2026-09-30", "2026-11-16")  # day 45 is Saturday 2026-11-14: Monday is the deadline
         self.assertEqual((on_time["deadline"], on_time["days"], on_time["late_days"], on_time["usable_from"]), ("2026-11-16", 47, 0, "2026-11-16"))

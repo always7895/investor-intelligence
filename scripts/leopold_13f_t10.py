@@ -460,7 +460,7 @@ def build(fetch: Fetch, index: dict[str, str], now: datetime, cusip_map: dict[st
         item["prior_shares"] = before
         item["shares_change"] = None if before is None else item["long_shares"] - before
         item["status"] = ("UNKNOWN_PRIOR" if prior_meta is None else
-                          "NEW" if before is None and item["long_shares"] > 0 else "HELD")
+                          "NEW" if item["qoq"]["action"] == "NEW" else "HELD")   # N07: long plus call exposure, as in qoq_transitions (a call-only new line is NEW)
         newest = next((event for event in events
                        if (event["cusip"] == item["cusip"] or (item["ticker"] and event["ticker"] == item["ticker"]))
                        and (event.get("event_date") is None or latest_period < event["event_date"] <= event["filed"])), None)
