@@ -2,6 +2,12 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v3.4.6 R2 — ledgers, L1 collector, deadline (candidate, not released)
+
+- `/health` reports `product_version: "3.4.6"`. Package and installer names move to `3.4.6`; L1 harness expects the `investor-intelligence-3.4.6.*` names.
+- T04a ledgers (6-K accessions, TW monthly history) are never dropped for age (schema + sha only); the max age applies to the derived bases. prices_fx is skipped when under 5 min of the 40 min collector deadline remain.
+- L1 harness neutralizes the `<task>-collect` trigger after Install and checks that no harness collector trigger stays enabled.
+
 ## v3.4.6 R1 — review fixes (candidate, not released)
 
 - Per-cycle PUT budget 93 (price shards counted: `v342_cadence.PRICE_MARKETS`, `CYCLE_BLOBS_MAX` 15; market_prices partition 135, options 75); the L0 budget test reads the cycle constants. Rollback tool accepts spent*93 as well as spent*66.

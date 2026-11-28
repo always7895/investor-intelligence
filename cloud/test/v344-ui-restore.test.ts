@@ -296,24 +296,24 @@ describe("V3.4.4 Rich-menu & Amendment A1 table test through processAuthorizedLi
 });
 
 describe("V3.4.4 /health product_version and dynamic sweden flag", () => {
-  it("reports 3.4.5 and reflects sealed options instead of hardcoded PAUSED", async () => {
+  it("reports 3.4.6 and reflects sealed options instead of hardcoded PAUSED", async () => {
     const w = await world();
     const withStockholm = await envWith({ optionsAt: GENERATED });
     const r1 = await w.prod.fetch(new Request("https://unit.test.invalid/health"), withStockholm, {} as ExecutionContext);
     const h1 = await r1.json() as any;
-    expect(h1.product_version).toBe("3.4.5");
+    expect(h1.product_version).toBe("3.4.6");
     expect(h1.sweden).toBe("OPTIONS_SEALED_QUOTES_PAUSED");
 
     const usOnly = await envWith({ optionsAt: GENERATED, optionsMap: { SYNTHUS00: optFixture.both.options.SYNTHUS00 } });
     const r2 = await w.prod.fetch(new Request("https://unit.test.invalid/health"), usOnly, {} as ExecutionContext);
     const h2 = await r2.json() as any;
-    expect(h2.product_version).toBe("3.4.5");
+    expect(h2.product_version).toBe("3.4.6");
     expect(h2.sweden).toBe("OPTIONS_SEALED_NO_SWEDEN_ROWS");
 
     const withoutOptions = await envWith({ optionsAt: null });
     const r3 = await w.prod.fetch(new Request("https://unit.test.invalid/health"), withoutOptions, {} as ExecutionContext);
     const h3 = await r3.json() as any;
-    expect(h3.product_version).toBe("3.4.5");
+    expect(h3.product_version).toBe("3.4.6");
     expect(h3.sweden).toBe("PAUSED");
   });
 });
