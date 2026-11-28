@@ -126,14 +126,14 @@ export function deepLines(dc: V349Deep | undefined): unknown[] {
   return out;
 }
 
-const AB_TEXT = (flag: string, pct: number | null) => flag === "ATM_BLOCK" ? `ATM 計畫規模達市值 ${pct}%（門檻 50%）：thesis_phase 阻擋進場`
-  : flag === "ATM_OVERHANG" ? `ATM 計畫規模達市值 ${pct}%（門檻 5%）：稀釋壓力`
-  : "有 ATM，但計畫規模或市值缺資料：不視為安全";
+const AB_TEXT = (flag: string, pct: number | null) => flag === "ATM_BLOCK" ? `ATM 規模約佔市值 ${pct}%（研究規則門檻 50%）`
+  : flag === "ATM_OVERHANG" ? `ATM 規模約佔市值 ${pct}%（研究規則門檻 5%）`
+  : "有 ATM，但計畫規模或市值缺資料";
 
 /** ATM lines: the shelf ceiling and the latest 424B5 are registrations, not sales; only the 10-Q line states what was sold, in the company's own words or tag. */
 function atmLines(a: V349Atm): unknown[] {
   const out: unknown[] = [];
-  if (a.ab) out.push(labelValue("ATM 稀釋", AB_TEXT(a.ab[0], a.ab[1] === null ? null : Number(a.ab[1].toFixed(1))), { weight: "bold" }));
+  if (a.ab) out.push(labelValue("ATM 規模", AB_TEXT(a.ab[0], a.ab[1] === null ? null : Number(a.ab[1].toFixed(1))), { weight: "bold" }));
   if (a.sh) {
     const [form, filed, p, cap] = a.sh;
     out.push(labelValue("貨架註冊", `${form}｜${filed}｜${form === "S-3ASR" ? "自動貨架，未載明金額上限" : cap === null ? "封面未載明金額上限" : `封面上限 US$ ${short(cap)}`}`));

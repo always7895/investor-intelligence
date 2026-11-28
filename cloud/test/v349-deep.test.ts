@@ -88,7 +88,8 @@ describe("the company card on the production route", () => {
         expect(text).toContain("https://www.sec.gov/Archives/edgar/data/" + path);
         if (customer) expect(text).toContain("客戶 " + customer);
       }
-      expect(text.includes("ATM 稀釋"), `${name} block reason`).toBe(!!dc?.atm?.ab);
+      expect(text.includes("ATM 規模"), `${name} block reason`).toBe(!!dc?.atm?.ab);
+      expect(text).not.toMatch(/thesis_phase|阻擋進場|稀釋壓力/);          // a neutral fact, no claim that a gate is applied
       if (dc?.atm?.sh) { expect(text).toContain(dc.atm.sh[1]); expect(text).toContain("https://www.sec.gov/Archives/edgar/data/" + dc.atm.sh[2]); }
       if (dc?.atm?.q?.[1]) { expect(text).toContain("gross proceeds of $45.2 million"); expect(text).toContain("公司文件摘錄｜US$ 45.2M"); }
       if (dc?.atm) expect(text.replaceAll("註冊上限不是已售或剩餘金額", "")).not.toMatch(/剩餘|尚未售出|仍可發行/);   // no remaining-balance claim (only the disclaimer names it)
