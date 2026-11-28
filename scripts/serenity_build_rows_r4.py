@@ -142,7 +142,9 @@ def build_receipt(rows: list[dict], meta: dict, cfg: dict, run_on: str) -> dict:
                        "survivorship_by_asof": [{k: s[k] for k in ("asof", "members", "still_listed_today", "survivor_share")} for s in meta["survivorship"]],
                        "names": {"alive_sampled": meta["sample"]["alive"], "dead_sampled": meta["sample"]["dead"], "usable_alive": meta["stats"]["alive_names"], "usable_dead": meta["stats"]["dead_names"]},
                        "seed": meta["seed"], "dead_rows": sum(1 for r in rows if r["dead"]), "terminal_rows": sum(1 for r in rows if r["terminal"]),
-                       "silent_rows": sum(1 for r in rows if r["silent"]), "silent_window_days": SILENT_WINDOW_DAYS},
+                       "silent_rows": sum(1 for r in rows if r["silent"]), "silent_window_days": SILENT_WINDOW_DAYS,
+                       # N06: silent rows of names still listed today are scored -100 % like the delisted ones; listed apart so the split is visible
+                       "silent_still_listed": [[r["cik"], r["asof"]] for r in rows if r["silent"] and not r["dead"]]},
         "counts": back["counts"], "verdicts": {rid: v["verdict"] for rid, v in every.items()},
         "kept": ids("KEPT"), "kept_marginal": ids("KEPT_MARGINAL"), "dropped": ids("DROPPED"),
         "unvalidated": ids("UNVALIDATED"), "undefined": ids("UNDEFINED"),

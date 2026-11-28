@@ -210,6 +210,8 @@ class BacktestTests(unittest.TestCase):
         good = {"fit": {"enough": True, "mean_spread": 0.1}, "test": {"enough": True, "mean_spread": 0.1, "share_expected_sign": 1.0}}
         verdict = lambda ci: bt._decide({name: dict(good, test_mean_ci95=ci) for name in bt.TREATMENTS}, "higher")[0]  # noqa: E731
         self.assertEqual((verdict([0.02, 0.2]), verdict([-0.01, 0.2]), verdict(None)), ("KEPT", "KEPT_MARGINAL", "KEPT_MARGINAL"))
+        third = lambda ci: bt._decide({name: dict(good, test_mean_ci95=[0.02, 0.2] if name != bt.TREATMENTS[2] else ci) for name in bt.TREATMENTS}, "higher")[0]  # noqa: E731
+        self.assertEqual(third([-0.01, 0.2]), "KEPT_MARGINAL")   # N05: the third treatment's CI counts, not only the primary one
 
     def test_too_few_names_is_not_enough_to_keep(self):
         few = [row for row in self.rows if int(row["cik"]) < 3]

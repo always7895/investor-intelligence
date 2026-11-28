@@ -58,6 +58,7 @@ class ReceiptTests(unittest.TestCase):
         self.assertGreater(RECEIPT["provenance"]["terminal_rows"], 100)
         self.assertEqual(RECEIPT["provenance"]["silent_rows"], sum(1 for r in ROWS if r["silent"]))   # F08: silent failures are counted, not dropped
         self.assertGreater(RECEIPT["provenance"]["silent_rows"], 0)
+        self.assertEqual(RECEIPT["provenance"]["silent_still_listed"], [[r["cik"], r["asof"]] for r in ROWS if r["silent"] and not r["dead"]])   # N06: the still-listed split is visible
         self.assertTrue(RECEIPT["provenance"]["inputs"]["master_gz_sha256"] and (ROOT / "scripts" / "serenity_build_rows_r4.py").is_file())
         self.assertEqual((min(r["asof"] for r in ROWS), max(r["asof"] for r in ROWS)), ("2019-03-31", "2025-09-30"))
         for row in ROWS[:2000]:                                                  # a feature quarter is never newer than its as-of date

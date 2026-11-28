@@ -87,8 +87,8 @@ def _decide(per_treatment: dict[str, dict[str, Any]], expect: str) -> tuple[str,
             reasons.append(f"TEST_QUARTERS_BELOW_2_3:{name}")
     if reasons:
         return "DROPPED", reasons
-    ci = per_treatment[TREATMENTS[0]]["test_mean_ci95"]
-    return ("KEPT_MARGINAL" if ci is None or ci[0] <= 0 <= ci[1] else "KEPT"), reasons  # F09: a CI95 spanning 0 is kept only as marginal
+    marginal = any(ci is None or ci[0] <= 0 <= ci[1] for ci in (per_treatment[name]["test_mean_ci95"] for name in TREATMENTS))
+    return ("KEPT_MARGINAL" if marginal else "KEPT"), reasons  # F09/N05: a CI95 spanning 0 under any treatment is kept only as marginal
 
 
 def evaluate_rule(rows: list[dict[str, Any]], group_of, expect: str, protocol: dict[str, Any]) -> dict[str, Any]:
