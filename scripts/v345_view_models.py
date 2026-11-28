@@ -169,8 +169,29 @@ def build_company_view_models(
     report_sha256: str,
     option_index: dict[str, str],
     zh_names: dict[str, list[str]] | None = None,
+    ladders: dict[str, Any] | None = None,
 ) -> dict[str, str]:
-    """Pack pre-joined company cards into <= 100 KB shard(s) keyed by uppercase ticker."""
+    """Pack pre-joined company cards into <= 100 KB shard(s) keyed by uppercase ticker.
+
+    `ladders` (v3.4.6 2b: ticker -> estimate_ladders block) rides inside the same cards; it is kept only when it adds no blob
+    (the PUT budget counts these blobs), otherwise the cards are sealed without it."""
+    kwargs = dict(report_sha256=report_sha256, option_index=option_index, zh_names=zh_names)
+    plain = _company_blobs(report, **kwargs)
+    if ladders:
+        rich = _company_blobs(report, **kwargs, ladders=ladders)
+        if rich and len(rich) <= len(plain):
+            return rich
+    return plain
+
+
+def _company_blobs(
+    report: dict[str, Any],
+    *,
+    report_sha256: str,
+    option_index: dict[str, str],
+    zh_names: dict[str, list[str]] | None = None,
+    ladders: dict[str, Any] | None = None,
+) -> dict[str, str]:
     zh_map = zh_names or {}
     ranks_by_ticker = {str(r["ticker"]).upper(): r for r in report["ranks"]}
     ordered = sorted(report["universe"], key=lambda item: str(item["ticker"]).upper())
@@ -178,6 +199,9 @@ def build_company_view_models(
         str(row["ticker"]).upper(): _company_card_entry(row, ranks_by_ticker.get(str(row["ticker"]).upper()), option_index, zh_map)
         for row in ordered
     }
+    for ticker, block in (ladders or {}).items():
+        if ticker.upper() in all_cards and isinstance(block, dict):
+            all_cards[ticker.upper()]["estimate_ladders"] = block
     base_meta = {
         "schema": VM_COMPANY_SCHEMA,
         "generated_at": str(report["generated_at"]),
@@ -223,6 +247,7 @@ def build_view_model_lazy(
     report_body: str,
     option_lazy: dict[str, str] | None = None,
     zh_names: dict[str, list[str]] | None = None,
+    ladders: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     """Build all seal-time pre-joined view models (<= 100 KB each), or {} on any error."""
     try:
@@ -242,6 +267,7 @@ def build_view_model_lazy(
             report_sha256=report_sha,
             option_index=opt_index,
             zh_names=zh_names,
+            ladders=ladders,
         )
         if not company_blobs:
             return {}

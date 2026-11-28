@@ -121,7 +121,16 @@ def macro_body(now_stamp):
         return None
     except Exception:
         return None
-def view_model_lazy(report,option_bodies):
+def ladder_blocks(now):
+    """v3.4.6 (2b): {ticker: estimate_ladders block} from the fresh off-slot cache, only when V346_SEAL_LADDERS=1 (else {}). Never raises."""
+    try:
+        if os.environ.get("V346_SEAL_LADDERS")!="1":return {}
+        cached=offslot.load_fresh_cache(SCRATCH,"estimate_ladders",now)
+        blocks=cached["payload"]["blocks"] if cached else {}
+        return blocks if isinstance(blocks,dict) else {}
+    except Exception:
+        return {}
+def view_model_lazy(report,option_bodies,ladders=None):
     """Seal-time pre-joined Top20 + company card view models (<= 100 KB each), or {} (never blocks SEC core)."""
     try:
         zh={}
@@ -140,6 +149,7 @@ def view_model_lazy(report,option_bodies):
             report_body=jd(report),
             option_lazy=option_bodies,
             zh_names=zh,
+            ladders=ladders,
         )
     except Exception:
         return {}
@@ -204,7 +214,7 @@ def main():
     utc=datetime.now(timezone.utc).replace(microsecond=0)
     data=source.read_bytes()
     opt_lazy=option_lazy(report,utc)
-    vm_lazy=view_model_lazy(report,opt_lazy)
+    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(utc))
     price_blobs=price_lazy(utc) if os.environ.get("V346_SEAL_PRICES")=="1" else {}
     lazy={**opt_lazy,**vm_lazy,**price_blobs}
     primary,count=write_run(report,data,utc,lazy)

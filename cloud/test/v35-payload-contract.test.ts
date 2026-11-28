@@ -18,7 +18,7 @@ const REF_DIR = resolve(__dirname, ".ref-v345");
 const RUN = "20261128T080000Z-abcdefabcde4";
 const STAMP = "2026-11-28T08:00:00Z";
 const sha = (t: string) => createHash("sha256").update(t).digest("hex");
-let pinRef: typeof pinCur, parseRef: typeof parseCur;
+let pinRef: typeof pinCur, parseRef: typeof parseCur, parseCompanyRef: (input: unknown, sha: string, nowMs?: number) => unknown;
 
 beforeAll(async () => {
   rmSync(REF_DIR, { recursive: true, force: true }); mkdirSync(REF_DIR, { recursive: true });
@@ -28,6 +28,7 @@ beforeAll(async () => {
   expect(existsSync(resolve(REF_DIR, "cloud/src/v213/snapshot-seal.ts"))).toBe(true);
   pinRef = (await import(/* @vite-ignore */ resolve(REF_DIR, "cloud/src/v213/public-snapshot.ts"))).pinPublicSnapshot;
   parseRef = (await import(/* @vite-ignore */ resolve(REF_DIR, "cloud/src/v213/bottleneck-v3.ts"))).parseBottleneckV3;
+  parseCompanyRef = (await import(/* @vite-ignore */ resolve(REF_DIR, "cloud/src/v213/v345-view-models.ts"))).parseV345CompanyViewModel;
 });
 afterAll(() => rmSync(REF_DIR, { recursive: true, force: true }));
 
@@ -76,5 +77,18 @@ describe("v3.4.5 <-> v3.4.6 sealed payload contract", () => {
       expect(parseCur(body, generated + 3600_000)).not.toBeNull();
       expect(parseRef(body, generated + 3600_000)).not.toBeNull();
     }
+  });
+  it("a v3.4.5 Worker still reads a company view model whose cards carry the v3.4.6 estimate_ladders field", () => {
+    const sha64 = "b".repeat(64);
+    const card = {
+      ticker: "MU", state: "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS", price_state: "NO_QUOTE", has_option_card: false, option_shard: null, name_zh: null,
+      rank: null, score: null, original_layer: null, annual_revenue_usd: null, prior_annual_revenue_usd: null,
+      estimate_ladders: { schema: "estimate-ladders-v1", as_of: "2026-11-28", rev: { lv: null, reason: "NO_PERIODIC_REVENUE_SOURCE" } },
+    };
+    const shard = { schema: "V345_COMPANY_VIEW_MODEL_V1", generated_at: "2026-11-28T08:00:00Z", report_sha256: sha64, price_state: "NO_QUOTE",
+      sec_annual_retrieved_at: "2026-11-28T07:55:00Z", shard_index: 0, shard_count: 1, cards: { MU: card } };
+    const now = Date.parse("2026-11-28T08:05:00Z");
+    expect(parseCompanyRef(shard, sha64, now)).not.toBeNull();
+    expect(parseCompanyRef({ ...shard, cards: { MU: { ...card, estimate_ladders: undefined } } }, sha64, now)).not.toBeNull();
   });
 });

@@ -95,6 +95,22 @@ export interface V345CompanyCardViewModel {
   net_income_margin?: number | null;
   filed?: string;
   period_end?: string;
+  /** v3.4.6 (2b): estimates (never observed values) with method label, as_of, backtested band and n/N; absent on v3.4.5 seals. */
+  estimate_ladders?: EstimateLadders;
+}
+
+export interface EstimateBand { pct: number | null; n: number; scope: string | null; h: string; why?: string }
+export interface EstimatePart {
+  lv: number | null; reason?: string; label?: string; ccy?: string; m12?: number; m6?: number; g12?: number; m6_note?: string | null;
+  as_of?: string; band?: EstimateBand;
+}
+export interface EstimatePrice {
+  v: "QUOTED" | "無報價情境" | null; reason?: string; label?: string; as_of?: string; band?: EstimateBand; why?: string | null;
+  h6?: [number, number, number]; h12?: [number, number, number]; ps?: number | null; adr?: number | null; sr?: number; sr_ok?: boolean;
+}
+export interface EstimateLadders {
+  schema: "estimate-ladders-v1"; as_of: string; rev: EstimatePart; ord: EstimatePart; px: EstimatePrice;
+  cov: { rev: [number, number]; ord: [number, number]; px: [number, number] };
 }
 
 export interface V345CompanyViewModelShard {
@@ -233,6 +249,8 @@ export function parseV345CompanyViewModel(
       || !(card.annual_revenue_usd === null || (isFiniteNum(card.annual_revenue_usd) && card.annual_revenue_usd > 0))
       || !(card.prior_annual_revenue_usd === null || (isFiniteNum(card.prior_annual_revenue_usd) && card.prior_annual_revenue_usd > 0))
     ) return null;
+    // an invalid estimate block is dropped, never fatal: the sealed SEC facts stay readable
+    if (card.estimate_ladders !== undefined && parseEstimateLadders(card.estimate_ladders) === null) delete card.estimate_ladders;
     if (card.state === "SEC_10K_TWO_YEAR_BOUND") {
       if (
         !isFiniteNum(card.revenue_yoy)
@@ -243,6 +261,71 @@ export function parseV345CompanyViewModel(
     }
   }
   return input as unknown as V345CompanyViewModelShard;
+}
+
+const ORDER_FLOOR_LABEL = "合約負債下限(非完整訂單)";
+const ORDER_DEMAND_LABEL = "營收推估需求量(非已簽約訂單)";
+const isBand = (b: unknown): b is EstimateBand => isObj(b) && (b.pct === null || isFiniteNum(b.pct)) && Number.isSafeInteger(b.n)
+  && (b.scope === null || typeof b.scope === "string") && typeof b.h === "string";
+const isTriple = (t: unknown): t is [number, number, number] =>
+  Array.isArray(t) && t.length === 3 && t.every(x => isFiniteNum(x) && x > -100 && x < 100_000) && t[0] <= t[1] && t[1] <= t[2];
+const isPair = (c: unknown) => Array.isArray(c) && c.length === 2 && Number.isSafeInteger(c[0]) && Number.isSafeInteger(c[1]) && c[0] <= c[1];
+
+function validPart(p: unknown, order: boolean): p is EstimatePart {
+  if (!isObj(p)) return false;
+  if (p.lv === null) return typeof p.reason === "string" && p.reason.length > 0 && p.reason.length <= 60 && p.m12 === undefined;
+  if (!Number.isSafeInteger(p.lv) || (p.lv as number) < 1 || (p.lv as number) > 5) return false;
+  const label = p.label;
+  if (typeof label !== "string" || label.length === 0 || label.length > 40) return false;
+  // L4/L5 order labels carry 訂單 only inside the mandated negation; revenue labels never carry it
+  if (!order && label.includes("訂單")) return false;
+  if (order && p.lv === 4 && label !== ORDER_FLOOR_LABEL) return false;
+  if (order && p.lv === 5 && label !== ORDER_DEMAND_LABEL) return false;
+  return typeof p.ccy === "string" && /^[A-Z]{3}$/.test(p.ccy) && isFiniteNum(p.m12) && p.m12 > 0 && isFiniteNum(p.m6) && p.m6 > 0
+    && (order || isFiniteNum(p.g12)) && isDay(p.as_of) && isBand(p.band);
+}
+
+/** Validates one sealed `estimate_ladders` block; null = refuse (the card then renders without it). Text must never carry a $ price target. */
+export function parseEstimateLadders(b: unknown): EstimateLadders | null {
+  if (!isObj(b) || b.schema !== "estimate-ladders-v1" || !isDay(b.as_of) || !isObj(b.cov)
+    || !isPair(b.cov.rev) || !isPair(b.cov.ord) || !isPair(b.cov.px)
+    || !validPart(b.rev, false) || !validPart(b.ord, true) || !isObj(b.px)) return null;
+  const px = b.px;
+  if (px.v === null) { if (typeof px.reason !== "string" || px.reason.length === 0 || px.reason.length > 60) return null; }
+  else if ((px.v !== "QUOTED" && px.v !== "無報價情境") || !isTriple(px.h6) || !isTriple(px.h12) || typeof px.label !== "string"
+    || !isDay(px.as_of) || !isBand(px.band)) return null;
+  return JSON.stringify(b).includes("$") ? null : (b as unknown as EstimateLadders);
+}
+
+const SHORT = [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]] as const;
+const amt = (v: number, ccy: string) => {
+  const [div, unit] = SHORT.find(([d]) => v >= d) ?? [1, ""];
+  return `${ccy} ${Number((v / div).toPrecision(3))}${unit}`;
+};
+const pctS = (v: number) => (v >= 0 ? "+" : "") + v + "%";
+const bandText = (b: EstimateBand) => b.pct === null ? `±未定（${b.why ?? "回測不足"}）`
+  : `±${b.pct}%（${b.h}回測 n=${b.n}，${b.scope ?? "-"}）`;
+
+/** The card lines of the estimate block (all text is estimate wording; percent only for price growth). */
+export function estimateLines(e: EstimateLadders): unknown[] {
+  const out: unknown[] = [divider(), uiText("預估（方法推估，非實績、非目標價）", "xs", T.muted, { weight: "bold" })];
+  const part = (title: string, p: EstimatePart, cov: [number, number], growth: boolean) => {
+    if (p.lv === null) { out.push(labelValue(title, `無預估：${p.reason}（覆蓋 ${cov[0]}/${cov[1]}）`)); return; }
+    out.push(labelValue(title, `L${p.lv} ${p.label}`, { weight: "bold" }));
+    out.push(footnote(`12M ${amt(p.m12!, p.ccy!)}${growth ? `（${pctS(p.g12!)}）` : ""}｜6M ${amt(p.m6!, p.ccy!)}${p.m6_note ? `（${p.m6_note}）` : ""}`));
+    out.push(footnote(`as of ${p.as_of}｜${bandText(p.band!)}｜覆蓋 ${cov[0]}/${cov[1]}`));
+  };
+  part("營收預估", e.rev, e.cov.rev, true);
+  part("訂單預估", e.ord, e.cov.ord, false);
+  const x = e.px;
+  if (x.v === null) out.push(labelValue("股價成長預估", `無預估：${x.reason}（覆蓋 ${e.cov.px[0]}/${e.cov.px[1]}）`));
+  else {
+    const tri = (t: number[]) => t.map(pctS).join(" / ");
+    out.push(labelValue("股價成長預估", x.v === "QUOTED" ? `${x.label}（熊/基/牛）` : "無報價情境（固定倍數；熊/基/牛為營收回測帶）", { weight: "bold" }));
+    out.push(footnote(`6M ${tri(x.h6!)}｜12M ${tri(x.h12!)}｜僅百分比`));
+    out.push(footnote(`as of ${x.as_of}｜${bandText(x.band!)}｜覆蓋 ${e.cov.px[0]}/${e.cov.px[1]}`));
+  }
+  return out;
 }
 
 const pctSigned = (v: number) => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
@@ -378,13 +461,15 @@ export function buildCompanyCardFromViewModel(
     body.push(noticeBanner("caution", "缺資料≠零成長", "不產生推測訂單或價格。"));
   }
 
+  if (card.estimate_ladders) body.push(...estimateLines(card.estimate_ladders));
+
   const footer = uiBox([
     ...(hasOpt ? [detailsButton(`${symbol} 期權`, `${symbol} 期權`)] : []),
     detailsButton("Top20 排行", "Top20"),
     disclosureLine([
       `資料基準 ${shard.sec_annual_retrieved_at}（擷取時間，非行情日期）`,
       "股價／已實現報酬：NO_QUOTE",
-      "不提供目標價或預測",
+      card.estimate_ladders ? "預估為方法推估，非實績，不提供目標價" : "不提供目標價或預測",
       "公開研究，非投資建議",
     ]),
   ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper });
