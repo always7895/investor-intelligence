@@ -738,9 +738,18 @@ def collect_sec_companyfacts(
     processed = 0
     cursor = prev_cursor
     busy = False
+    # 8b: the capturer cohort goes first every run (stale or missing only; fresh ones cost no request). Without this the rolling cursor left 33 of the
+    # 40 SEC capturers without companyfacts, so the P/S band had only the 4 sealed quarters and every name fell to PS_HISTORY_SHORT.
+    try:
+        layers = json.loads((runtime / "config" / "bottleneck-layers-v3.json").read_text(encoding="utf-8"))["layers"]
+        cohort = {str(row["symbol"]).upper() for layer in layers for row in layer["capturers"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        cohort = set()
+    queue = [n for n, entry in enumerate(universe) if cohort.intersection(entry["tickers"])]
 
-    while processed < total and fetched < batch_size and (deadline is None or clock_fn() < deadline):
-        item = universe[cursor]
+    while (queue or processed < total) and fetched < batch_size and (deadline is None or clock_fn() < deadline):
+        index, rotating = (queue.pop(0), False) if queue else (cursor, True)
+        item = universe[index]
         cik = item["cik"]
         cik_key = f"{cik:010d}"
         cik_file = _assert_inside(base_dir, ciks_dir / f"CIK{cik_key}.json")
@@ -773,8 +782,9 @@ def collect_sec_companyfacts(
                 break
             except (OSError, ValueError, TypeError, KeyError, UnicodeError):
                 failed += 1
-        cursor = (cursor + 1) % total
-        processed += 1
+        if rotating:
+            cursor = (cursor + 1) % total
+            processed += 1
 
     pruned = prune_companyfacts_cache(
         ciks_dir, prev_entries, now, max_bytes=cache_max_bytes, max_age_days=cache_max_age_days
