@@ -9,7 +9,7 @@ import { historyBlockLines, historyViewOf, type HistoryView } from "./revenue-hi
 import { TREND_CHIP, TREND_LABEL, trendBasisText, trendBlockLines, trendHorizonFor, validTrend, type TrendEstimate } from "./revenue-trend";
 import { assertLineMessages, type LineOutboundMessage } from "../line-messages";
 import type { PublicSnapshotView } from "./public-snapshot";
-import { v213ReportAgeFresh } from "./report-age";
+import { SEAL_STALE_AFTER_MS, v213ReportAgeFresh } from "./report-age";
 import { readRetainedRanking } from "./ranking-retention";
 import { unwrapTransportV1 } from "./revenue-guidance-wire";
 import { GUIDANCE_BINDING_KEY, MACHINE_SCHEMA, resolveSealedMachineBindings, type MachineBindings } from "./revenue-guidance-machine";
@@ -1186,6 +1186,14 @@ function qualificationNotes(entry: BottleneckEntry): ReplyDisclosure[] {
   ];
 }
 
+/** 資料時間 always; 舊資料 as well when the sealed snapshot is older than one slot interval plus grace (SEAL_STALE_AFTER_MS). */
+export function dataTimeNotes(scope: string, doc: Pick<BottleneckV3, "generated_at">, now = Date.now()): ReplyDisclosure[] {
+  const notes = [{ scope, label: "資料時間", text: formatTaipeiTimestamp(doc.generated_at) }];
+  if (now - Date.parse(doc.generated_at) > SEAL_STALE_AFTER_MS) notes.push({ scope, label: "舊資料", text: "封存資料已超過一個更新週期，數字可能已過時" });
+  return notes;
+}
+const dataTimeText = (doc: Pick<BottleneckV3, "generated_at">) => dataTimeNotes("", doc).map(({ label, text }) => `${label}：${text}`).join("｜");
+
 /** One final same-reply card groups identical disclosures without dropping their subjects. */
 function replyDisclosureBubble(notes: ReplyDisclosure[]) {
   const grouped = new Map<string, { label: string; text: string; scopes: string[] }>();
@@ -1546,7 +1554,8 @@ export function buildBottleneckTop20Messages(doc: BottleneckV3, style: "flex" | 
       ...(entry.outlook?.consensus?.revenue_growth == null && entry.outlook?.consensus ? [compactScenarioText(entry.outlook)] : []),
     ].join("\n"));
     // Paginated into at most five messages of whole entries (never an entry cut away by a length limit).
-    const blocks = [`瓶頸爆發 TOP20（v3，產生 ${formatTaipeiTimestamp(doc.generated_at)}）`,
+    const blocks = [`瓶頸爆發 TOP20（v3，產生 ${formatTaipeiTimestamp(doc.generated_at)}）
+${dataTimeText(doc)}`,
       "排序：層級熱度＋公司捕獲＋社群與機構線索＋市場確認＋爆發性；2年年化報酬為負者排除。分拆、恢復交易、IPO 或重整新股不足2年者，改用已核實正常交易首日以來年化（至少1年，非2年）；沿革未核實且價格不足2年者不列入。非投資建議。",
       ...(doc.historical_retention_notice ? [doc.historical_retention_notice] : []),
       ...lines, ...(doc.excluded_actions ?? []).map(excludedActionText),
@@ -1564,7 +1573,7 @@ export function buildBottleneckTop20Messages(doc: BottleneckV3, style: "flex" | 
   }
   const alt = (index: number, total: number) => `瓶頸爆發 TOP20（${index + 1}/${total}）`;
   const build = (lean: boolean) => {
-    const notes: ReplyDisclosure[] = [];
+    const notes: ReplyDisclosure[] = dataTimeNotes("本頁排行", doc);
     if (doc.historical_retention_notice) notes.push({
       scope: "本頁排行與情境", label: "歷史保留資料", text: doc.historical_retention_notice,
     });
@@ -1604,7 +1613,7 @@ function detailBubbles(doc: BottleneckV3, entry: BottleneckEntry) {
   const warning = forecast.m6.warning ?? forecast.m12.warning;
   const kind = entry.archetype === "EXPLOSION" ? "爆發型（市值<US$10B）" : "核心複利型";
   const buttons = [detailsButton(`${entry.symbol} 完整數據與網址`, `瓶頸詳情 ${entry.symbol} 文字`), menuAction("回瓶頸 TOP20", "TOP20")];
-  const sharedNotes: ReplyDisclosure[] = qualificationNotes(entry);
+  const sharedNotes: ReplyDisclosure[] = [...dataTimeNotes(entry.symbol, doc), ...qualificationNotes(entry)];
   if (doc.historical_retention_notice) sharedNotes.push({
     scope: entry.symbol, label: "歷史保留資料", text: doc.historical_retention_notice,
   });
@@ -1754,6 +1763,7 @@ function detailText(doc: BottleneckV3, entry: BottleneckEntry): string {
   const coverageValue = (value: number | null | undefined) => value === null || value === undefined ? "未揭露" : `${value.toFixed(0)}%`;
   return [
     `【瓶頸詳情｜#${entry.rank} ${entry.symbol} ${chineseName(entry)}（${entry.name}）】`,
+    dataTimeText(doc),
     ...(doc.historical_retention_notice ? [doc.historical_retention_notice] : []),
     `型態：${entry.archetype === "EXPLOSION" ? "瓶頸爆發型（市值<US$10B）" : "核心複利型"}；市值 ${cap(entry.market_cap_usd)}`,
     `瓶頸位置：${entry.role_zh ?? entry.role}${entry.role_zh ? `（原文：${entry.role}）` : ""}`,

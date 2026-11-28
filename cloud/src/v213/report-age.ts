@@ -8,6 +8,9 @@ export function v213ReportMaxAgeSeconds(): number {
   return Math.max(3600, Math.min(86400, Number.isFinite(hours) ? hours * 3600 : 7200));
 }
 
+/** A sealed snapshot older than one slot interval (UTC slots 1, 9, 17 = 8 h) plus one hour of grace is stale: shown, but with a warning. */
+export const SEAL_STALE_AFTER_MS = (8 + 1) * 3600_000;
+
 /** Every time is a real report or row time within the report bound, never in the future. */
 export function v213ReportAgeFresh(times: readonly (string | null | undefined)[], observedAt = Date.now()): boolean {
   const limit = v213ReportMaxAgeSeconds();
