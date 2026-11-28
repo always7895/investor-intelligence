@@ -34,7 +34,7 @@ native_name whose first word is Latin-script are indexed (never the sourced Chin
 the token shards ignore them; a Worker without them keeps exact-name lookups only.
 
 Usage: build_identity_shards.py [--output data/cache/identity_shards_latest.json]
-Exit status: 0 OK or skipped fresh; 1 failed (the last good shards keep serving); 2 DEGRADED_US_FALLBACK written.
+Exit status: 0 OK or skipped fresh; 1 failed (the last good shards keep serving); 2 DEGRADED_US_FALLBACK or DEGRADED_FEEDS (a non-US feed failed to download, named in degraded_feeds) written.
 """
 from __future__ import annotations
 
@@ -444,6 +444,7 @@ def build(fetch: Fetch = http_get, now: datetime | None = None, zh: tuple[dict[s
     # ICON2: the identities already kept per (venue, symbol); a contradictory variant is kept too, an equal one is not.
     seen: dict[tuple[str, str], set[tuple[Any, ...]]] = {}
     skipped: list[str] = []
+    degraded: list[str] = []
     entries: list[tuple[dict[str, Any], list[list[Any]]]] = []  # (feed record, parsed rows) in feed order
     us_entries: list[tuple[dict[str, Any], list[list[Any]]]] = []
     us_error: IdentityShardError | None = None
@@ -488,11 +489,12 @@ def build(fetch: Fetch = http_get, now: datetime | None = None, zh: tuple[dict[s
                 skipped.append(feed)
                 continue
             raise
-        except Exception as error:  # a required feed failing fails the build; the last good shards keep serving
+        except Exception as error:  # a non-US feed that fails to download degrades the build (named reason, exit 2); its rows stay out entirely
             if feed in OPTIONAL_FEEDS:
                 skipped.append(feed)
                 continue
-            raise IdentityShardError(f"IDENTITY_FEED_FAILED {feed}: {type(error).__name__}") from None
+            degraded.append(f"{feed}:{type(error).__name__}")
+            continue
         entries.append(({"id": feed, "url": url, "retrieved_at": stamp, "sha256": hashlib.sha256(raw).hexdigest(),
                          "rows": len(parsed)}, parsed))
     for record, parsed in entries:
@@ -533,7 +535,7 @@ def build(fetch: Fetch = http_get, now: datetime | None = None, zh: tuple[dict[s
                 [name, bucket, row[0], row[1]])
     return {"schema": SCHEMA, "generated_at": stamp, "feeds": feeds, "records": len(records),
             "zh_names": zh_feed, "zh_named_records": sum(1 for row in records if row[9]), "skipped_optional_feeds": skipped,
-            "symbol_shards": symbol_shards, "name_shards": name_shards, "token_shards": build_token_shards(records, stamp)}
+            **({"degraded_feeds": degraded} if degraded else {}), "symbol_shards": symbol_shards, "name_shards": name_shards, "token_shards": build_token_shards(records, stamp)}
 
 
 def dumps(value: Any) -> str:
@@ -559,7 +561,7 @@ def main(argv: list[str] | None = None) -> int:
             degraded = any(isinstance(feed, dict) and feed.get("id") == SEC_FEED and feed.get("fallback_for") == list(US_FEEDS)
                            for feed in previous_feeds)  # a degraded file is never fresh: the next run retries the primary feeds
             no_tokens = not isinstance(previous.get("token_shards"), dict)  # built before the leading-word shards existed
-            if age < min_age_hours and not zh_changed and not degraded and not no_tokens:
+            if age < min_age_hours and not zh_changed and not degraded and not no_tokens and not previous.get("degraded_feeds"):
                 print(json.dumps({"status": "SKIPPED_FRESH", "age_hours": round(age, 1)}))
                 return 0
         except (OSError, ValueError, KeyError):
@@ -579,14 +581,17 @@ def main(argv: list[str] | None = None) -> int:
     temp.write_bytes(dumps(document).encode("utf-8"))
     temp.replace(args.output)
     fallback = [feed for feed in document["feeds"] if feed.get("fallback_for")]
-    summary = {"status": "DEGRADED_US_FALLBACK" if fallback else "OK", "records": document["records"],
+    degraded_feeds = document.get("degraded_feeds") or []
+    summary = {"status": "DEGRADED_US_FALLBACK" if fallback else ("DEGRADED_FEEDS" if degraded_feeds else "OK"), "records": document["records"],
                "symbol_shards": len(document["symbol_shards"]), "name_shards": len(document["name_shards"]),
                "token_shards": len(document.get("token_shards", {})), "largest_shard_bytes": largest, "feeds": {feed["id"]: feed["rows"] for feed in document["feeds"]}}
     if fallback:  # partial NASDAQ/NYSE REVIEW_REQUIRED rows from the local SEC cache, written like a normal build
         summary["fallback"] = {"feed": fallback[0]["id"], "retrieved_at": fallback[0]["retrieved_at"],
                                "retrieval_basis": fallback[0]["retrieval_basis"], "reason": fallback[0]["fallback_reason"]}
+    if degraded_feeds:
+        summary["degraded_feeds"] = degraded_feeds
     print(json.dumps(summary))
-    return 2 if fallback else 0
+    return 2 if fallback or degraded_feeds else 0
 
 
 if __name__ == "__main__":

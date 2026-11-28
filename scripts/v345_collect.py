@@ -59,6 +59,7 @@ SEC_CACHE_MAX_AGE_DAYS = 30.0
 SEC_LOCK_WAIT_SECONDS = 60.0
 SUBPROCESS_COLLECTORS = ("macro_industry", "public_events", "zh_names", "identity_shards")
 COLLECTOR_DEADLINE_SECONDS = (cadence.COLLECTOR_TASK_LIMIT_MINUTES - 5) * 60.0   # 40 min inside the 45 min task limit
+DEGRADED_RETRY_HOURS = 24.0
 NONUS_MAX_RPS = 2.0
 NONUS_MAX_REQUESTS = 250
 NONUS_6K_LOOKBACK_DAYS = 800
@@ -310,6 +311,17 @@ def load_fresh_cache(
         return None
 
 
+def offline_fresh(root: Path, name: str, now: datetime) -> bool:
+    """Freshness the way each job writes it: prices_fx writes data/cache/prices/latest.json (generated_at), every other job a stamped cache."""
+    if name != "prices_fx":
+        return load_fresh_cache(root, name, now) is not None
+    try:
+        stamp = _parse_utc(json.loads(cache_path(root, "prices").read_text(encoding="utf-8")).get("generated_at"))
+    except (OSError, ValueError):
+        return False
+    return stamp is not None and -300 <= (now - stamp).total_seconds() <= COLLECTOR_SPECS[name]["max_age_hours"] * 3600.0
+
+
 def _is_fresh_for_refresh(root: Path, name: str, now: datetime, refresh_hours: float) -> bool:
     if refresh_hours <= 0:
         return False
@@ -499,8 +511,10 @@ def collect_identity_shards(
     force: bool = False,
 ) -> dict[str, Any]:
     spec = COLLECTOR_SPECS["identity_shards"]
-    if not force and _is_fresh_for_refresh(root, "identity_shards", now, spec["refresh_hours"]):
-        return {"collector": "identity_shards", "status": "SKIPPED_FRESH"}
+    cached = load_fresh_cache(root, "identity_shards", now)
+    degraded_before = bool(cached and cached["payload"].get("degraded"))
+    if not force and _is_fresh_for_refresh(root, "identity_shards", now, DEGRADED_RETRY_HOURS if degraded_before else spec["refresh_hours"]):
+        return {"collector": "identity_shards", "status": "SKIPPED_FRESH"}  # a degraded build is retried daily, a healthy one weekly
     native = _assert_inside(root, root / "data" / "cache" / "identity_shards_latest.json")
     native.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -525,6 +539,7 @@ def collect_identity_shards(
         "name_shards": len(doc.get("name_shards", {})),
         "token_shards": len(doc.get("token_shards", {})),
         "degraded": code == 2,
+        "degraded_feeds": doc.get("degraded_feeds", []),
         "native_sha256": _sha256_bytes(native.read_bytes()),
     }
     write_stamped_cache(
@@ -535,7 +550,11 @@ def collect_identity_shards(
         max_age_hours=spec["max_age_hours"],
         source_meta={"native_relative": "data/cache/identity_shards_latest.json"},
     )
-    return {"collector": "identity_shards", "status": "DEGRADED_US_FALLBACK" if code == 2 else "OK"}
+    if code != 2:
+        return {"collector": "identity_shards", "status": "OK"}
+    if meta_payload["degraded_feeds"]:   # a non-SEC feed (e.g. nasdaq-stockholm-main HTTPError) is down: degrade with the named reason, never fail the job
+        return {"collector": "identity_shards", "status": "DEGRADED_FEEDS", "reason": ",".join(meta_payload["degraded_feeds"])}
+    return {"collector": "identity_shards", "status": "DEGRADED_US_FALLBACK"}
 
 
 def parse_sec_universe(raw: bytes) -> list[dict[str, Any]]:
@@ -1056,10 +1075,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.offline_check:
         now = _utc_now()
-        status = {
-            name: (load_fresh_cache(root, name, now) is not None)
-            for name in selected
-        }
+        status = {name: offline_fresh(root, name, now) for name in selected}
         print(json.dumps({"status": "V345_OFFSLOT_CHECK_OK", "fresh": status, "max_rps": args.sec_max_rps}, sort_keys=True))
         return 0
     summary = run_all(
