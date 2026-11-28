@@ -16,6 +16,9 @@ Collectors:
   - nonus_revenue   : v3.4.6 T04a 6-K quarterly revenue (FPI issuers) and the TWSE/TPEx monthly ledger -> revenue_trend_basis (daily)
   - prices_fx       : v3.4.6 T05 Yahoo daily closes + ECB FX -> data/cache/prices/latest.json (daily; the seal reads it)
   - leopold_13f     : v3.4.7 T10 Leopold 13F history, QoQ, panel and 13D/G reconciliation -> data/cache/leopold_13f_t10_latest.json (daily; the seal's l13f block reads it)
+  - sec_universe    : v3.4.7 T11a every SEC-listed filer classified into a layer and scored (submissions over the network at <= 8 req/s,
+                      companyfacts from the local cache, 10-K Item 1 only for layer candidates); incremental, resumable, weekly record refresh;
+                      T11b quarterly rotation state is advanced at the end of a complete cycle
 
 Every run stops at an overall deadline, never sleeps while holding the SEC fair-access lock, and checks the public-data rights gate
 before each source (a source the gate does not admit is skipped with a named reason).
@@ -121,6 +124,11 @@ COLLECTOR_SPECS: dict[str, dict[str, Any]] = {
         "max_age_hours": 96.0,
         "timeout_seconds": 900,
     },
+    "sec_universe": {
+        "refresh_hours": 1.0,        # the job itself refreshes a record only after 7 days; an hourly call resumes an unfinished cycle
+        "max_age_hours": 240.0,
+        "timeout_seconds": 2700,
+    },
 }
 COLLECTOR_ORDER = (
     "macro_industry",
@@ -131,6 +139,7 @@ COLLECTOR_ORDER = (
     "nonus_revenue",
     "prices_fx",
     "leopold_13f",
+    "sec_universe",
 )
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -805,6 +814,144 @@ def collect_sec_companyfacts(
     }
 
 
+SEC_SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
+UNIVERSE_RECORD_MAX_AGE_DAYS = 7.0       # a record older than this is refreshed (the weekly cycle)
+UNIVERSE_SAVE_EVERY = 400
+UNIVERSE_FAILURES_MAX = 3
+UNIVERSE_TEXT_DOCS = ("10-K", "10-K405", "10-KT", "10-K/A")
+
+
+def _universe_save(root: Path, now: datetime, state: dict[str, Any], base_dir: Path, universe_count: int, complete: bool) -> None:
+    import sec_universe_t11a as t11
+    payload = {**state, "summary": t11.summary(state["records"], universe_count), "complete": complete, "mapping_sha256": t11.mapping_sha256()}
+    write_stamped_cache(root, "sec_universe", payload, now=now, max_age_hours=COLLECTOR_SPECS["sec_universe"]["max_age_hours"],
+                        source_meta={"tickers_source": SEC_TICKERS_URL, "max_rps": DEFAULT_SEC_RPS})
+
+
+def collect_sec_universe(
+    root: Path,
+    now: datetime,
+    *,
+    fetch: Callable[[str], bytes] | None = None,
+    limiter: SecRateLimiter | None = None,
+    max_rps: float = DEFAULT_SEC_RPS,
+    cache_dir: Path | None = None,
+    lock_wait_seconds: float = SEC_LOCK_WAIT_SECONDS,
+    deadline: float | None = None,
+    clock_fn: Callable[[], float] = time.monotonic,
+    force: bool = False,
+    max_items: int | None = None,
+    macro: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """T11a weekly job: classify and score every SEC-listed filer (<= 8 req/s, incremental, resumable, deadline-bound).
+
+    Per CIK: submissions (SIC, latest 10-K) over the network; companyfacts from the local cache written by `sec_companyfacts` (no request);
+    the 10-K page only for layer candidates. Records are persisted in `data/cache/sec_universe/latest.json` every 400 items, so a killed or
+    deadline-stopped run resumes with the stalest records first. When every record is under 7 days old the job returns SKIPPED_FRESH without a request."""
+    import sec_universe_t11a as t11
+    rate = limiter or SecRateLimiter(max_rps=max_rps)
+    if rate.max_rps > MAX_SEC_RPS:
+        raise ValueError("SEC_RATE_LIMIT_EXCEEDED")
+    fetch = fetch or sec_http_fetcher()
+    runtime = Path(root).resolve()
+    base_dir = Path(cache_dir).resolve() if cache_dir is not None else companyfacts_cache_dir(runtime)
+    if base_dir == runtime or runtime in base_dir.parents:
+        raise ValueError("SEC_CACHE_INSIDE_RUNTIME")
+    tickers_file = base_dir / "company_tickers.json"
+
+    def locked_fetch(url: str) -> bytes:
+        rate.acquire()   # sleeps before the lock is taken
+        with sec_lock.sec_fair_access(runtime, wait_seconds=lock_wait_seconds):
+            return fetch(url)
+
+    try:
+        if not tickers_file.is_file() or not 0 <= (now - datetime.fromtimestamp(tickers_file.stat().st_mtime, timezone.utc)).total_seconds() < 24 * 3600:
+            atomic_write_bytes(tickers_file, locked_fetch(SEC_TICKERS_URL))
+    except sec_lock.SecLockBusy:
+        return {"collector": "sec_universe", "status": "SKIPPED_SEC_BUSY"}
+    except (OSError, ValueError):
+        if not tickers_file.is_file():
+            raise
+    universe = parse_sec_universe(tickers_file.read_bytes())
+    prev = load_fresh_cache(root, "sec_universe", now, ignore_age=True)
+    state = {"records": dict(prev["payload"].get("records", {}))} if prev and isinstance(prev.get("payload"), dict) else {"records": {}}
+    records: dict[str, dict[str, Any]] = state["records"]
+    day = now.date().isoformat()
+    floor = (now - timedelta(days=UNIVERSE_RECORD_MAX_AGE_DAYS)).date().isoformat()
+    todo = sorted((item for item in universe if force or not records.get(f"{item['cik']:010d}") or (records[f"{item['cik']:010d}"].get("u") or "") < floor),
+                  key=lambda item: ((records.get(f"{item['cik']:010d}") or {}).get("u") or "", item["cik"]))
+    if not todo:
+        return {"collector": "sec_universe", "status": "SKIPPED_FRESH", "universe": len(universe), "records": len(records)}
+    mapping = t11.load_mapping()
+    ciks_dir = base_dir / "ciks"
+    done = failed = texts = 0
+    busy = False
+    for item in todo:
+        if (deadline is not None and clock_fn() >= deadline) or (max_items is not None and done >= max_items):
+            break
+        cik = item["cik"]
+        key = f"{cik:010d}"
+        try:
+            subs = json.loads(locked_fetch(SEC_SUBMISSIONS_URL.format(cik=cik)).decode("utf-8"))
+            if int(subs.get("cik", -1)) != cik:
+                raise ValueError("SEC_SUBMISSIONS_CIK_MISMATCH")
+        except sec_lock.SecLockBusy:
+            busy = True
+            break
+        except (OSError, ValueError, TypeError, KeyError, UnicodeError):
+            old = records.get(key) or {}
+            fails = int(old.get("f", 0)) + 1
+            records[key] = {"c": cik, "t": item["tickers"][0] if item["tickers"] else None, "n": item["name"][:40], "s": None, "l": None, "b": None, "h": 0, "sc": 0.0,
+                            "sb": "NO_REVENUE_BASIS", "q": None, "y": None, "stale": False, "st": "NO_SUBMISSIONS" if fails >= UNIVERSE_FAILURES_MAX else "FETCH_FAILED",
+                            "f": fails, "u": day if fails >= UNIVERSE_FAILURES_MAX else None}
+            failed += 1
+            continue
+        sic = str(subs.get("sic") or "") or None
+        facts = None
+        facts_path = ciks_dir / f"CIK{key}.json"
+        if facts_path.is_file():
+            try:
+                facts = json.loads(facts_path.read_bytes().decode("utf-8"))
+            except (OSError, ValueError, UnicodeError):
+                facts = None
+        metrics = t11.facts_metrics(facts, cik, now.date())
+        text = None
+        if t11.needs_text(sic, metrics, mapping):
+            recent = (subs.get("filings") or {}).get("recent") or {}
+            for form, acc, doc in zip(recent.get("form", []), recent.get("accessionNumber", []), recent.get("primaryDocument", [])):
+                if form in UNIVERSE_TEXT_DOCS and doc:
+                    try:
+                        text = t11.item1_text(locked_fetch(f"https://www.sec.gov/Archives/edgar/data/{cik}/{acc.replace('-', '')}/{doc.rsplit('/', 1)[-1]}"))
+                        texts += 1
+                    except sec_lock.SecLockBusy:
+                        busy = True
+                    except (OSError, ValueError, UnicodeError):
+                        text = None
+                    break
+            if busy:
+                break
+        records[key] = t11.build_record(cik, item["tickers"][0] if item["tickers"] else None, str(subs.get("name") or item["name"]), sic, metrics, text, mapping, day)
+        done += 1
+        if done % UNIVERSE_SAVE_EVERY == 0:
+            _universe_save(root, now, state, base_dir, len(universe), False)
+    complete = not busy and all((records.get(f"{i['cik']:010d}") or {}).get("u") for i in universe)
+    state["receipt"] = {"mapping_sha256": t11.mapping_sha256(), "anchor_audit": t11.anchor_audit(records, {t: i["cik"] for i in universe for t in i["tickers"]})}
+    if complete:
+        import rotation_t11b as t11b
+        state["rotation"] = t11b.advance_from_records(records, (prev or {}).get("payload", {}).get("rotation"), macro if macro is not None else _macro_payload(root, now), now)
+    _universe_save(root, now, state, base_dir, len(universe), complete)
+    if complete:
+        write_stamped_cache(root, "sec_universe_shards", t11.lookup_shards(records), now=now, max_age_hours=COLLECTOR_SPECS["sec_universe"]["max_age_hours"])
+    return {"collector": "sec_universe", "status": "SKIPPED_SEC_BUSY" if busy else ("OK" if complete and failed == 0 else "PARTIAL"), "universe": len(universe),
+            "processed": done, "failed": failed, "texts": texts, "remaining": len(todo) - done - failed, "requests": rate.requests, "complete": complete,
+            "max_rps": rate.max_rps}
+
+
+def _macro_payload(root: Path, now: datetime) -> dict[str, Any] | None:
+    cached = load_fresh_cache(root, "macro_industry", now, ignore_age=True)
+    return cached["payload"] if cached and isinstance(cached.get("payload"), dict) else None
+
+
 def rights_gate(root: Path, name: str, now: datetime) -> list[str]:
     """Provider ids this collector needs that the public-data rights gate does not admit today (empty list = go)."""
     claims = GATE_CLAIMS.get(name)
@@ -1130,6 +1277,8 @@ def run_all(
                 res = collect_prices_fx_job(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
             elif name == "leopold_13f":
                 res = collect_leopold_13f(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
+            elif name == "sec_universe":
+                res = collect_sec_universe(root, ref_now, force=False, deadline=deadline, clock_fn=clock_fn, max_rps=sec_max_rps)
             else:
                 raise ValueError(f"UNKNOWN_COLLECTOR:{name}")
         except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as err:
