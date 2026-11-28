@@ -46,9 +46,11 @@ const ATM_FULL = { sh: ["S-3", "2026-06-01", "1633978/000000000126000021/s3.htm"
   ab: ["ATM_OVERHANG", 15] };
 const ON = [["2026-11-20", "The Company received a purchase order from Amazon Web Services, Inc. for $85 million of optical modules.", 85e6, null, "723125/000000000126000050/d1ex991.htm"],
   ["2026-11-10", "ACME announced a follow-on order from Lockheed Martin Corporation for production units.", null, "Lockheed Martin Corporation", "723125/000000000126000052/k101.htm"]];
+const ON_DELL = [
+  ["2026-11-05", "The Company entered into a supply agreement with Dell Technologies Inc. under which Dell will supply GPU servers worth $200 million.", 200e6, "Dell Technologies Inc", "723125/000000000126000051/k101.htm"]]
 const OP_US = { w: ["ok", "2026-11-30", 2, 0.5935, 0.392, "QUOTED_IV"], m: ["ok", "2026-12-18", 20, 0.8947, 0.299, "QUOTED_IV"] };
 const DEEP: Record<string, any> = {
-  AMD: { op: OP_US },
+  AMD: { op: OP_US, on: ON_DELL },
   MRVL: { op: { w: ["no", "Nasdaq 期權鏈讀取失敗"], m: ["ok", "2026-12-18", 20, null, 0.323, "HISTORICAL_VOL"] } },
   "SIVE.ST": { op: { r: ["SE", "nasdaq_nordic_option_chain", "operator_accepted_unlicensed", "Nasdaq Nordic 期權鏈讀取或解析失敗"] } },
   "2330.TW": { op: { r: ["TW", "taifex_public_options", "reviewed_public_access", null] } },
@@ -86,7 +88,7 @@ describe("the company card on the production route", () => {
       for (const [filed, sentence, , customer, path] of dc?.on ?? []) {
         expect(text).toContain(filed); expect(text).toContain("公司公告摘錄"); expect(text).toContain(sentence);
         expect(text).toContain("https://www.sec.gov/Archives/edgar/data/" + path);
-        if (customer) expect(text).toContain("客戶 " + customer);
+        if (customer) expect(text).toContain((/\b(?:from|by) /.test(sentence) ? "客戶 " : "相對方 ") + customer);   // Dell sells to the registrant: counterparty, not customer
       }
       expect(text.includes("ATM 規模"), `${name} block reason`).toBe(!!dc?.atm?.ab);
       expect(text).not.toMatch(/thesis_phase|阻擋進場|稀釋壓力/);          // a neutral fact, no claim that a gate is applied

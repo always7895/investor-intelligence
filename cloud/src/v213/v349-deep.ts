@@ -107,7 +107,7 @@ export function deepLines(dc: V349Deep | undefined): unknown[] {
   if (dc.op) out.push(...optionLines(dc.op));
   if (dc.on) {
     for (const [filed, sentence, amount, customer, p] of dc.on) {
-      out.push(labelValue("最新訂單消息", `${filed}${amount === null ? "" : `｜US$ ${short(amount)}`}${customer === null ? "" : `｜客戶 ${customer}`}`, { weight: "bold" }));
+      out.push(labelValue("最新訂單消息", `${filed}${amount === null ? "" : `｜US$ ${short(amount)}`}${customer === null ? "" : `｜${customerLabel(sentence, customer)} ${customer}`}`, { weight: "bold" }));
       out.push(footnote(`公司公告摘錄：${sentence}`));
       out.push(secLink("公告原文", p));
     }
@@ -152,6 +152,10 @@ function atmLines(a: V349Atm): unknown[] {
   }
   return out;
 }
+
+/** 客戶 only when the sentence makes the name the buyer of the registrant's goods (order / award wording after from / by); every other with / for / to name is 相對方. */
+const customerLabel = (sentence: string, name: string): string =>
+  /\b(?:orders?|awarded|awards?)\b/i.test(sentence) && new RegExp(`\\b(?:from|by)\\s+${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(sentence) ? "客戶" : "相對方";
 
 const BADGE_TEXT: Record<string, string> = { "13F": "13F", ATM: "ATM", MA: "併購", ORD: "訂單消息" };
 /** Top20 row markers: a known code each, in the sealed order, at most once; an invalid list is dropped (never fatal). */
