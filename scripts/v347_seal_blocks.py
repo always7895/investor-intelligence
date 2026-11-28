@@ -19,7 +19,7 @@ MOVES_SHOWN = 8
 def l13f_block(root: Path, now: datetime, path: Path | None = None) -> dict[str, Any] | None:
     try:
         import leopold_positions as lp
-        doc = json.loads((path or root / "data" / "cache" / "leopold_positions_latest.json").read_bytes().decode("utf-8"))
+        doc = json.loads((path or root / "data" / "cache" / "leopold_13f_t10_latest.json").read_bytes().decode("utf-8"))
         if doc.get("refresh_status") != "COMPLETE" or "history" not in doc:
             return None
         period = doc["filing"]["period"]

@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
-import leopold_positions as lp  # noqa: E402
+import leopold_13f_t10 as lp  # noqa: E402
 from test_leopold_positions import ACC_A, ACC_CORZ, ACC_Q1, ACC_Q2, ACC_SHAZ, BASE, FIXTURES, INDEX, NOW, events_files, make_fetch  # noqa: E402
 
 NS = "http://www.sec.gov/edgar/document/thirteenf/informationtable"
