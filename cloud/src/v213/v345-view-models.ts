@@ -14,6 +14,7 @@ import {
 } from "./line-theme";
 import { dataTimeText } from "./report-age";
 import type { V342UniverseState } from "./v342-sec-growth";
+import { cleanDeep, deepLines, type V349Deep } from "./v349-deep";
 
 export const VM_TOP20_KEY = "v213:vm:top20:v1";
 export const VM_COMPANY_KEY = "v213:vm:company:v1";
@@ -120,6 +121,8 @@ export interface V345CompanyCardViewModel {
   period_end?: string;
   /** v3.4.6 (2b): estimates (never observed values) with method label, as_of, backtested band and n/N; absent on v3.4.5 seals. */
   estimate_ladders?: EstimateLadders;
+  /** v3.4.9 (T12): sourced deep block (layer, 13F, public events, corporate action, M&A filings, ATM, order news); absent on v3.4.8 seals. */
+  dc?: V349Deep;
 }
 
 export interface EstimateBand { pct: number | null; n: number; scope: string | null; h: string; why?: string }
@@ -301,6 +304,7 @@ export function parseV345CompanyViewModel(
     // an invalid estimate block is dropped, never fatal: the sealed SEC facts stay readable
     if (card.estimate_ladders !== undefined && parseEstimateLadders(card.estimate_ladders) === null) delete card.estimate_ladders;
     cleanQuote(card);
+    cleanDeep(card);
     if (card.state === "SEC_10K_TWO_YEAR_BOUND") {
       if (
         !isFiniteNum(card.revenue_yoy)
@@ -560,6 +564,7 @@ export function buildCompanyCardFromViewModel(
   }
 
   if (card.estimate_ladders) body.push(...estimateLines(card.estimate_ladders));
+  body.push(...deepLines(card.dc));
 
   const footer = uiBox([
     ...(hasOpt ? [detailsButton(`${symbol} 期權`, `${symbol} 期權`)] : []),

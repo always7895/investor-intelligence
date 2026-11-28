@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""v3.4.9: per-company deep-card block `dc` (T12) and the Top20 row badges `bd`, sealed inside the existing company / Top20 view-model blobs (no new blob).
+
+Every field names its own source (a date and, for SEC documents, a path under https://www.sec.gov/Archives/edgar/data/); a source that is
+missing or stale gives no key, never a guess. The v3.4.8 Worker ignores unknown keys (cloud/test/v349-payload-contract.test.ts proves it both
+ways), and every function returns {} instead of raising: the SEC core seal never depends on this block.
+
+dc keys: ly [layer id, name_zh] | f13 [period, action, shares change fraction | None, value USD] | ev [[date, headline, path|None, reviewed 0/1]] (max 2)
+| ca [kind, status, expected close|None, counterpart, path|None] | ma [[form, filed, path]] | atm {sh, p, q, ab} | on [[filed, sentence, amount|None, path]].
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+EVENTS_MAX_AGE = timedelta(days=7)
+EVENTS_PER_NAME = 2
+_EDGAR = re.compile(r"^https://www\.sec\.gov/Archives/edgar/data/0*(\d{1,10})/(\d{18})/([A-Za-z0-9_.-]+)$")
+
+
+def edgar_path(url: Any) -> str | None:
+    """'cik/accession18/document' of an EDGAR document URL, or None for anything else (the Worker rebuilds the https://www.sec.gov/Archives/edgar/data/ link)."""
+    m = _EDGAR.match(url) if isinstance(url, str) else None
+    return f"{m[1]}/{m[2]}/{m[3]}" if m else None
+
+
+def _load(path: Path) -> Any:
+    return json.loads(path.read_bytes().decode("utf-8"))
+
+
+def layers(root: Path, now: datetime | None = None) -> dict[str, list[str]]:
+    """{SYMBOL: [layer id, layer name_zh]} of the reviewed bottleneck layers."""
+    doc = _load(root / "config" / "bottleneck-layers-v3.json")
+    return {str(c["symbol"]).upper(): [str(lay["id"]), str(lay["name_zh"])[:24]] for lay in doc["layers"] for c in lay["capturers"]}
+
+
+def f13(root: Path, now: datetime, path: Path | None = None) -> dict[str, list[Any]]:
+    """{TICKER: [period, action, shares change fraction, long + call value USD]} from the complete, non-stale T10 13F cache (a lead, not a company fact)."""
+    import leopold_positions as lp
+    doc = _load(path or root / "data" / "cache" / "leopold_13f_t10_latest.json")
+    if doc.get("refresh_status") != "COMPLETE" or lp.stale_quarter(doc["filing"]["period"], now)["status"] == "STALE_QUARTER":
+        return {}
+    out: dict[str, list[Any]] = {}
+    for row in [p["qoq"] for p in doc["positions"] if p.get("qoq")] + list(doc["exits"]):
+        if row.get("ticker") and row.get("action"):
+            try:   # one malformed row loses only itself; a NEW position has no prior shares, so its change is None
+                value = row["value_after_usd"] + row.get("call_after_usd", 0) if row["action"] != "EXIT" else row["value_before_usd"] + row.get("call_before_usd", 0)
+                pct = row.get("shares_change_pct")
+                out[str(row["ticker"]).upper()] = [doc["filing"]["period"], str(row["action"]), None if pct is None else round(float(pct), 4), round(float(value))]
+            except (KeyError, TypeError, ValueError):
+                continue
+    return out
+
+
+def events(root: Path, now: datetime, path: Path | None = None) -> dict[str, list[list[Any]]]:
+    """{SYMBOL: [[published_on, headline_zh, edgar path | None, reviewed], ...]} newest first from the fresh public-event cache."""
+    doc = _load(path or root / "data" / "cache" / "public_event_research_latest.json")
+    stamp = datetime.strptime(doc["retrieved_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    if not timedelta(minutes=-5) <= now - stamp <= EVENTS_MAX_AGE:
+        return {}
+    out: dict[str, list[list[Any]]] = {}
+    for e in sorted(doc["events"], key=lambda e: str(e["published_on"]), reverse=True):
+        rows = out.setdefault(str(e["symbol"]).upper(), [])
+        if len(rows) < EVENTS_PER_NAME and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(e["published_on"])):
+            rows.append([e["published_on"], str(e["headline_zh"])[:40], edgar_path(e.get("source_url")), 1 if e.get("status") == "PRIMARY_REVIEWED" else 0])
+    return out
+
+
+def actions(root: Path, now: datetime) -> dict[str, list[Any]]:
+    """{SYMBOL: [kind, status, expected close | None, counterpart symbol, edgar path | None]} of the reviewed corporate-action registry (public_notes: both parties)."""
+    import corporate_actions as ca
+    notes = ca.public_notes(ca.load_actions(root / "config" / "corporate-actions-v1.json", today=now.date()), asof=now.date())
+    out: dict[str, list[Any]] = {}
+    for symbol, n in notes.items():
+        peer = n.get("acquirer_symbol") or n.get("related_symbol")   # merger note, else distribution note
+        other = peer if symbol == n["target_symbol"] else n["target_symbol"]
+        out[symbol.upper()] = [str(n["kind"]), str(n["status"]), n.get("expected_close") or n.get("distribution_date"), str(other), edgar_path(n.get("source_url"))]
+    return out
+
+
+def deep_cards(root: Path, now: datetime, tickers: list[str]) -> dict[str, dict[str, Any]]:
+    """{TICKER: dc} for the given tickers; a source that cannot be read leaves its key out (named nowhere, claimed nowhere). Never raises."""
+    sources: list[tuple[str, Any]] = [("ly", layers), ("f13", f13), ("ev", events), ("ca", actions)]
+    sources += _filing_sources()
+    parts: dict[str, dict[str, Any]] = {}
+    for key, fn in sources:
+        try:
+            parts[key] = fn(root, now)
+        except Exception:
+            parts[key] = {}
+    out: dict[str, dict[str, Any]] = {}
+    for t in tickers:
+        t = t.upper()
+        dc = {k: parts[k][t] for k, _ in sources if parts.get(k, {}).get(t)}
+        if dc:
+            out[t] = dc
+    return out
+
+
+def _filing_sources() -> list[tuple[str, Any]]:
+    return []
+

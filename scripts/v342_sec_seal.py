@@ -11,6 +11,7 @@ import v345_collect as offslot
 import v345_view_models as vm_builder
 import v342_cadence as cadence
 import v347_seal_blocks as blocks347
+import v349_seal_blocks as blocks349
 def sha(data:bytes):return hashlib.sha256(data).hexdigest()
 def jd(x):return json.dumps(x,ensure_ascii=False,separators=(",",":"),allow_nan=False)
 OPTIONS_FILE=SCRATCH/"data/v342-options/market_quotes_options.json"
@@ -147,7 +148,7 @@ def nonus_lookup(report):
         return t13.build([str(row["ticker"]) for row in report["universe"]],identity,json.loads((SCRATCH/"config/serenity-ticker-map-v1.json").read_text(encoding="utf-8")))
     except Exception:
         return None
-def view_model_lazy(report,option_bodies,ladders=None,extras=None,quotes=None,lookup=None):
+def view_model_lazy(report,option_bodies,ladders=None,extras=None,quotes=None,lookup=None,deep=None):
     """Seal-time pre-joined Top20 + company card view models (<= 100 KB each), or {} (never blocks SEC core)."""
     try:
         zh={}
@@ -170,6 +171,7 @@ def view_model_lazy(report,option_bodies,ladders=None,extras=None,quotes=None,lo
             extras=extras,
             quotes=quotes,
             lookup=lookup,
+            deep=deep,
         )
     except Exception:
         return {}
@@ -240,7 +242,8 @@ def main():
     extras={**({} if l13f is None else {"l13f":l13f}),**({} if rot is None else {"rot":rot})}
     quotes=vm_builder.quote_map(prices,[str(row["ticker"]) for row in report["universe"]],utc) if cadence.v346_flag("V346_SEAL_PRICES") else None   # v3.4.8: sealed T05 quote per Top20 row and company card (additive; a v3.4.7 Worker ignores it and shows NO_QUOTE)
     lookup=nonus_lookup(report) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.4.8 T13: reviewed non-US identity rows inside the company blob (no new blob)
-    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices),extras,quotes,lookup)
+    deep=blocks349.deep_cards(SCRATCH,utc,[str(row["ticker"]) for row in report["universe"]]) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.4.9 T12: sourced deep-card block per company (additive, same blob, dropped first)
+    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices),extras,quotes,lookup,deep)
     price_blobs=price_lazy(utc,doc=prices) if cadence.v346_flag("V346_SEAL_PRICES") else {}
     lazy={**opt_lazy,**vm_lazy,**price_blobs}
     primary,count=write_run(report,data,utc,lazy)
