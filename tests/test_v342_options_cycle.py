@@ -154,6 +154,26 @@ class BlobCapAndBoundsTests(SealPlanTests):
         doc["options"] = {"SIVE.ST": {"pad": "x" * 150_000}}
         self.assertEqual(self._shard_lazy(doc), {})
 
+    def test_cycle_accepts_options_view_models_and_prices_and_rejects_one_more(self):
+        # F1: 4 option blobs + 2 view models + price shards must pass valid_plan; the cap is the cadence constant, not a literal
+        lazy = {"v213:options:v2": OPT, "v213:options:v2:s1": OPT.replace("AAOI", "AMD"), "v213:options:v2:s2": OPT.replace("AAOI", "MU"),
+                "v213:options-coverage:v1": COV, "v213:vm:top20:v1": "{\"a\":1}", "v213:vm:company:v1": "{\"a\":2}"}
+        for n, market in enumerate(cadence.PRICE_MARKETS):
+            lazy[f"v213:prices:v1:{market}"] = json.dumps({"schema": "v213-prices-v1", "market": market})
+            blobs = len(lazy)
+            directory, objects, pointer, count = self.run_dir(dict(lazy), salt=f"px{n}")
+            if n < 6:
+                continue                                   # fewer than 7 price shards is covered by the 7 and 9 cases
+            plan = products.write_plan(objects, pointer, {}, self.now, attempts=3)
+            self.assertEqual(plan["counts"]["market"], blobs * cadence.RETRY_ATTEMPTS)
+            self.assertLessEqual(plan["counts"]["market"], cycle.MARKET_PUTS_MAX)
+            self.assertEqual(cycle.valid_plan(directory)[2], 48, (n, blobs))       # 7, 8 and all 9 price shards: accepted
+        self.assertEqual(blobs, cadence.CYCLE_BLOBS_MAX)
+        lazy["v213:vm:company:v1:s1"] = "{\"a\":3}"                                    # the 16th blob
+        directory, *_ = self.run_dir(lazy, salt="over")
+        with self.assertRaises(cycle.CycleDenied):
+            cycle.valid_plan(directory)
+
     def test_blob_ledger_and_plan_for_four_option_blobs_stay_inside_the_day_cap(self):
         lazy = {"v213:options:v2": OPT, "v213:options:v2:s1": OPT.replace("AAOI", "AMD"), "v213:options:v2:s2": OPT.replace("AAOI", "MU"),
                 "v213:options-coverage:v1": COV}
@@ -182,10 +202,10 @@ class BlobCapAndBoundsTests(SealPlanTests):
         self.assertTrue(all(0 < v < 4000 for v in sizes.values()))
 
     def test_worst_case_17_object_day_stays_inside_every_bound(self):
-        # retry-inclusive worst case per cycle: ranking 16 x 3 = 48, non-ranking blobs 6 x 3 = 18 (4 options + 2 view models) -> 66 launches
+        # retry-inclusive worst case per cycle: ranking 16 x 3 = 48, non-ranking blobs 15 x 3 = 45 (4 options + 2 view models + 9 prices) -> 93 launches
         per_cycle = cadence.RANKING_PUTS_PER_CYCLE + cycle.MARKET_PUTS_MAX
-        self.assertEqual((cadence.RANKING_PUTS_PER_CYCLE, cycle.MARKET_PUTS_MAX, per_cycle, cadence.PUTS_PER_CYCLE), (48, 18, 66, 66))
-        self.assertLessEqual(3 * per_cycle, pl.DAY_CAP)                       # 198 <= 600 UTC-day PUT ledger cap
+        self.assertEqual((cadence.RANKING_PUTS_PER_CYCLE, cycle.MARKET_PUTS_MAX, per_cycle, cadence.PUTS_PER_CYCLE), (48, 45, 93, 93))
+        self.assertLessEqual(3 * per_cycle, pl.DAY_CAP)                       # 279 <= 600 UTC-day PUT ledger cap
         self.assertLessEqual(cadence.RANKING_WORST + cadence.OTHER_PARTITIONS_WORST, cadence.ACCOUNT_CEILING)   # 240 + 600 = 840 <= 950
         self.assertLessEqual(cadence.RANKING_WORST + 3 * cycle.MARKET_PUTS_MAX, cadence.ACCOUNT_CEILING)
         with TemporaryDirectory() as tmp:

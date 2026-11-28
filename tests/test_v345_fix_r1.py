@@ -213,7 +213,7 @@ class F2CadenceRollbackTests(SandboxBase):
         now = datetime(2026, 11, 28, 1, 3, tzinfo=timezone.utc)
         decision, _ = cadence.admit(state, now, "scheduled", commit=True)
         self.assertEqual(decision, "ADMITTED_RESERVED")
-        self.assertEqual(json.loads(state.read_text())["reserved_tries"], 66)
+        self.assertEqual(json.loads(state.read_text())["reserved_tries"], cadence.PUTS_PER_CYCLE)
         self.assertFalse(v344_cadence_ok(state, now))               # the P2: CADENCE_LEDGER_INVALID under v3.4.4
         self.assertEqual(rb.normalize_cadence(policy, state, now), "REWRITTEN")
         self.assertEqual(json.loads(state.read_text())["reserved_tries"], 60)

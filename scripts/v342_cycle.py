@@ -43,7 +43,7 @@ import time
 ROOT=Path(__file__).resolve().parents[1]
 RUN_ID=re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{12}$")
 OPTION_BLOBS_MAX=cadence.OPTION_BLOBS            # up to three options shards plus the coverage object
-CYCLE_BLOBS_MAX=cadence.CYCLE_BLOBS_MAX          # active non-ranking blobs per cycle (options + view models)
+CYCLE_BLOBS_MAX=cadence.CYCLE_BLOBS_MAX          # active non-ranking blobs per cycle (options + view models + price shards)
 MARKET_PUTS_MAX=cadence.MARKET_PUTS_PER_CYCLE    # non-ranking blobs, retry inclusive (market/other partition)
 OPTIONS_STEP_SECONDS=1320
 # Hard slot time budget (V343-R2). The scheduled task limit is 55 min (3300 s); refresh (600 s) + options (1320 s) +

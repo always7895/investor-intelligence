@@ -7,8 +7,8 @@ ranking_write_policy module (lock + safe path) from a scripts directory (the res
   put-ledger.json  v3.4.5 may have migrated cap 240 -> 600 (v342_put_ledger._migrate_cap_once). v3.4.4 _load requires
                    cap == 240 and used <= 240, so the ledger is rewritten under ITS lock: cap 240, used = min(used, 240), same
                    utc_day, atomic write; the 600 file is kept as put-ledger.json.cap-600.<utc_day>.bak.
-  cadence-state    v3.4.5 reserves 66 tries per slot; v3.4.4 read_state accepts only spent*60 or spent*48 on the same UTC day.
-                   A same-day state with spent*66 is rewritten to spent*60 under the cadence lock (normally the file comes back
+  cadence-state    v3.4.5 reserves 66 tries per slot (v3.4.6: 93); v3.4.4 read_state accepts only spent*60 or spent*48 on the same UTC day.
+                   A same-day state with spent*66 or spent*93 is rewritten to spent*60 under the cadence lock (normally the file comes back
                    byte-exact from the pre-install runtime backup and this finds nothing to do).
 Output: one JSON line {"ledger": ..., "cadence": ...}. Exit 0 ok, 1 could not write (rerun), never prints paths.
 """
@@ -29,6 +29,7 @@ V345_CAP = 600
 MAX_BYTES = 1024
 V344_TRIES_PER_SLOT = 60
 V345_TRIES_PER_SLOT = 66
+V346_TRIES_PER_SLOT = 93      # v3.4.6 adds the price shards (cadence.PUTS_PER_CYCLE)
 UTC_SLOTS = (1, 9, 17)
 
 
@@ -124,7 +125,7 @@ def normalize_cadence(policy, path: Path, now: datetime) -> str:
         if state["utc_day"] != today:
             return "UNCHANGED"        # v3.4.4 only checks reserved_tries for the current UTC day
         spent = len(state["scheduled_slots"]) + state["recovery_count"]
-        if state["reserved_tries"] != spent * V345_TRIES_PER_SLOT:
+        if state["reserved_tries"] not in (spent * V345_TRIES_PER_SLOT, spent * V346_TRIES_PER_SLOT):
             return "UNCHANGED"
         state["reserved_tries"] = spent * V344_TRIES_PER_SLOT
         _write_atomic(policy, path, json.dumps(state, sort_keys=True, separators=(",", ":")).encode("utf-8"))

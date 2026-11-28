@@ -132,7 +132,7 @@ LEDGER_V345_CAP = 600
 # blob:v1:, estimate_blobs partition) = 18 PUTs; v342_cadence.PUTS_PER_CYCLE = 48 ranking + 18 market/other = 66 retry-inclusive reserved tries.
 VIEW_MODEL_BLOBS = 2
 FIRST_CYCLE_PUTS = 16 + VIEW_MODEL_BLOBS
-RESERVED_TRIES_PER_SLOT = 66
+RESERVED_TRIES_PER_SLOT = 93      # v3.4.6: 48 ranking + 45 market (4 options, 2 view models, 9 prices)
 LEDGER_V344_CAP = 240
 _BAK_RE = re.compile(r"^put-ledger\.json\.cap-(240|600)\.\d{4}-\d{2}-\d{2}\.bak$")
 

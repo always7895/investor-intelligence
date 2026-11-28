@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import publish_sealed_snapshot as pub  # noqa: E402
 import v342_cadence as c  # noqa: E402
+import v342_cycle as cycle  # noqa: E402
 
 PLAN_CAP = 750
 RENDER_CHECK_PUTS_PER_CALL = 1                       # signed /v213/admin/render-check writes one admin nonce (owner-run, unscheduled)
@@ -17,10 +18,11 @@ LEOPOLD_PUTS = c.NAMED_PARTITIONS_WORST["leopold_13f"]
 
 
 def project_day(*, prices: bool, weekly_identity: bool) -> int:
-    """Retry-inclusive worst case for one UTC day: every slot launches every enabled partition at full retry count."""
-    per_cycle = c.RANKING_PUTS_PER_CYCLE + c.MARKET_PUTS_PER_CYCLE          # ranking + options + view models
-    if prices:                                                              # T05: one lazy blob per price market
-        per_cycle += len(pub.PRICE_MARKETS) * c.RETRY_ATTEMPTS
+    """Retry-inclusive worst case for one UTC day: every slot launches every partition the cycle admits at full retry count.
+    Uses the SAME constants v342_cycle.valid_plan enforces (CYCLE_BLOBS_MAX / MARKET_PUTS_MAX), so a plan the cycle would reject cannot pass here."""
+    per_cycle = c.RANKING_PUTS_PER_CYCLE + cycle.MARKET_PUTS_MAX
+    if not prices:
+        per_cycle -= c.PRICE_PUTS_PER_CYCLE
     return c.SCHEDULED_MAX * per_cycle + (IDENTITY_REFRESH_PUTS if weekly_identity else 0) + LEOPOLD_PUTS
 
 
@@ -43,6 +45,16 @@ class KvBudget(unittest.TestCase):
         # an owner-run dry run adds 1 PUT/call; even 10 calls on the worst day stay below the ledger cap
         worst = project_day(prices=True, weekly_identity=True)
         self.assertLessEqual(worst + 10 * RENDER_CHECK_PUTS_PER_CALL, c.PUT_LEDGER_CAP)
+
+    def test_budget_and_cycle_cap_agree(self):
+        # the largest object set the seal can produce (15 + options + view models + one blob per price market) is admitted by the cycle
+        blobs = c.OPTION_BLOBS + c.VIEW_MODEL_BLOBS + len(pub.PRICE_MARKETS)
+        self.assertEqual(cycle.CYCLE_BLOBS_MAX, blobs)
+        self.assertEqual(cycle.MARKET_PUTS_MAX, blobs * c.RETRY_ATTEMPTS)
+        self.assertGreaterEqual(c.NAMED_PARTITIONS_WORST["market_prices"], (c.SCHEDULED_MAX + c.RECOVERY_MAX) * len(pub.PRICE_MARKETS) * c.RETRY_ATTEMPTS)
+        self.assertEqual(c.PRICE_MARKETS, pub.PRICE_MARKETS)
+        import build_t05_prices_fx as t05
+        self.assertEqual(tuple(t05.COMPATIBLE_PRICE_MARKETS), c.PRICE_MARKETS)
 
     def test_canada_price_market_is_counted(self):
         self.assertIn("CANADA", pub.PRICE_MARKETS)

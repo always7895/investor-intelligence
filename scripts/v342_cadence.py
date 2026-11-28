@@ -27,41 +27,45 @@ OPTION_BLOBS=4                             # up to three options shards plus the
 VIEW_MODEL_BLOBS=2                         # v3.4.5 seal-time pre-joined Top20 + company card view models (estimate_blobs partition)
 V346_SEAL_FLAGS=("V346_SEAL_LADDERS","V346_SEAL_PRICES")   # v3.4.6: ON by default; env =0 disables (both must be 0 before a Worker rollback to v3.4.5)
 def v346_flag(name):return os.environ.get(name,"1")!="0"
-CYCLE_BLOBS_MAX=OPTION_BLOBS+VIEW_MODEL_BLOBS
-# ONE constant source for every per-cycle PUT figure (T02 / v3.4.5):
+PRICE_MARKETS=("US","TAIWAN","SWEDEN","EUROPE","JAPAN","KOREA","UK","HK","CANADA")   # T05 lazy price shards (one blob per market); the one source
+PRICE_BLOBS=len(PRICE_MARKETS)             # v3.4.6 seal-time price shards (market_prices partition)
+CYCLE_BLOBS_MAX=OPTION_BLOBS+VIEW_MODEL_BLOBS+PRICE_BLOBS
+# ONE constant source for every per-cycle PUT figure (T02 / v3.4.5, v3.4.6 adds the price shards):
 # - ranking: 16 objects x 3 tries = 48
-# - active non-ranking blobs per cycle: 4 options (12) + 2 view models (6) = 18
-# - total per cycle: 66 retry-inclusive launches (22 normal PUTs, fewer with blob reuse).
+# - active non-ranking blobs per cycle: 4 options (12) + 2 view models (6) + 9 price shards (27) = 45
+# - total per cycle: 93 retry-inclusive launches (v3.4.5: 66; at most 29 normal PUTs, fewer with blob reuse).
 RANKING_PUTS_PER_CYCLE=(EAGER_KEYS+SEAL_KEYS+POINTER_KEYS)*RETRY_ATTEMPTS
 OPTION_PUTS_PER_CYCLE=OPTION_BLOBS*RETRY_ATTEMPTS
 VIEW_MODEL_PUTS_PER_CYCLE=VIEW_MODEL_BLOBS*RETRY_ATTEMPTS
+PRICE_PUTS_PER_CYCLE=PRICE_BLOBS*RETRY_ATTEMPTS
 MARKET_PUTS_PER_CYCLE=CYCLE_BLOBS_MAX*RETRY_ATTEMPTS
 PUTS_PER_CYCLE=RANKING_PUTS_PER_CYCLE+MARKET_PUTS_PER_CYCLE
-LEGACY_PUTS_PER_CYCLE=(48,60)              # v3.4.2 (48) and v3.4.3/v3.4.4 (60) same-day lift compatibility
+LEGACY_PUTS_PER_CYCLE=(48,60,66)           # v3.4.2 (48), v3.4.3/v3.4.4 (60) and v3.4.5 (66) same-day lift compatibility
 RANKING_WORST=(SCHEDULED_MAX+RECOVERY_MAX)*RANKING_PUTS_PER_CYCLE   # ranking partition only (240 <= 400)
 RESERVED_WORST=(SCHEDULED_MAX+RECOVERY_MAX)*PUTS_PER_CYCLE           # reserved_tries ceiling (all partitions)
 # T02 re-partition: move the previously opaque OTHER_PARTITIONS_WORST (600) into named daily partitions
 # inside the unchanged B8.2 600 market/other budget (ACCOUNT_WORST = 240 + 600 = 840, MARGIN = 110 for friends).
 NAMED_PARTITIONS_WORST={
- "options":90,                             # current 4 blobs (60/5 cycles) + 30 headroom for T17 global options
- "market_prices":120,                      # 8 regional price shards x 3 tries = 24/cycle x 5 cycles
+ "options":75,                             # current 4 blobs (60/5 cycles) + 15 headroom for T17 global options
+ "market_prices":135,                      # 9 regional price shards (incl. CANADA) x 3 tries = 27/cycle x 5 cycles
  "estimate_blobs":150,                     # view models + bottleneck v3 + guidance binding + scorecard (10 blobs/cycle x 3 x 5)
  "identity_shards":195,                    # weekly refresh of 61 shards x 3 tries = 183 (+12 headroom); 0/day on other 6 days via reuse
  "leopold_13f":45,                         # 3 blobs x 3 tries = 9/cycle x 5 cycles (quarterly/weekly, blob-reused)
 }
 OTHER_PARTITIONS_WORST=sum(NAMED_PARTITIONS_WORST.values())          # 600 (0 unallocated)
 # UTC-day PUT ledger cap (v342_put_ledger.DAY_CAP; recovery disabled):
-# Covers v3.4.5 (3x66=198), steady-state v3.4.6-v3.4.9 (369), and weekly identity-refresh day (552; 570 with T17),
+# Covers v3.4.5 (3x66=198), v3.4.6 (3x93=279), steady-state v3.4.6-v3.4.9 (369), and weekly identity-refresh day (552; 570 with T17),
 # staying strictly below DAILY_TARGET_CEILING (800/day) and ACCOUNT_WORST (840/day).
 PUT_LEDGER_CAP=600
 DAILY_TARGET_CEILING=800
 ACCOUNT_WORST=RANKING_WORST+OTHER_PARTITIONS_WORST
 ACCOUNT_CEILING=950
 MARGIN=ACCOUNT_CEILING-ACCOUNT_WORST
-assert (RANKING_PUTS_PER_CYCLE,OPTION_PUTS_PER_CYCLE,VIEW_MODEL_PUTS_PER_CYCLE,MARKET_PUTS_PER_CYCLE,PUTS_PER_CYCLE)==(48,12,6,18,66)
-assert OTHER_PARTITIONS_WORST==600 and RANKING_WORST==240 and ACCOUNT_WORST==840 and MARGIN==110 and RESERVED_WORST==330
+assert (RANKING_PUTS_PER_CYCLE,OPTION_PUTS_PER_CYCLE,VIEW_MODEL_PUTS_PER_CYCLE,PRICE_PUTS_PER_CYCLE,MARKET_PUTS_PER_CYCLE,PUTS_PER_CYCLE)==(48,12,6,27,45,93)
+assert OTHER_PARTITIONS_WORST==600 and RANKING_WORST==240 and ACCOUNT_WORST==840 and MARGIN==110 and RESERVED_WORST==465
 assert ACCOUNT_WORST<=840 and PUT_LEDGER_CAP<DAILY_TARGET_CEILING and PUT_LEDGER_CAP<=ACCOUNT_WORST
 assert SCHEDULED_MAX*PUTS_PER_CYCLE<=PUT_LEDGER_CAP
+assert NAMED_PARTITIONS_WORST["market_prices"]>=(SCHEDULED_MAX+RECOVERY_MAX)*PRICE_PUTS_PER_CYCLE and NAMED_PARTITIONS_WORST["options"]>=(SCHEDULED_MAX+RECOVERY_MAX)*OPTION_PUTS_PER_CYCLE
 assert RANKING_WORST<=400                # original B8.2 ranking partition
 
 class CadenceDenied(ValueError):pass
@@ -123,7 +127,7 @@ def evaluate(state:dict,now:datetime,mode:Literal["scheduled","recovery"],*,sign
   result["recovery_count"]+=1
  else:raise CadenceDenied("MODE_INVALID")
  result["reserved_tries"]+=PUTS_PER_CYCLE
- if result["reserved_tries"]>RESERVED_WORST or result["reserved_tries"]>400:
+ if result["reserved_tries"]>RESERVED_WORST:
   raise CadenceDenied("RANKING_CADENCE_OVER_BUDGET")
  spent=len(result["scheduled_slots"])+result["recovery_count"]
  if spent*RANKING_PUTS_PER_CYCLE+OTHER_PARTITIONS_WORST>ACCOUNT_CEILING-MARGIN:
@@ -166,7 +170,7 @@ def proof()->dict:
   "objects_per_cycle":EAGER_KEYS+SEAL_KEYS+POINTER_KEYS,"retry_attempts":RETRY_ATTEMPTS,
   "retry_inclusive_puts_per_cycle":PUTS_PER_CYCLE,
   "ranking_puts_per_cycle":RANKING_PUTS_PER_CYCLE,"market_option_blob_puts_per_cycle":OPTION_PUTS_PER_CYCLE,
-  "view_model_blob_puts_per_cycle":VIEW_MODEL_PUTS_PER_CYCLE,"market_puts_per_cycle":MARKET_PUTS_PER_CYCLE,
+  "view_model_blob_puts_per_cycle":VIEW_MODEL_PUTS_PER_CYCLE,"price_blob_puts_per_cycle":PRICE_PUTS_PER_CYCLE,"market_puts_per_cycle":MARKET_PUTS_PER_CYCLE,
   "ranking_max_attempts_day":RANKING_WORST,
   "unchanged_ranking_partition_limit":400,
   "unchanged_other_products_partition_limit":OTHER_PARTITIONS_WORST,
