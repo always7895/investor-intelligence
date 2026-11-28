@@ -25,6 +25,8 @@ POINTER_KEYS=1
 RETRY_ATTEMPTS=3
 OPTION_BLOBS=4                             # up to three options shards plus the coverage object (options partition)
 VIEW_MODEL_BLOBS=2                         # v3.4.5 seal-time pre-joined Top20 + company card view models (estimate_blobs partition)
+V346_SEAL_FLAGS=("V346_SEAL_LADDERS","V346_SEAL_PRICES")   # v3.4.6: ON by default; env =0 disables (both must be 0 before a Worker rollback to v3.4.5)
+def v346_flag(name):return os.environ.get(name,"1")!="0"
 CYCLE_BLOBS_MAX=OPTION_BLOBS+VIEW_MODEL_BLOBS
 # ONE constant source for every per-cycle PUT figure (T02 / v3.4.5):
 # - ranking: 16 objects x 3 tries = 48

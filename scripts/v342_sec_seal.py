@@ -9,6 +9,7 @@ OUT=SCRATCH/"data/v342-sec-core/output"
 import publish_sealed_snapshot as pub
 import v345_collect as offslot
 import v345_view_models as vm_builder
+import v342_cadence as cadence
 def sha(data:bytes):return hashlib.sha256(data).hexdigest()
 def jd(x):return json.dumps(x,ensure_ascii=False,separators=(",",":"),allow_nan=False)
 OPTIONS_FILE=SCRATCH/"data/v342-options/market_quotes_options.json"
@@ -72,17 +73,23 @@ def option_lazy(report,now):
         return lazy
     except Exception:
         return {}
-def price_lazy(now,path=None):
-    """T05: {logical key: body} for v213:prices:v1:<MARKET> lazy shards (<= 100 KB each), or {}.
-    Reads only the off-slot cached file (never calls network, never raises, never blocks SEC seal)."""
+def price_doc(now,path=None):
+    """T05 cache document when the provider is admitted and the file exists, else None. Reads only the off-slot file (no network, never raises)."""
     try:
         import build_t05_prices_fx as t05
         import public_prices_provider_gate as pgate
         if not pgate.price_provider_admitted(t05.PROVIDER_ID,SCRATCH,today=now.astimezone(timezone.utc).date()):
-            return {}
+            return None
         target=Path(path) if path is not None else PRICE_CACHE_FILE
-        if not target.is_file():return {}
-        doc=json.loads(target.read_text(encoding="utf-8"))
+        return json.loads(target.read_text(encoding="utf-8")) if target.is_file() else None
+    except Exception:
+        return None
+def price_lazy(now,path=None,doc=None):
+    """T05: {logical key: body} for v213:prices:v1:<MARKET> lazy shards (<= 100 KB each), or {}. Never raises, never blocks SEC seal."""
+    try:
+        import build_t05_prices_fx as t05
+        doc=doc if doc is not None else price_doc(now,path)
+        if doc is None:return {}
         shards,_=t05.build_sealed_price_shards(doc,now,max_bytes=PRICE_BLOB_MAX_BYTES)
         if any(len(b.encode("utf-8"))>PRICE_BLOB_MAX_BYTES for b in shards.values()):return {}
         return shards
@@ -121,13 +128,13 @@ def macro_body(now_stamp):
         return None
     except Exception:
         return None
-def ladder_blocks(now):
-    """v3.4.6 (2b): {ticker: estimate_ladders block} from the fresh off-slot cache, only when V346_SEAL_LADDERS=1 (else {}). Never raises."""
+def ladder_blocks(report,now,prices=None):
+    """v3.4.6: {ticker: estimate_ladders block} built in the slot from already-held data (ladder_inputs), or {} when V346_SEAL_LADDERS=0. Never raises."""
     try:
-        if os.environ.get("V346_SEAL_LADDERS")!="1":return {}
-        cached=offslot.load_fresh_cache(SCRATCH,"estimate_ladders",now)
-        blocks=cached["payload"]["blocks"] if cached else {}
-        return blocks if isinstance(blocks,dict) else {}
+        if not cadence.v346_flag("V346_SEAL_LADDERS"):return {}
+        import estimate_ladders as ladders
+        import ladder_inputs
+        return ladders.build_all(ladder_inputs.build_inputs(report,SCRATCH,now,prices),now.date())["blocks"]
     except Exception:
         return {}
 def view_model_lazy(report,option_bodies,ladders=None):
@@ -214,8 +221,9 @@ def main():
     utc=datetime.now(timezone.utc).replace(microsecond=0)
     data=source.read_bytes()
     opt_lazy=option_lazy(report,utc)
-    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(utc))
-    price_blobs=price_lazy(utc) if os.environ.get("V346_SEAL_PRICES")=="1" else {}
+    prices=price_doc(utc)
+    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices))
+    price_blobs=price_lazy(utc,doc=prices) if cadence.v346_flag("V346_SEAL_PRICES") else {}
     lazy={**opt_lazy,**vm_lazy,**price_blobs}
     primary,count=write_run(report,data,utc,lazy)
     latest={"local_seal_relative":str(primary.relative_to(SCRATCH)),"local_object_count":count,"real_puts":0}

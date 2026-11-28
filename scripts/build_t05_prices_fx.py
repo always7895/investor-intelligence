@@ -795,6 +795,7 @@ def collect_prices_fx(
             "splits": verified_splits,
             **metrics,
             "fx_usd_per_unit": fx_rate,
+            "closes_w": [[d.isoformat(), round(a, 4)] for d, a, _ in bars[::-1][:5 * 104:5][::-1]],  # ~2y weekly, for the P/S band (not sealed)
             "fx_source": fx_entry["source"] if fx_entry else None,
             "price_usd": price_usd,
             **mcap,

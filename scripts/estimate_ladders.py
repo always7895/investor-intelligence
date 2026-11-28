@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 import statistics
 import sys
-from datetime import date, datetime, timezone
+from datetime import date
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -467,23 +467,3 @@ def build_all(inputs: Mapping[str, Mapping[str, Any]], as_of: date) -> dict[str,
         for part in (block["rev"], block["ord"], block["px"]):
             part.pop("_f", None), part.pop("_base", None)
     return {"blocks": blocks, "coverage": coverage}
-
-
-def main(argv: list[str] | None = None) -> int:
-    """Off-slot: read an inputs JSON ({symbol: input}), write data/cache/estimate_ladders/latest.json under --root."""
-    import argparse
-    import json
-    import v345_collect as offslot
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--inputs", required=True)
-    ap.add_argument("--root", default=str(t05.ROOT))
-    args = ap.parse_args(argv)
-    now = datetime.now(timezone.utc).replace(microsecond=0)
-    doc = build_all(json.loads(Path(args.inputs).read_text(encoding="utf-8")), now.date())
-    offslot.write_stamped_cache(Path(args.root), "estimate_ladders", doc, now=now, max_age_hours=24.0)
-    print(json.dumps({"names": len(doc["blocks"]), "coverage": {k: [v["n"], v["N"]] for k, v in doc["coverage"].items()}}))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

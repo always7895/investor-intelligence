@@ -4,9 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import sys
-import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,7 +13,6 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import estimate_ladders as el  # noqa: E402
 import v342_cadence as cadence  # noqa: E402
-import v345_collect as offslot  # noqa: E402
 import v345_view_models as vm  # noqa: E402
 from test_v35_kv_budget import PLAN_CAP, project_day  # noqa: E402
 from test_v346_estimate_ladders import AS_OF, FIXTURE  # noqa: E402
@@ -46,13 +43,6 @@ class CardEmbedding(unittest.TestCase):
     def test_idempotent_seal(self):
         block = el.build_all(FIXTURE, AS_OF)["blocks"]["MU"]
         self.assertEqual(self.blobs({t: block for t in self.tickers()}), self.blobs({t: copy.deepcopy(block) for t in self.tickers()}))
-
-    def test_offslot_cache_roundtrip(self):
-        now = datetime(2026, 11, 28, 6, 0, tzinfo=timezone.utc)
-        with tempfile.TemporaryDirectory() as d:
-            offslot.write_stamped_cache(Path(d), "estimate_ladders", el.build_all(FIXTURE, AS_OF), now=now, max_age_hours=24.0)
-            self.assertEqual(len(offslot.load_fresh_cache(Path(d), "estimate_ladders", now + timedelta(hours=1))["payload"]["blocks"]), 61)
-            self.assertIsNone(offslot.load_fresh_cache(Path(d), "estimate_ladders", now + timedelta(hours=30)))
 
 
 if __name__ == "__main__":

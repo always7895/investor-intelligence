@@ -84,12 +84,23 @@ def _clean_zh(entry: Any) -> list[str] | None:
     return None
 
 
+def compact_estimate(block: dict[str, Any]) -> dict[str, Any]:
+    """The one-line Top20 form of an estimate_ladders block: [level, ccy, 12M] for revenue and orders, [variant, base 12M %] for price (None = no estimate)."""
+    rev, order, px = block.get("rev") or {}, block.get("ord") or {}, block.get("px") or {}
+    return {
+        "rev": [rev["lv"], rev["ccy"], rev["m12"]] if rev.get("lv") else None,
+        "ord": [order["lv"], order["ccy"], order["m12"]] if order.get("lv") else None,
+        "px": [px["v"], px["h12"][1]] if px.get("v") else None,
+    }
+
+
 def build_top20_view_model(
     report: dict[str, Any],
     *,
     report_sha256: str,
     option_index: dict[str, str],
     zh_names: dict[str, list[str]] | None = None,
+    ladders: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     cov = report["coverage"]
     zh_map = zh_names or {}
@@ -112,6 +123,7 @@ def build_top20_view_model(
             "has_option_card": shard is not None,
             "option_shard": shard,
             "name_zh": _clean_zh(zh_map.get(ticker)),
+            **({"est": compact_estimate(ladders[ticker])} if isinstance((ladders or {}).get(ticker), dict) else {}),
         })
     return {
         "schema": VM_TOP20_SCHEMA,
@@ -253,14 +265,18 @@ def build_view_model_lazy(
     try:
         report_sha = _sha256(report_body)
         opt_index = option_shard_index(option_lazy)
-        top20_doc = build_top20_view_model(
-            report,
-            report_sha256=report_sha,
-            option_index=opt_index,
-            zh_names=zh_names,
-        )
-        top20_body = _jd(top20_doc)
-        if len(top20_body.encode("utf-8")) > VM_BLOB_MAX_BYTES:
+        top20_body = ""
+        for rows_ladders in (ladders, None):  # the row estimates are kept only when the blob stays within the limit
+            top20_body = _jd(build_top20_view_model(
+                report,
+                report_sha256=report_sha,
+                option_index=opt_index,
+                zh_names=zh_names,
+                ladders=rows_ladders,
+            ))
+            if len(top20_body.encode("utf-8")) <= VM_BLOB_MAX_BYTES:
+                break
+        else:
             return {}
         company_blobs = build_company_view_models(
             report,
