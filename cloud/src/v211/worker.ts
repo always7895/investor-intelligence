@@ -16,6 +16,7 @@ import { manualOptionQuoteAnswer } from "../manual-options";
 import { handleGlobalEquityLookup } from "../v213/global-equity-lookup";
 import { v342LegacyOptionsAnswer } from "../v213/v342-options-legacy";
 import { V342_HELP_TEXT, V342_NO_FREE_FORM_REPLY } from "../v213/v342-sec-growth";
+import { V352_FREE_FORM_REPLY } from "../v213/v352-ux";
 import { guardedV342FriendDeletion } from "../v213/v342-friend-write-budget";
 import {
   deterministicAnswer,
@@ -92,6 +93,8 @@ export const V211_TOP20_REPORT = Symbol("v213.request-scoped-top20-report");
 export const V342_SEC_CORE = Symbol("v342.sec-only-signed-source-report");
 
 export interface V211Env extends QaEnv, LineEnv, V21AdminEnv, V21BroadcastEnv, FriendQaGateEnv {
+  /** "1" selects the v3.5.2 card design and the plain-Chinese free-text reply; unset or anything else keeps v3.5.1. */
+  V352_UX?: string;
   /** Exactly "all_friends" opens public features and Q&A to every direct-chat friend; anything else is owner-only. */
   V213_LINE_ACCESS_MODE?: string;
   V342_SEC_ONLY_MODE?: string;
@@ -476,7 +479,7 @@ export async function processAuthorizedLineEvent(
       else await replyMessages(env, event.replyToken, options);
       return;
     }
-    await replyText(env, event.replyToken, V342_NO_FREE_FORM_REPLY);
+    await replyText(env, event.replyToken, env.V352_UX === "1" ? V352_FREE_FORM_REPLY : V342_NO_FREE_FORM_REPLY);
     return;
   }
 

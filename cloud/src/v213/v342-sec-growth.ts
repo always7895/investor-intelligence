@@ -11,6 +11,7 @@ import { buildV342CompanyMessages } from "./v342-company-card";
 import { v342OptionCardFor, v342OptionNotCoveredMessage, v342OriginalOptionsSourceStatus } from "./v342-options-legacy";
 import { V342_COMPANY_USAGE_TEXT, V342_HELP_TEXT, V342_RICH_MENU_ACTIONS, buildV342MenuMessages, buildV342SystemStatusMessages } from "./v342-menu";
 import { buildV342Top20FlexMessages } from "./v342-top20-card";
+import { V352_COMPANY_USAGE_TEXT } from "./v352-ux";
 import { loadV342MacroSnapshot, v342MacroLineAnswer } from "./v342-macro";
 import {
   buildCompanyCardFromViewModel, buildTop20FlexFromViewModel,
@@ -64,7 +65,7 @@ export type V342GrowthReport = {
   };
   ranks:V342GrowthRow[];records:V342GrowthRow[];universe:V342UniverseRow[];
 };
-type Env=StorageEnv&{V342_OFFLINE_PREVIEW_ONLY?:string;V213_LINE_PRESENTATION?:string};
+type Env=StorageEnv&{V342_OFFLINE_PREVIEW_ONLY?:string;V213_LINE_PRESENTATION?:string;V352_UX?:string};
 const SHA=/^[0-9a-f]{64}$/;
 const TICKER=/^[A-Z0-9][A-Z0-9.-]{0,14}$/;
 const DAY=/^\d{4}-\d{2}-\d{2}$/;
@@ -175,7 +176,7 @@ export function parseV342SecGrowth(input:unknown):V342GrowthReport|null{
 }
 function pct(v:number):string{return (v*100).toFixed(1)+"%";}
 function usd(v:number):string{return "US$"+Math.round(v).toLocaleString("en-US");}
-function reportLines(report:V342GrowthReport):string[]{
+function reportLines(report:V342GrowthReport,ux=false):string[]{
  const c=report.coverage;
  return [
   "【SEC 財報成長 Top20｜已封存公開研究，非投資建議】",
@@ -184,9 +185,9 @@ function reportLines(report:V342GrowthReport):string[]{
     "｜財報所屬期末："+c.latest_annual_period_end,
   `研究範圍：原 B8.2 ${c.frozen_industry_layer_count} 產業層／${c.screened_symbol_count} 候選，
 SEC 身分 ${c.sec_listing_identity_count}、年度雙申報可驗證 ${c.annual_two_period_sec_bound_count}、Top20 20；不代表整個美國股市。`,
-  "方法：Serenity 原篩選邏輯與 Leopold 13F 保留；SEC-only 無報價 明示方法，非含價原策略。",
-  "價格／股價報酬／市值：無報價（沒有已核准來源）；不提供目標價或預測。",
-  ...report.ranks.map(x=>`${x.rank}. ${x.ticker}｜SEC 成長分 ${x.score.toFixed(2)}｜年度營收 YoY ${pct(x.revenue_yoy)}｜申報 ${x.filed}｜無報價`),
+  ux?"方法：Serenity 原篩選邏輯與 Leopold 13F 保留；只用 SEC 年度財報，不含股價因子。":"方法：Serenity 原篩選邏輯與 Leopold 13F 保留；只用 SEC 財報（不含股價）的明示方法，非含價原策略。",
+  ux?"本文字版不含股價；不提供目標價或預測。":"價格／股價報酬／市值：無報價（沒有已核准來源）；不提供目標價或預測。",
+  ...report.ranks.map(x=>ux?`${x.rank}. ${x.ticker}｜年度營收 YoY ${pct(x.revenue_yoy)}｜申報 ${x.filed}`:`${x.rank}. ${x.ticker}｜SEC 成長分 ${x.score.toFixed(2)}｜年度營收 YoY ${pct(x.revenue_yoy)}｜申報 ${x.filed}｜無報價`),
  ];
 }
 function chunks(lines:string[]):LineOutboundMessage[]{
@@ -200,10 +201,10 @@ function chunks(lines:string[]):LineOutboundMessage[]{
  if(messages.length>5)throw new Error("V342_MESSAGES_EXCEEDED");
  return messages;
 }
-export function buildV342Top20Messages(report:V342GrowthReport):LineOutboundMessage[]{
- return chunks(reportLines(report));
+export function buildV342Top20Messages(report:V342GrowthReport,ux=false):LineOutboundMessage[]{
+ return chunks(reportLines(report,ux));
 }
-export function formatV342Company(report:V342GrowthReport,raw:string):string{
+export function formatV342Company(report:V342GrowthReport,raw:string,ux=false):string{
  const symbol=raw.toUpperCase();
  const row=report.universe.find(x=>x.ticker===symbol);
  if(!row)return "此代碼未出現在本輪原始 13 層 SEC 研究候選名單；不代表其他證券未上市或未成長。";
@@ -212,7 +213,7 @@ export function formatV342Company(report:V342GrowthReport,raw:string):string{
   "無法確認本輪 SEC 美國上市身分；未補造公司財務。";
  const lines=[`【SEC 公司分析｜${symbol}】`,dataTimeText(report.generated_at),`研究狀態：${summary}`,
    `資料基準：${report.coverage.sec_annual_retrieved_at}（擷取時間，非行情日期）`,
-   "股價／已實現報酬：無報價；不提供目標價或預測。"];
+   ux?"本文字版不含股價；不提供目標價或預測。":"股價／已實現報酬：無報價；不提供目標價或預測。"];
  if(row.state==="SEC_10K_TWO_YEAR_BOUND"){
   const rank=report.ranks.find(x=>x.ticker===symbol);
   lines.push("年度營收 YoY："+pct(row.revenue_yoy!),"10-K 申報日："+row.filed,
@@ -222,7 +223,7 @@ export function formatV342Company(report:V342GrowthReport,raw:string):string{
   if(rank)lines.push("本輪研究排名："+rank.rank+"/20",
     "本年度營收："+usd(rank.annual_revenue_usd),
     "上一年度營收："+usd(rank.prior_annual_revenue_usd),
-    "原篩選層："+rank.original_layer,"SEC-only 無報價 分數："+rank.score.toFixed(2));
+    "原篩選層："+rank.original_layer,...(ux?[]:["SEC 財報（不含股價）分數："+rank.score.toFixed(2)]));
   else lines.push("本輪未進入 Top20；不能推論公司營收為零。");
  }else lines.push("缺資料≠零成長；不產生推測訂單或價格。");
  lines.push("不包含本期權利金／歷史價格；原期權卡片仍依 B8.2 封存來源與時效獨立判斷。");
@@ -272,6 +273,9 @@ export async function readV342Sealed(env:Env):Promise<V342GrowthReport|null>{
    !hasSealedManifestObject(view,"v213:top20-report:latest"))return null;
  return parseV342SecGrowth(await view.json(["v213:top20-report:latest"]));
 }
+/** V352_UX=1 selects the v3.5.2 card design and score-free text (default OFF: the v3.5.1 cards and texts, byte for byte). */
+const uxOn=(env:Env)=>env.V352_UX==="1";
+const uxOf=(env:Env)=>uxOn(env)?{}:undefined;
 /** v3.4.8 T13: a typed symbol, cashtag or company word of the reviewed non-US lookup: the sealed card when the name is covered, else its identity text. */
 async function v342LookupAnswer(view:PublicSnapshotView,token:string,now:number):Promise<LineOutboundMessage[]|null>{
  const hit=await loadSealedLookup(view,token,now).catch(()=>null);
@@ -290,7 +294,7 @@ async function v342BareTickerAnswer(env:Env,ticker:string,typed:string):Promise<
  let options:LineOutboundMessage[]|null=null;
  try{options=await v342OptionCardFor(env,ticker);}catch{options=null;}
  if(vmHit){
-  const company=buildCompanyCardFromViewModel(vmHit.shard,ticker,{hasOptionCard:options!=null});
+  const company=buildCompanyCardFromViewModel(vmHit.shard,ticker,{hasOptionCard:options!=null,ux:uxOf(env)});
   let notCovered:LineOutboundMessage|null=null;
   if(!options){try{notCovered=await v342OptionNotCoveredMessage(env,ticker);}catch{notCovered=null;}}
   const messages=[...(company??[]),...(options??[]),...(notCovered?[notCovered]:[])];
@@ -302,7 +306,7 @@ async function v342BareTickerAnswer(env:Env,ticker:string,typed:string):Promise<
  const fresh=doc!=null&&Date.parse(doc.generated_at)<=now+300000&&Date.parse(doc.generated_at)>=now-14*3600000;
  const inUniverse=fresh&&doc!.universe.some(x=>x.ticker===ticker);
  if(!inUniverse&&!options){const reason=unknownSymbolReason(typed);return reason?[{type:"text",text:reason}]:null;}
- const company=inUniverse?buildV342CompanyMessages(doc!,ticker,{hasOptionCard:options!=null}):null;
+ const company=inUniverse?(uxOn(env)?[{type:"text",text:formatV342Company(doc!,ticker,true)} as LineOutboundMessage]:buildV342CompanyMessages(doc!,ticker,{hasOptionCard:options!=null})):null;
  let notCovered:LineOutboundMessage|null=null;
  if(inUniverse&&!options){try{notCovered=await v342OptionNotCoveredMessage(env,ticker);}catch{notCovered=null;}}
  const messages=[...(company??[]),...(options??[]),...(notCovered?[notCovered]:[])];
@@ -338,17 +342,17 @@ export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineO
  if(!action)return null;
  if(action.kind==="menu")return buildV342MenuMessages(Boolean(action.text||env.V213_LINE_PRESENTATION==="text"));
  if(action.kind==="system-status")return v342SystemStatusAnswer(env,Boolean(action.text||env.V213_LINE_PRESENTATION==="text"));
- if(action.kind==="company-usage")return V342_COMPANY_USAGE_TEXT;
+ if(action.kind==="company-usage")return uxOn(env)?V352_COMPANY_USAGE_TEXT:V342_COMPANY_USAGE_TEXT;
  if(action.kind==="bare")return v342BareTickerAnswer(env,action.ticker!,query.normalized.trim());
  if(action.kind==="top20"){
   if(!action.text&&env.V213_LINE_PRESENTATION!=="text"){
    const view=await pinPublicSnapshot(env);
    const vm=await loadSealedTop20ViewModel(view,Date.now()).catch(()=>null);
-   if(vm){try{return buildTop20FlexFromViewModel(vm);}catch(error){console.error("TOP20_VM_RENDER_FAILED_LEGACY_FALLBACK",error instanceof Error?error.message:String(error));/* last resort: the legacy report */}}
+   if(vm){try{return buildTop20FlexFromViewModel(vm,{ux:uxOf(env)});}catch(error){console.error("TOP20_VM_RENDER_FAILED_LEGACY_FALLBACK",error instanceof Error?error.message:String(error));/* last resort: the legacy report */}}
   }
   const doc=await readFreshV342Report(env);
   if(!doc)return MISSING_TEXT;
-  if(action.text||env.V213_LINE_PRESENTATION==="text")return buildV342Top20Messages(doc);
+  if(action.text||env.V213_LINE_PRESENTATION==="text"||uxOn(env))return buildV342Top20Messages(doc,uxOn(env));   // V352_UX: the legacy flex shows the score, so its fallback is the score-free text
   // Flex is the answer; the text chunks stay only as the fallback when the Flex messages cannot be built.
   try{return buildV342Top20FlexMessages(doc);}catch{return buildV342Top20Messages(doc);}
  }
@@ -357,7 +361,7 @@ export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineO
   const vmHit=await loadSealedCompanyViewModelFor(view,action.ticker!,Date.now()).catch(()=>null);
   if(vmHit){
    const options=await v342OptionCardFor(env,action.ticker!).catch(()=>null);
-   const built=buildCompanyCardFromViewModel(vmHit.shard,action.ticker!,{hasOptionCard:options!=null});
+   const built=buildCompanyCardFromViewModel(vmHit.shard,action.ticker!,{hasOptionCard:options!=null,ux:uxOf(env)});
    if(built)return built;
   }
   const looked=await v342LookupAnswer(view,action.ticker!,Date.now());
@@ -366,5 +370,6 @@ export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineO
  const doc=await readFreshV342Report(env);
  if(!doc)return MISSING_TEXT;
  const options=await v342OptionCardFor(env,action.ticker!).catch(()=>null);
+ if(uxOn(env))return formatV342Company(doc,action.ticker!,true);
  return buildV342CompanyMessages(doc,action.ticker!,{hasOptionCard:options!=null})??formatV342Company(doc,action.ticker!);
 }
