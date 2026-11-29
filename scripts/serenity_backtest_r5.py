@@ -98,9 +98,11 @@ def row_states(row: dict[str, Any], cfg: dict[str, Any], cut: float | None) -> d
 
 
 # ---------------------------------------------------------------------------------------------------------------- outcomes
-def outcome_values(rows: list[dict[str, Any]], outcome: str, treatment: str, cfg: dict[str, Any], last_price: str) -> dict[int, float]:
+def outcome_values(rows: list[dict[str, Any]], outcome: str, treatment: str, cfg: dict[str, Any], last_price: str, run_on: str | None = None) -> dict[int, float]:
     """{row index: y}. A row is in the sample only when its whole horizon has elapsed for everyone (as-of + horizon <= `last_price`, the last price date of the run): a failure inside a
-    horizon that is still open must not enter early while its survivors cannot (R25 P2-01). Terminal inside the horizon: FAIL = -1.0 (PRIMARY only), every other terminal class (and every terminal in SENSITIVITY) = no value. Price outcomes are the
+    horizon that is still open must not enter early while its survivors cannot (R25 P2-01). The revenue outcome is read from a filing, not a price: it matures `protocol.revenue_filing_lag_days` after as-of + 365 days
+    (the forward 10-Q / 10-K is on file by then; `run_on`, default `last_price`). Terminal inside the horizon: FAIL = -1.0 on the PRICE outcomes in PRIMARY only (a failed company has no revenue growth to score: REV4Q
+    leaves it out and the receipt counts it), every other terminal class (and every terminal in SENSITIVITY) = no value. Price outcomes are the
     winsorised total return minus the equal-weight mean of the eligible rows of the same quarter bucket (that mean includes the -100 % names in PRIMARY)."""
     field, days = OUTCOMES[outcome]
     lo, hi = cfg["protocol"]["winsor"]
@@ -108,11 +110,12 @@ def outcome_values(rows: list[dict[str, Any]], outcome: str, treatment: str, cfg
     for i, row in enumerate(rows):
         if outcome != "REV4Q" and not row["elig"]:
             continue
-        if (date.fromisoformat(row["asof"]) + timedelta(days=days)).isoformat() > last_price:
+        lag = cfg["protocol"]["revenue_filing_lag_days"] if outcome == "REV4Q" else 0
+        if (date.fromisoformat(row["asof"]) + timedelta(days=days + lag)).isoformat() > ((run_on or last_price) if outcome == "REV4Q" else last_price):
             continue
         td = row.get("td")
         if row.get("tc") and td and row["asof"] < td <= (date.fromisoformat(row["asof"]) + timedelta(days=days)).isoformat():
-            if row["tc"] == "FAIL" and treatment == "PRIMARY":
+            if row["tc"] == "FAIL" and treatment == "PRIMARY" and outcome != "REV4Q":
                 raw[i] = -1.0
         elif row.get(field) is not None:
             raw[i] = max(lo, min(hi, row[field]))
@@ -221,13 +224,13 @@ def _signed(period: dict[str, Any], expect: str) -> bool:
     return period["mean_spread"] is not None and period["mean_spread"] * (1 if expect == "higher" else -1) > 0
 
 
-def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str, *, settle_complete: bool = True, unplaced_endings: int = 0) -> dict[str, Any]:
+def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str, *, settle_complete: bool = True, unplaced_endings: int = 0, run_on: str | None = None) -> dict[str, Any]:
     """{"rules": {id: verdict block}, "extra_lines": {...}, "counts", "capture", "rows"}. Deterministic."""
     proto = cfg["protocol"]
     cuts = capture_cuts(rows, cfg)
     states = [row_states(r, cfg, cut) for r, cut in zip(rows, row_cuts(rows, cfg))]
     tested = [(r["id"], r["expect"], r["status"]) for r in cfg["rules"] if r["status"] in SCORED] + [(i, cfg["extra_lines"][i]["expect"], "LINE") for i in (CAPTURE, H6)]
-    ys = {(o, t): outcome_values(rows, o, t, cfg, last_price) for o in OUTCOMES for t in TREATMENTS}
+    ys = {(o, t): outcome_values(rows, o, t, cfg, last_price, run_on) for o in OUTCOMES for t in TREATMENTS}
     results: dict[str, dict[str, Any]] = {}
     for rid, expect, _ in tested:
         groups = [s.get(rid) for s in states]
@@ -284,6 +287,8 @@ def terminal_coverage(rows: list[dict[str, Any]], cfg: dict[str, Any], last_pric
                         "SENSITIVITY": {"terminal_rows_excluded": len(done)}, "unclassified_endings": len(unknown), "unplaced_endings": unplaced_endings,
                         "failure_coverage": None if share is None else round(share, 4), "floor": floor, "gate_required": required, "min_failure_rows": gate["min_failure_rows"],
                         "settle_complete": settle_complete, "ok": reason is None, "reason": reason}
+    out["REV4Q"] = {"failure_rows_left_out": sum(r.get("tc") == "FAIL" and bool(r.get("td")) and r["asof"] < r["td"] <= (date.fromisoformat(r["asof"]) + timedelta(days=365)).isoformat() for r in rows),
+                    "note": "a failed company has no four-quarter revenue growth to score: left out of REV4Q (the price outcomes carry the -100 %)"}
     return out
 
 
@@ -322,7 +327,7 @@ def risk_flags(back: dict[str, Any], cfg: dict[str, Any]) -> dict[str, str]:
 
 def build_receipt(rows: list[dict[str, Any]], cfg: dict[str, Any], meta: dict[str, Any], run_on: str, config_sha: str, last_price: str) -> dict[str, Any]:
     back = run_backtest(rows, cfg, last_price, settle_complete=bool(meta.get("settle", {}).get("complete", True)),
-                        unplaced_endings=int(meta.get("build_counts", {}).get("terminal_candidates_unplaced", 0)))
+                        unplaced_endings=int(meta.get("build_counts", {}).get("terminal_candidates_unplaced", 0)), run_on=run_on)
     every = {**back["rules"], **back["extra_lines"]}
     ids = lambda name: sorted(rid for rid, v in every.items() if v["verdict"] == name)  # noqa: E731
     return {

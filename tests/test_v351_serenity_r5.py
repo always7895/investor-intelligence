@@ -217,6 +217,21 @@ class OutcomeTests(unittest.TestCase):
         self.assertAlmostEqual(s.forward(date(2026, 5, 29), 182), 0.2, places=9)                   # ends 2026-11-27, the last bar itself
 
 
+class RevenueOutcomeTests(unittest.TestCase):
+    def test_r26_p3_a_a_failure_gets_no_revenue_value_and_the_revenue_horizon_matures_by_the_filing_calendar(self):
+        cfg = rows5.load_config()
+        rows = [{"cik": 1, "asof": "2025-03-03", "q": "2025-03-31", "elig": True, "rev": 0.4, "r6": 0.1, "tc": None, "td": None},
+                {"cik": 2, "asof": "2025-03-03", "q": "2025-03-31", "elig": True, "rev": None, "r6": None, "tc": "FAIL", "td": "2025-09-01"},
+                {"cik": 3, "asof": "2025-12-01", "q": "2025-12-31", "elig": True, "rev": 0.3, "r6": 0.1, "tc": None, "td": None}]
+        rev = bt5.outcome_values(rows, "REV4Q", "PRIMARY", cfg, "2026-11-27", "2026-11-27")
+        self.assertEqual(sorted(rev), [0])                                                          # the failure is left out; row 2: as-of + 365 + 100 d = 2027-03-11 is after the run
+        price = bt5.outcome_values(rows, "EXC6M", "PRIMARY", cfg, "2026-11-27")
+        self.assertIn(1, price)                                                                     # ... but its -100 % stays on the price outcome
+        self.assertEqual(sorted(bt5.outcome_values(rows, "REV4Q", "PRIMARY", cfg, "2026-11-27", "2027-03-11")), [0, 2])   # the later filing is on file: the survivor enters, symmetric
+        cov = bt5.terminal_coverage(rows, cfg, "2026-11-27")
+        self.assertEqual(cov["REV4Q"]["failure_rows_left_out"], 1)
+
+
 class CoverageTests(unittest.TestCase):
     def fail_row(self, k, elig, lk=False):
         return {"cik": 9000 + k, "asof": "2025-01-10", "q": "2025-03-31", "elig": elig, "lk": lk, "tc": "FAIL", "td": "2025-03-01", "r6": None, "f": {}}
@@ -341,8 +356,9 @@ class PipelineTests(unittest.TestCase):
         full = bt5.build_receipt(world.rows(cfg)[0], cfg, {}, "2026-11-28", "x", LAST)
         survivors = bt5.build_receipt(world.rows(cfg, members=[m for m in world.members if not m.get("bt")])[0], cfg, {}, "2026-11-28", "x", LAST)
         self.assertIn("R01_REV_GROWTH_20", survivors["kept"])                                    # on the survivors only the growth rule looks valid ...
-        self.assertIn("R01_REV_GROWTH_20", full["dropped"])                                      # ... with the failed high-growth names it is not
-        self.assertIn("REV4Q_SIGN", full["backtest"]["rules"]["R01_REV_GROWTH_20"]["reasons"])
+        p = lambda receipt, t: receipt["backtest"]["rules"]["R01_REV_GROWTH_20"]["outcomes"]["EXC6M"][t]["test"]["mean_spread"]  # noqa: E731
+        self.assertLess(p(full, "PRIMARY"), p(full, "SENSITIVITY"))                              # the failed high-growth names pull the PRIMARY spread below the survivors-only bound (the verdict flip itself: VerdictTests)
+        self.assertEqual(p(survivors, "PRIMARY"), p(survivors, "SENSITIVITY"))
         self.assertEqual(full["survivorship"]["rows_terminal_fail"] > 0 and survivors["survivorship"]["rows_terminal_fail"], 0)
         for receipt in (full, survivors):
             self.assertIn("R06_REL_MOMENTUM_6M", receipt["kept"])
@@ -440,15 +456,15 @@ class VerdictTests(unittest.TestCase):
             r["f"]["shares_yoy"] = 0.0 if rng.random() < 0.5 else 0.5                            # R05 PASS / FAIL independent of the outcome
         cfg = self.cfg()
         self.assertNotEqual(bt5.run_backtest(rows, cfg, FAR)["rules"]["R05_DILUTION_BELOW_5"]["verdict"], "KEPT")
-        a = bt5.build_receipt(rows, cfg, {"x": 1}, "2026-11-29", "sha", FAR)
-        b = bt5.build_receipt(list(reversed(rows)), cfg, {"x": 1}, "2026-11-29", "sha", FAR)
+        a = bt5.build_receipt(rows, cfg, {"x": 1}, "2099-12-31", "sha", FAR)
+        b = bt5.build_receipt(list(reversed(rows)), cfg, {"x": 1}, "2099-12-31", "sha", FAR)
         self.assertEqual(json.dumps({k: v for k, v in a.items() if k != "rows_sha256"}, sort_keys=True), json.dumps({k: v for k, v in b.items() if k != "rows_sha256"}, sort_keys=True))
         self.assertEqual(set(a["kept"]) | set(a["dropped"]) | set(a["unvalidated"]) | set(a["undefined"]), set(a["verdicts"]))
         self.assertEqual(a["schema"], "serenity-r5-receipt-v1")
         with tempfile.TemporaryDirectory() as tmp:
             p1, p2 = Path(tmp) / "a.json", Path(tmp) / "b.json"
             bt5.write_json(p1, a)
-            bt5.write_json(p2, bt5.build_receipt(rows, cfg, {"x": 1}, "2026-11-29", "sha", FAR))
+            bt5.write_json(p2, bt5.build_receipt(rows, cfg, {"x": 1}, "2099-12-31", "sha", FAR))
             self.assertEqual(p1.read_bytes(), p2.read_bytes())
 
     def test_r25_p2_02_too_few_test_quarters_is_unvalidated_even_with_a_perfect_spread(self):
