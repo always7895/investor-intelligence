@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""v3.5.1-r T2 B3/B4/B5: walk-forward validation of the r5 rules on the PIT rows (scripts/serenity_rows_r5.py) and the KEPT / DROPPED / UNVALIDATED receipt.
+
+Per rule and outcome (REV4Q, EXC6M, EXC12M) and treatment (PRIMARY: failure = -100 %, merger excluded; SENSITIVITY: every terminal name excluded): the quarterly PASS-minus-FAIL
+spread of the mean winsorised outcome (r4 used the median, which ignores a -100 % tail unless it is over half of a group), its fit and test period means, a Newey-West error for the overlapping horizons and a one-sided p-value; Benjamini-Hochberg q-values across all rules x outcomes
+(test period, PRIMARY). Equal weights, nothing fitted. KEPT / DROPPED / UNVALIDATED rules are in config/serenity-rules-r5-v1.json `protocol.keep_rule`.
+The receipt is deterministic: same rows + config + run_on give the same bytes.
+
+shortcut: the p-value is the normal tail of the Newey-West t, optimistic for fewer than ~8 test quarters, so a test needs `min_test_quarters` quarters and the verdict also needs the sign
+under both treatments; upgrade with a block bootstrap when the price history is longer than 3 years.
+
+Real run (the master, after the compact store and the prices are complete; reads local files only):
+  python scripts/serenity_backtest_r5.py --root <runtime root> --pit-dir <sec_pit dir> --run-on YYYY-MM-DD [--sic-json F] [--events-json F] [--rows-out rows.json.gz] [--receipt PATH]
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import math
+import statistics
+import sys
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+import serenity_rows_r5 as rows5  # noqa: E402
+from serenity_rules_r4 import OPS  # noqa: E402
+
+ROOT = SCRIPT_DIR.parent
+RECEIPT = ROOT / "config" / "serenity-r5-receipt-v1.json"
+TREATMENTS = ("PRIMARY", "SENSITIVITY")
+OUTCOMES = {"REV4Q": ("rev", 365), "EXC6M": ("r6", 182), "EXC12M": ("r12", 365)}
+SCORED = ("COMPUTABLE_SEC", "COMPUTABLE_PRICE", "COMPUTABLE_PRICE_SEMI")
+CAPTURE, H6 = "CAPTURE_SCORE_TOP_QUINTILE", "H6_NO_THESIS_KILLER"
+
+
+# ---------------------------------------------------------------------------------------------------------------- rule states
+def rule_state(rule: dict[str, Any], f: dict[str, Any], semi: bool) -> str | None:
+    """PASS / FAIL / UNKNOWN (a missing input is never zero) / NEUTRAL (R08 on a non-semiconductor name); None for a rule that is not computable."""
+    if rule["status"] not in SCORED:
+        return None
+    if rule["status"] == "COMPUTABLE_PRICE_SEMI" and not semi:
+        return "NEUTRAL"
+    value = f.get(rule["input"])
+    return "UNKNOWN" if value is None else ("PASS" if OPS[rule["op"]](value, rule["threshold"]) else "FAIL")
+
+
+def capture_cuts(rows: list[dict[str, Any]], cfg: dict[str, Any]) -> dict[str, float]:
+    """Per quarter bucket: the capture score at the 80th percentile of the WHOLE universe of that quarter (>= 10 names), as in r4 but without a sample."""
+    by_q: dict[str, list[float]] = defaultdict(list)
+    for row in rows:
+        if row["f"].get("capture_score") is not None:
+            by_q[row["q"]].append(row["f"]["capture_score"])
+    quantile = cfg["extra_lines"][CAPTURE]["quantile"]
+    return {q: sorted(v)[int(len(v) * quantile)] for q, v in sorted(by_q.items()) if len(v) >= 10}
+
+
+def row_states(row: dict[str, Any], cfg: dict[str, Any], cuts: dict[str, float]) -> dict[str, str]:
+    states = {r["id"]: s for r in cfg["rules"] if (s := rule_state(r, row["f"], row.get("semi", False))) is not None}
+    score, cut = row["f"].get("capture_score"), cuts.get(row["q"])
+    states[CAPTURE] = "UNKNOWN" if score is None or cut is None else ("PASS" if score >= cut and score > 0 else "FAIL")
+    late = row["f"].get("late_notices_12m")
+    states[H6] = "UNKNOWN" if late is None else ("FAIL" if late > 0 else "PASS")
+    return states
+
+
+# ---------------------------------------------------------------------------------------------------------------- outcomes
+def outcome_values(rows: list[dict[str, Any]], outcome: str, treatment: str, cfg: dict[str, Any]) -> dict[int, float]:
+    """{row index: y}. Terminal inside the horizon: FAIL = -1.0 (PRIMARY only), every other terminal class (and every terminal in SENSITIVITY) = no value. Price outcomes are the
+    winsorised total return minus the equal-weight mean of the eligible rows of the same quarter bucket (that mean includes the -100 % names in PRIMARY)."""
+    field, days = OUTCOMES[outcome]
+    lo, hi = cfg["protocol"]["winsor"]
+    raw: dict[int, float] = {}
+    for i, row in enumerate(rows):
+        if outcome != "REV4Q" and not row["elig"]:
+            continue
+        td = row.get("td")
+        if row.get("tc") and td and row["asof"] < td <= (date.fromisoformat(row["asof"]) + timedelta(days=days)).isoformat():
+            if row["tc"] == "FAIL" and treatment == "PRIMARY":
+                raw[i] = -1.0
+        elif row.get(field) is not None:
+            raw[i] = max(lo, min(hi, row[field]))
+    if outcome == "REV4Q":
+        return raw
+    by_q: dict[str, list[float]] = defaultdict(list)
+    for i, y in raw.items():
+        by_q[rows[i]["q"]].append(y)
+    bench = {q: statistics.fmean(v) for q, v in by_q.items()}
+    return {i: y - bench[rows[i]["q"]] for i, y in raw.items()}
+
+
+# ---------------------------------------------------------------------------------------------------------------- statistics
+def newey_west(values: list[float], lag: int) -> tuple[float, float]:
+    """(mean, Newey-West standard error of the mean) with the Bartlett kernel; (mean, 0.0) when the series has no variation."""
+    n = len(values)
+    mean = statistics.fmean(values)
+    d = [v - mean for v in values]
+    var = sum(x * x for x in d) / n
+    for k in range(1, min(lag, n - 1) + 1):
+        var += 2 * (1 - k / (lag + 1)) * sum(d[i] * d[i - k] for i in range(k, n)) / n
+    return mean, math.sqrt(var / n) if var > 0 else 0.0
+
+
+def one_sided_p(mean: float, se: float, sign: int) -> float:
+    if se == 0.0:
+        return 0.0 if mean * sign > 0 else 1.0
+    return 0.5 * math.erfc(sign * mean / se / math.sqrt(2))
+
+
+def benjamini_hochberg(pvalues: dict[Any, float]) -> dict[Any, float]:
+    """BH step-up adjusted p-values (q-values) over the whole family."""
+    order = sorted(pvalues, key=lambda k: (pvalues[k], str(k)))
+    m, out, running = len(order), {}, 1.0
+    for rank in range(m, 0, -1):
+        k = order[rank - 1]
+        running = min(running, pvalues[k] * m / rank)
+        out[k] = running
+    return out
+
+
+def quarterly_spreads(rows: list[dict[str, Any]], ys: dict[int, float], groups: list[str | None], min_group: int) -> dict[str, dict[str, Any]]:
+    by_q: dict[str, dict[str, list[float]]] = defaultdict(lambda: {"PASS": [], "FAIL": []})
+    for i, y in ys.items():
+        if groups[i] in ("PASS", "FAIL"):
+            by_q[rows[i]["q"]][groups[i]].append(y)
+    out = {}
+    for q, g in sorted(by_q.items()):
+        ok = min(len(g["PASS"]), len(g["FAIL"])) >= min_group
+        out[q] = {"n_pass": len(g["PASS"]), "n_fail": len(g["FAIL"]), "spread": round(statistics.fmean(g["PASS"]) - statistics.fmean(g["FAIL"]), 6) if ok else None}
+    return out
+
+
+def period_stats(spreads: dict[str, dict[str, Any]], lo: str, hi: str, expect: str, lag: int, min_pass: int, min_quarters: int) -> dict[str, Any]:
+    chosen = {q: v for q, v in spreads.items() if lo <= q <= hi}
+    vals = [v["spread"] for v in chosen.values() if v["spread"] is not None]
+    sign = 1 if expect == "higher" else -1
+    out: dict[str, Any] = {"quarters": len(chosen), "quarters_with_spread": len(vals), "n_pass": sum(v["n_pass"] for v in chosen.values()), "mean_spread": None,
+                           "share_expected_sign": None, "nw_se": None, "p_one_sided": None}
+    if vals:
+        mean, se = newey_west(vals, lag)
+        out.update(mean_spread=round(mean, 6), share_expected_sign=round(sum(1 for v in vals if v * sign > 0) / len(vals), 4), nw_se=round(se, 6), p_one_sided=round(one_sided_p(mean, se, sign), 6))
+    out["enough"] = out["n_pass"] >= min_pass and len(vals) >= min_quarters
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------------- the walk-forward
+def _signed(period: dict[str, Any], expect: str) -> bool:
+    return period["mean_spread"] is not None and period["mean_spread"] * (1 if expect == "higher" else -1) > 0
+
+
+def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any]) -> dict[str, Any]:
+    """{"rules": {id: verdict block}, "extra_lines": {...}, "counts", "capture", "rows"}. Deterministic."""
+    proto = cfg["protocol"]
+    cuts = capture_cuts(rows, cfg)
+    states = [row_states(r, cfg, cuts) for r in rows]
+    tested = [(r["id"], r["expect"], r["status"]) for r in cfg["rules"] if r["status"] in SCORED] + [(i, cfg["extra_lines"][i]["expect"], "LINE") for i in (CAPTURE, H6)]
+    ys = {(o, t): outcome_values(rows, o, t, cfg) for o in OUTCOMES for t in TREATMENTS}
+    results: dict[str, dict[str, Any]] = {}
+    for rid, expect, _ in tested:
+        groups = [s.get(rid) for s in states]
+        res: dict[str, Any] = {"expect": expect, "rows_pass": groups.count("PASS"), "rows_fail": groups.count("FAIL"), "outcomes": {}}
+        for outcome in OUTCOMES:
+            w, lag = proto["windows"][outcome], proto["overlap_lags"][outcome]
+            res["outcomes"][outcome] = {t: {phase: period_stats(quarterly_spreads(rows, ys[(outcome, t)], groups, proto["min_pass_names_per_group"]), w[phase][0], w[phase][1], expect, lag,
+                                                                 proto["min_pass_names_per_period"], proto["min_test_quarters"] if phase == "test" else 2)
+                                            for phase in ("fit", "test")} for t in TREATMENTS}
+        results[rid] = res
+    family = {(rid, o): res["outcomes"][o]["PRIMARY"]["test"]["p_one_sided"] for rid, res in results.items() for o in OUTCOMES if res["outcomes"][o]["PRIMARY"]["test"]["enough"]}
+    qvalues = benjamini_hochberg(family)
+    for rid, res in results.items():
+        for o in OUTCOMES:
+            res["outcomes"][o]["q"] = None if (rid, o) not in qvalues else round(qvalues[(rid, o)], 6)
+        res["verdict"], res["reasons"] = decide(res, proto)
+    blocks = {}
+    for r in cfg["rules"]:
+        if r["id"] in results:
+            blocks[r["id"]] = results[r["id"]]
+        else:
+            blocks[r["id"]] = {"verdict": "UNDEFINED" if r["status"] == "UNDEFINED" else "UNVALIDATED", "reasons": [r["status"]], "note": r["note"]}
+    extra = {i: results[i] for i in (CAPTURE, H6)}
+    counts: dict[str, int] = defaultdict(int)
+    for b in {**blocks, **extra}.values():
+        counts[b["verdict"]] += 1
+    return {"rules": blocks, "extra_lines": extra, "counts": dict(sorted(counts.items())), "family_size": len(family), "rows": len(rows),
+            "capture": {"quantile": cfg["extra_lines"][CAPTURE]["quantile"], "names_per_quarter_basis": "every PIT row of the quarter bucket", "cut_by_quarter": {q: round(v, 4) for q, v in cuts.items()}}}
+
+
+def decide(res: dict[str, Any], proto: dict[str, Any]) -> tuple[str, list[str]]:
+    """UNVALIDATED (data) -> DROPPED (sign, FDR, confirmation) -> KEPT, with every reason named."""
+    expect, prim, conf = res["expect"], proto["primary_price_outcome"], proto["confirm_price_outcome"]
+    if res["rows_pass"] == 0 or res["rows_fail"] == 0:
+        return "UNVALIDATED", ["NO_INPUT" if res["rows_pass"] + res["rows_fail"] == 0 else "ONE_SIDED_GROUPS"]
+    # the revenue outcome only confirms the sign in the test period (a price rule's inputs may not exist in the longer revenue fit window); the price outcome needs fit and test under both treatments
+    short = [f"N_TOO_SMALL:{o}:{t}:{phase}" for o, ts, phases in (("REV4Q", ("PRIMARY",), ("test",)), (prim, TREATMENTS, ("fit", "test"))) for t in ts for phase in phases if not res["outcomes"][o][t][phase]["enough"]]
+    if short:
+        return "UNVALIDATED", short
+    reasons = [f"{phase.upper()}_SIGN:{prim}:{t}" for t in TREATMENTS for phase in ("fit", "test") if not _signed(res["outcomes"][prim][t][phase], expect)]
+    q = res["outcomes"][prim]["q"]
+    if q is None or q > proto["fdr"]["q"]:
+        reasons.append(f"FDR_Q:{prim}")
+    if not _signed(res["outcomes"]["REV4Q"]["PRIMARY"]["test"], expect):
+        reasons.append("REV4Q_SIGN")
+    c = res["outcomes"][conf]["PRIMARY"]["test"]
+    if c["enough"] and not _signed(c, expect):
+        reasons.append(f"CONFIRM_SIGN:{conf}")
+    return ("DROPPED", reasons) if reasons else ("KEPT", [])
+
+
+# ---------------------------------------------------------------------------------------------------------------- receipt
+def risk_flags(back: dict[str, Any], cfg: dict[str, Any]) -> dict[str, str]:
+    """DROPPED rules are shown as risk flags, never scored: the state that raises the flag (FAIL for an expect-higher rule, PASS for an expect-lower one)."""
+    return {rid: ("FAIL" if b["expect"] == "higher" else "PASS") for rid, b in back["rules"].items() if b["verdict"] == "DROPPED"}
+
+
+def build_receipt(rows: list[dict[str, Any]], cfg: dict[str, Any], meta: dict[str, Any], run_on: str, config_sha: str) -> dict[str, Any]:
+    back = run_backtest(rows, cfg)
+    every = {**back["rules"], **back["extra_lines"]}
+    ids = lambda name: sorted(rid for rid, v in every.items() if v["verdict"] == name)  # noqa: E731
+    return {
+        "schema": "serenity-r5-receipt-v1", "ruleset_version": cfg["ruleset_version"], "config_sha256": config_sha, "run_on": run_on, "rows": len(rows), "rows_sha256": rows5.rows_sha256(rows),
+        "builder": "scripts/serenity_rows_r5.py + scripts/serenity_backtest_r5.py (offline; reads the compact PIT store, the universe_prices state and the cached bars)",
+        "inputs": meta,
+        "survivorship": {"rows_backtest_only": sum(r["bt"] for r in rows), "rows_terminal_fail": sum(r.get("tc") == "FAIL" for r in rows), "rows_terminal_excluded_class": sum(r.get("tc") == "EXCL" for r in rows),
+                         "rows_eligible": sum(r["elig"] for r in rows),
+                         "statement": "membership is point in time (filing date + 1 business day, exchange-listed backtest members end at their delisting day); failure/delisting = -100 % in PRIMARY, merger excluded; SENSITIVITY excludes every terminal name"},
+        "protocol": {k: cfg["protocol"][k] for k in ("windows", "treatments", "inference", "fdr", "keep_rule", "weights", "min_pass_names_per_period", "min_test_quarters")},
+        "counts": back["counts"], "family_size": back["family_size"], "verdicts": {rid: v["verdict"] for rid, v in every.items()},
+        "kept": ids("KEPT"), "dropped": ids("DROPPED"), "unvalidated": ids("UNVALIDATED"), "undefined": ids("UNDEFINED"), "risk_flags": risk_flags(back, cfg),
+        "capture_h6_recalibration": {**back["capture"], "h6_definition": cfg["extra_lines"][H6]["note"], "vs_r4": cfg["changes_vs_r4"][6]},
+        "backtest": {"rules": back["rules"], "extra_lines": back["extra_lines"]},
+        "changes_vs_r4": cfg["changes_vs_r4"],
+        "limits": ["The price history is 3 years of daily bars: the 6M outcome has about 10 as-of quarters, the 12M outcome about 9, and a rule that needs 2 years of prices (R07) has too few; those are UNVALIDATED with the reason named, never kept by default.",
+                   "The quarter bucket mixes the as-of days of one quarter; the equal-weight benchmark is the mean of the eligible rows of the bucket, not a per-day index.",
+                   "The p-value is a normal tail of the Newey-West t over quarterly spreads (few quarters): the verdict also needs the expected sign in the fit and test periods under both treatments and on the revenue outcome.",
+                   "SIC 3674 defines a semiconductor name for R08; R10 and H6 need the filing-events file (424B5 / S-3 / NT dates) and are UNVALIDATED without it.",
+                   "A take-private without a proxy form reads as a delisting (-100 %) in PRIMARY (universe_prices.terminal_reason shortcut)."],
+    }
+
+
+def write_json(path: Path, doc: Any) -> None:
+    path.write_text(json.dumps(doc, indent=1, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", type=Path, required=True, help="runtime root (the universe_prices cache is read from it)")
+    parser.add_argument("--pit-dir", type=Path, required=True, help="the compact PIT store (sec_pit)")
+    parser.add_argument("--run-on", required=True, help="YYYY-MM-DD, written into the receipt (and the as-of limit of the rows)")
+    parser.add_argument("--sic-json", type=Path, default=None, help="{cik: sic} (default: the sec_universe cache records)")
+    parser.add_argument("--events-json", type=Path, default=None, help="{cik: {offerings: [iso], late: [iso]}}: without it R10 and H6 are UNVALIDATED")
+    parser.add_argument("--rows-out", type=Path, default=None, help="write the rows here (gzip JSON)")
+    parser.add_argument("--receipt", type=Path, default=RECEIPT)
+    args = parser.parse_args(argv)
+    import pit_store
+    import universe_prices as up
+    import v345_collect as offslot
+    run_on = date.fromisoformat(args.run_on)
+    now = datetime.now(timezone.utc)   # only for the cache envelope check (ignore_age): the rows and the receipt depend on --run-on, never on the clock
+    cfg = rows5.load_config()
+    doc = offslot.load_fresh_cache(args.root, "universe_prices", now, ignore_age=True)
+    if not doc or not isinstance(doc.get("payload"), dict) or not doc["payload"].get("universe"):
+        print(json.dumps({"status": "NO_UNIVERSE_STATE"}))
+        return 1
+    payload = doc["payload"]
+    bars_dir = offslot.cache_path(args.root, "universe_prices").parent / "bars"
+    if args.sic_json:
+        sic = {int(k): v for k, v in json.loads(args.sic_json.read_text(encoding="utf-8")).items()}
+    else:
+        sec = offslot.load_fresh_cache(args.root, "sec_universe", now, ignore_age=True)
+        sic = {int(k): r.get("s") for k, r in (((sec or {}).get("payload") or {}).get("records") or {}).items()}
+    events = json.loads(args.events_json.read_text(encoding="utf-8")) if args.events_json else None
+    cache: dict[str, rows5.Series | None] = {}
+
+    def get_series(ticker: str) -> rows5.Series | None:
+        if ticker not in cache:
+            try:
+                bars = up.load_bars(bars_dir, ticker)
+            except ValueError:
+                bars = []
+            cache[ticker] = rows5.Series(bars) if bars else None
+        return cache[ticker]
+
+    members = payload["universe"]["members"]
+    rows, counts = rows5.build_rows(members, lambda cik: pit_store.read(args.pit_dir, cik),
+                                    {"cfg": cfg, "today": run_on, "get_series": get_series, "names": payload.get("names", {}), "terms": payload.get("terms", {}), "sic": sic, "events": events})
+    if args.rows_out:
+        with args.rows_out.open("wb") as out, gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as gz:
+            gz.write(json.dumps(rows, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    meta = {"members": len(members), "universe_asof": payload["universe"]["asof"], "universe_receipt": payload["universe"]["receipt"], "build_counts": counts, "events_file": bool(events),
+            "benchmarks_present": {t: get_series(t) is not None for t in ("QQQ", "SOXX")}, "settle": {k: payload.get("settle", {}).get(k) for k in ("members", "buckets", "complete", "with_2y_or_reason_pct")}}
+    receipt = build_receipt(rows, cfg, meta, args.run_on, rows5.config_sha256())
+    write_json(args.receipt, receipt)
+    print(json.dumps({"status": "OK", "rows": len(rows), "counts": receipt["counts"], "kept": receipt["kept"], "dropped": receipt["dropped"], "unvalidated": receipt["unvalidated"]}, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

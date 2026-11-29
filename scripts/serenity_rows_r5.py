@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""v3.5.1-r T2 B1/B2: point-in-time rows of the r5 validation, one row per (CIK, quarter) as of the filing date + 1 business day.
+
+Inputs are local only: the compact PIT store (scripts/pit_store.py, first-filed values), the PIT universe members + price state written by the universe_prices job
+(`members`, `names`, `terms`), the daily bars it cached, optional SIC and filing-event maps. Nothing is fetched. A row at day D reads companyfacts rows filed on or before D
+(serenity_rules_r4.pit_facts) and bars up to D only; the forward outcomes (revenue, 6M / 12M total return) and the terminal class are stored RAW beside it and are
+read by serenity_backtest_r5, never by a feature (lookahead trap tests in tests/test_v351_serenity_r5.py).
+
+Row = {cik, asof, q (calendar quarter end), tk (price line), bt, elig, px, dv60, f (features), rev, r6, r12 (raw forward outcomes, None until the horizon is covered), tc (FAIL | EXCL), td (terminal day)}.
+Terminal class: BANKRUPTCY / DELISTED = FAIL (-100 % in the primary treatment), MERGER / DEREGISTERED / SPAC_SHELL = EXCL (excluded); LIVE_OTC and no reason = none.
+
+shortcut: SIC 3674 only marks a semiconductor name (R08), upgrade with a SOXX holdings list; the quarter bucket mixes as-of days of one quarter, upgrade with a per-day benchmark.
+"""
+from __future__ import annotations
+
+import bisect
+import hashlib
+import json
+import sys
+from collections import Counter
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+import bottleneck_top20_v3 as top20  # noqa: E402
+import serenity_rules_r4 as r4  # noqa: E402
+import universe_pit as pit  # noqa: E402
+import universe_prices as up  # noqa: E402
+from serenity_build_rows_r4 import ttm  # noqa: E402
+
+ROOT = SCRIPT_DIR.parent
+CONFIG = ROOT / "config" / "serenity-rules-r5-v1.json"
+GAP_DAYS = 10            # a bar this far before the wanted day still stands for it (weekends, holidays, one missed day)
+FEATURE_KEYS = ("revenue_yoy", "revenue_acceleration", "gross_margin_change", "rpo_yoy", "shares_yoy", "offerings_12m", "late_notices_12m", "capture_score")
+PRICE_KEYS = ("rel_qqq_6m", "cagr_2y", "rel_soxx_6m", "max_drawdown_12m")
+
+
+def load_config(path: Path = CONFIG) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def config_sha256(path: Path = CONFIG) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def quarter_end(d: date) -> date:
+    m = (d.month - 1) // 3 * 3 + 3
+    return date(d.year, m, 1).replace(day=(31, 30, 30, 31)[m // 3 - 1])
+
+
+class Series:
+    """Daily bars [yyyymmdd, close, adj_close, volume] with lookups by day (bisect)."""
+
+    def __init__(self, bars: list[list[Any]]):
+        self.bars = bars
+        self.days = [b[0] for b in bars]
+
+    def idx(self, day: date, gap: int = GAP_DAYS) -> int | None:
+        """Index of the last bar on or before `day`, only if it is at most `gap` days older."""
+        i = bisect.bisect_right(self.days, up.day_int(day)) - 1
+        return i if i >= 0 and (day - up.int_day(self.days[i])).days <= gap else None
+
+    def ret(self, day: date, days: int) -> float | None:
+        """Adjusted total return from day - days to day (bars up to `day` only)."""
+        a, b = self.idx(day - timedelta(days=days)), self.idx(day)
+        return None if a is None or b is None or self.bars[a][2] <= 0 else self.bars[b][2] / self.bars[a][2] - 1
+
+    def forward(self, day: date, days: int) -> float | None:
+        """Adjusted total return from `day` to day + days; None unless the series reaches the end of the horizon (outcome only, never a feature)."""
+        a, b = self.idx(day), self.idx(day + timedelta(days=days))
+        return None if a is None or b is None or self.bars[a][2] <= 0 else self.bars[b][2] / self.bars[a][2] - 1
+
+    def max_drawdown(self, day: date, days: int = 365) -> float | None:
+        a, b = self.idx(day - timedelta(days=days)), self.idx(day)
+        if a is None or b is None:
+            return None
+        peak, worst = 0.0, 0.0
+        for bar in self.bars[a:b + 1]:
+            peak = max(peak, bar[2])
+            worst = min(worst, bar[2] / peak - 1)
+        return worst
+
+
+def price_features(series: Series | None, qqq: Series | None, soxx: Series | None, semi: bool, day: date) -> dict[str, float | None]:
+    out: dict[str, float | None] = dict.fromkeys(PRICE_KEYS)
+    if series is None or series.idx(day) is None:
+        return out
+    r6, q6 = series.ret(day, 182), qqq.ret(day, 182) if qqq else None
+    out["rel_qqq_6m"] = None if r6 is None or q6 is None else r6 - q6
+    out["cagr_2y"] = series.ret(day, 730)
+    s6 = soxx.ret(day, 182) if soxx else None
+    out["rel_soxx_6m"] = None if not semi or r6 is None or s6 is None else r6 - s6   # a non-semiconductor name has no R08 input: NEUTRAL, not a failure
+    out["max_drawdown_12m"] = series.max_drawdown(day)
+    return out
+
+
+def event_counts(events: dict[str, dict[str, list[str]]] | None, cik: int, day: date) -> tuple[int | None, int | None]:
+    """(offering filings, NT late notices) in the 365 days up to `day` from the events map {cik: {"offerings": [iso], "late": [iso]}}; (None, None) without an events map."""
+    if events is None:
+        return None, None
+    entry = events.get(str(cik)) or {}
+    floor, end = (day - timedelta(days=365)).isoformat(), day.isoformat()
+    return (sum(floor <= x <= end for x in entry.get("offerings", [])), sum(floor <= x <= end for x in entry.get("late", [])))
+
+
+def terminal_of(member: dict[str, Any], names: dict[str, dict[str, Any]], terms: dict[str, dict[str, Any]]) -> tuple[str | None, str | None]:
+    """(class, day) of the member's terminal event: FAIL / EXCL and the day its listing or price series ended; (None, None) for a live name or one with no reason."""
+    entry = (terms.get(f"{member['cik']:010d}") or {}) if member.get("bt") else next((names[t] for t in member["lines"] if names.get(t, {}).get("term") not in (None, "NO_TERMINAL_FORM")), {})
+    reason = entry.get("term")
+    if reason not in up.TERMINAL_TREATMENT:
+        return None, None
+    last = next((names[t].get("last") for t in member["lines"] if names.get(t, {}).get("last")), None)
+    return ("FAIL" if up.TERMINAL_TREATMENT[reason] == "MINUS_100" else "EXCL"), (entry.get("xd") or last)
+
+
+def revenue_outcome(series: dict[str, Any], quarter: str) -> float | None:
+    """Forward four-quarter revenue growth (TTM at quarter + 364 days over TTM at quarter), first-filed values; None until the forward TTM exists."""
+    now_t = ttm({e: v for e, v in series.items() if e <= quarter}, quarter)
+    fwd_t = ttm(series, (date.fromisoformat(quarter) + timedelta(days=364)).isoformat())
+    return round(fwd_t[0] / now_t[0] - 1, 6) if now_t and fwd_t and now_t[0] > 0 and fwd_t[1] > quarter else None
+
+
+def _r(v: float | None) -> float | None:
+    return None if v is None else round(v, 6)
+
+
+def member_rows(member: dict[str, Any], rec: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every PIT row of one member. ctx: cfg, today, get_series(ticker), names, terms, sic, events, counts (a Counter the caller reads)."""
+    cik, counts = member["cik"], ctx["counts"]
+    facts = {"cik": cik, "facts": rec.get("facts") or {}}
+    try:
+        _, series = top20._quarter_series(facts, top20.REVENUE_TAGS)
+    except Exception:  # noqa: BLE001 - an unreadable facts tree has no revenue basis
+        series = {}
+    if not series:
+        counts["no_revenue_basis"] += 1
+        return []
+    if member.get("bt") and not member.get("xd"):
+        counts["bt_without_listing_evidence"] += 1   # pending or never exchange-listed: not a member the live strategy could have held
+        return []
+    semi = (ctx["sic"].get(cik) or "") in ctx["cfg"]["semiconductor_sic"]
+    tc, td = terminal_of(member, ctx["names"], ctx["terms"])
+    floor = (date.fromisoformat(min(w["fit"][0] for w in ctx["cfg"]["protocol"]["windows"].values())) - timedelta(days=100)).isoformat()   # the earliest fit window needs the filing of its first quarter
+    lines = [(t, s) for t in member["lines"] if (s := ctx["get_series"](t)) is not None]
+    rows, seen = [], set()
+    for filed in sorted({f for f, _ in rec.get("i", []) if f >= floor}):
+        day = pit.usable_day(date.fromisoformat(filed))
+        if day > ctx["today"] or (member.get("bt") and day.isoformat() > member["xd"]) or (tc and td and day.isoformat() > td):
+            continue   # not yet usable, or the name had already left the exchange / ended
+        offerings, late = event_counts(ctx["events"], cik, day)
+        feats = r4.features(facts, cik, day.isoformat(), offerings_12m=offerings, late_notices_12m=late)
+        if feats is None or feats["quarter_end"] in seen:   # the first filing that makes a quarter visible owns its row
+            continue
+        seen.add(feats["quarter_end"])
+        best = min(((-(liq["dv60"]), t, s, liq) for t, s in lines if (liq := up.liquidity(s.bars, day)) and s.idx(day) is not None), default=None, key=lambda x: x[:2])
+        t, s, liq = (best[1], best[2], best[3]) if best else (None, None, None)
+        f = {k: _r(feats.get(k)) for k in FEATURE_KEYS} | {k: _r(v) for k, v in price_features(s, ctx["get_series"]("QQQ"), ctx["get_series"]("SOXX"), semi, day).items()}
+        row = {"cik": cik, "asof": day.isoformat(), "q": quarter_end(day).isoformat(), "tk": t, "bt": bool(member.get("bt")), "elig": bool(liq and liq["price_ok"] and liq["dv_ok"]),
+               "px": liq and liq["px"], "dv60": liq and liq["dv60"], "semi": semi, "f": f, "rev": revenue_outcome(series, feats["quarter_end"]),
+               "r6": _r(s.forward(day, 182)) if s else None, "r12": _r(s.forward(day, 365)) if s else None, "tc": tc, "td": td}
+        if row["rev"] is None and row["r6"] is None and row["r12"] is None and not tc:
+            counts["rows_without_outcome"] += 1   # the newest filings: kept out of the file, counted
+            continue
+        rows.append(row)
+    counts["members_with_rows"] += bool(rows)
+    return rows
+
+
+def build_rows(members: Iterable[dict[str, Any]], read_record: Callable[[int], dict[str, Any] | None], ctx: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """All rows of all members, sorted by (asof, cik): deterministic, independent of the member order. Counts: members, no_record, ... (see member_rows)."""
+    ctx = {**ctx, "counts": Counter()}
+    rows: list[dict[str, Any]] = []
+    for m in sorted(members, key=lambda x: x["cik"]):
+        ctx["counts"]["members"] += 1
+        rec = read_record(m["cik"])
+        if not rec or not rec.get("i"):
+            ctx["counts"]["no_record"] += 1
+            continue
+        rows += member_rows(m, rec, ctx)
+    rows.sort(key=lambda r: (r["asof"], r["cik"]))
+    return rows, dict(sorted(ctx["counts"].items()))
+
+
+def rows_sha256(rows: list[dict[str, Any]]) -> str:
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
