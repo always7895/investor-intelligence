@@ -62,7 +62,7 @@ class KvBudget(unittest.TestCase):
     def test_v347_stays_below_550_puts_a_day_with_no_extra_blob(self):
         # v3.4.7 (T10) seals its block inside the existing Top20 view model: the per-cycle blob limit and every PUT figure are unchanged
         self.assertLess(project_day(prices=True, weekly_identity=True), 550)
-        self.assertEqual((cycle.CYCLE_BLOBS_MAX, c.PUTS_PER_CYCLE), (15, 93))
+        self.assertEqual((cycle.CYCLE_BLOBS_MAX, c.PUTS_PER_CYCLE), (16, 96))   # v3.5.1: +1 view-model blob (company-deep); see test_v351_company_split_stays_below_550
         seal_ts = (Path(__file__).resolve().parents[1] / "cloud/src/v213/snapshot-seal.ts").read_text(encoding="utf-8")
         self.assertNotIn("universe", seal_ts)   # no new lazy key was whitelisted: the blocks live inside v213:vm:top20:v1
 
@@ -72,7 +72,7 @@ class KvBudget(unittest.TestCase):
 
         import v345_collect as offslot
         self.assertLess(project_day(prices=True, weekly_identity=True), 550)
-        self.assertEqual((cycle.CYCLE_BLOBS_MAX, c.PUTS_PER_CYCLE, c.VIEW_MODEL_BLOBS), (15, 93, 2))
+        self.assertEqual((cycle.CYCLE_BLOBS_MAX, c.PUTS_PER_CYCLE, c.VIEW_MODEL_BLOBS), (16, 96, 3))   # v3.5.1: top20, company core, company deep
         self.assertIn("sec_filings", offslot.COLLECTOR_ORDER)
         source = inspect.getsource(offslot.collect_sec_filings)
         self.assertFalse(any(word in source for word in ("PUBLIC_CACHE", "wrangler", "put_ledger", "kv_put")))   # a collector job writes only data/cache

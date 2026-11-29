@@ -16,6 +16,7 @@ import { dataTimeText } from "./report-age";
 import type { V342UniverseState } from "./v342-sec-growth";
 import { badgeText, cleanBadges, cleanDeep, deepLines, type V349Deep } from "./v349-deep";
 import { scoreLines, top20ScoreLine, validCardScore, validTop20Score, type CardScore, type Top20Score } from "./v350-scorecard";
+import { cleanCardMx, cleanRowMx, type V351CardMetrics, type V351RowMetrics } from "./v351-metrics";
 
 export const VM_TOP20_KEY = "v213:vm:top20:v1";
 export const VM_COMPANY_KEY = "v213:vm:company:v1";
@@ -27,8 +28,11 @@ export const VM_COMPANY_SHARD_KEYS = [
   "v213:vm:company:v1:s4",
 ] as const;
 
+/** v3.5.1 (M2): the sourced deep blocks of every card as their own sealed blob; absent on older seals, whose cards carry `dc` inline (both are read). */
+export const VM_COMPANY_DEEP_KEY = "v213:vm:company-deep:v1";
 export const VM_TOP20_SCHEMA = "V345_TOP20_VIEW_MODEL_V1";
 export const VM_COMPANY_SCHEMA = "V345_COMPANY_VIEW_MODEL_V1";
+export const VM_COMPANY_DEEP_SCHEMA = "V351_COMPANY_DEEP_VIEW_MODEL_V1";
 
 const SHA = /^[0-9a-f]{64}$/;
 const TICKER = /^[A-Z0-9][A-Z0-9.-]{0,14}$/;
@@ -43,6 +47,7 @@ const STATES = new Set<V342UniverseState>([
   "SEC_US_LISTING_IDENTITY_UNVERIFIED",
 ]);
 const MAX_AGE_MS = 14 * 3600 * 1000;
+const DEEP_MAX_AGE_MS = 48 * 3600 * 1000;   // the deep blob is stamped with a day (as_of), so its own limit is wider than the core's 14 h
 const DISCLOSURE = ["價格／股價報酬／市值：NO_QUOTE（沒有已核准來源）", "不提供目標價或預測", "公開研究，非投資建議"];
 const ENCODER = new TextEncoder();
 
@@ -68,6 +73,8 @@ export interface V345Top20ViewModelRow {
   nq?: string;
   /** v3.4.9 (13): markers of the sourced lines the company card has ("13F", "ATM", "MA", "ORD"); absent on v3.4.8 seals. */
   bd?: Array<"13F" | "ATM" | "MA" | "ORD">;
+  /** v3.5.1 (M4): ROIC, debt ratio, FCF margin, 2Y annualised price return and prepayment coverage as a value or a named reason; absent on v3.5.0.x seals. */
+  mx?: V351RowMetrics;
 }
 
 /** price (local currency), currency, quote date, market cap in USD, 6M and 1Y return in percent (T05 daily closes, never real time). */
@@ -128,6 +135,8 @@ export interface V345CompanyCardViewModel {
   estimate_ladders?: EstimateLadders;
   /** v3.4.9 (T12): sourced deep block (layer, 13F, public events, corporate action, M&A filings, ATM, order news); absent on v3.4.8 seals. */
   dc?: V349Deep;
+  /** v3.5.1 (M1/M5): metrics with period end and filing, or a named reason each; absent on v3.5.0.x seals. */
+  mx?: V351CardMetrics;
 }
 
 export interface EstimateBand { pct: number | null; n: number; scope: string | null; h: string; why?: string }
@@ -259,6 +268,7 @@ export function parseV345Top20ViewModel(
     if (row.est !== undefined && !validTop20Est(row.est)) delete row.est;
     cleanQuote(row);
     cleanBadges(row);
+    cleanRowMx(row);
     seen.add(row.ticker);
   }
   // an invalid rotation block is dropped, never fatal
@@ -314,6 +324,7 @@ export function parseV345CompanyViewModel(
     if (card.estimate_ladders !== undefined && parseEstimateLadders(card.estimate_ladders) === null) delete card.estimate_ladders;
     cleanQuote(card);
     cleanDeep(card);
+    cleanCardMx(card);
     if (card.state === "SEC_10K_TWO_YEAR_BOUND") {
       if (
         !isFiniteNum(card.revenue_yoy)
@@ -324,6 +335,20 @@ export function parseV345CompanyViewModel(
     }
   }
   return input as unknown as V345CompanyViewModelShard;
+}
+
+/** v3.5.1 (M2): one deep blob judged on its own: its schema id and its own as_of day, never the core's digest or clock. null = skip it (the core card is unaffected). */
+export function parseV351CompanyDeep(input: unknown, nowMs: number = Date.now()): Record<string, V349Deep> | null {
+  if (!isObj(input) || input.schema !== VM_COMPANY_DEEP_SCHEMA || !isDay(input.as_of) || !isObj(input.cards)) return null;
+  const ms = Date.parse(input.as_of + "T00:00:00Z");
+  if (ms > nowMs + 86_400_000 || ms < nowMs - DEEP_MAX_AGE_MS) return null;
+  const out: Record<string, V349Deep> = {};
+  for (const [ticker, dc] of Object.entries(input.cards)) {
+    const holder: { dc?: unknown } = { dc };
+    if (TICKER.test(ticker)) cleanDeep(holder);
+    if (holder.dc !== undefined) out[ticker] = holder.dc as V349Deep;
+  }
+  return out;
 }
 
 const ORDER_FLOOR_LABEL = "預收款/合約負債(不是訂單)";
@@ -644,7 +669,10 @@ export async function loadSealedCompanyViewModelFor(
     const shard = parseV345CompanyViewModel(await view.json<unknown>([key]), expectedSha, nowMs);
     if (!shard) return null;
     if (Object.prototype.hasOwnProperty.call(shard.cards, symbol)) {
-      return { shard, card: shard.cards[symbol]! };
+      const card = shard.cards[symbol]!;
+      if (card.dc !== undefined || !hasSealedManifestObject(view, VM_COMPANY_DEEP_KEY)) return { shard, card };   // an old seal carries `dc` inline
+      const deep = parseV351CompanyDeep(await view.json<unknown>([VM_COMPANY_DEEP_KEY]).catch(() => null), nowMs);
+      return { shard, card: deep?.[symbol] ? { ...card, dc: deep[symbol] } : card };   // a bad or stale deep blob costs the deep lines only
     }
     if (shard.shard_count <= 1) break;
   }

@@ -35,7 +35,7 @@ class CardEmbedding(unittest.TestCase):
         self.assertTrue(all(len(b.encode()) <= vm.VM_BLOB_MAX_BYTES for b in rich.values()))
         self.assertIn("estimate_ladders", json.loads(rich[vm.VM_COMPANY_KEY])["cards"][self.tickers()[0]])
         self.assertLessEqual(project_day(prices=True, weekly_identity=True), PLAN_CAP)
-        self.assertEqual(cadence.VIEW_MODEL_BLOBS, 2)
+        self.assertEqual(cadence.VIEW_MODEL_BLOBS, 3)   # v3.5.1: the third is the company-deep blob, sealed only when there are deep blocks
 
     def test_oversized_block_is_dropped_not_sealed(self):
         self.assertEqual(self.blobs({t: {"pad": "x" * 60_000} for t in self.tickers()}), self.blobs(None))

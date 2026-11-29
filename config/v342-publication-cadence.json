@@ -5,11 +5,11 @@
   "max_signed_recovery_slots_per_utc_day": 2,
   "minimum_margin": 110,
   "named_other_partitions_daily_worst": {
-    "estimate_blobs": 150,
+    "estimate_blobs": 165,
     "identity_shards": 195,
     "leopold_13f": 45,
     "market_prices": 135,
-    "options": 75
+    "options": 60
   },
   "no_unapproved_auto_retries": true,
   "original_market_identity_partition_limit": 600,
@@ -26,7 +26,7 @@
   "recovery_mode_enabled": false,
   "require_original_signed_allowance_for_recovery": true,
   "requires_master_signed_account_day_receipt": false,
-  "retry_inclusive_puts_per_cycle": 93,
+  "retry_inclusive_puts_per_cycle": 96,
   "schema": "V342_PUBLICATION_CADENCE_V1",
   "signed_account_ledger_master_on_golive": false,
   "source_refresh_interval_minutes": 60,

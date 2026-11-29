@@ -29,7 +29,8 @@ V345_CAP = 600
 MAX_BYTES = 1024
 V344_TRIES_PER_SLOT = 60
 V345_TRIES_PER_SLOT = 66
-V346_TRIES_PER_SLOT = 93      # v3.4.6 adds the price shards (cadence.PUTS_PER_CYCLE)
+V346_TRIES_PER_SLOT = 93      # v3.4.6 adds the price shards
+V351_TRIES_PER_SLOT = 96      # v3.5.1 adds the company-deep blob (cadence.PUTS_PER_CYCLE)
 UTC_SLOTS = (1, 9, 17)
 
 
@@ -125,7 +126,7 @@ def normalize_cadence(policy, path: Path, now: datetime) -> str:
         if state["utc_day"] != today:
             return "UNCHANGED"        # v3.4.4 only checks reserved_tries for the current UTC day
         spent = len(state["scheduled_slots"]) + state["recovery_count"]
-        if state["reserved_tries"] not in (spent * V345_TRIES_PER_SLOT, spent * V346_TRIES_PER_SLOT):
+        if state["reserved_tries"] not in (spent * V345_TRIES_PER_SLOT, spent * V346_TRIES_PER_SLOT, spent * V351_TRIES_PER_SLOT):
             return "UNCHANGED"
         state["reserved_tries"] = spent * V344_TRIES_PER_SLOT
         _write_atomic(policy, path, json.dumps(state, sort_keys=True, separators=(",", ":")).encode("utf-8"))

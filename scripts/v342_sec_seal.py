@@ -140,6 +140,16 @@ def ladder_blocks(report,now,prices=None):
         return estimate_scorecard.attach(ladders.build_all(ladder_inputs.build_inputs(report,SCRATCH,now,prices),now.date())["blocks"],SCRATCH,now)   # v3.5.0 T16: scored past estimates ride in the block (`sc`)
     except Exception:
         return {}
+def metric_blocks(report,now,prices):
+    """v3.5.1 (M1): {ticker: mx} from the companyfacts cache and the fresh T05 price row (v351_metrics, read only), or None when V351_SEAL_METRICS=0 or it fails. Never raises."""
+    try:
+        if not cadence.v346_flag("V351_SEAL_METRICS"):return None
+        import ladder_inputs
+        import v351_metrics
+        fresh=prices if vm_builder.quote_map(prices,[],now) is not None else None   # the same age limit as the sealed quotes
+        return v351_metrics.build([str(row["ticker"]) for row in report["universe"]],ladder_inputs.facts_index(SCRATCH,now),fresh,now.date()) or None
+    except Exception:
+        return None
 def nonus_lookup(report):
     """T13 reviewed non-US identity rows (scripts/nonus_lookup_t13.py), enriched from the identity shards when present. Never raises."""
     try:
@@ -149,7 +159,7 @@ def nonus_lookup(report):
         return t13.build([str(row["ticker"]) for row in report["universe"]],identity,json.loads((SCRATCH/"config/serenity-ticker-map-v1.json").read_text(encoding="utf-8")))
     except Exception:
         return None
-def view_model_lazy(report,option_bodies,ladders=None,extras=None,quotes=None,lookup=None,deep=None,badges=None):
+def view_model_lazy(report,option_bodies,ladders=None,extras=None,quotes=None,lookup=None,deep=None,badges=None,metrics=None,split=False):
     """Seal-time pre-joined Top20 + company card view models (<= 100 KB each), or {} (never blocks SEC core)."""
     try:
         zh={}
@@ -174,6 +184,8 @@ def view_model_lazy(report,option_bodies,ladders=None,extras=None,quotes=None,lo
             lookup=lookup,
             deep=deep,
             badges=badges,
+            metrics=metrics,
+            split=split,
         )
     except Exception:
         return {}
@@ -252,7 +264,9 @@ def main():
     caps={t:v["q"]["mc"] for t,v in (quotes or {}).items() if "mc" in v.get("q",{})}
     deep=blocks349.deep_cards(SCRATCH,utc,[str(row["ticker"]) for row in report["universe"]],caps,opt_lazy) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.4.9 T12: sourced deep-card block per company (additive, same blob, dropped first)
     badges={t:b for t,dc in (deep or {}).items() if (b:=blocks349.badges(dc))}   # v3.4.9 (13): 13F / ATM / MA / ORD markers of the Top20 rows (same blob, small)
-    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices),extras,quotes,lookup,deep,badges)
+    metrics=metric_blocks(report,utc,prices)   # v3.5.1 M1: ROIC / debt ratio / FCF / 2Y per name, inside the existing core blob and Top20 rows (no new blob)
+    split=cadence.v346_flag("V351_SPLIT_COMPANY")   # v3.5.1 M2: the deep blocks as the own company-deep blob; =0 seals the old single blob (set it before a Worker rollback)
+    vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices),extras,quotes,lookup,deep,badges,metrics,split)
     price_blobs=price_lazy(utc,doc=prices) if cadence.v346_flag("V346_SEAL_PRICES") else {}
     lazy={**opt_lazy,**vm_lazy,**price_blobs}
     primary,count=write_run(report,data,utc,lazy)
@@ -264,5 +278,5 @@ def main():
     OUT.mkdir(parents=True,exist_ok=True)
     (OUT/"v342-seal-latest.json").write_text(jd(latest)+chr(10),encoding="utf-8")
     print(json.dumps({"status":"SEALED_OFFLINE_HOLD","eager":len(pub.OBJECT_KEYS)+1,
-                      "local_objects":count,"option_keys":len(opt_lazy),"view_model_keys":len(vm_lazy),"l13f":l13f_reason,"rot":rot_reason,"sc":sc_reason,"real_puts":0}))
+                      "local_objects":count,"option_keys":len(opt_lazy),"view_model_keys":len(vm_lazy),"l13f":l13f_reason,"rot":rot_reason,"sc":sc_reason,"metrics":0 if metrics is None else len(metrics),"split":split,"real_puts":0}))
 if __name__=="__main__":main()

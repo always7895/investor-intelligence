@@ -23,6 +23,7 @@ export const LINE_THEME = Object.freeze({ ink: "#111418", muted: "#4A5058", pape
   button: "#ECEEF1", onAccent: "#111418", onInk: "#FFFFFF",
   // Option cycle outside its DTE window: the original yellow pill (operator 2026-09-25: red read as an error).
   cycleCaution: "#FDE68A", cycleCautionText: "#78350F",
+  pill: TOKENS.pill, pillText: TOKENS.pillText,
   up: TOKENS.up, down: TOKENS.down, flat: TOKENS.neutral,   // up/down value colours; `negative` below is the amber alert, not a price move
   negative: TOKENS.alert, paleNegative: TOKENS.alertTint, caution: "#9A3412", paleCaution: "#FFF7ED",
   accent: "#344F70", accentTint: "#EEF3F8" });
@@ -151,6 +152,26 @@ export const panel = (contents: unknown[], tone: "soft" | "neutral" | "caution" 
 });
 
 export const divider = () => ({ type: "separator", color: T.border, margin: "md" });
+
+/** Section title of a card body (v3.5.1 design system): a separator, then a bold heading and an optional grey note; spread it into the body. */
+export const sectionHead = (title: string, note?: string): unknown[] => [divider(), uiText(title, "xs", T.ink, { weight: "bold" }), ...(note ? [uiText(note, "xxs", T.subtle)] : [])];
+
+/** Pill badge: a small rounded grey chip for a marker or one labelled figure; `alert` uses the amber tokens (red stays "up"). */
+export const pill = (text: string, tone: "grey" | "alert" = "grey") => uiBox([uiText(text, "xxs", tone === "alert" ? T.negative : T.pillText, { align: "center", wrap: false })], {
+  backgroundColor: tone === "alert" ? T.paleNegative : T.pill, cornerRadius: "xxl", paddingStart: "sm", paddingEnd: "sm", paddingTop: "xs", paddingBottom: "xs", flex: 0,
+});
+
+/** Pills laid out in rows of at most `perRow` (a Flex row does not wrap); nothing when there are none. */
+export const pillRows = (texts: readonly string[], perRow = 4): unknown[] => Array.from({ length: Math.ceil(texts.length / perRow) }, (_, i) =>
+  uiBox(texts.slice(i * perRow, i * perRow + perRow).map(t => pill(t)), { layout: "horizontal", spacing: "xs" }));
+
+/** One wrapped line of "label value" pairs: grey label, bold value in the given colour (default sign colour); spans only, so the carousel stays small. */
+export const statLine = (parts: ReadonlyArray<{ label: string; value: string; color?: string }>, size = "xxs") => ({
+  type: "text", size, wrap: true, contents: parts.flatMap((p, i) => [
+    { type: "span", text: `${i === 0 ? "" : "｜"}${p.label} `, color: T.subtle },
+    { type: "span", text: p.value, weight: "bold", color: p.color ?? signColor(p.value) },
+  ]),
+});
 
 /** Shared product header: eyebrow line and bold title on the dark identity band. */
 export const productHeader = (eyebrow: string, title: string, extra: unknown[] = []) => uiBox([

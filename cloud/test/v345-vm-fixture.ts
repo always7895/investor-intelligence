@@ -5,7 +5,7 @@ import { asKv, MemoryKv } from "./fake-kv";
 import { sealUnboundReport } from "./sealed-report-migration";
 import { SNAPSHOT_SEAL_KEY } from "../src/v213/snapshot-seal";
 import { MACRO_PRODUCT_KEY } from "../src/v213/macro-industry-product";
-import { sha256Hex, VM_COMPANY_KEY, VM_COMPANY_SCHEMA, VM_TOP20_KEY, VM_TOP20_SCHEMA } from "../src/v213/v345-view-models";
+import { sha256Hex, VM_COMPANY_DEEP_KEY, VM_COMPANY_KEY, VM_COMPANY_SCHEMA, VM_TOP20_KEY, VM_TOP20_SCHEMA } from "../src/v213/v345-view-models";
 
 type Doc = Record<string, any>;
 const secReport = JSON.parse(readFileSync(resolve(__dirname, "../../tests/golive/fixtures/kv-prior/k013.bin"), "utf-8")) as Doc;
@@ -21,7 +21,9 @@ function freshReport(): Doc {
   return r;
 }
 
-function buildVmBodies(report: Doc, reportSha: string, quotes: Record<string, Doc> = {}, rot?: unknown, lk?: unknown, deep: Record<string, Doc> = {}, bd: Record<string, string[]> = {}) {
+/** v3.5.1: `mx` = per-ticker card metrics; `split` seals the deep blocks as the company-deep blob instead of inline `dc` (the body is returned as `deepBody`). */
+export interface VmExtra { mx?: Record<string, Doc>; rowMx?: Record<string, Doc>; split?: boolean; est?: Record<string, unknown> }
+function buildVmBodies(report: Doc, reportSha: string, quotes: Record<string, Doc> = {}, rot?: unknown, lk?: unknown, deep: Record<string, Doc> = {}, bd: Record<string, string[]> = {}, extra: VmExtra = {}) {
   const top20 = {
     schema: VM_TOP20_SCHEMA,
     generated_at: report.generated_at,
@@ -54,6 +56,8 @@ function buildVmBodies(report: Doc, reportSha: string, quotes: Record<string, Do
       name_zh: row.ticker === "AAOI" ? ["應用光電", "ZHWIKI"] : null,
       ...(quotes[row.ticker] ?? {}),
       ...(bd[row.ticker] ? { bd: bd[row.ticker] } : {}),
+      ...(extra.rowMx?.[row.ticker] ? { mx: extra.rowMx[row.ticker] } : {}),
+      ...(extra.est?.[row.ticker] ? { est: extra.est[row.ticker] } : {}),
     })),
     ...(rot ? { rot } : {}),
   };
@@ -74,7 +78,8 @@ function buildVmBodies(report: Doc, reportSha: string, quotes: Record<string, Do
       annual_revenue_usd: rk ? rk.annual_revenue_usd : null,
       prior_annual_revenue_usd: rk ? rk.prior_annual_revenue_usd : null,
       ...(quotes[row.ticker] ?? {}),
-      ...(deep[row.ticker] ? { dc: deep[row.ticker] } : {}),
+      ...(deep[row.ticker] && !extra.split ? { dc: deep[row.ticker] } : {}),
+      ...(extra.mx?.[row.ticker] ? { mx: extra.mx[row.ticker] } : {}),
       ...(row.exchange ? { exchange: row.exchange } : {}),
       ...(row.state === "SEC_10K_TWO_YEAR_BOUND"
         ? { revenue_yoy: row.revenue_yoy, net_income_margin: row.net_income_margin, filed: row.filed, period_end: row.period_end }
@@ -92,10 +97,10 @@ function buildVmBodies(report: Doc, reportSha: string, quotes: Record<string, Do
     cards,
     ...(lk ? { lk } : {}),
   };
-  return { top20: JSON.stringify(top20), company: JSON.stringify(company) };
+  return { top20: JSON.stringify(top20), company: JSON.stringify(company), deepBody: extra.split ? JSON.stringify({ schema: "V351_COMPANY_DEEP_VIEW_MODEL_V1", as_of: report.generated_at.slice(0, 10), cards: deep }) : undefined };
 }
 
-export async function sealedEnvWithViewModels(opts: { tamperSha?: boolean; omitVm?: boolean; quotes?: Record<string, Doc>; rot?: unknown; lk?: unknown; deep?: Record<string, Doc>; bd?: Record<string, string[]>; macro?: unknown; real?: { report: string; top20: string; company: string } } = {}) {
+export async function sealedEnvWithViewModels(opts: { tamperSha?: boolean; omitVm?: boolean; quotes?: Record<string, Doc>; rot?: unknown; lk?: unknown; deep?: Record<string, Doc>; bd?: Record<string, string[]>; macro?: unknown; real?: { report: string; top20: string; company: string; deepBody?: string }; extra?: VmExtra; deepBody?: string } = {}) {
   const kv = new MemoryKv();
   const reportObj = opts.real ? JSON.parse(opts.real.report) as Doc : freshReport();
   const reportText = opts.real ? opts.real.report : JSON.stringify(reportObj);
@@ -105,10 +110,11 @@ export async function sealedEnvWithViewModels(opts: { tamperSha?: boolean; omitV
 
   if (!opts.omitVm) {
     const reportSha = opts.tamperSha ? "0".repeat(64) : await sha256Hex(reportText);
-    const { top20, company } = opts.real ?? buildVmBodies(reportObj, reportSha, opts.quotes, opts.rot, opts.lk, opts.deep, opts.bd);
+    const { top20, company, deepBody } = (opts.real ?? buildVmBodies(reportObj, reportSha, opts.quotes, opts.rot, opts.lk, opts.deep, opts.bd, opts.extra)) as { top20: string; company: string; deepBody?: string };
+    const deepRaw = opts.deepBody ?? deepBody;
     const sealKey = `snapshot:${RUN}:${SNAPSHOT_SEAL_KEY}`;
     const seal = JSON.parse(kv.values.get(sealKey)!);
-    for (const [logical, body] of [[VM_TOP20_KEY, top20], [VM_COMPANY_KEY, company]] as const) {
+    for (const [logical, body] of [[VM_TOP20_KEY, top20], [VM_COMPANY_KEY, company], ...(deepRaw ? [[VM_COMPANY_DEEP_KEY, deepRaw] as const] : [])] as const) {
       const digest = await sha256Hex(body);
       seal.objects[logical] = { sha256: digest, utf8_bytes: new TextEncoder().encode(body).byteLength };
       kv.values.set(`blob:v1:${digest}`, body);

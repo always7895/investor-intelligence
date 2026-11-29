@@ -42,7 +42,7 @@ LAZY_KEY_RE = re.compile(
     r"|quotes:v1|options:v2:s[1-4]|options:v[12]|options-coverage:v1"
     r"|bottleneck-top20:v3|revenue-guidance-binding:v1"
     r"|prices:v1:(?:(?:US|TAIWAN|SWEDEN|EUROPE|JAPAN|KOREA|UK|HK|CANADA)(?::s[12])?|BENCHMARKS|FX)"
-    r"|vm:(?:top20:v1|company:v1(?::s[1-4])?|macro:v1)"
+    r"|vm:(?:top20:v1|company:v1(?::s[1-4])?|company-deep:v1|macro:v1)"
     r"|13f:(?:salp|panel|summary):v1|scorecard:v1|estimates:v1(?::s[1-4])?)\Z"
 )
 

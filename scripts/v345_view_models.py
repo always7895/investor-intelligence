@@ -23,8 +23,11 @@ VM_COMPANY_SHARD_KEYS = (
     "v213:vm:company:v1:s3",
     "v213:vm:company:v1:s4",
 )
+VM_COMPANY_DEEP_KEY = "v213:vm:company-deep:v1"   # v3.5.1 (M2): the sourced deep blocks (dc) of every card, sealed beside the company core blobs
 VM_TOP20_SCHEMA = "V345_TOP20_VIEW_MODEL_V1"
 VM_COMPANY_SCHEMA = "V345_COMPANY_VIEW_MODEL_V1"
+VM_COMPANY_DEEP_SCHEMA = "V351_COMPANY_DEEP_VIEW_MODEL_V1"
+ROW_METRICS = ("roic", "dr", "fm", "r2", "pc")   # the metrics a Top20 row carries (value or named reason only; the card keeps [value, period end, filed])
 VM_BLOB_MAX_BYTES = 100_000
 OPTION_SHARD_KEYS = (
     "v213:options:v2",
@@ -141,6 +144,11 @@ def quote_map(price_doc: dict[str, Any] | None, tickers: list[str], now: datetim
     return out
 
 
+def row_mx(card_mx: dict[str, Any] | None) -> dict[str, Any]:
+    """The Top20 row form of a card's metrics: {key: value | named reason}; the period end and filing stay on the company card."""
+    return {k: (v[0] if isinstance(v, list) else v) for k in ROW_METRICS if isinstance((v := (card_mx or {}).get(k)), (list, str))}
+
+
 def build_top20_view_model(
     report: dict[str, Any],
     *,
@@ -150,6 +158,7 @@ def build_top20_view_model(
     ladders: dict[str, Any] | None = None,
     quotes: dict[str, dict[str, Any]] | None = None,
     badges: dict[str, list[str]] | None = None,
+    metrics: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     cov = report["coverage"]
     zh_map = zh_names or {}
@@ -174,6 +183,7 @@ def build_top20_view_model(
             "name_zh": _clean_zh(zh_map.get(ticker)),
             **(quotes or {}).get(ticker, {}),
             **({"bd": (badges or {})[ticker]} if (badges or {}).get(ticker) else {}),
+            **({"mx": row_metrics} if (row_metrics := row_mx((metrics or {}).get(ticker))) else {}),
             **({"est": est} if isinstance((ladders or {}).get(ticker), dict) and (est := compact_estimate(ladders[ticker])) is not None else {}),
         })
     return {
@@ -238,21 +248,34 @@ def build_company_view_models(
     quotes: dict[str, dict[str, Any]] | None = None,
     lookup: dict[str, Any] | None = None,
     deep: dict[str, dict[str, Any]] | None = None,
+    metrics: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, str]:
     """Pack pre-joined company cards into <= 100 KB shard(s) keyed by uppercase ticker.
 
     `ladders` (v3.4.6 2b: ticker -> estimate_ladders block) and `quotes` (v3.4.8 8a) ride inside the same cards; each is kept only when it adds
     no blob (the PUT budget counts these blobs), otherwise the cards are sealed without it (quotes drop first). `lookup` (v3.4.8 T13: the non-US
-    identity rows, top-level `lk` of every shard) goes the same way, dropped before the quotes. `deep` (v3.4.9: ticker -> dc) drops first of all."""
+    identity rows, top-level `lk` of every shard) goes the same way, dropped before the quotes. `deep` (v3.4.9: ticker -> dc) drops first of all.
+    `metrics` (v3.5.1: ticker -> mx) drops after `deep` and the lookup, before the quotes. The v3.5.1 split seals `deep` as its own blob (build_company_deep) and passes None here."""
     kwargs = dict(report_sha256=report_sha256, option_index=option_index, zh_names=zh_names)
     plain = _company_blobs(report, **kwargs)
-    for rich_ladders, rich_quotes, rich_lookup, rich_deep in ((ladders, quotes, lookup, deep), (ladders, quotes, lookup, None), (ladders, quotes, None, None),
-                                                              (ladders, None, None, None), (None, quotes, None, None)):
-        if rich_ladders or rich_quotes or rich_lookup or rich_deep:
-            rich = _company_blobs(report, **kwargs, ladders=rich_ladders, quotes=rich_quotes, lookup=rich_lookup, deep=rich_deep)
+    for rich_ladders, rich_quotes, rich_lookup, rich_deep, rich_mx in ((ladders, quotes, lookup, deep, metrics), (ladders, quotes, lookup, None, metrics), (ladders, quotes, lookup, None, None),
+                                                                       (ladders, quotes, None, None, metrics), (ladders, quotes, None, None, None), (ladders, None, None, None, None),
+                                                                       (None, quotes, None, None, None)):
+        if rich_ladders or rich_quotes or rich_lookup or rich_deep or rich_mx:
+            rich = _company_blobs(report, **kwargs, ladders=rich_ladders, quotes=rich_quotes, lookup=rich_lookup, deep=rich_deep, metrics=rich_mx)
             if rich and len(rich) <= len(plain):
                 return rich
     return plain
+
+
+def build_company_deep(report: dict[str, Any], deep: dict[str, dict[str, Any]] | None) -> str:
+    """The deep blob (dc per ticker of the report universe), or "" when there is none or it exceeds the blob limit. It carries its own schema id and its own
+    as_of day and no digest of any other key: the Worker judges it on its own, so a stale deep blob never withholds a fresh core card and the reverse.
+    The body holds no per-slot stamp, so an unchanged deep block of the next slot has the same sha256 and is not PUT again."""
+    known = {str(row["ticker"]).upper() for row in report["universe"]}
+    cards = {t.upper(): dc for t, dc in sorted((deep or {}).items()) if t.upper() in known and isinstance(dc, dict) and dc}
+    body = _jd({"schema": VM_COMPANY_DEEP_SCHEMA, "as_of": str(report["generated_at"])[:10], "cards": cards}) if cards else ""
+    return body if body and len(body.encode("utf-8")) <= VM_BLOB_MAX_BYTES else ""
 
 
 # Blob contract (v3.5.0b, mirrors BLOB_CONTRACT in cloud/src/v213/design-tokens.ts): every company blob (core or deep) carries its own schema id
@@ -268,6 +291,7 @@ def _company_blobs(
     quotes: dict[str, dict[str, Any]] | None = None,
     lookup: dict[str, Any] | None = None,
     deep: dict[str, dict[str, Any]] | None = None,
+    metrics: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, str]:
     zh_map = zh_names or {}
     ranks_by_ticker = {str(r["ticker"]).upper(): r for r in report["ranks"]}
@@ -282,6 +306,9 @@ def _company_blobs(
     for ticker, dc in (deep or {}).items():
         if ticker.upper() in all_cards and isinstance(dc, dict) and dc:
             all_cards[ticker.upper()]["dc"] = dc
+    for ticker, mx in (metrics or {}).items():
+        if ticker.upper() in all_cards and isinstance(mx, dict) and mx:
+            all_cards[ticker.upper()]["mx"] = mx
     base_meta = {
         "schema": VM_COMPANY_SCHEMA,
         "generated_at": str(report["generated_at"]),
@@ -334,8 +361,11 @@ def build_view_model_lazy(
     lookup: dict[str, Any] | None = None,
     deep: dict[str, dict[str, Any]] | None = None,
     badges: dict[str, list[str]] | None = None,
+    metrics: dict[str, dict[str, Any]] | None = None,
+    split: bool = False,
 ) -> dict[str, str]:
-    """Build all seal-time pre-joined view models (<= 100 KB each), or {} on any error. `extras` (v3.4.7: l13f) are additive top-level
+    """Build all seal-time pre-joined view models (<= 100 KB each), or {} on any error. `split` (v3.5.1 M2, V351_SPLIT_COMPANY) seals the deep blocks as the
+    own blob VM_COMPANY_DEEP_KEY; without it they ride inside the company cards as before (the shape a v3.5.0.x Worker reads). `extras` (v3.4.7: l13f) are additive top-level
     blocks of the Top20 view model, dropped before the row estimates are when the blob would exceed the limit."""
     try:
         report_sha = _sha256(report_body)
@@ -348,15 +378,19 @@ def build_view_model_lazy(
             ladders=ladders,
             quotes=quotes,
             lookup=lookup,
-            deep=deep,
+            deep=None if split else deep,
+            metrics=metrics,
         )
         if not company_blobs:
             return {}
-        if deep and not any('"dc":' in body for body in company_blobs.values()):
+        deep_body = build_company_deep(report, deep) if split else ""
+        if deep_body:
+            company_blobs[VM_COMPANY_DEEP_KEY] = deep_body
+        if deep and not deep_body and not any('"dc":' in body for body in company_blobs.values()):
             badges = None   # the company cards were sealed without dc: a Top20 marker must not point at a line the card does not have
         top20_body = ""
-        for rows_ladders, rows_extras, rows_quotes, rows_badges in ((ladders, extras, quotes, badges), (ladders, None, quotes, badges), (ladders, None, quotes, None),
-                                                                    (None, None, quotes, None), (None, None, None, None)):  # extras go first, then the row estimates, quotes last; the row badges (v3.4.9) are small and go after the extras
+        for rows_ladders, rows_extras, rows_quotes, rows_badges, rows_mx in ((ladders, extras, quotes, badges, metrics), (ladders, None, quotes, badges, metrics), (ladders, None, quotes, None, metrics),
+                                                                             (None, None, quotes, None, metrics), (None, None, quotes, None, None), (None, None, None, None, None)):  # extras go first, then the row estimates, quotes last; the row badges (v3.4.9) are small and go after the extras, the row metrics (v3.5.1) last of all
             top20_body = _jd({**build_top20_view_model(
                 report,
                 report_sha256=report_sha,
@@ -365,6 +399,7 @@ def build_view_model_lazy(
                 ladders=rows_ladders,
                 quotes=rows_quotes,
                 badges=rows_badges,
+                metrics=rows_mx,
             ), **(rows_extras or {})})
             if len(top20_body.encode("utf-8")) <= VM_BLOB_MAX_BYTES:
                 break

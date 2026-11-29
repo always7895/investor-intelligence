@@ -15,8 +15,8 @@ class V342CadenceTests(TestCase):
  def test_math_exact(self):
   p=c.proof()
   self.assertEqual(p["objects_per_cycle"],16)
-  self.assertEqual(p["retry_inclusive_puts_per_cycle"],93)
-  self.assertEqual((p["ranking_puts_per_cycle"],p["market_option_blob_puts_per_cycle"],p["view_model_blob_puts_per_cycle"],p["market_puts_per_cycle"]),(48,12,6,45))
+  self.assertEqual(p["retry_inclusive_puts_per_cycle"],96)
+  self.assertEqual((p["ranking_puts_per_cycle"],p["market_option_blob_puts_per_cycle"],p["view_model_blob_puts_per_cycle"],p["market_puts_per_cycle"]),(48,12,9,48))
   self.assertEqual(p["put_ledger_cap"],600)
   self.assertEqual(p["ranking_max_attempts_day"],240)
   self.assertEqual(p["deterministic_partition_worst_case_daily"],840)
@@ -63,7 +63,7 @@ class V342CadenceTests(TestCase):
    self.assertEqual(c.admit(ledger,at(1,day=24),"scheduled",commit=True)[0],"ADMITTED_RESERVED")
    self.assertEqual(json.loads(ledger.read_text())["utc_day"],"2026-11-24")
  def test_single_constant_source_for_per_cycle_puts(self):
-  self.assertEqual((c.RANKING_PUTS_PER_CYCLE,c.OPTION_PUTS_PER_CYCLE,c.VIEW_MODEL_PUTS_PER_CYCLE,c.PRICE_PUTS_PER_CYCLE,c.MARKET_PUTS_PER_CYCLE,c.PUTS_PER_CYCLE),(48,12,6,27,45,93))
+  self.assertEqual((c.RANKING_PUTS_PER_CYCLE,c.OPTION_PUTS_PER_CYCLE,c.VIEW_MODEL_PUTS_PER_CYCLE,c.PRICE_PUTS_PER_CYCLE,c.MARKET_PUTS_PER_CYCLE,c.PUTS_PER_CYCLE),(48,12,9,27,48,96))
   self.assertEqual(c.PUTS_PER_CYCLE,c.RANKING_PUTS_PER_CYCLE+c.MARKET_PUTS_PER_CYCLE)
   cfg=json.loads((Path(__file__).resolve().parents[1]/"config/v342-publication-cadence.json").read_text(encoding="utf-8"))
   self.assertEqual(cfg["retry_inclusive_puts_per_cycle"],c.PUTS_PER_CYCLE)
@@ -72,7 +72,7 @@ class V342CadenceTests(TestCase):
   import v342_put_ledger as pl,v342_cycle as cy,v342_offline_publish_plan as plan_mod
   self.assertEqual(pl.DAY_CAP,c.PUT_LEDGER_CAP)
   self.assertEqual(cy.MARKET_PUTS_MAX,c.MARKET_PUTS_PER_CYCLE)
-  self.assertLessEqual(c.SCHEDULED_MAX*c.PUTS_PER_CYCLE,c.PUT_LEDGER_CAP)       # 3 x 93 = 279 <= 600
+  self.assertLessEqual(c.SCHEDULED_MAX*c.PUTS_PER_CYCLE,c.PUT_LEDGER_CAP)       # 3 x 96 = 288 <= 600
   for source in ("scripts/v342_cycle.py","scripts/v342_offline_publish_plan.py"):
    text=(Path(__file__).resolve().parents[1]/source).read_text(encoding="utf-8")
    self.assertNotIn("4*cadence.RETRY_ATTEMPTS",text)
