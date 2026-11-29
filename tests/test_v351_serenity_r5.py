@@ -267,52 +267,73 @@ class RevenueOutcomeTests(unittest.TestCase):
 
 
 class ProxyTests(unittest.TestCase):
-    def dei(self, exchange="NYSE", public_float=100_000_000.0, filed="2023-03-01", form="10-K", exchange_form=None):
-        row = lambda val, f=form: {"end": "2022-12-31", "val": val, "filed": filed, "form": f}  # noqa: E731
-        return {"dei": {"SecurityExchangeName": {"units": {"NONE": [row(exchange, exchange_form or form)]}}, "EntityPublicFloat": {"units": {"USD": [row(public_float)]}}}}
+    def dei(self, public_float=100_000_000.0, filed="2023-03-01", form="10-K"):
+        return {"dei": {"EntityPublicFloat": {"units": {"USD": [{"end": "2022-12-31", "val": public_float, "filed": filed, "form": form}]}}}}
 
-    def test_r27_the_proxy_needs_a_listed_exchange_a_float_of_75m_and_only_cover_data_filed_by_the_as_of_day(self):
+    def test_r27b_the_proxy_needs_listing_evidence_and_a_float_of_75m_on_the_latest_annual_cover_filed_by_the_as_of_day(self):
         day, floor = date(2023, 6, 1), 75_000_000
-        self.assertTrue(rows5.proxy_eligible(self.dei(), day, floor))
-        self.assertFalse(rows5.proxy_eligible(self.dei(exchange="OTC Markets"), day, floor))      # OTC is no listing
-        self.assertFalse(rows5.proxy_eligible(self.dei(exchange="OTCQB"), day, floor))
-        self.assertFalse(rows5.proxy_eligible(self.dei(public_float=74_999_999.0), day, floor))   # below the constant
-        self.assertTrue(rows5.proxy_eligible(self.dei(public_float=75_000_000.0), day, floor))
-        self.assertFalse(rows5.proxy_eligible(self.dei(filed="2023-06-02"), day, floor))          # filed after the as-of day: not visible
-        self.assertFalse(rows5.proxy_eligible(self.dei(form="10-Q"), day, floor))                 # only annual cover data counts
-        self.assertTrue(rows5.proxy_eligible(self.dei(form="20-F/A"), day, floor))
-        self.assertFalse(rows5.proxy_eligible({}, day, floor))
+        self.assertTrue(rows5.proxy_eligible(self.dei(), day, floor, "FORM_25"))
+        self.assertTrue(rows5.proxy_eligible(self.dei(), day, floor, "TICKER_FILE"))
+        self.assertFalse(rows5.proxy_eligible(self.dei(), day, floor, None))                       # no evidence of an exchange listing: no proxy, whatever the float
+        self.assertFalse(rows5.proxy_eligible(self.dei(public_float=74_999_999.0), day, floor, "FORM_25"))
+        self.assertTrue(rows5.proxy_eligible(self.dei(public_float=75_000_000.0), day, floor, "FORM_25"))
+        self.assertFalse(rows5.proxy_eligible(self.dei(filed="2023-06-02"), day, floor, "FORM_25"))   # filed after the as-of day: not visible
+        self.assertFalse(rows5.proxy_eligible(self.dei(form="10-Q"), day, floor, "FORM_25"))           # only an annual cover counts
+        self.assertTrue(rows5.proxy_eligible(self.dei(form="20-F/A"), day, floor, "FORM_25"))
+        self.assertFalse(rows5.proxy_eligible({}, day, floor, "FORM_25"))
         later = self.dei()
-        later["dei"]["SecurityExchangeName"]["units"]["NONE"].append({"end": "2023-12-31", "val": "OTC", "filed": "2024-03-01", "form": "10-K"})
-        self.assertTrue(rows5.proxy_eligible(later, day, floor))                                   # the later OTC report is not yet filed on `day`
-        self.assertFalse(rows5.proxy_eligible(later, date(2024, 6, 1), floor))
+        later["dei"]["EntityPublicFloat"]["units"]["USD"].append({"end": "2023-12-31", "val": 1_000_000.0, "filed": "2024-03-01", "form": "10-K"})
+        self.assertTrue(rows5.proxy_eligible(later, day, floor, "FORM_25"))                         # the later small float is not yet filed on `day`
+        self.assertFalse(rows5.proxy_eligible(later, date(2024, 6, 1), floor, "FORM_25"))
 
-    def test_r27_a_failure_without_any_price_is_eligible_by_the_proxy_gets_minus_100_and_counts_as_covered(self):
+    def test_r27b_listing_evidence_comes_from_the_ticker_file_a_form_25_or_an_8k_item_3_01(self):
+        self.assertEqual(rows5.listing_evidence({"cik": 1, "lines": ["A"]}, {}), "TICKER_FILE")                              # a current member: an exchange line in the SEC list
+        self.assertEqual(rows5.listing_evidence({"cik": 2, "bt": True, "xd": "2025-01-02"}, {}), "FORM_25")
+        self.assertEqual(rows5.listing_evidence({"cik": 3, "bt": True}, {"0000000003": {"xd": "2025-01-02"}}), "FORM_25")
+        self.assertEqual(rows5.listing_evidence({"cik": 4, "bt": True}, {"0000000004": {"x301": True}}), "ITEM_3_01")
+        self.assertIsNone(rows5.listing_evidence({"cik": 5, "bt": True}, {"0000000005": {"xd": None, "x301": False}}))
+        up = sys.modules["universe_prices"]
+        recent = {"form": ["10-K", "8-K", "8-K"], "items": ["", "2.02", "3.01,9.01"]}
+        self.assertTrue(up.has_8k_item(recent, "3.01"))
+        self.assertFalse(up.has_8k_item({"form": ["8-K"], "items": ["2.02"]}, "3.01"))
+        self.assertFalse(up.has_8k_item({"form": ["10-Q"], "items": ["3.01"]}, "3.01"))            # only an 8-K counts
+
+    def test_r27b_one_definition_for_every_row_failures_and_survivors_without_a_price_use_the_same_proxy_and_the_receipt_counts_each_path(self):
         world = World()
-        cik = 3100
-        facts = facts_for(cik, 0.30, last_end="2024-12-31")
-        facts["facts"].update(self.dei(filed="2024-02-20"))
-        world.records[cik] = pit_store.record(facts, cik, TODAY)
-        self.assertIn("SecurityExchangeName", world.records[cik]["facts"]["dei"])                 # the cover tags survive the compact record
-        world.members.append({"cik": cik, "filer": "DOMESTIC", "lines": ["NOPX"], "bt": True, "xd": "2025-06-01"})   # no bars for NOPX at all
-        world.terms[f"{cik:010d}"] = {"term": "BANKRUPTCY", "xd": "2025-06-01", "tu": "2026-11-28"}
+        fail_cik, surv_cik = 3100, 3200
+        for cik, last_end in ((fail_cik, "2024-12-31"), (surv_cik, "2026-09-30")):
+            facts = facts_for(cik, 0.30, last_end=last_end)
+            facts["facts"].update(self.dei(filed="2024-02-20"))
+            world.records[cik] = pit_store.record(facts, cik, TODAY)
+        self.assertIn("EntityPublicFloat", world.records[fail_cik]["facts"]["dei"])                 # the float survives the compact record; no string cover tag is needed
+        world.members.append({"cik": fail_cik, "filer": "DOMESTIC", "lines": ["NOPX"], "bt": True, "xd": "2025-06-01"})     # a failure whose Form 25 proves the listing, no bars
+        world.terms[f"{fail_cik:010d}"] = {"term": "BANKRUPTCY", "xd": "2025-06-01", "x301": False, "tu": "2026-11-28"}
+        world.members.append({"cik": surv_cik, "filer": "DOMESTIC", "lines": ["NOBR"]})                                    # a current name, listed per the ticker file, the provider has no bars
         rows, _ = world.rows()
-        mine = [r for r in rows if r["cik"] == cik and r["asof"] >= "2024-03-01"]
-        self.assertTrue(mine and all(r["elig"] and r["pe"] and r["tk"] is None and r["tc"] == "FAIL" for r in mine))
-        self.assertTrue(all(not r["pe"] for r in rows if r["cik"] != cik))                          # a name with a price never uses the proxy
+        fail = [r for r in rows if r["cik"] == fail_cik and r["asof"] >= "2024-03-01"]
+        surv = [r for r in rows if r["cik"] == surv_cik and r["asof"] >= "2024-03-01"]
+        self.assertTrue(fail and all(r["elig"] and r["ep"] == "proxy" and r["tk"] is None and r["tc"] == "FAIL" for r in fail))
+        self.assertTrue(surv and all(r["elig"] and r["ep"] == "proxy" and r["tc"] is None for r in surv))   # the survivor is admitted by the SAME rule
+        self.assertTrue(all(r["r6"] is None and r["r12"] is None for r in surv))                       # ... and has no price return: it enters no price outcome (no looser rule for failures)
+        self.assertTrue(all(r["ep"] == "price" for r in rows if r["cik"] < 2000 and r["elig"]))        # a name with a price never uses the proxy
         y = bt5.outcome_values(rows, "EXC6M", "PRIMARY", cfg_small(), LAST)
-        i = next(i for i, r in enumerate(rows) if r["cik"] == cik and r["asof"] > "2024-12-01")
+        i = next(i for i, r in enumerate(rows) if r["cik"] == fail_cik and r["asof"] > "2024-12-01")
         self.assertIn(i, y)
-        self.assertLess(y[i], -0.9)                                                                  # -100 % less the bucket mean
-        cov = bt5.terminal_coverage(rows, cfg_small(), LAST)["EXC6M"]
-        self.assertGreater(cov["PRIMARY"]["applied_from_eligibility_proxy"], 0)
-        merger = [dict(r, tc="EXCL") for r in rows if r["cik"] == cik]
-        self.assertEqual(bt5.outcome_values(merger, "EXC6M", "PRIMARY", cfg_small(), LAST), {})   # a merger stays excluded
+        self.assertLess(y[i], -0.9)
+        self.assertEqual(bt5.outcome_values([dict(r, tc="EXCL") for r in fail], "EXC6M", "PRIMARY", cfg_small(), LAST), {})   # a merger stays excluded
+        receipt = bt5.build_receipt(rows, cfg_small(), {}, "2026-11-28", "x", LAST)
+        adm = receipt["eligibility_admission"]
+        self.assertGreater(adm["failures"]["proxy"], 0)
+        self.assertGreater(adm["survivors"]["proxy"], 0)
+        self.assertGreater(adm["survivors"]["price"], 0)
+        self.assertEqual(adm["failures"]["last_bar"], 0)
+        self.assertGreater(receipt["terminal_coverage"]["EXC6M"]["PRIMARY"]["applied_from_eligibility_proxy"], 0)
+        # without the float on its cover (or without any listing evidence) the same rows are not eligible
         plain = World()
-        plain.records[cik] = pit_store.record(facts_for(cik, 0.30, last_end="2024-12-31"), cik, TODAY)   # same name, no cover data in its record
-        plain.members.append({"cik": cik, "filer": "DOMESTIC", "lines": ["NOPX"], "bt": True, "xd": "2025-06-01"})
-        plain.terms[f"{cik:010d}"] = {"term": "BANKRUPTCY", "xd": "2025-06-01", "tu": "2026-11-28"}
-        self.assertFalse(any(r["elig"] for r in plain.rows()[0] if r["cik"] == cik))                # without the proxy it is dropped, as before
+        plain.records[fail_cik] = pit_store.record(facts_for(fail_cik, 0.30, last_end="2024-12-31"), fail_cik, TODAY)
+        plain.members.append({"cik": fail_cik, "filer": "DOMESTIC", "lines": ["NOPX"], "bt": True, "xd": "2025-06-01"})
+        plain.terms[f"{fail_cik:010d}"] = {"term": "BANKRUPTCY", "xd": "2025-06-01", "tu": "2026-11-28"}
+        self.assertFalse(any(r["elig"] for r in plain.rows()[0] if r["cik"] == fail_cik))
 
 
 class CoverageTests(unittest.TestCase):

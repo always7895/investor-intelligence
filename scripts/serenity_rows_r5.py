@@ -6,7 +6,7 @@ Inputs are local only: the compact PIT store (scripts/pit_store.py, first-filed 
 (serenity_rules_r4.pit_facts) and bars up to D only; the forward outcomes (revenue, 6M / 12M total return) and the terminal class are stored RAW beside it and are
 read by serenity_backtest_r5, never by a feature (lookahead trap tests in tests/test_v351_serenity_r5.py).
 
-Row = {cik, asof, q (calendar quarter end), qe (fiscal quarter end of the owning report), ff (form of the owning filing), tk (price line), bt, elig, lk (eligibility from the last liquid bar of an already ended series, failures only), pe (eligibility from the PIT cover-data proxy: no price at the as-of day), px, dv60, f (features), rev, r6, r12 (raw forward outcomes, None until the horizon is covered), tc (FAIL | EXCL), td (terminal day)}.
+Row = {cik, asof, q (calendar quarter end), qe (fiscal quarter end of the owning report), ff (form of the owning filing), tk (price line), bt, elig, lk (eligibility from the last liquid bar of an already ended series, failures only), pe (eligibility from the PIT proxy: no price at the as-of day), ep (the path that admitted the row: price | last_bar | proxy | None), px, dv60, f (features), rev, r6, r12 (raw forward outcomes, None until the horizon is covered), tc (FAIL | EXCL), td (terminal day)}.
 Terminal class: BANKRUPTCY / DELISTED = FAIL (-100 % in the primary treatment), MERGER / DEREGISTERED / SPAC_SHELL = EXCL (excluded); UNK = a terminal candidate with no class (series, listing or filing stream ended, no SEC reason known): no outcome value, but counted by the survivor gate; LIVE_OTC and a live name = none.
 
 shortcut: SIC 3674 only marks a semiconductor name (R08), upgrade with a SOXX holdings list; the quarter bucket mixes as-of days of one quarter, upgrade with a per-day benchmark.
@@ -142,19 +142,24 @@ def unplaced_ending(member: dict[str, Any], names: dict[str, dict[str, Any]]) ->
 PROXY_FORMS = frozenset(("10-K", "10-K405", "10-KT", "20-F", "40-F"))
 
 
-def proxy_eligible(compact: dict[str, Any], day: date, min_float: float) -> bool:
-    """PIT eligibility proxy for a member with NO price at the as-of day (a delisted name Yahoo has no history of): the latest annual report (10-K / 20-F / 40-F, or an amendment) filed on or before
-    `day` shows an exchange listing (dei:SecurityExchangeName present and not OTC) and a public float (dei:EntityPublicFloat) of at least `min_float` USD. Cover data of filings up to `day` only."""
-    def latest(tag: str) -> Any:
-        best = None
-        for rows in ((((compact or {}).get("dei") or {}).get(tag) or {}).get("units") or {}).values():
-            for r in rows:
-                if r.get("val") is not None and r.get("filed", "9999") <= day.isoformat() and pit.base_form(str(r.get("form") or "")) in PROXY_FORMS and (best is None or (r["filed"], r["end"]) > (best["filed"], best["end"])):
-                    best = r
-        return None if best is None else best["val"]
-    exchange, public_float = latest("SecurityExchangeName"), latest("EntityPublicFloat")
-    name = str(exchange or "").strip().upper()
-    return bool(name) and not name.startswith("OTC") and name not in ("NONE", "N/A") and isinstance(public_float, (int, float)) and public_float >= min_float
+def listing_evidence(member: dict[str, Any], terms: dict[str, dict[str, Any]]) -> str | None:
+    """Evidence that the member had an exchange listing, from files already in hand (companyfacts carries no exchange tag): TICKER_FILE = a current member, i.e. a non-OTC exchange line in the SEC
+    ticker file; FORM_25 = its own filing history holds a Form 25 / 25-NSE / 15-12B (removal from an exchange listing: xd); ITEM_3_01 = an 8-K item 3.01 (delisting notice). None = no evidence."""
+    if not member.get("bt"):
+        return "TICKER_FILE"
+    entry = terms.get(f"{member['cik']:010d}") or {}
+    return "FORM_25" if member.get("xd") or entry.get("xd") else ("ITEM_3_01" if entry.get("x301") else None)
+
+
+def proxy_eligible(compact: dict[str, Any], day: date, min_float: float, evidence: str | None) -> bool:
+    """PIT eligibility proxy for a member with NO price at the as-of day (a delisted name Yahoo has no history of; a survivor the provider lacks): exchange-listing `evidence` (listing_evidence) AND
+    dei:EntityPublicFloat >= `min_float` USD on the latest annual cover (10-K / 20-F / 40-F or an amendment) filed on or before `day`. One rule for failures and survivors alike."""
+    best = None
+    for rows in ((((compact or {}).get("dei") or {}).get("EntityPublicFloat") or {}).get("units") or {}).values():
+        for r in rows:
+            if r.get("val") is not None and r.get("filed", "9999") <= day.isoformat() and pit.base_form(str(r.get("form") or "")) in PROXY_FORMS and (best is None or (r["filed"], r["end"]) > (best["filed"], best["end"])):
+                best = r
+    return bool(evidence) and best is not None and isinstance(best["val"], (int, float)) and best["val"] >= min_float
 
 
 def rev_due(row: dict[str, Any], cfg: dict[str, Any]) -> str:
@@ -222,9 +227,9 @@ def member_rows(member: dict[str, Any], rec: dict[str, Any], ctx: dict[str, Any]
                 t, s, liq = (lambda b: (b[1], b[2], b[3]))(min(ended, key=lambda x: x[:2]))
                 last_known = True
         if best is None and not last_known:   # no price at the as-of day at all: the PIT eligibility proxy (cover data filed by then), used for nothing else (R27, master decision)
-            proxy = proxy_eligible(rec.get("facts") or {}, day, ctx["cfg"]["protocol"]["eligibility_proxy"]["min_public_float_usd"])
+            proxy = proxy_eligible(rec.get("facts") or {}, day, ctx["cfg"]["protocol"]["eligibility_proxy"]["min_public_float_usd"], listing_evidence(member, ctx["terms"]))
         f = {k: _r(feats.get(k)) for k in FEATURE_KEYS} | {k: _r(v) for k, v in price_features(s, ctx["get_series"]("QQQ"), ctx["get_series"]("SOXX"), semi, day).items()}
-        row = {"cik": cik, "asof": day.isoformat(), "q": quarter_end(day).isoformat(), "tk": t, "bt": bool(member.get("bt")), "elig": bool(liq and liq["price_ok"] and liq["dv_ok"]) or proxy, "lk": last_known, "pe": proxy, "qe": feats["quarter_end"], "ff": form_on.get(filed, "10-Q"),
+        row = {"cik": cik, "asof": day.isoformat(), "q": quarter_end(day).isoformat(), "tk": t, "bt": bool(member.get("bt")), "elig": bool(liq and liq["price_ok"] and liq["dv_ok"]) or proxy, "lk": last_known, "pe": proxy, "ep": "proxy" if proxy else ("last_bar" if last_known and (liq and liq["price_ok"] and liq["dv_ok"]) else ("price" if liq and liq["price_ok"] and liq["dv_ok"] else None)), "qe": feats["quarter_end"], "ff": form_on.get(filed, "10-Q"),
                "px": liq and liq["px"], "dv60": liq and liq["dv60"], "semi": semi, "f": f, "rev": revenue_outcome(series, feats["quarter_end"]),
                "r6": _r(s.forward(day, 182)) if s else None, "r12": _r(s.forward(day, 365)) if s else None, "tc": tc, "td": td}
         if row["rev"] is None and row["r6"] is None and row["r12"] is None and not tc:

@@ -350,6 +350,16 @@ def decide(res: dict[str, Any], proto: dict[str, Any], coverage: dict[str, Any],
 
 
 # ---------------------------------------------------------------------------------------------------------------- receipt
+def eligibility_admission(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """How many rows each eligibility path admitted, survivors and failures counted apart (survivor = no terminal class; failure = FAIL; other = merger class / unclassified ending): price (price >= 1 and
+    60-day median dollar volume >= 0.5M), last_bar (the series ended before the as-of day: its last liquid state), proxy (no price: listing evidence + public float), and the rows not admitted."""
+    out: dict[str, dict[str, int]] = {g: {"price": 0, "last_bar": 0, "proxy": 0, "not_eligible": 0} for g in ("survivors", "failures", "other_terminal")}
+    for r in rows:
+        group = "survivors" if not r.get("tc") else ("failures" if r["tc"] == "FAIL" else "other_terminal")
+        out[group][r.get("ep") or "not_eligible"] += 1
+    return out
+
+
 def risk_flags(back: dict[str, Any], cfg: dict[str, Any]) -> dict[str, str]:
     """DROPPED rules are shown as risk flags, never scored: the state that raises the flag (FAIL for an expect-higher rule, PASS for an expect-lower one)."""
     return {rid: ("FAIL" if b["expect"] == "higher" else "PASS") for rid, b in back["rules"].items() if b["verdict"] == "DROPPED"}
@@ -369,7 +379,7 @@ def build_receipt(rows: list[dict[str, Any]], cfg: dict[str, Any], meta: dict[st
                          "rows_eligible": sum(r["elig"] for r in rows),
                          "statement": "membership is point in time (filing date + 1 business day, exchange-listed backtest members end at their delisting day); failure/delisting = -100 % in PRIMARY, merger excluded; SENSITIVITY excludes every terminal name"},
         "protocol": {k: cfg["protocol"][k] for k in ("windows", "treatments", "inference", "fdr", "keep_rule", "weights", "min_pass_names_per_period", "min_test_quarters", "failure_coverage_floor")},
-        "counts": back["counts"], "family_size": back["family_size"], "terminal_coverage": back["terminal_coverage"], "verdicts": {rid: v["verdict"] for rid, v in every.items()},
+        "counts": back["counts"], "family_size": back["family_size"], "terminal_coverage": back["terminal_coverage"], "eligibility_admission": eligibility_admission(rows), "verdicts": {rid: v["verdict"] for rid, v in every.items()},
         "kept": ids("KEPT"), "dropped": ids("DROPPED"), "unvalidated": ids("UNVALIDATED"), "undefined": ids("UNDEFINED"), "risk_flags": risk_flags(back, cfg),
         "capture_h6_recalibration": {**back["capture"], "h6_definition": cfg["extra_lines"][H6]["note"], "vs_r4": cfg["changes_vs_r4"][6]},
         "backtest": {"rules": back["rules"], "extra_lines": back["extra_lines"]},
@@ -443,7 +453,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             research_universe = json.loads((rdir / "universe.json").read_text(encoding="utf-8"))
             members += research_universe["members"]
-            terms.update({k: {"term": e["term"], "xd": e.get("xd"), "tu": e.get("tu")} for k, e in research_universe["look"].items() if e.get("term")})
+            terms.update({k: {"term": e["term"], "xd": e.get("xd"), "x301": e.get("x301"), "tu": e.get("tu")} for k, e in research_universe["look"].items() if e.get("term")})
         except (OSError, ValueError, KeyError):
             research_universe = None
         try:   # the research price state: last bar of the research-only lines (an ended series without a reason is a terminal candidate)

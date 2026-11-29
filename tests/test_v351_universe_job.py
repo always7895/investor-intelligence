@@ -190,7 +190,7 @@ class CollectorJobTests(unittest.TestCase):
         self.sec_fetch = moved_to_otc
         self.job()
         self.job()
-        self.assertEqual(self.payload()["terms"]["0000000005"], {"term": up.LIVE_OTC, "xd": "2026-03-02", "tu": "2026-11-28"})   # DELISTED would be -100% for a live series
+        self.assertEqual(self.payload()["terms"]["0000000005"], {"term": up.LIVE_OTC, "xd": "2026-03-02", "x301": False, "tu": "2026-11-28"})   # DELISTED would be -100% for a live series
         seen = len([u for u in self.sec if u.endswith("CIK0000000005.json") and "submissions" in u])
         self.job(now=NOW + timedelta(days=3))
         self.assertEqual(len([u for u in self.sec if u.endswith("CIK0000000005.json") and "submissions" in u]), seen)               # not asked again while it trades
