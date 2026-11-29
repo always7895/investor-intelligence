@@ -19,7 +19,7 @@ import { v213PublicLineAnswer } from "./rich-menu";
 import { loadSealedTop20ViewModel, rotationIndustryLines, type V345Rotation } from "./v345-view-models";
 import type { V342GrowthReport } from "./v342-sec-growth";
 
-type Env = StorageEnv & { V21_TOP20_MAX_AGE_SECONDS?: string; V213_LINE_PRESENTATION?: string };
+type Env = StorageEnv & { V21_TOP20_MAX_AGE_SECONDS?: string; V213_LINE_PRESENTATION?: string; V352_UX?: string };
 /** The v342 Worker publishes every 8 h and serves Top20 up to 14 h old; the macro object gets the same window (the generic
  * v213 limit of 2 h would hide it for most of every cycle). */
 export const V342_MACRO_MAX_AGE_SECONDS = "50400";
@@ -126,7 +126,8 @@ const moves = (v: unknown): v is Array<[string, string, number, number]> => Arra
 
 /** v3.5.2 (T3 M1): the lines under the Top5: the last TOP5 change with its driving BLS PPI / XBRL figure move, and when the seal last recomputed.
  * `rotation_history` is read by named fields; a missing or malformed block (older seals) only drops the change lines, never the answer. */
-export function rotationHistoryLines(doc: Record<string, unknown> | null, generatedAt: string): string[] {
+export function rotationHistoryLines(doc: Record<string, unknown> | null, generatedAt: string, noScore = false): string[] {
+  const plain = (why: string) => noScore ? why.replace(/（機會分 [+-][\d.]+）/, "") : why;   // the points delta is a score too: the figure move stays
   const lines = ["TOP5 輪動紀錄"];
   const h = doc?.rotation_history as { v?: unknown; since?: unknown; events?: unknown } | null | undefined;
   if (h && h.v === 1 && typeof h.since === "string" && DAY.test(h.since) && Array.isArray(h.events)) {
@@ -134,7 +135,7 @@ export function rotationHistoryLines(doc: Record<string, unknown> | null, genera
     if (!e) lines.push(`自 ${h.since} 起 TOP5 無異動`);
     else if (typeof e.d === "string" && DAY.test(e.d) && triples(e.in) && triples(e.out) && (e.mv === undefined || moves(e.mv))) {
       lines.push(`最近一次輪動：${e.d}`,
-        ...e.in.map(([, name, why]) => `移入 ${name}：${why}`), ...e.out.map(([, name, why]) => `移出 ${name}：${why}`),
+        ...e.in.map(([, name, why]) => `移入 ${name}：${plain(why)}`), ...e.out.map(([, name, why]) => `移出 ${name}：${plain(why)}`),
         ...(e.mv ?? []).map(([, name, from, to]) => `名次變動 ${name}：#${from}→#${to}`));
     }
   }
@@ -229,6 +230,7 @@ export async function v342MacroLineAnswer(
   const kind = v342MacroKind(command);
   if (!kind) return null;
   const isText = env.V213_LINE_PRESENTATION === "text" || /文字\s*$/i.test(command);
+  const noScore = env.V352_UX === "1";   // owner 2026-11-30: no score on the macro card; flag OFF = the current output, byte for byte
   if (kind.kind === "delegate") {
     const normalized = /^(?:宏觀資料說明|宏观资料说明)\s*文字$/i.test(command)
       ? command.replace(/\s*文字$/i, "") : query.normalized;
@@ -259,7 +261,7 @@ export async function v342MacroLineAnswer(
     const label = kind.kind === "card" ? `宏觀產業卡片「${kind.id}」` : `宏觀產業「${kind.id}」深度化分析`;
     if (!entry) return buildV342MacroUnavailableMessages(doc ? "ENTRY_MISSING" : missingReason(asOf), asOf, isText, label, kind.kind === "card" ? "宏觀產業卡片" : "宏觀產業深度化分析");
     const rendered = kind.kind === "card"
-      ? (isText ? buildMacroIndustryCardText(entry as never) : buildMacroIndustryCardFlex(entry as never))
+      ? (isText ? buildMacroIndustryCardText(entry as never, noScore) : buildMacroIndustryCardFlex(entry as never, noScore))
       : (isText ? buildMacroDeepAnalysisText(entry as never) : buildMacroDeepAnalysisFlex(entry as never));
     return appendRotationBasis(rendered, basisAsOf, asOf ?? "", isText);
   }
@@ -271,11 +273,11 @@ export async function v342MacroLineAnswer(
     return buildV342MacroUnavailableMessages("NOT_QUALIFIED", state.overview.generated_at, isText, `合格產業 ${state.overview.qualified_count}/5`);
   }
   const overview = appendLines(appendLines(appendRotationBasis(
-    isText ? buildMacroTop5OverviewText(state.overview) : buildMacroTop5OverviewFlex(state.overview),
+    isText ? buildMacroTop5OverviewText(state.overview, noScore) : buildMacroTop5OverviewFlex(state.overview, noScore),
     basisAsOf,
     state.overview.generated_at,
     isText,
-  ), rotationHistoryLines(doc, state.overview.generated_at), isText), rotationIndustryLines(rot, state.overview.industries), isText);
+  ), rotationHistoryLines(doc, state.overview.generated_at, noScore), isText), rotationIndustryLines(rot, state.overview.industries), isText);
   if (kind.kind !== "explosion") return overview;
   const combined = [{ type: "text", text: EXPLOSION_NOTE } as LineOutboundMessage, ...overview];
   assertLineMessages(combined);
