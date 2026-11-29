@@ -79,6 +79,15 @@ class Scorecard(unittest.TestCase):
             scored += out["n"]
         self.assertEqual(scored, 12)
 
+    def test_revenue_actual_is_frozen_once_scored(self):
+        rows = [r for r in sc.rows_from_block("T1", block(), "r") if r["m"] == "rev" and r["h"] == 6]
+        frozen: dict = {}
+        first = sc.score(rows, {"T1": later(150.0, 160.0)}, NOW.date(), frozen)
+        restated = sc.score(rows, {"T1": later(150.0, 400.0)}, NOW.date(), frozen)   # a restatement of the second quarter
+        self.assertEqual(first["last"], restated["last"])
+        self.assertEqual(restated["last"]["T1"][0][4], 310.0)
+        self.assertNotEqual(sc.score(rows, {"T1": later(150.0, 400.0)}, NOW.date())["last"]["T1"][0][4], 310.0)   # without the freeze it would move
+
     def test_unscorable_stays_pending(self):
         rows = sc.rows_from_block("T1", block(), "run1")
         wrong_ccy = {"T1": {**later(150.0, 160.0), "rev_ccy": "EUR"}}

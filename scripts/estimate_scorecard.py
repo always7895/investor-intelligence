@@ -129,15 +129,19 @@ def score_row(r: dict[str, Any], inp: dict[str, Any], today: date) -> dict[str, 
     return {"act": float(f"{act:.3g}"), "hit": int(r["lo"] <= act <= r["hi"])}
 
 
-def score(rows: list[dict[str, Any]], inputs: dict[str, dict[str, Any]], today: date) -> dict[str, Any]:
-    """The scored.json body: {rec, n, by: {method: [hits, n]}, last: {TICKER: [row + act + hit, ...]}}. Deterministic in (rows, inputs, today)."""
+def score(rows: list[dict[str, Any]], inputs: dict[str, dict[str, Any]], today: date, frozen: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The scored.json body: {rec, n, by: {method: [hits, n]}, last: {TICKER: [row + act + hit, ...]}}. Deterministic in (rows, inputs, today, frozen).
+    `frozen` ({row key: {act, hit}}, updated in place) holds the first scoring of each row: the first filing after the horizon decides, a later restatement never flips it."""
+    frozen = {} if frozen is None else frozen
     by: dict[str, list[int]] = {}
     last: dict[str, dict[tuple, dict[str, Any]]] = {}
     n = 0
     for r in rows:
-        s = score_row(r, inputs.get(r["t"]) or {}, today)
+        fk = "|".join(map(str, _key(r)))
+        s = frozen.get(fk) or score_row(r, inputs.get(r["t"]) or {}, today)
         if s is None:
             continue
+        frozen[fk] = s
         n += 1
         if s["hit"] is not None:
             hits_n = by.setdefault(method(r), [0, 0])
@@ -170,7 +174,12 @@ def run(root: Path, now: datetime) -> dict[str, Any]:
             prices = json.loads((root / "data/cache/prices/latest.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             prices = None
-        doc = {**score(rows, ladder_inputs.build_inputs(report, root, now, prices), now.date()), "at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
+        try:
+            frozen = json.loads((root / DIR / "frozen.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            frozen = {}
+        doc = {**score(rows, ladder_inputs.build_inputs(report, root, now, prices), now.date(), frozen), "at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
+        (root / DIR / "frozen.json").write_text(_jd(frozen), encoding="utf-8")
         target = root / DIR / "scored.json"
         tmp = target.with_suffix(".tmp")
         tmp.write_text(_jd(doc), encoding="utf-8")
