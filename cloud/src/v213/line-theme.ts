@@ -157,8 +157,9 @@ export const divider = () => ({ type: "separator", color: T.border, margin: "md"
 export const sectionHead = (title: string, note?: string): unknown[] => [divider(), uiText(title, "xs", T.ink, { weight: "bold" }), ...(note ? [uiText(note, "xxs", T.subtle)] : [])];
 
 /** Pill badge: a small rounded grey chip for a marker or one labelled figure; `alert` uses the amber tokens (red stays "up"). */
-export const pill = (text: string, tone: "grey" | "alert" = "grey") => uiBox([uiText(text, "xxs", tone === "alert" ? T.negative : T.pillText, { align: "center", wrap: false })], {
-  backgroundColor: tone === "alert" ? T.paleNegative : T.pill, cornerRadius: "xxl", paddingStart: "sm", paddingEnd: "sm", paddingTop: "xs", paddingBottom: "xs", flex: 0,
+export const pill = (text: string, tone: "grey" | "alert" = "grey") => ({
+  type: "box", layout: "vertical", flex: 0, backgroundColor: tone === "alert" ? T.paleNegative : T.pill, cornerRadius: "xxl", paddingAll: "sm",
+  contents: [{ type: "text", text: humanizeStatusText(text), size: "xxs", color: tone === "alert" ? T.negative : T.pillText }],   // no spacing / wrap keys: 20 rows of pills must fit the carousel byte limit
 });
 
 /** Pills laid out in rows of at most `perRow` (a Flex row does not wrap); nothing when there are none. */
@@ -167,8 +168,8 @@ export const pillRows = (texts: readonly string[], perRow = 4): unknown[] => Arr
 
 /** One wrapped line of "label value" pairs: grey label, bold value in the given colour (default sign colour); spans only, so the carousel stays small. */
 export const statLine = (parts: ReadonlyArray<{ label: string; value: string; color?: string }>, size = "xxs") => ({
-  type: "text", size, wrap: true, contents: parts.flatMap((p, i) => [
-    { type: "span", text: `${i === 0 ? "" : "｜"}${p.label} `, color: T.subtle },
+  type: "text", size, wrap: true, color: T.subtle, contents: parts.flatMap((p, i) => [   // labels inherit the grey of the text node, values override it
+    { type: "span", text: `${i === 0 ? "" : "｜"}${p.label} ` },
     { type: "span", text: p.value, weight: "bold", color: p.color ?? signColor(p.value) },
   ]),
 });

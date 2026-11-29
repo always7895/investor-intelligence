@@ -19,7 +19,7 @@ import {
 import { isSideCycleDeltaModel, validSideCycleDeltaModel, parseSideDeltaModel, sideModelLegConsistent,
   type SideCycleDeltaModel } from "./option-delta-side-model";
 import {
-  LINE_THEME as T, accentHeading, altSummary, chip, detailsButton, footerStyle, menuAction, productHeader, uiBox, uiText,
+  LINE_THEME as T, accentHeading, altSummary, chip, detailsButton, divider, footerStyle, menuAction, productHeader, uiBox, uiText,
 } from "./line-theme";
 
 /** Legacy input shape retained for compatibility/refusal fixtures, not model admission. */
@@ -740,7 +740,7 @@ function overviewBubble(ctx: CardContext) {
   return {
     type: "bubble", size: "mega", header: headerBox(ctx, "三種保守期權策略"),
     body: uiBox([uiBox([strategyHero("可用策略", `${available} / 3`), accentHeading("策略對照")]),
-      uiBox(overviewRows(ctx)), uiText("賣權年化以備妥現金計；各檔報價見策略頁，出處與缺漏原因見末頁", "xxs", T.subtle)],
+      uiBox(overviewRows(ctx)), divider(), uiText("賣權年化以備妥現金計；各檔報價見策略頁，出處與缺漏原因見末頁", "xxs", T.subtle)],
       { paddingAll: "lg", spacing: "sm" }),
     footer: footerBox(risk, detailButtons(ctx)),
   };
@@ -764,6 +764,7 @@ function ccDetailBubble(ctx: CardContext) {
       accentHeading("履約價｜LIMIT權利金／口｜LIMIT／Bid年化"),
       ], { spacing: "sm" }),
       uiBox(rows.length ? rows : [chip("無符合檔位")], { spacing: "xs" }),
+      ...(tiers.length ? [divider()] : []),
       ...tiers.map((item, index) => uiText(ccTierLines(cycle, item, index).join("\n"), "xs", T.ink)),
     ], { paddingAll: "lg", spacing: "md" }),
     footer: footerBox("正股仍有下跌風險；可能被指派、漲幅封頂", detailButtons(ctx)),
@@ -781,7 +782,7 @@ function cspDetailBubble(ctx: CardContext, block: CspData) {
       `${pct(block.suggestions[0]!.annualized_yield)}／${pct(block.suggestions[0]!.bid / block.suggestions[0]!.strike * 365 / effectiveDays(cycle.dte))}`),
       uiText(PENDING_LIMIT_NOTICE, "xs", T.subtle),
       ...(ctx.deltaBasis ? [uiText(ctx.deltaBasis, "xs", T.subtle)] : []),
-      accentHeading("履約價｜LIMIT權利金／口｜LIMIT／Bid年化")]), uiBox(rows),
+      accentHeading("履約價｜LIMIT權利金／口｜LIMIT／Bid年化")]), uiBox(rows), divider(),
       ...block.suggestions.map((item, index) => uiText(cspTierLines(cycle, item, index).join("\n"), "xs", T.ink)),
     ], { paddingAll: "lg", spacing: "sm" }),
     footer: footerBox("可能被指派買股；損失可超過權利金", detailButtons(ctx)),
@@ -799,7 +800,7 @@ function collarDetailBubble(ctx: CardContext, block: CollarData) {
     type: "bubble", size: "mega", header: headerBox(ctx, "領口策略"),
     body: uiBox([uiBox([strategyHero("首檔淨權利金／口（買賣相抵）", signedMoney(perContract(first.net_premium_per_share), cycle.currency)),
       accentHeading("Call履約｜淨權利金／口｜最大損失／口")]), uiBox(rows),
-      ...(ctx.deltaBasis ? [uiText(ctx.deltaBasis, "xs", T.subtle)] : []),
+      ...(ctx.deltaBasis ? [uiText(ctx.deltaBasis, "xs", T.subtle)] : []), divider(),
       uiText(collarPutLines(cycle, block.put).join("\n"), "xs", T.ink),
       ...block.items.map((item, index) => uiText(collarTierLines(cycle, block.put, item, index).join("\n"), "xs", T.ink)),
       uiText("每組100股＋買1口Put＋賣1口Call", "xxs", T.subtle),

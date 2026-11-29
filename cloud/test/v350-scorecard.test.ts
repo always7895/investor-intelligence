@@ -1,5 +1,5 @@
 // v3.5.0 (T16): the estimate scorecard `sc` (card block and Top20): validation, rendering, and the contract against the live v3.4.9-r1 Worker (git ref 1419b45):
-// the live builders parse AND render a body with sc (ignored), and the new builders render a body without sc byte-identically to the live ones.
+// the live builders parse AND render a body with sc (ignored), and the new builders render a body without sc with every text of the live ones (v3.5.1: no longer byte-identical, the cards were redesigned).
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
@@ -92,20 +92,15 @@ describe("v3.5.0 scorecard", () => {
     // text must still match; only these known deltas are normalised.
     // The live ref colours only the changed pairs: a signed fall B42318 -> down (green), a signed rise ink -> up (red), a signed zero ink -> neutral grey.
     // Mapped by the text beside the colour, so any other colour change, ink included, still fails the exact comparison.
-    const retone = (s: string) => JSON.stringify(JSON.parse(s), function (this: { text?: unknown }, k, v) {
-      const t = typeof this.text === "string" ? this.text.trim() : "";
-      if (k !== "color") return v;
-      if (v === "#B42318" && /^(?:▼|≥?[-−]\d)/.test(t)) return "#1B7A2B";
-      if (v === "#B42318") return TOKENS.alert; // every other B42318 was an alert
-      if (v === "#FEF3F2") return TOKENS.alertTint;
-      if (v === "#FFB4AB") return TOKENS.alertOnDark;
-      if (v === "#111418" && isZeroMove(t.replace(/^≥/, ""))) return "#5F6670";
-      return v === "#111418" && /^(?:▲|≥?\+\d)/.test(t) ? "#C62828" : v;
-    });
-    const tone = (s: string) => s
-      .replace("歷史年增 歷史營收年增外推模型", "歷史年增").replace("±未定（資料暫不可用）", "±未定（訂單回測歷史不足）");
-    expect(tone(all(buildTop20FlexFromViewModel(parseV345Top20ViewModel(clone(plainTop), sha, now)!)))).toBe(tone(retone(all(buildTop20Ref(parseTop20Ref(clone(plainTop), sha, now))))));
-    expect(tone(all(buildCompanyCardFromViewModel(parseV345CompanyViewModel(clone(plainShard), sha, now)!, "MU")))).toBe(tone(retone(all(buildCompanyRef(parseCompanyRef(clone(plainShard), sha, now), "MU")))));
+    // v3.5.1 (M3-M5) redesigned both cards on purpose, so the byte comparison ends here: every TEXT of the live render must still be on the new card,
+    // except the old one-line summary rows and their sub-title, which the two-line rows replace.
+    const strings = (v: unknown): string[] => !v || typeof v !== "object" ? [] : Array.isArray(v) ? v.flatMap(strings)
+      : [...(typeof (v as { text?: unknown }).text === "string" ? [(v as { text: string }).text] : []), ...Object.values(v).flatMap(strings)];
+    const tone = (s: string) => s.replace("歷史年增 歷史營收年增外推模型", "歷史年增").replace("±未定（資料暫不可用）", "±未定（訂單回測歷史不足）");
+    const REPLACED = /^\d+\. [A-Z0-9.-]+｜|^榜單一覽$|^排名｜SEC 成長分｜年度營收 YoY$/;
+    const lost = (now: string[], ref: string[]) => ref.map(tone).filter(t => !now.map(tone).includes(t) && !REPLACED.test(t));
+    expect(lost(strings(buildTop20FlexFromViewModel(parseV345Top20ViewModel(clone(plainTop), sha, now)!)), strings(buildTop20Ref(parseTop20Ref(clone(plainTop), sha, now))))).toEqual([]);
+    expect(lost(strings(buildCompanyCardFromViewModel(parseV345CompanyViewModel(clone(plainShard), sha, now)!, "MU")), strings(buildCompanyRef(parseCompanyRef(clone(plainShard), sha, now), "MU")))).toEqual([]);
     // the live Worker renders a body with sc exactly as one without it
     expect(all(buildCompanyRef(refShard, "MU"))).toBe(all(buildCompanyRef(parseCompanyRef(clone(plainShard), sha, now), "MU")));
     expect(all(buildTop20Ref(refTop))).toBe(all(buildTop20Ref(parseTop20Ref(clone(plainTop), sha, now))));

@@ -136,12 +136,15 @@ describe("Top20 row markers (bd)", () => {
   it("each marker shows on its row and in the overview line; a row without one shows none; an invalid list is dropped", async () => {
     const env = await sealedEnvWithViewModels({ bd: { MU: ["13F"], SNDK: ["13F", "ATM", "MA", "ORD"], ALAB: ["MA"], CRDO: ["NOPE", "ATM"], SEI: ["ATM", "ATM"] } });
     const top = await ask(env, "Top20");
-    expect(top).toContain("1. MU｜");
-    expect(top).toMatch(/MU｜[\d.]+｜[+\-\d.]+%｜13F"/);
-    expect(top).toMatch(/SNDK｜[\d.]+｜[+\-\d.]+%｜13F｜ATM｜併購｜訂單消息"/);
-    expect(top).toMatch(/ALAB｜[\d.]+｜[+\-\d.]+%｜併購"/);
+    // v3.5.1 (M4): the markers are grey pills on the second line of the row, one pill each (or one shared pill when five messages would be exceeded)
+    const rowOf = (ticker: string) => { const at = top.indexOf(`"text":"${top.match(new RegExp(`\\d+\\. ${ticker}"`))?.[0]?.slice(0, -1) ?? ticker}"`); return top.slice(at, at + 3200); };
+    const pills = (ticker: string) => [...rowOf(ticker).split('"type":"text","text":"').slice(1).map(x => x.slice(0, x.indexOf('"')))].filter(x => ["13F", "ATM", "併購", "訂單消息", "13F｜ATM｜併購｜訂單消息"].includes(x));
+    expect(pills("MU")).toEqual(["13F"]);
+    expect(pills("SNDK").join("｜")).toBe("13F｜ATM｜併購｜訂單消息");
+    expect(pills("ALAB")).toEqual(["併購"]);
+    expect(pills("CRDO")).toEqual([]);                                  // the invalid list is dropped
+    expect(pills("SEI")).toEqual([]);                                   // the duplicate list is dropped
     expect(top.split("標記：").length - 1).toBe(3);                    // MU, SNDK, ALAB only: the invalid CRDO and the duplicate SEI lists are dropped
-    expect(top).not.toMatch(/CRDO｜[\d.]+｜[+\-\d.]+%｜/);
   });
 
   it("every row with every marker stays inside the LINE size limits, and a v3.4.8 body (no bd) shows no marker", async () => {

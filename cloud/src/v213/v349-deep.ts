@@ -4,7 +4,7 @@
  * a card without a key says nothing about it. A v3.4.8 Worker ignores `dc`; this reader ignores any key it does not know.
  */
 import { BASIS_ZH } from "./covered-call";
-import { LINE_THEME as T, divider, footnote, labelValue, uiText } from "./line-theme";
+import { LINE_THEME as T, footnote, labelValue, sectionHead, uiText } from "./line-theme";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const SEC_PATH = /^\d{1,10}\/\d{18}\/[A-Za-z0-9_.-]{1,120}$/;
@@ -93,7 +93,7 @@ const ACTION: Record<string, string> = { NEW: "新進", ADD: "加碼", TRIM: "�
 /** The card lines of the deep block ([] without one). */
 export function deepLines(dc: V349Deep | undefined): unknown[] {
   if (!dc) return [];
-  const out: unknown[] = [divider(), uiText("公司深度資料（逐項附日期與來源）", "xs", T.muted, { weight: "bold" })];
+  const out: unknown[] = [...sectionHead("公司深度資料（逐項附日期與來源）")];
   if (dc.ly) out.push(labelValue("瓶頸層", `${dc.ly[1]}（${dc.ly[0]}）`));
   if (dc.ca) {
     const [kind, status, close, other, p] = dc.ca;

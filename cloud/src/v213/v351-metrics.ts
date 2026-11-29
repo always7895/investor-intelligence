@@ -54,7 +54,7 @@ export const rowCell = (mx: V351RowMetrics | undefined, key: MxKey): string => {
 
 /** The Top20 row's first line (one wrapped line of labelled bold figures) and its grey pills, each labelled with what it is; missing = 「—」. */
 export function top20RowLines(x: {
-  rank: number; ticker: string; score: number; yoy: string; px12: string | null; orders: string | null; mx?: V351RowMetrics; markers: readonly string[];
+  rank: number; ticker: string; score: number; yoy: string; px12: string | null; orders: string | null; mx?: V351RowMetrics; markers: readonly string[]; lean?: boolean;
 }): unknown[] {
   const px = x.px12 ?? DASH;
   return [
@@ -67,15 +67,15 @@ export function top20RowLines(x: {
     ]),
     ...pillRows([
       `訂單估 12M ${x.orders ?? DASH}`, `ROIC ${rowCell(x.mx, "roic")}`, `負債比 ${rowCell(x.mx, "dr")}`, `FCF 率 ${rowCell(x.mx, "fm")}`, `預收款覆蓋 ${rowCell(x.mx, "pc")}`,
-      ...x.markers,
+      ...(x.lean && x.markers.length > 1 ? [x.markers.join("｜")] : x.markers),   // lean (only when the carousels would exceed 5 messages): the markers share one pill
     ], 3),
   ];
 }
 
 /** The company card's metric section: each metric with what it is, its value or named reason, and its period end and filing. */
 export function metricLines(mx: V351CardMetrics | undefined): unknown[] {
-  if (!mx) return [];
   const out: unknown[] = [...sectionHead("財務體質指標（SEC XBRL，附期末與申報日）")];
+  if (!mx) return [...out, uiText(`${DASH}（本輪封存未含此資料）`, "xs", T.subtle)];
   for (const key of MX_KEYS) {
     const cell = mx[key];
     if (cell === undefined) continue;

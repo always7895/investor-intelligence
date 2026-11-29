@@ -58,6 +58,7 @@ describe("v3.5.0.3 <-> v3.5.1 company blob split", () => {
     const merged = await loadSealedCompanyViewModelFor((await pinCur(split)) as any, t, NOW);
     expect(merged?.card.dc?.ly).toEqual(["memory", "記憶體"]);
     expect(merged?.card.mx?.roic).toEqual(MX_CARD.roic);
+    expect(flat(buildCompanyCardFromViewModel(merged!.shard, t)!)).toContain("公司深度資料");   // the callers render from the shard, so the join must be in it
     const day = (shift: number) => new Date(NOW + shift * 86_400_000).toISOString().slice(0, 10);
     const bad = [
       JSON.stringify({ schema: "V351_COMPANY_DEEP_VIEW_MODEL_V1", as_of: day(-5), cards: { [t]: DC_ALL } }),   // stale on its own clock

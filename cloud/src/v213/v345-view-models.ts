@@ -10,13 +10,13 @@ import { assertLineMessages, type LineOutboundMessage } from "../line-messages";
 import { hasSealedManifestObject, type PublicSnapshotView } from "./public-snapshot";
 import {
   LINE_THEME as T, chip, detailsButton, disclosureLine, divider, footnote, headerStyle,
-  kpiTile, labelValue, menuAction, noticeBanner, packCarousels, railTitle, shortAltText, uiBox, uiText,
+  kpiTile, labelValue, menuAction, noticeBanner, packCarousels, railTitle, sectionHead, shortAltText, uiBox, uiText,
 } from "./line-theme";
 import { dataTimeText } from "./report-age";
 import type { V342UniverseState } from "./v342-sec-growth";
 import { badgeText, cleanBadges, cleanDeep, deepLines, type V349Deep } from "./v349-deep";
 import { scoreLines, top20ScoreLine, validCardScore, validTop20Score, type CardScore, type Top20Score } from "./v350-scorecard";
-import { cleanCardMx, cleanRowMx, type V351CardMetrics, type V351RowMetrics } from "./v351-metrics";
+import { cleanCardMx, cleanRowMx, metricLines, top20RowLines, type V351CardMetrics, type V351RowMetrics } from "./v351-metrics";
 
 export const VM_TOP20_KEY = "v213:vm:top20:v1";
 export const VM_COMPANY_KEY = "v213:vm:company:v1";
@@ -403,7 +403,7 @@ const methodName = (label: string) => label.replace(/\s*[A-Z][A-Z0-9]*(?:_[A-Z0-
 
 /** The card lines of the estimate block (all text is estimate wording; percent only for price growth). */
 export function estimateLines(e: EstimateLadders): unknown[] {
-  const out: unknown[] = [divider(), uiText("預估（方法推估，非實績、非目標價）", "xs", T.muted, { weight: "bold" })];
+  const out: unknown[] = [...sectionHead("預估（方法推估，非實績、非目標價）")];
   const part = (title: string, p: EstimatePart, cov: [number, number], growth: boolean) => {
     if (p.lv === null) { out.push(labelValue(title, `無預估：${p.reason}（覆蓋 ${cov[0]}/${cov[1]}）`)); return; }
     out.push(labelValue(title, `L${p.lv} ${methodName(p.label!)}`, { weight: "bold" }));
@@ -466,7 +466,15 @@ const pctSigned = (v: number) => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%
 const pctPlain = (v: number) => (v * 100).toFixed(1) + "%";
 const usd = (v: number) => "US$" + Math.round(v).toLocaleString("en-US");
 
-export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboundMessage[] {
+/** One Top20 summary row (v3.5.1 M4): line 1 = SEC growth score, revenue YoY, base 12M price growth, 2Y annualised; line 2 = grey pills; missing = 「—」. */
+const summaryRow = (lean: boolean) => (x: V345Top20ViewModelRow) => [uiBox(top20RowLines({lean,
+  rank: x.rank, ticker: x.name_zh ? `${x.ticker} ${x.name_zh[0]}` : x.ticker, score: x.score, yoy: pctSigned(x.revenue_yoy),
+  px12: x.est?.px ? pctS(x.est.px[1]) : null, orders: x.est?.ord ? amt(x.est.ord[2], x.est.ord[1]) : null, mx: x.mx,
+  markers: badgeText(x.bd) ? badgeText(x.bd).split("｜") : [],
+}), { spacing: "xs" })];
+
+/** The 22 Top20 bubbles in order (two summary bubbles, then one per rank); exported so the tests can size each one. */
+export function buildTop20Bubbles(vm: V345Top20ViewModel, lean = false): unknown[] {
   const c = vm.coverage;
   const anyQuote = vm.rows.some(r => r.q !== undefined);
   const summary = {
@@ -489,8 +497,8 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
       labelValue("財報所屬期末", c.latest_annual_period_end),
       footnote(`研究範圍：原 B8.2 ${c.frozen_industry_layer_count} 產業層，${c.screened_symbol_count} 候選；不代表整個美國股市。`),
       divider(),
-      railTitle("榜單一覽", "排名｜SEC 成長分｜年度營收 YoY"),
-      ...vm.rows.map((x) => uiText(`${x.rank}. ${x.ticker}｜${x.score.toFixed(2)}｜${pctSigned(x.revenue_yoy)}${x.bd ? `｜${badgeText(x.bd)}` : ""}`, "xxs", T.muted)),
+      railTitle("榜單一覽 1–10", "SEC 成長分｜營收 YoY｜12M 股價成長估｜2Y 年化；灰標＝訂單估、ROIC、負債比、FCF 率、預收款覆蓋、13F／ATM／併購／訂單消息；「—」＝無資料"),
+      ...vm.rows.slice(0, 10).flatMap(summaryRow(lean)),
       ...(vm.sc ? [footnote(top20ScoreLine(vm.sc))] : []),
     ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
     footer: uiBox([
@@ -499,6 +507,18 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
       menuAction("回功能選單", "選單"),
       disclosureLine([anyQuote ? "SEC 申報日不是行情日；報價為各列日收盤" : "SEC 申報日不是行情日；方法：SEC-only NO_QUOTE", ...withQuoteDisclosure(DISCLOSURE, anyQuote)]),
     ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
+  };
+
+  const summaryTail = {
+    type: "bubble", size: "mega",
+    header: uiBox([
+      uiBox([chip("總覽"), uiText("SEC 財報成長 Top20｜11–20", "xs", T.headerMuted, { gravity: "center", flex: 1 })], { layout: "horizontal", spacing: "md" }),
+      uiText(dataTimeText(vm.generated_at), "xxs", T.headerSubtle, { wrap: true }),
+    ], { ...headerStyle, spacing: "sm" }),
+    body: uiBox([
+      railTitle("榜單一覽 11–20", "欄位同上一張；非投資建議"),
+      ...vm.rows.slice(10).flatMap(summaryRow(lean)),
+    ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
   };
 
   const rowBubbles = vm.rows.map((x) => {
@@ -520,9 +540,10 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
         ], { layout: "horizontal", spacing: "sm" }),
         labelValue("本年度營收", usd(x.annual_revenue_usd), { weight: "bold" }),
         labelValue("上一年度營收", usd(x.prior_annual_revenue_usd)),
-        divider(),
+        ...sectionHead("10-K 申報資料"),
         labelValue("10-K 申報日", x.filed),
         labelValue("財務期間終點", x.period_end),
+        ...sectionHead("收盤報價"),
         ...quoteLines(x, x.est ? "NO_QUOTE（無已核准即時報價；預估用日收盤 P/S）" : "NO_QUOTE（無已核准來源）"),
         ...(rotationLine(vm.rot, x.ticker) ? [footnote(rotationLine(vm.rot, x.ticker)!)] : []),
         ...(x.bd ? [footnote(`標記：${badgeText(x.bd)}（公司分析內有附日期與來源的對應申報或揭露）`)] : []),
@@ -538,10 +559,16 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
     };
   });
 
-  const priceTag = anyQuote ? "日收盤" : "NO_QUOTE";
-  const messages = packCarousels([summary, ...rowBubbles], (index) => index === 0
+  return [summary, summaryTail, ...rowBubbles];
+}
+
+export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboundMessage[] {
+  const priceTag = vm.rows.some(r => r.q !== undefined) ? "日收盤" : "NO_QUOTE";
+  const pack = (lean: boolean) => packCarousels(buildTop20Bubbles(vm, lean), (index) => index === 0
     ? `SEC 財報成長 Top20 總覽｜${priceTag}｜非投資建議`
     : `SEC 財報成長 Top20 接續 ${index}｜${priceTag}｜非投資建議`, vm.generated_at);
+  let messages: LineOutboundMessage[];
+  try { messages = pack(false); } catch { messages = pack(true); }   // 22 bubbles must fit 5 messages: a row with many markers gets one shared pill
   assertLineMessages(messages);
   return messages;
 }
@@ -575,7 +602,7 @@ export function buildCompanyCardFromViewModel(
     uiText(card.q ? "日收盤價（非即時）｜非投資建議" : "價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
   ], { ...headerStyle, spacing: "md" });
 
-  const body: unknown[] = [uiText("研究狀態：" + stateText, "xs", T.muted), ...(card.q || card.nq ? [divider(), ...quoteLines(card, "")] : [])];
+  const body: unknown[] = [uiText("研究狀態：" + stateText, "xs", T.muted), ...(card.q || card.nq ? [...sectionHead("收盤報價"), ...quoteLines(card, "")] : [])];
   if (bound) {
     body.push(uiBox([
       kpiTile("年度營收 YoY", pctPlain(card.revenue_yoy!)),
@@ -586,7 +613,7 @@ export function buildCompanyCardFromViewModel(
       body.push(footnote("毛利／淨利率資料：未取得相符 SEC 分子"));
     }
     body.push(
-      divider(),
+      ...sectionHead("10-K 申報資料"),
       labelValue("10-K 申報日", card.filed!, { weight: "bold" }),
       labelValue("財務期間終點", card.period_end!),
     );
@@ -604,6 +631,7 @@ export function buildCompanyCardFromViewModel(
     body.push(noticeBanner("caution", "缺資料≠零成長", card.estimate_ladders ? "沒有已核實訂單或價格；下方為方法推估。" : "不產生推測訂單或價格。"));
   }
 
+  body.push(...metricLines(card.mx));
   if (card.estimate_ladders) body.push(...estimateLines(card.estimate_ladders));
   body.push(...deepLines(card.dc));
 
@@ -672,7 +700,9 @@ export async function loadSealedCompanyViewModelFor(
       const card = shard.cards[symbol]!;
       if (card.dc !== undefined || !hasSealedManifestObject(view, VM_COMPANY_DEEP_KEY)) return { shard, card };   // an old seal carries `dc` inline
       const deep = parseV351CompanyDeep(await view.json<unknown>([VM_COMPANY_DEEP_KEY]).catch(() => null), nowMs);
-      return { shard, card: deep?.[symbol] ? { ...card, dc: deep[symbol] } : card };   // a bad or stale deep blob costs the deep lines only
+      if (!deep?.[symbol]) return { shard, card };   // a bad or stale deep blob costs the deep lines only
+      const joined = { ...card, dc: deep[symbol] };
+      return { shard: { ...shard, cards: { ...shard.cards, [symbol]: joined } }, card: joined };   // callers render from the shard
     }
     if (shard.shard_count <= 1) break;
   }

@@ -13,7 +13,7 @@ import { buildMacroDeepAnalysisFlex, buildMacroDeepAnalysisText, buildMacroIndus
 import { validateMacroDeepAnalysis, validateMacroIndustryCard } from "./market-product-schema";
 import { pinPublicSnapshot } from "./public-snapshot";
 import { LINE_THEME as T, chip, detailsButton, disclosureLine, divider, footnote, footerStyle, headerStyle, menuAction, menuBox,
-  menuText, railTitle, shortAltText, uiBox, uiText } from "./line-theme";
+  menuText, railTitle, sectionHead, shortAltText, uiBox, uiText } from "./line-theme";
 import { v213PublicLineAnswer } from "./rich-menu";
 import { loadSealedTop20ViewModel, rotationIndustryLines, type V345Rotation } from "./v345-view-models";
 import type { V342GrowthReport } from "./v342-sec-growth";
@@ -110,7 +110,7 @@ function appendLines(messages: LineOutboundMessage[], lines: string[], isText: b
   } else {
     const first = cloned[0] as { type: string; contents?: { contents?: Array<{ body?: { contents?: unknown[] } }> } } | undefined;
     const bodyContents = first?.contents?.contents?.[0]?.body?.contents;
-    if (Array.isArray(bodyContents)) bodyContents.push(divider(), ...lines.map((line, i) => i === 0 ? uiText(line, "xs", T.muted, { weight: "bold" }) : footnote(line)));
+    if (Array.isArray(bodyContents)) bodyContents.push(...sectionHead(lines[0]!), ...lines.slice(1).map(line => footnote(line)));
   }
   assertLineMessages(cloned);
   return cloned;
