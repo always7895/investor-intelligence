@@ -710,7 +710,7 @@ export async function v213PublicLineAnswer(env: Env, query: ParsedQuery, answerO
           if (detailed.status === "PERIOD_UNAVAILABLE") {
             const displayTicker = detailed.ticker ?? shown;
             const nordic = nordicReadFailureReason(displayTicker, detailed.unavailable);
-            if (nordic) return { handled: true, messages: optionsUnavailableReport(displayTicker, period, (note ?? "") + nordic, isText) };
+            if (nordic) return { handled: true, messages: optionsUnavailableReport(displayTicker, period, (note ?? "") + nordic, isText, true) };
             const perStrategy = detailed.strategyReasons
               ? ["備兌買權：" + detailed.strategyReasons.cc,
                  "現金擔保賣權：" + detailed.strategyReasons.csp,
@@ -768,7 +768,7 @@ export async function v213PublicLineAnswer(env: Env, query: ParsedQuery, answerO
           const viaAdr = await answer(optionTickerKeys(route.adr), route.adr, adrNote(route));
           return viaAdr.handled ? viaAdr.messages : optionsUnavailableReport(ticker, period, `${adrNote(route)}本輪封存資料沒有 ${route.adr} 的期權觀察。`, isText);
         }
-        if (record && !marketHasOptions(record.market)) return optionsUnavailableReport(ticker, period, uncoveredReason(record), isText);
+        if (record && !marketHasOptions(record.market)) return optionsUnavailableReport(ticker, period, uncoveredReason(record), isText, true);
         if (record) {  // a name resolved to a US or Stockholm listing: that listing's own key only (no fallback to another market)
           const symbol = observationSymbol(record);
           const viaSymbol = await answer([symbol], symbol, null);

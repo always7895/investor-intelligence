@@ -102,7 +102,7 @@ async function sealedEnv() {
 const answer = async (env: Awaited<ReturnType<typeof sealedEnv>>, text: string) => JSON.stringify(await v213PublicLineAnswer(env as never, parseQuery(text)));
 const expectShortReason = (body: string) => {
   const text = (JSON.parse(body) as { text: string }[])[0]!.text;
-  const reason = text.split("\n").find(line => line.startsWith("原因說明："))!;
+  const reason = text.split("\n").find(line => line.startsWith("原因："))!;
   expect(reason.length).toBeLessThanOrEqual(120);
   expect(reason.match(/。/g)).toHaveLength(2);
 };

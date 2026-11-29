@@ -39,7 +39,7 @@ describe("G01 nearest standard monthly with no minimum DTE",()=>{
    for(const style of ["text","flex"] as const){
      const text=msgText(buildCoveredCallMessages(cycle!,"每月期權",style));
      expect(text).toContain("2026-11-20");
-     expect(text.includes("年化收益以至少 1 天換算")).toBe(dte<=2);
+     expect(text.includes("只列期間報酬，不換算年化")).toBe(dte<7);
    }
    if(dte===0)expect(validateCoveredCallCycle(raw,Date.parse("2026-11-20T21:00:00Z"),captured,"monthly")).toBeNull();
  });
