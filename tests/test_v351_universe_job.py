@@ -68,7 +68,7 @@ class CollectorJobTests(unittest.TestCase):
         self.assertEqual((part["status"], part["lines"], part["processed"], part["remaining"]), ("PARTIAL", 4, 2, 2))
         rate_sleeps = [s for s in self.sleeps if s > 0]
         self.assertTrue(rate_sleeps and all(0.5 < s <= 0.6 for s in rate_sleeps))                      # default polite spacing, 0.6 s
-        self.assertEqual(self.payload()["universe"]["receipt"]["buckets"]["NOT_US_LISTED"], 1)
+        self.assertEqual(self.payload()["universe"]["receipt"]["buckets"]["OTC_EXCLUDED"], 1)
         first_calls = len(self.yahoo)
         done = self.job()
         self.assertEqual((done["processed"], done["remaining"], done["terminal_lookups"]), (2, 0, 2))

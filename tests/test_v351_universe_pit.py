@@ -89,6 +89,26 @@ class UniverseTests(unittest.TestCase):
         later = {**FILINGS, 9: FILINGS[9] + [("2030-01-01", "10-K")], 1: FILINGS[1] + [("2031-02-02", "20-F")]}
         self.assertEqual(pit.build(ASOF, LINES, later, SIC), self.out)
 
+    def test_backtest_only_members_carry_the_last_ticker_and_are_counted_apart(self):
+        legacy = [{"cik": 101, "ticker": "GONE", "name": "Gone Corp"},                 # filed 10-K inside the window, no current ticker
+                  {"cik": 102, "ticker": "OLDX", "name": "Too Old Inc"},               # last filing before the 3y window
+                  {"cik": 103, "ticker": None, "name": "No Ticker Inc"},
+                  {"cik": 104, "ticker": "AAA", "name": "Reuse Corp"},                 # AAA now belongs to CIK 1
+                  {"cik": 105, "ticker": "BLNK", "name": "Blank Check Acquisition"},   # SPAC by SIC
+                  {"cik": 106, "ticker": "NOFILE", "name": "No Facts Inc"},
+                  {"cik": 1, "ticker": "AAA", "name": "Co 1"}]                          # has a current line: not a legacy name
+        filings = {**FILINGS, 101: [("2023-11-30", "10-K")], 102: [("2019-01-05", "10-K")], 103: [("2024-01-05", "10-Q")], 104: [("2024-01-05", "10-Q")],
+                   105: [("2024-01-05", "10-Q")], 106: None}
+        out = pit.build(ASOF, LINES, filings, {**SIC, 105: "6770"}, legacy)
+        bt = [m for m in out["members"] if m.get("bt")]
+        self.assertEqual(bt, [{"cik": 101, "name": "Gone Corp", "filer": "DOMESTIC", "lines": ["GONE"], "bt": True}])
+        self.assertEqual(out["receipt"]["legacy"], {"n_total": 6, "n_members": 1, "buckets": {"LEGACY_NO_TICKER": 1, "LEGACY_TICKER_REUSED": 1, "SPAC_SHELL": 1, "FUND": 0, "TRUST": 0, "OUTSIDE_WINDOW": 2}})
+        self.assertEqual(out["receipt"]["n_eligible"], self.out["receipt"]["n_eligible"])   # the current-list counts are untouched
+        self.assertEqual([m for m in out["members"] if not m.get("bt")], self.out["members"])
+        self.assertEqual(pit.build(ASOF, LINES, filings, SIC, [{"cik": 101, "ticker": "GONE", "name": "G"}])["members"][-1]["bt"], True)
+        early = pit.build(date(2023, 11, 30), LINES, filings, SIC, legacy[:1])["receipt"]["legacy"]   # filed that day: usable only the next business day
+        self.assertEqual((early["n_members"], early["buckets"]["OUTSIDE_WINDOW"]), (0, 1))
+
     def test_input_order_does_not_matter(self):
         shuffled = pit.build(ASOF, list(reversed(LINES)), FILINGS, SIC)
         self.assertEqual(shuffled, self.out)

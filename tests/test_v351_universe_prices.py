@@ -130,8 +130,8 @@ class RefreshTests(unittest.TestCase):
 
 
 class SettleTests(unittest.TestCase):
-    def s(self, last="2026-11-27", first="2023-12-01", px=10.0, dv=2e6, n=60, **extra):
-        return {"s": "OK", "last": last, "first": first, "px": px, "dv60": dv, "n60": n, **extra}
+    def s(self, last="2026-11-27", first="2023-12-01", px=10.0, dv=2e6, n=60, u="2026-11-28", **extra):
+        return {"s": "OK", "last": last, "first": first, "px": px, "dv60": dv, "n60": n, "u": u, **extra}
 
     def test_dedupe_keeps_the_most_liquid_line_and_every_member_gets_one_bucket(self):
         members = [{"cik": 1, "filer": "DOMESTIC", "lines": ["GOOG", "GOOGL"]}, {"cik": 2, "filer": "DOMESTIC", "lines": ["PENNY"]}, {"cik": 3, "filer": "DOMESTIC", "lines": ["THIN"]},
@@ -150,6 +150,37 @@ class SettleTests(unittest.TestCase):
         self.assertEqual(r["history"], {"HISTORY_2Y": 3, "RECENT_LISTING": 1, "TERMINAL_BANKRUPTCY": 1, "TERMINAL_MERGER": 1})
         self.assertEqual(r["with_2y_or_reason_pct"], round(100 * 6 / 9, 2))
         self.assertFalse(r["complete"])
+
+    def test_a_weekly_refresh_is_not_read_as_an_ended_series_but_a_gap_at_fetch_time_is(self):
+        weekly = self.s(last="2026-11-20", u="2026-11-28")    # last bar 8 days before the fetch day: a long weekend plus a holiday, still trading
+        self.assertTrue(up.is_live(weekly))
+        self.assertFalse(up.is_live(self.s(last="2026-11-10", u="2026-11-28")))   # no bar for 18 days when it was fetched: ended
+        self.assertFalse(up.is_live({"s": "NO_YAHOO_DATA"}))
+
+    def test_backtest_only_members_are_settled_apart_and_never_eligible(self):
+        bt = lambda t: {"cik": hash(t) % 997, "filer": "DOMESTIC", "lines": [t], "bt": True}  # noqa: E731
+        members = [{"cik": 1, "filer": "DOMESTIC", "lines": ["LIVE"]}, bt("OLDA"), bt("OLDB"), bt("OLDC"), bt("OLDD"), bt("OLDE")]
+        names = {"LIVE": self.s(),
+                 "OLDA": self.s(last="2025-06-02", u="2026-11-28", term="MERGER"),      # the provider still has the history of the ended name
+                 "OLDB": {"s": "NO_YAHOO_DATA", "term": "DELISTED"},                    # nothing left: PRICE_MISSING with its SEC reason
+                 "OLDC": self.s(),                                                      # still trading under that ticker: someone else's, rejected
+                 "OLDD": {"s": "FETCH_FAILED"}}
+        r = up.settle(members, names, TODAY)
+        self.assertEqual(r["members"], 1)
+        self.assertEqual([e["cik"] for e in r["eligible_rows"]], [1])
+        self.assertEqual(r["backtest_only"], {"members": 5, "outcome": {"PENDING": 2, "PRICED": 1, "PRICE_MISSING": 1, "REUSED_TICKER_REJECTED": 1},
+                                              "terminal": {"DELISTED": 1, "MERGER": 1, "PENDING": 3}})
+        self.assertFalse(r["complete"])
+
+    def test_terminal_lookup_rules_for_current_and_backtest_only_members(self):
+        cur = {"cik": 1, "lines": ["A"]}
+        self.assertFalse(up.needs_terminal(cur, {"A": self.s()}, TODAY))                          # live: nothing to explain
+        self.assertTrue(up.needs_terminal(cur, {"A": self.s(last="2026-06-01")}, TODAY))          # ended, no reason yet
+        self.assertFalse(up.needs_terminal(cur, {"A": self.s(last="2026-06-01", term="MERGER")}, TODAY))
+        self.assertFalse(up.needs_terminal(cur, {"A": {"s": "NO_YAHOO_DATA", "term": "NO_TERMINAL_FORM", "tu": "2026-11-20"}}, TODAY))
+        self.assertTrue(up.needs_terminal(cur, {"A": {"s": "NO_YAHOO_DATA", "term": "NO_TERMINAL_FORM", "tu": "2026-10-01"}}, TODAY))   # asked again after 30 days
+        self.assertTrue(up.needs_terminal({**cur, "bt": True}, {"A": self.s()}, TODAY))           # a backtest-only member always gets its reason
+        self.assertFalse(up.needs_terminal(cur, {}, TODAY))
 
     def test_a_stale_series_is_ended_not_floored(self):
         members = [{"cik": 1, "filer": "DOMESTIC", "lines": ["OLD"]}]

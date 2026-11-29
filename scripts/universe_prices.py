@@ -158,18 +158,58 @@ def refresh(ticker: str, state: dict[str, Any] | None, bars_dir: Path, fetch_fn:
     return state
 
 
+def is_live(s: dict[str, Any]) -> bool:
+    """A price series that still traded when it was last fetched: the last bar is within STALE_DAYS of the fetch day (so a weekly refresh is not read as ended)."""
+    return s.get("s") == "OK" and (date.fromisoformat(s["u"]) - date.fromisoformat(s["last"])).days <= STALE_DAYS
+
+
+def needs_terminal(m: dict[str, Any], names: dict[str, dict[str, Any]], today: date) -> bool:
+    """True when the SEC forms should be asked why this CIK's price ended: every line ended or unknown to Yahoo (a backtest-only member always, even with a live series
+    under its old ticker) and no reason yet (NO_TERMINAL_FORM is asked again after 30 days)."""
+    got = [names[t] for t in m["lines"] if t in names]
+    stale_before = (today - timedelta(days=30)).isoformat()
+    known = any(s.get("term") and (s["term"] != "NO_TERMINAL_FORM" or s.get("tu", "") >= stale_before) for s in got)
+    return bool(got) and not known and all(s.get("s") in ("OK", "NO_YAHOO_DATA") for s in got) and (bool(m.get("bt")) or not any(is_live(s) for s in got))
+
+
+def settle_backtest_only(members: list[dict[str, Any]], names: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Backtest-only members (no current ticker): price = what the provider still has under the last known ticker, else PRICE_MISSING. A series that still trades
+    under that ticker belongs to someone else (ticker reuse), so it is rejected and counted, never used."""
+    out: Counter[str] = Counter()
+    terminal: Counter[str] = Counter()
+    for m in members:
+        got = [names[t] for t in m["lines"] if t in names]
+        if not got:
+            out["PENDING"] += 1
+            terminal["PENDING"] += 1
+            continue
+        if any(s.get("s") == "FETCH_FAILED" for s in got):
+            out["PENDING"] += 1
+        elif any(is_live(s) for s in got):
+            out["REUSED_TICKER_REJECTED"] += 1
+        elif any(s.get("s") == "OK" for s in got):
+            out["PRICED"] += 1
+        else:
+            out["PRICE_MISSING"] += 1
+        terminal[next((s["term"] for s in got if s.get("term")), "PENDING")] += 1
+    return {"members": len(members), "outcome": dict(sorted(out.items())), "terminal": dict(sorted(terminal.items()))}
+
+
 def settle(members: Iterable[dict[str, Any]], names: dict[str, dict[str, Any]], asof: date) -> dict[str, Any]:
-    """Per CIK one outcome (liquidity-dedupe of its lines, then the floors), counted. Acceptance figure: share of CIKs with >= 2y of price or a stated reason."""
+    """Per current CIK one outcome (liquidity-dedupe of its lines, then the floors), counted; backtest-only members are settled apart and never eligible.
+    Acceptance figure: share of CIKs with >= 2y of price or a stated reason."""
     out: Counter[str] = Counter()
     tiers: Counter[str] = Counter()
     eligible: list[dict[str, Any]] = []
     reasons: Counter[str] = Counter()
     duplicates = 0
     members = list(members)
+    backtest = settle_backtest_only([m for m in members if m.get("bt")], names)
+    members = [m for m in members if not m.get("bt")]
     two_years = (asof - timedelta(days=TWO_YEARS_DAYS)).isoformat()
     for m in members:
         got = [(t, names[t]) for t in sorted(m["lines"]) if t in names]
-        live = [(t, s) for t, s in got if s.get("s") == "OK" and (asof - date.fromisoformat(s["last"])).days <= STALE_DAYS]
+        live = [(t, s) for t, s in got if is_live(s)]
         if live:
             t, s = min(live, key=lambda x: (-x[1]["dv60"], x[0]))
             duplicates += len(live) - 1
@@ -199,7 +239,7 @@ def settle(members: Iterable[dict[str, Any]], names: dict[str, dict[str, Any]], 
     stated = sum(reasons.values())
     return {"asof": asof.isoformat(), "members": len(members), "buckets": dict(sorted(out.items())), "duplicate_lines_dropped": duplicates, "eligible": len(eligible), "tier_counts_price_ok": {k: tiers[k] for k in TIERS},
             "history": dict(sorted(reasons.items())), "with_2y_or_reason_pct": round(100 * stated / len(members), 2) if members else 0.0,
-            "complete": not (out["PENDING"] or out["TERMINAL_PENDING"]), "floors": {"min_price": MIN_PRICE, "min_dollar_volume_60d": MIN_DOLLAR_VOLUME}, "eligible_rows": eligible}
+            "complete": not (out["PENDING"] or out["TERMINAL_PENDING"] or backtest["outcome"].get("PENDING") or backtest["terminal"].get("PENDING")), "floors": {"min_price": MIN_PRICE, "min_dollar_volume_60d": MIN_DOLLAR_VOLUME}, "backtest_only": backtest, "eligible_rows": eligible}
 
 
 def main(argv: list[str] | None = None) -> int:

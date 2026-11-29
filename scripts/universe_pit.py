@@ -5,7 +5,11 @@ Member at date D = a CIK with a US-listed non-derivative line, not a SPAC shell 
 usable day (next business day after the filing date) is <= D. Nothing filed after D is read, so a name's membership never depends on today's
 data (lookahead trap tests). Each CIK lands in exactly one bucket; the receipt counts every bucket.
 
+Backtest-only members (`legacy`): CIKs in the companyfacts cache that filed inside the 3-year window but have no current ticker (delisted, merged, renamed). They are
+flagged "bt" and are never candidates for the current Top20; they carry the last known ticker so the price step can ask the provider what it still has.
+
 Inputs come from the local caches written by v345_collect (company_tickers_exchange.json, companyfacts, sec_universe records for SIC).
+shortcut: the SEC ticker list holds only current tickers, so a name delisted before the oldest cached companyfacts file appears in neither list, upgrade with the Form 25 daily index.
 shortcut: US holidays are not skipped in the +1 business day (at most one day early), upgrade with the T2 trading calendar.
 """
 from __future__ import annotations
@@ -26,6 +30,8 @@ TRUST_SIC = frozenset(("6792",))
 FUND_NAME = re.compile(r"\b(etf|etn|fund)\b", re.I)
 TRUST_NAME = re.compile(r"\b(royalty|grantor|liquidating|bitcoin|ether(eum)?|gold|silver)\s+trust\b", re.I)
 DERIVATIVE_SUFFIX = re.compile(r"[-.](P[A-Z]?|WS[A-Z]?|W[A-Z]?|U|R|RT)$")
+WINDOW_DAYS = 1096                  # the 3-year price window the backtest members must have filed inside
+LEGACY_BUCKETS = ("LEGACY_NO_TICKER", "LEGACY_TICKER_REUSED", "SPAC_SHELL", "FUND", "TRUST", "OUTSIDE_WINDOW")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 BUCKETS = ("NOT_US_LISTED", "OTC_EXCLUDED", "NO_COMMON_LINE", "SPAC_SHELL", "FUND", "TRUST", "NO_COMPANYFACTS", "NOT_YET_FILED_AT_ASOF")
 
@@ -97,8 +103,33 @@ def structural_bucket(name: str, sic: str | None) -> str | None:
     return None
 
 
-def build(asof: date, lines: list[dict[str, Any]], filings: dict[int, list[tuple[str, str]] | None], sic: dict[int, str | None]) -> dict[str, Any]:
-    """{"asof", "members": [{cik, name, filer, lines}], "receipt": {...}}; `filings[cik]` None = no readable companyfacts. Deterministic, order-independent."""
+def legacy_members(asof: date, legacy: Iterable[dict[str, Any]], current_tickers: set[str], filings: dict[int, list[tuple[str, str]] | None], sic: dict[int, str | None]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Backtest-only members from CIKs without a current ticker: a usable 10-K/10-Q/20-F/40-F filed inside the 3 years before `asof`, not SPAC/fund/trust, a last known
+    ticker that no current company holds. Returns (members flagged "bt", counts)."""
+    out: list[dict[str, Any]] = []
+    buckets: Counter[str] = Counter()
+    rows = sorted(legacy, key=lambda x: x["cik"])
+    floor = (asof - timedelta(days=WINDOW_DAYS)).isoformat()
+    for row in rows:
+        cik, ticker = row["cik"], (row.get("ticker") or "").upper()
+        bucket = structural_bucket(row.get("name") or "", sic.get(cik))
+        usable = [(f, form) for f, form in filings.get(cik) or [] if f >= floor and usable_day(date.fromisoformat(f)) <= asof]
+        if bucket is None:
+            bucket = "OUTSIDE_WINDOW" if not usable else "LEGACY_NO_TICKER" if not ticker else "LEGACY_TICKER_REUSED" if ticker in current_tickers else None
+        if bucket:
+            buckets[bucket] += 1
+            continue
+        last_day = max(f for f, _ in usable)
+        forms = {form for f, form in usable if f == last_day}
+        out.append({"cik": cik, "name": row.get("name") or "", "filer": "FPI" if forms <= FPI_FORMS else "DOMESTIC", "lines": [ticker], "bt": True})
+    counts = {"n_total": len(rows), "n_members": len(out), "buckets": {b: buckets[b] for b in LEGACY_BUCKETS}}
+    assert counts["n_total"] == counts["n_members"] + sum(counts["buckets"].values())
+    return out, counts
+
+
+def build(asof: date, lines: list[dict[str, Any]], filings: dict[int, list[tuple[str, str]] | None], sic: dict[int, str | None], legacy: Iterable[dict[str, Any]] = ()) -> dict[str, Any]:
+    """{"asof", "members": [{cik, name, filer, lines}], "receipt": {...}}; `filings[cik]` None = no readable companyfacts. Deterministic, order-independent.
+    `legacy` = [{cik, ticker, name}] of CIKs without a current ticker: they become backtest-only members (flag "bt") counted under receipt["legacy"]."""
     by_cik: dict[int, list[dict[str, Any]]] = {}
     for line in lines:
         by_cik.setdefault(line["cik"], []).append(line)
@@ -138,4 +169,7 @@ def build(asof: date, lines: list[dict[str, Any]], filings: dict[int, list[tuple
                "lines_eligible": sum(len(m["lines"]) for m in members), "multi_line_ciks": sum(len(m["lines"]) > 1 for m in members),
                "derivative_lines_dropped": derivative_dropped, "survivorship": "CURRENT_TICKER_LIST_ONLY", "sic_basis": "CURRENT_SUBMISSIONS"}
     assert receipt["n_total"] == receipt["n_eligible"] + sum(receipt["buckets"].values())
+    current = {x["ticker"] for x in lines}
+    bt, receipt["legacy"] = legacy_members(asof, [x for x in legacy if x["cik"] not in by_cik], current, filings, sic)
+    members += bt
     return {"asof": asof.isoformat(), "members": members, "receipt": receipt}
