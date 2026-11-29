@@ -71,20 +71,35 @@ class TerminalReasonTests(unittest.TestCase):
 
     def test_merger_needs_a_delisting_form_after_a_deal_filing(self):
         self.assertEqual(self.reason([("DEFM14A", "2026-03-01"), ("25-NSE", "2026-06-05")]), "MERGER")
-        self.assertEqual(self.reason([("8-K", "2026-05-20", "2.01,9.01"), ("25", "2026-06-02")]), "MERGER")
         self.assertEqual(self.reason([("SC 14D9", "2026-04-01"), ("15-12B", "2026-06-10")]), "MERGER")
 
     def test_failure_and_plain_delisting_are_not_a_merger(self):
         self.assertEqual(self.reason([("8-K", "2026-05-01", "1.03"), ("25-NSE", "2026-06-05")]), "BANKRUPTCY")
         self.assertEqual(self.reason([("25-NSE", "2026-06-05")]), "DELISTED")
-        self.assertEqual(self.reason([("15-12G", "2026-06-20")]), "DELISTED")
+        self.assertEqual(self.reason([("15-12G", "2026-06-20")]), "DEREGISTERED")                     # went dark: outcome unknown, not -100%
+        self.assertEqual(self.reason([("15-15D", "2026-06-20"), ("25", "2026-06-02")]), "DELISTED")   # an exchange delisting form wins over the deregistration
 
     def test_events_outside_the_window_and_unrelated_filings_do_not_count(self):
         self.assertEqual(self.reason([("10-K", "2026-03-01"), ("8-K", "2026-04-01", "5.02")]), "NO_TERMINAL_FORM")
         self.assertEqual(self.reason([("25-NSE", "2024-01-01")]), "NO_TERMINAL_FORM")             # two years before the last bar
         self.assertEqual(self.reason([("DEFM14A", "2024-01-01"), ("25", "2026-06-05")]), "DELISTED")   # the deal is older than a year
         self.assertEqual(self.reason([]), "NO_TERMINAL_FORM")
-        self.assertEqual(set(up.TERMINAL_TREATMENT), {"MERGER", "BANKRUPTCY", "DELISTED"})
+        self.assertEqual(set(up.TERMINAL_TREATMENT), {"MERGER", "BANKRUPTCY", "DELISTED", "DEREGISTERED", "SPAC_SHELL"})
+        self.assertEqual([up.TERMINAL_TREATMENT[k] for k in ("DELISTED", "DEREGISTERED", "SPAC_SHELL")], ["MINUS_100", "EXCLUDED_PRIMARY", "EXCLUDED_PRIMARY"])
+
+    def test_only_target_side_evidence_makes_a_merger_an_acquirer_that_failed_is_a_failure(self):
+        # the probe of review R23: an acquirer files an S-4 and an 8-K item 2.01 for its own deal, then is delisted for failing
+        self.assertEqual(self.reason([("S-4", "2026-01-10"), ("8-K", "2026-02-01", "2.01,9.01"), ("25-NSE", "2026-06-01")]), "DELISTED")
+        self.assertEqual(up.TERMINAL_TREATMENT[self.reason([("S-4", "2026-01-10"), ("8-K", "2026-02-01", "2.01"), ("25-NSE", "2026-06-01")])], "MINUS_100")
+        self.assertEqual(self.reason([("DEFM14A", "2026-06-20"), ("25-NSE", "2026-06-01")]), "DELISTED")       # a proxy AFTER the delisting is not its cause
+        self.assertEqual(self.reason([("DEFM14C", "2026-02-01"), ("25-NSE", "2026-06-01")]), "MERGER")
+        self.assertEqual(self.reason([("SC TO-T", "2026-05-01"), ("25", "2026-06-01")]), "MERGER")
+
+    def test_a_liquidated_spac_is_excluded_by_its_sic_never_minus_100(self):
+        recent = {"form": ["15-12B"], "filingDate": ["2026-06-01"], "items": [""]}
+        self.assertEqual(up.terminal_reason(recent, None, TODAY), "DELISTED")                         # without the SIC it reads as a delisting ...
+        self.assertEqual(up.terminal_reason(recent, None, TODAY, "6770"), "SPAC_SHELL")               # ... with it, an excluded SPAC
+        self.assertEqual(up.TERMINAL_TREATMENT["SPAC_SHELL"], "EXCLUDED_PRIMARY")
 
 
 class RefreshTests(unittest.TestCase):
@@ -171,6 +186,12 @@ class SettleTests(unittest.TestCase):
         self.assertEqual(r["backtest_only"], {"members": 5, "outcome": {"PENDING": 2, "PRICED": 1, "PRICE_MISSING": 1, "REUSED_TICKER_REJECTED": 1},
                                               "terminal": {"DELISTED": 1, "MERGER": 1, "PENDING": 3}})
         self.assertFalse(r["complete"])
+
+    def test_a_delisted_to_otc_member_still_trading_under_its_own_ticker_is_priced_not_rejected(self):
+        own = {"cik": 2, "filer": "DOMESTIC", "lines": ["FAIL"], "bt": True, "own": True}
+        reused = {"cik": 3, "filer": "DOMESTIC", "lines": ["OLDX"], "bt": True}
+        r = up.settle([own, reused], {"FAIL": self.s(), "OLDX": self.s()}, TODAY)
+        self.assertEqual(r["backtest_only"]["outcome"], {"PRICED": 1, "REUSED_TICKER_REJECTED": 1})
 
     def test_terminal_lookup_rules_for_current_and_backtest_only_members(self):
         cur = {"cik": 1, "lines": ["A"]}

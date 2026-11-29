@@ -1186,9 +1186,9 @@ def collect_universe_prices(
             break
         line = next((t for t in m["lines"] if t in names), None)
         try:
-            recent = (json.loads(locked_fetch(SEC_SUBMISSIONS_URL.format(cik=m["cik"])).decode("utf-8")).get("filings") or {}).get("recent") or {}
+            doc = json.loads(locked_fetch(SEC_SUBMISSIONS_URL.format(cik=m["cik"])).decode("utf-8"))
             anchor = (names.get(line) or {}).get("last") or m.get("lf")   # the last bar, else (backtest-only, no price) the last filing the index saw
-            reason = up.terminal_reason(recent, date.fromisoformat(anchor) if anchor else None, today)
+            reason = up.terminal_reason((doc.get("filings") or {}).get("recent") or {}, date.fromisoformat(anchor) if anchor else None, today, str(doc.get("sic") or "") or None)
             if m.get("bt"):
                 terms[f"{m['cik']:010d}"] = {"term": reason, "tu": day}
             else:

@@ -27,6 +27,7 @@ US_EXCHANGES = frozenset(("nasdaq", "nyse", "nyse american", "nyse arca", "cboe"
 SPAC_SIC = frozenset(("6770",))
 FUND_SIC = frozenset(("6722", "6726", "6221"))
 TRUST_SIC = frozenset(("6792",))
+SPAC_NAME = re.compile(r"\b(acquisition|merger)\s+(corp(oration)?|co|company|ltd|limited|inc|holdings|partners|[ivx]{1,4}|\d)\b|\bcapital\s+acquisition\b|\bspac\b|\bblank[ \-]check\b", re.I)
 FUND_NAME = re.compile(r"\b(etf|etn|fund)\b", re.I)
 TRUST_NAME = re.compile(r"\b(royalty|grantor|liquidating|bitcoin|ether(eum)?|gold|silver)\s+trust\b", re.I)
 DERIVATIVE_SUFFIX = re.compile(r"[-.](P[A-Z]?|WS[A-Z]?|W[A-Z]?|U|R|RT)$")
@@ -95,7 +96,8 @@ def is_derivative(ticker: str, siblings: Iterable[str]) -> bool:
 
 def structural_bucket(name: str, sic: str | None) -> str | None:
     # shortcut: `sic` is today's value from the SEC submissions, not the SIC at the as-of date (a de-SPACed name shows its new SIC), upgrade when T2 needs the SIC as filed.
-    if sic in SPAC_SIC:
+    # shortcut: a SIC-less row (historical full-index CIKs) is caught by name only, so a SPAC without the wording slips through until its terminal lookup reads the SIC (universe_prices.terminal_reason), upgrade with a SIC fetch per member.
+    if sic in SPAC_SIC or SPAC_NAME.search(name):
         return "SPAC_SHELL"
     if sic in FUND_SIC or FUND_NAME.search(name):
         return "FUND"
@@ -105,9 +107,10 @@ def structural_bucket(name: str, sic: str | None) -> str | None:
 
 
 def legacy_members(asof: date, legacy: Iterable[dict[str, Any]], current_tickers: set[str], filings: dict[int, list[tuple[str, str]] | None], sic: dict[int, str | None]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Backtest-only members from CIKs without a current ticker: a usable 10-K/10-Q/20-F/40-F filed inside the 3 years before `asof`, not SPAC/fund/trust. Returns
-    (members flagged "bt", counts). A member keeps its last known ticker as its only line; with none known, or a ticker a current company now holds (reuse), it has no
-    line and its price is PRICE_MISSING (counted as no_ticker / ticker_reused)."""
+    """Backtest-only members from CIKs without a current US-listed line (no ticker at all, or only OTC / blank-exchange lines: delisted but still filing): a usable
+    10-K/10-Q/20-F/40-F filed inside the 3 years before `asof`, not SPAC/fund/trust. Returns (members flagged "bt", counts). A member keeps its last known ticker as its only
+    line; with none known, or a ticker a current company now holds (reuse), it has no line and its price is PRICE_MISSING (counted as no_ticker / ticker_reused). A row with
+    "own": True is the CIK's own current ticker (OTC): never a reuse, and a series still trading under it is its own price."""
     out: list[dict[str, Any]] = []
     buckets: Counter[str] = Counter()
     reused = 0
@@ -124,22 +127,27 @@ def legacy_members(asof: date, legacy: Iterable[dict[str, Any]], current_tickers
             continue
         last_day = max(f for f, _ in usable)
         forms = {form for f, form in usable if f == last_day}
-        reused += ticker in current_tickers
-        out.append({"cik": cik, "name": row.get("name") or "", "filer": "FPI" if forms <= FPI_FORMS else "DOMESTIC", "lines": [ticker] if ticker and ticker not in current_tickers else [], "bt": True})
-    counts = {"n_total": len(rows), "n_members": len(out), "buckets": {b: buckets[b] for b in LEGACY_BUCKETS}, "no_ticker": sum(not m["lines"] for m in out), "ticker_reused": reused}
+        own = bool(row.get("own"))
+        reused += ticker in current_tickers and not own
+        out.append({"cik": cik, "name": row.get("name") or "", "filer": "FPI" if forms <= FPI_FORMS else "DOMESTIC", "lines": [ticker] if ticker and (own or ticker not in current_tickers) else [], "bt": True,
+                    **({"own": True} if own else {})})
+    counts = {"n_total": len(rows), "n_members": len(out), "buckets": {b: buckets[b] for b in LEGACY_BUCKETS}, "no_ticker": sum(not m["lines"] for m in out), "ticker_reused": reused,
+              "own_ticker_unlisted": sum(bool(m.get("own")) for m in out)}
     assert counts["n_total"] == counts["n_members"] + sum(counts["buckets"].values())
     return out, counts
 
 
 def build(asof: date, lines: list[dict[str, Any]], filings: dict[int, list[tuple[str, str]] | None], sic: dict[int, str | None], legacy: Iterable[dict[str, Any]] = ()) -> dict[str, Any]:
     """{"asof", "members": [{cik, name, filer, lines}], "receipt": {...}}; `filings[cik]` None = no readable companyfacts. Deterministic, order-independent.
-    `legacy` = [{cik, ticker, name}] of CIKs without a current ticker: they become backtest-only members (flag "bt") counted under receipt["legacy"]."""
+    `legacy` = [{cik, ticker, name}] of CIKs without a current ticker, plus the current-list CIKs without a US-exchange line (OTC, blank): they become backtest-only members
+    (flag "bt") counted under receipt["legacy"]; the exclusion buckets above still describe the current universe only."""
     by_cik: dict[int, list[dict[str, Any]]] = {}
     for line in lines:
         by_cik.setdefault(line["cik"], []).append(line)
     members: list[dict[str, Any]] = []
     buckets: Counter[str] = Counter()
     derivative_dropped = 0
+    unlisted: list[dict[str, Any]] = []   # CIKs in today's list with no US-exchange line: delisted to OTC or elsewhere, possibly still filing (backtest-only members below)
     for cik in sorted(by_cik):
         group = sorted(by_cik[cik], key=lambda x: x["ticker"])
         name = group[0]["name"]
@@ -147,6 +155,8 @@ def build(asof: date, lines: list[dict[str, Any]], filings: dict[int, list[tuple
         if not listed:
             # shortcut: OTC lines are excluded (owner decision 2026-11-29) and counted on their own, upgrade by adding "otc" to US_EXCHANGES if OTC names are wanted.
             buckets["OTC_EXCLUDED" if any(x["exchange"].lower().startswith("otc") for x in group) else "NOT_US_LISTED"] += 1
+            every = [x["ticker"] for x in group]
+            unlisted.append({"cik": cik, "ticker": ([t for t in every if not is_derivative(t, every)] or every)[0], "name": name, "own": True})
             continue
         tickers = [x["ticker"] for x in listed]
         common = [t for t in tickers if not is_derivative(t, tickers)]
@@ -171,9 +181,9 @@ def build(asof: date, lines: list[dict[str, Any]], filings: dict[int, list[tuple
         members.append({"cik": cik, "name": name, "filer": "FPI" if forms <= FPI_FORMS else "DOMESTIC", "lines": common})
     receipt = {"asof": asof.isoformat(), "n_total": len(by_cik), "n_eligible": len(members), "buckets": {b: buckets[b] for b in BUCKETS},
                "lines_eligible": sum(len(m["lines"]) for m in members), "multi_line_ciks": sum(len(m["lines"]) > 1 for m in members),
-               "derivative_lines_dropped": derivative_dropped, "survivorship": "CURRENT_TICKER_LIST_ONLY", "sic_basis": "CURRENT_SUBMISSIONS"}
+               "derivative_lines_dropped": derivative_dropped, "survivorship": "CURRENT_LIST_PLUS_FULL_INDEX_PLUS_UNLISTED_AS_BACKTEST_ONLY", "sic_basis": "CURRENT_SUBMISSIONS"}
     assert receipt["n_total"] == receipt["n_eligible"] + sum(receipt["buckets"].values())
     current = {x["ticker"] for x in lines}
-    bt, receipt["legacy"] = legacy_members(asof, [x for x in legacy if x["cik"] not in by_cik], current, filings, sic)
+    bt, receipt["legacy"] = legacy_members(asof, [x for x in legacy if x["cik"] not in by_cik] + unlisted, current, filings, sic)
     members += bt
     return {"asof": asof.isoformat(), "members": members, "receipt": receipt}

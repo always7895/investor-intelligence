@@ -39,10 +39,10 @@ MIN_WINDOW_BARS = 20                 # fewer bars than this is a short history, 
 STALE_DAYS = 10                      # a last bar older than this before the as-of date means the price series ended
 HISTORY_YEARS = 3
 TWO_YEARS_DAYS = 730
-TERMINAL_TREATMENT = {"MERGER": "EXCLUDED_PRIMARY", "BANKRUPTCY": "MINUS_100", "DELISTED": "MINUS_100"}
-DEAL_FORMS = frozenset(("DEFM14A", "PREM14A", "DEFM14C", "S-4", "SC TO-T", "SC 14D9"))
-DEAL_ITEMS = frozenset(("2.01", "5.01"))
-DELIST_FORMS = frozenset(("25", "25-NSE", "15-12B", "15-12G", "15-15D"))
+TERMINAL_TREATMENT = {"MERGER": "EXCLUDED_PRIMARY", "BANKRUPTCY": "MINUS_100", "DELISTED": "MINUS_100", "DEREGISTERED": "EXCLUDED_PRIMARY", "SPAC_SHELL": "EXCLUDED_PRIMARY"}
+DEAL_FORMS = frozenset(("DEFM14A", "PREM14A", "DEFM14C", "SC TO-T", "SC 14D9"))   # target side only: an acquirer files S-4 and 8-K 2.01 for its own deals
+DELIST_FORMS = frozenset(("25", "25-NSE", "15-12B"))
+DEREG_FORMS = frozenset(("15-12G", "15-15D"))
 MAX_FAILURES = 3
 REBUILD_MAX_SECONDS = 900.0
 TOP_N = 200
@@ -119,26 +119,33 @@ def liquidity(bars: list[list[Any]], asof: date) -> dict[str, Any] | None:
             "dv_ok": len(window) >= MIN_WINDOW_BARS and dv >= MIN_DOLLAR_VOLUME, "tiers": {k: len(window) >= MIN_WINDOW_BARS and dv >= v for k, v in TIERS.items()}}
 
 
-def terminal_reason(recent: dict[str, Any], last_bar: date | None, today: date) -> str:
-    """MERGER / BANKRUPTCY / DELISTED / NO_TERMINAL_FORM from the `filings.recent` arrays of the SEC submissions JSON, in the window around the last bar.
-    Delisting form (25, 25-NSE, 15-12B/G, 15-15D) after a deal filing (DEFM14A, S-4, tender offer, 8-K item 2.01 or 5.01) is a merger; 8-K item 1.03 is a
-    bankruptcy; a delisting form without either is a plain delisting. shortcut: the acquirer is not named, upgrade with the 8-K text when T2 needs it."""
+def terminal_reason(recent: dict[str, Any], last_bar: date | None, today: date, sic: str | None = None) -> str:
+    """SPAC_SHELL / BANKRUPTCY / MERGER / DELISTED / DEREGISTERED / NO_TERMINAL_FORM from the `filings.recent` arrays (and `sic`) of the SEC submissions JSON, in the window
+    around the last bar. SIC 6770 is a SPAC (a liquidated one returned trust cash: excluded, never -100%). 8-K item 1.03 is a bankruptcy. A delisting form (25, 25-NSE, 15-12B)
+    is a merger only when TARGET-side evidence precedes it within a year (DEFM14A / DEFM14C / PREM14A, SC 14D9, SC TO-T: filings about this company as the subject);
+    an acquirer's own S-4 or 8-K 2.01 never counts, so an acquirer that failed is a plain delisting. A voluntary deregistration (15-12G, 15-15D) alone is DEREGISTERED
+    (went dark, outcome unknown: excluded in the primary run). shortcut: a take-private with no proxy form reads as DELISTED (-100%), upgrade with the 8-K text when T2 needs it."""
+    if sic in pit.SPAC_SIC:
+        return "SPAC_SHELL"
     lo = (last_bar or listing_lineage.request_start(today, HISTORY_YEARS)) - timedelta(days=365)
     hi = (last_bar or today) + timedelta(days=120)
-    forms, items = set(), set()
+    rows, items = [], set()
     for form, filed, item in zip(recent.get("form", []), recent.get("filingDate", []), recent.get("items", []) or [""] * len(recent.get("form", []))):
         try:
-            if lo <= date.fromisoformat(filed) <= hi:
-                forms.add(form)
-                if form == "8-K":
-                    items.update(str(item).split(","))
+            day = date.fromisoformat(filed)
         except (TypeError, ValueError):
             continue
+        if lo <= day <= hi:
+            rows.append((form, day))
+            if form == "8-K":
+                items.update(str(item).split(","))
     if "1.03" in items:
         return "BANKRUPTCY"
-    if forms & DELIST_FORMS:
-        return "MERGER" if forms & DEAL_FORMS or items & DEAL_ITEMS else "DELISTED"
-    return "NO_TERMINAL_FORM"
+    delisted = [d for f, d in rows if f in DELIST_FORMS]
+    if delisted:
+        first = min(delisted)
+        return "MERGER" if any(f in DEAL_FORMS and first - timedelta(days=365) <= d <= first for f, d in rows) else "DELISTED"
+    return "DEREGISTERED" if any(f in DEREG_FORMS for f, _ in rows) else "NO_TERMINAL_FORM"
 
 
 def refresh(ticker: str, state: dict[str, Any] | None, bars_dir: Path, fetch_fn: t05.FetchFn, limiter: t05.RateLimiter, today: date, sleep_fn: Callable[[float], None]) -> dict[str, Any]:
@@ -229,7 +236,7 @@ def rebuild(lines_raw: bytes, ciks_dir: Path, store_dir: Path, today: date, *, h
     by_ticker = {x["ticker"]: x["cik"] for x in lines}
     chosen, counts = pick_candidates(built["members"], scan, [by_ticker[t] for t in cohort_tickers if t in by_ticker], top_ciks, cap)
     cand = set(chosen)
-    members = [{**{k: m[k] for k in ("cik", "filer", "lines")}, **({"bt": True, "lf": (historical.get(m["cik"]) or {}).get("lf")} if m.get("bt") else {}), **({"cand": True} if m["cik"] in cand else {})} for m in built["members"]]
+    members = [{**{k: m[k] for k in ("cik", "filer", "lines")}, **({"bt": True, "lf": (historical.get(m["cik"]) or {}).get("lf"), **({"own": True} if m.get("own") else {})} if m.get("bt") else {}), **({"cand": True} if m["cik"] in cand else {})} for m in built["members"]]
     return {"complete": True, "asof": built["asof"], "receipt": {**built["receipt"], "candidates": counts}, "members": members, "scanned": res["scanned"],
             "seconds": round(clock_fn() - started, 1)}
 
@@ -281,7 +288,7 @@ def settle_backtest_only(members: list[dict[str, Any]], names: dict[str, dict[st
         got = [names[t] for t in m["lines"] if t in names]
         if m["lines"] and not got or any(s.get("s") == "FETCH_FAILED" for s in got):
             out["PENDING"] += 1
-        elif any(is_live(s) for s in got):
+        elif any(is_live(s) for s in got) and not m.get("own"):
             out["REUSED_TICKER_REJECTED"] += 1
         elif any(s.get("s") == "OK" for s in got):
             out["PRICED"] += 1

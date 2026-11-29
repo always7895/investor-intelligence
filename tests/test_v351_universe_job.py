@@ -63,7 +63,7 @@ class CollectorJobTests(unittest.TestCase):
         if url == offslot.SEC_TICKERS_EXCHANGE_URL:
             return self.EXCHANGE
         cik = int(url.rsplit("CIK", 1)[1].split(".")[0])
-        forms = {3: [("25-NSE", "2026-05-01"), ("DEFM14A", "2026-03-01")], 4: [("15-12G", "2026-06-10")], 9: [("25-NSE", "2026-04-01")]}.get(cik, [])
+        forms = {3: [("25-NSE", "2026-05-01"), ("DEFM14A", "2026-03-01")], 4: [("25", "2026-06-10")], 9: [("25-NSE", "2026-04-01")]}.get(cik, [])
         return json.dumps({"cik": cik, "filings": {"recent": {"form": [f for f, _ in forms], "filingDate": [d for _, d in forms], "items": [""] * len(forms)}}}).encode()
 
     def job(self, now=NOW, **kw):
