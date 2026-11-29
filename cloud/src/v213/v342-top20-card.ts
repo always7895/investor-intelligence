@@ -12,7 +12,7 @@ import type { V342GrowthReport, V342GrowthRow } from "./v342-sec-growth";
 
 const pct = (v: number) => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
 const usd = (v: number) => "US$" + Math.round(v).toLocaleString("en-US");
-const DISCLOSURE = ["價格／股價報酬／市值：NO_QUOTE（沒有已核准來源）", "不提供目標價或預測", "公開研究，非投資建議"];
+const DISCLOSURE = ["價格／股價報酬／市值：無報價（沒有已核准來源）", "不提供目標價或預測", "公開研究，非投資建議"];
 
 function summaryBubble(report: V342GrowthReport) {
   const c = report.coverage;
@@ -24,7 +24,7 @@ function summaryBubble(report: V342GrowthReport) {
       uiText("SEC 財報成長 Top20", "xxl", T.headerText, { weight: "bold" }),
       uiText(`本輪計算 ${report.generated_at}`, "xs", T.headerSubtle),
       uiText(dataTimeText(report.generated_at), "xs", T.headerSubtle, { wrap: true }),
-      uiText("價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
+      uiText("價格 無報價｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
     ], { ...headerStyle, spacing: "md" }),
     body: uiBox([
       uiBox([
@@ -43,7 +43,7 @@ function summaryBubble(report: V342GrowthReport) {
       detailsButton("Top20 文字版", "Top20 文字"),
       detailsButton("宏觀產業分析", "宏觀產業分析"),
       menuAction("回功能選單", "選單"),
-      disclosureLine([`SEC 申報日不是行情日；方法：SEC-only NO_QUOTE`, ...DISCLOSURE]),
+      disclosureLine([`SEC 申報日不是行情日；方法：SEC-only 無報價`, ...DISCLOSURE]),
     ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
   };
 }
@@ -54,10 +54,10 @@ function rowBubble(report: V342GrowthReport, x: V342GrowthRow) {
     type: "bubble", size: "mega",
     header: uiBox([
       uiBox([chip(`#${x.rank}`), uiText("SEC 財報成長 Top20", "xs", T.headerMuted, { gravity: "center", flex: 1 }),
-        chip("NO_QUOTE", T.cycleCaution, T.cycleCautionText)], { layout: "horizontal", spacing: "md" }),
+        chip("無報價", T.cycleCaution, T.cycleCautionText)], { layout: "horizontal", spacing: "md" }),
       uiText(x.ticker, "xxl", T.headerText, { weight: "bold" }),
       uiText(`原篩選層：${x.original_layer}`, "xs", T.headerSubtle),
-      uiText("價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
+      uiText("價格 無報價｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
     ], { ...headerStyle, spacing: "md" }),
     body: uiBox([
       uiBox([
@@ -70,7 +70,7 @@ function rowBubble(report: V342GrowthReport, x: V342GrowthRow) {
       divider(),
       labelValue("10-K 申報日", x.filed),
       labelValue("財務期間終點", x.period_end),
-      labelValue("股價／報酬／市值", "NO_QUOTE（無已核准來源）"),
+      labelValue("股價／報酬／市值", "無報價（無已核准來源）"),
       ...(margin === null || margin === undefined ? [footnote("淨利率：未取得相符 SEC 分子")] : []),
     ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
     footer: uiBox([
@@ -84,8 +84,8 @@ function rowBubble(report: V342GrowthReport, x: V342GrowthRow) {
 export function buildV342Top20FlexMessages(report: V342GrowthReport): LineOutboundMessage[] {
   const bubbles = [summaryBubble(report), ...report.ranks.map((x) => rowBubble(report, x))];
   const messages = packCarousels(bubbles, (index) => index === 0
-    ? "SEC 財報成長 Top20 總覽｜NO_QUOTE｜非投資建議"
-    : `SEC 財報成長 Top20 接續 ${index}｜NO_QUOTE｜非投資建議`, report.generated_at);
+    ? "SEC 財報成長 Top20 總覽｜無報價｜非投資建議"
+    : `SEC 財報成長 Top20 接續 ${index}｜無報價｜非投資建議`, report.generated_at);
   assertLineMessages(messages);
   return messages;
 }

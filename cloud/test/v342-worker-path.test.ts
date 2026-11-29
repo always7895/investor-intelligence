@@ -63,7 +63,7 @@ describe("B37 actual v211 LINE event branch with offline stub-only replies",()=>
       expect(sent[2]).toContain("自由問答已停用");
       expect(sent[3]).toContain("原有 B8.2 期權卡片來源");
       expect(sent[3]).toContain("來源日期：UNKNOWN");
-      expect(sent[0]).toContain("NO_QUOTE");
+      expect(sent[0]).toContain("無報價");
       writeFileSync(join(receipts,"v342-worker-top20-render.txt"),sent[0]!,{encoding:"utf8"});
       writeFileSync(join(receipts,"v342-worker-company-render.txt"),sent[1]!,{encoding:"utf8"});
       writeFileSync(join(receipts,"v342-worker-qa-disabled-render.txt"),sent[2]!,{encoding:"utf8"});

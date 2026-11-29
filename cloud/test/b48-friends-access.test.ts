@@ -47,9 +47,9 @@ describe("B48 preserved B8.2 all_friends access on the REAL v342 Worker",()=>{
   const company=await webhook(f,FRIEND_A,"Top20 公司 "+report.ranks[0]!.ticker);
   expect(top.result.status).toBe(200);
   expect(top.reply).toContain("SEC 財報成長 Top20");
-  expect(top.reply).toContain("NO_QUOTE");
+  expect(top.reply).toContain("無報價");
   expect(company.reply).toContain("SEC 公司分析");
-  expect(company.reply).toContain("NO_QUOTE");
+  expect(company.reply).toContain("無報價");
   expect(f.writes()).toBe(before);
   expect(f.prompts).toHaveLength(0);
   expect(f.urls.some(x=>x.endsWith("/push"))).toBe(false);

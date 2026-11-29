@@ -1,6 +1,6 @@
 // v3.4.8 (8a): the sealed T05 quote on Top20 rows and company cards, through the production route (v342SecLineAnswer), plus the payload contract
 // both ways with the v3.4.7 Worker (git ref ca47ef9): a v3.4.7 Worker reads a v3.4.8 seal (ignores q / nq), a v3.4.8 Worker reads a v3.4.7 seal
-// (NO_QUOTE as before; LINE shows it as 資料暫不可用). With REAL_VM_DIR set (scratch-V347/realrun-v348/out) the same checks run on the real sealed blobs.
+// (NO_QUOTE as before; LINE shows it as 無報價 (T3; it was the generic 資料暫不可用)). With REAL_VM_DIR set (scratch-V347/realrun-v348/out) the same checks run on the real sealed blobs.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
@@ -35,22 +35,22 @@ describe("sealed quote on the production route", () => {
     expect(top).toContain("USD 3.7B");
     expect(top).toContain("+12.3%／-45.6%");
     expect(top).toContain("日收盤價，非即時");
-    expect(top).toContain("資料暫不可用（QUARANTINED）");           // MU keeps NO_QUOTE with its reason
-    expect(top).toContain("資料暫不可用（無已核准來源）");           // a row with neither q nor nq: the v3.4.7 line
+    expect(top).toContain("無報價（QUARANTINED）");           // MU keeps NO_QUOTE with its reason
+    expect(top).toContain("無報價（無已核准來源）");           // a row with neither q nor nq: the v3.4.7 line
     const card = await ask(env, "Top20 公司 AAOI");
     expect(card).toContain("USD 40.9（2026-11-27）");
     expect(card).toContain("日收盤價（非即時）");
-    expect(card).not.toContain("價格 資料暫不可用");
-    expect(await ask(env, "Top20 公司 MU")).toContain("資料暫不可用（QUARANTINED）");
+    expect(card).not.toContain("價格 無報價");
+    expect(await ask(env, "Top20 公司 MU")).toContain("無報價（QUARANTINED）");
   });
 
   it("a v3.4.7 seal (no q, no nq) renders NO_QUOTE exactly as before", async () => {
     const env = await sealedEnvWithViewModels();
     const top = await ask(env, "Top20");
-    expect(top).toContain("價格 資料暫不可用｜非投資建議");
+    expect(top).toContain("價格 無報價｜非投資建議");
     expect(top).not.toContain("收盤價");
     const card = await ask(env, "Top20 公司 AAOI");
-    expect(card).toContain("股價／已實現報酬：資料暫不可用");
+    expect(card).toContain("股價／已實現報酬：無報價");
     expect(card).not.toContain("收盤價");
   });
 
@@ -60,7 +60,7 @@ describe("sealed quote on the production route", () => {
     const top = await ask(env, "Top20");
     expect(top).toContain("應用光電");
     expect(top).not.toContain("收盤價");
-    expect(await ask(env, "Top20 公司 AAOI")).toContain("價格 資料暫不可用");
+    expect(await ask(env, "Top20 公司 AAOI")).toContain("價格 無報價");
   });
 
   it("the stale banner and the quote line coexist within the render-check limits", async () => {

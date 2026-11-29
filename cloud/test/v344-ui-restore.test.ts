@@ -113,7 +113,7 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW)
 afterEach(() => { vi.useRealTimers(); vi.doUnmock(CATALOG_MODULE); });
 
 describe("V3.4.4 Top20 Flex from real v342 report fixture", () => {
-  it("builds 5 valid Flex carousels (21 bubbles) with honest NO_QUOTE/未提供 and zero fabricated prices", async () => {
+  it("builds 5 valid Flex carousels (21 bubbles) with honest 無報價/未提供 and zero fabricated prices", async () => {
     const w = await world();
     const r = report({ nullFirstMargin: true });
     const messages = w.top20.buildV342Top20FlexMessages(r as any);
@@ -128,7 +128,7 @@ describe("V3.4.4 Top20 Flex from real v342 report fixture", () => {
     }
     const serialized = flat(messages);
     expect(serialized).toContain("SEC 財報成長 Top20");
-    expect(serialized).toContain("NO_QUOTE");
+    expect(serialized).toContain("無報價");
     expect(serialized).toContain("未提供");
     expect(serialized).toContain(r.ranks[0].ticker);
     expect(serialized).toContain(r.ranks[19].ticker);
@@ -150,6 +150,24 @@ describe("V3.4.4 Top20 Flex from real v342 report fixture", () => {
     expect(textOut[0].type).toBe("text");
     expect(flat(textOut)).not.toContain("瑞典報價：PAUSED");
     expect(flat(textOut)).not.toContain("原期權模組不在此版新功能範圍");
+  });
+});
+
+describe("v3.5.2 T3: no raw status code on any user text path", () => {
+  it("Top20, company, menu, help, usage, macro and free-text answers (Flex, text and altText) never show NO_QUOTE or PAUSED", async () => {
+    const w = await world();
+    const env = await envWith({ macroBody: macroBodyFor(GENERATED, "2026-10-18") });
+    const t = report().ranks[0].ticker as string;
+    const STATUS = { version: "3.5.2", secStatus: "OK", secGeneratedAt: GENERATED, macroStatus: "OK", macroAsOf: GENERATED, optionsStatus: "OK", optionsAsOf: null };
+    const seen: string[] = [w.sec.V342_HELP_TEXT, w.sec.V342_NO_FREE_FORM_REPLY, w.menu.V342_COMPANY_USAGE_TEXT,
+      String(w.sec.formatV342Company(report() as any, t)), flat(w.menu.buildV342MenuMessages(false)), flat(w.menu.buildV342MenuMessages(true)),
+      flat(w.menu.buildV342SystemStatusMessages(STATUS, false)), flat(w.menu.buildV342SystemStatusMessages(STATUS, true))];
+    const answers: string[] = [];
+    for (const cmd of ["Top20", "Top20 文字", `Top20 公司 ${t}`, "宏觀產業分析", "當輪產業分布", "當輪產業分布 文字"]) {
+      answers.push(flat(await w.sec.v342SecLineAnswer(env, w.core.parseQuery(cmd))));
+    }
+    expect(answers.map(x => x.length > 200), JSON.stringify(answers.map(x => x.slice(0, 60)))).toEqual(answers.map(() => true));   // real answers, not an empty pass
+    for (const [i, x] of [...seen, ...answers].entries()) expect(x, `path ${i}`).not.toMatch(/NO_QUOTE|PAUSED|GUIDANCE_NOT_VERIFIED/);
   });
 });
 

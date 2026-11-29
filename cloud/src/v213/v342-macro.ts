@@ -178,7 +178,7 @@ function buildDistributionMessages(report: V342GrowthReport, isText: boolean): L
       railTitle("產業層家數占比", "非市值／營收權重"),
       ...visible.map(([layer, tickers]) => uiText(`${layer}｜${tickers.length}/20 家（${Math.round((tickers.length / 20) * 100)}%）：${tickers.join("、")}`, "xs", T.ink)),
       ...(groups.length > visible.length ? [footnote(`摘要顯示 ${visible.length}/${groups.length} 層；輸入「當輪產業分布 文字」看完整清單`)] : []),
-      disclosureLine(["價格 NO_QUOTE", "公開研究，非投資建議"]),
+      disclosureLine(["價格 無報價", "公開研究，非投資建議"]),
     ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
     footer: uiBox([
       detailsButton("完整分布文字", "當輪產業分布 文字"),

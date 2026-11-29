@@ -48,7 +48,7 @@ const STATES = new Set<V342UniverseState>([
 ]);
 const MAX_AGE_MS = 14 * 3600 * 1000;
 const DEEP_MAX_AGE_MS = 48 * 3600 * 1000;   // the deep blob is stamped with a day (as_of), so its own limit is wider than the core's 14 h
-const DISCLOSURE = ["價格／股價報酬／市值：NO_QUOTE（沒有已核准來源）", "不提供目標價或預測", "公開研究，非投資建議"];
+const DISCLOSURE = ["價格／股價報酬／市值：無報價（沒有已核准來源）", "不提供目標價或預測", "公開研究，非投資建議"];
 const ENCODER = new TextEncoder();
 
 export interface V345Top20ViewModelRow {
@@ -436,7 +436,7 @@ export function top20EstimateLine(e: Top20Estimate): string {
 /** v3.4.8 (8a): the quote lines of a row or card; the reason (or the old NO_QUOTE line) when nothing is sealed. */
 export function quoteLines(x: { q?: V345Quote; nq?: string }, fallback: string): unknown[] {
   const q = x.q;
-  if (!q) return [labelValue("股價／報酬／市值", x.nq ? `NO_QUOTE（${x.nq}）` : fallback)];
+  if (!q) return [labelValue("股價／報酬／市值", x.nq ? `無報價（${x.nq}）` : fallback)];
   const ret = (v: number | undefined) => (v === undefined ? "未提供" : pctS(v));
   return [
     labelValue("收盤價", `${q.c} ${q.p}（${q.d}）`, { weight: "bold" }),
@@ -542,7 +542,7 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel): unknown[] {
       uiText("SEC 財報成長 Top20", "xxl", T.headerText, { weight: "bold" }),
       uiText(`本輪計算 ${vm.generated_at}`, "xs", T.headerSubtle),
       uiText(dataTimeText(vm.generated_at), "xs", T.headerSubtle, { wrap: true }),
-      uiText(anyQuote ? "價格：各列日收盤（非即時）｜非投資建議" : "價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
+      uiText(anyQuote ? "價格：各列日收盤（非即時）｜非投資建議" : "價格 無報價｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
     ], { ...headerStyle, spacing: "md" }),
     body: uiBox([
       uiBox([
@@ -562,7 +562,7 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel): unknown[] {
       detailsButton("Top20 文字版", "Top20 文字"),
       detailsButton("宏觀產業分析", "宏觀產業分析"),
       menuAction("回功能選單", "選單"),
-      disclosureLine([anyQuote ? "SEC 申報日不是行情日；報價為各列日收盤" : "SEC 申報日不是行情日；方法：SEC-only NO_QUOTE", ...withQuoteDisclosure(DISCLOSURE, anyQuote)]),
+      disclosureLine([anyQuote ? "SEC 申報日不是行情日；報價為各列日收盤" : "SEC 申報日不是行情日；方法：SEC-only 無報價", ...withQuoteDisclosure(DISCLOSURE, anyQuote)]),
     ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
   });
 
@@ -588,10 +588,10 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel): unknown[] {
       type: "bubble", size: "mega",
       header: uiBox([
         uiBox([chip(`#${x.rank}`), uiText("SEC 財報成長 Top20", "xs", T.headerMuted, { gravity: "center", flex: 1 }),
-          x.q ? chip(`收盤 ${x.q.d}`) : chip("NO_QUOTE", T.cycleCaution, T.cycleCautionText)], { layout: "horizontal", spacing: "md" }),
+          x.q ? chip(`收盤 ${x.q.d}`) : chip("無報價", T.cycleCaution, T.cycleCautionText)], { layout: "horizontal", spacing: "md" }),
         uiText(title, "xxl", T.headerText, { weight: "bold" }),
         uiText(`原篩選層：${x.original_layer}`, "xs", T.headerSubtle),
-        uiText(x.q ? "日收盤價（非即時）｜非投資建議" : "價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
+        uiText(x.q ? "日收盤價（非即時）｜非投資建議" : "價格 無報價｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
       ], { ...headerStyle, spacing: "md" }),
       body: uiBox([
         uiBox([
@@ -605,7 +605,7 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel): unknown[] {
         labelValue("10-K 申報日", x.filed),
         labelValue("財務期間終點", x.period_end),
         ...sectionHead("收盤報價"),
-        ...quoteLines(x, x.est ? "NO_QUOTE（無已核准即時報價；預估用日收盤 P/S）" : "NO_QUOTE（無已核准來源）"),
+        ...quoteLines(x, x.est ? "無報價（無已核准即時報價；預估用日收盤 P/S）" : "無報價（無已核准來源）"),
         ...(rotationLine(vm.rot, x.ticker) ? [footnote(rotationLine(vm.rot, x.ticker)!)] : []),
         ...(x.bd ? [footnote(`標記：${badgeText(x.bd)}（公司分析內有附日期與來源的對應申報或揭露）`)] : []),
         ...(x.net_income_margin === null ? [footnote("淨利率：未取得相符 SEC 分子")] : []),
@@ -624,7 +624,7 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel): unknown[] {
 }
 
 export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboundMessage[] {
-  const priceTag = vm.rows.some(r => r.q !== undefined) ? "日收盤" : "NO_QUOTE";
+  const priceTag = vm.rows.some(r => r.q !== undefined) ? "日收盤" : "無報價";
   const messages = packCarousels(buildTop20Bubbles(vm), (index) => index === 0
     ? `SEC 財報成長 Top20 總覽｜${priceTag}｜非投資建議`
     : `SEC 財報成長 Top20 接續 ${index}｜${priceTag}｜非投資建議`, vm.generated_at);
@@ -658,7 +658,7 @@ export function buildCompanyCardFromViewModel(
     uiText(title, "xxl", T.headerText, { weight: "bold" }),
     ...(card.exchange ? [uiText(card.exchange, "xs", T.headerSubtle)] : []),
     uiText(dataTimeText(shard.generated_at), "xs", T.headerSubtle, { wrap: true }),
-    uiText(card.q ? "日收盤價（非即時）｜非投資建議" : "價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
+    uiText(card.q ? "日收盤價（非即時）｜非投資建議" : "價格 無報價｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
   ], { ...headerStyle, spacing: "md" });
 
   const body: unknown[] = [uiText("研究狀態：" + stateText, "xs", T.muted), ...(card.q || card.nq ? [...sectionHead("收盤報價"), ...quoteLines(card, "")] : [])];
@@ -699,7 +699,7 @@ export function buildCompanyCardFromViewModel(
     detailsButton("Top20 排行", "Top20"),
     disclosureLine([
       `資料基準 ${shard.sec_annual_retrieved_at}（擷取時間，非行情日期）`,
-      card.q ? QUOTE_DISCLOSURE : card.nq ? `股價／已實現報酬：NO_QUOTE（${card.nq}）` : "股價／已實現報酬：NO_QUOTE",
+      card.q ? QUOTE_DISCLOSURE : card.nq ? `股價／已實現報酬：無報價（${card.nq}）` : "股價／已實現報酬：無報價",
       card.estimate_ladders ? "預估為方法推估，非實績，不提供目標價" : "不提供目標價或預測",
       "公開研究，非投資建議",
     ]),
@@ -712,7 +712,7 @@ export function buildCompanyCardFromViewModel(
   };
   const messages: LineOutboundMessage[] = [{
     type: "flex",
-    altText: shortAltText(`SEC 公司分析 ${symbol}｜${stateChip}｜${card.q ? "日收盤" : "NO_QUOTE"}｜非投資建議`, shard.generated_at),
+    altText: shortAltText(`SEC 公司分析 ${symbol}｜${stateChip}｜${card.q ? "日收盤" : "無報價"}｜非投資建議`, shard.generated_at),
     contents: { type: "carousel", contents: [bubble] },
   }];
   assertLineMessages(messages);

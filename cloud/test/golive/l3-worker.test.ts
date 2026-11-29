@@ -193,7 +193,7 @@ describe("L3 Worker layer", () => {
     const company = await webhook(v342Worker, f, FRIEND_A, "Top20 公司 " + REPORT1.ranks[0]!.ticker);
     expect(top.status).toBe(200);
     expect(top.reply).toContain("SEC 財報成長 Top20");
-    expect(top.reply).toContain("NO_QUOTE");
+    expect(top.reply).toContain("無報價");
     expect(company.reply).toContain("SEC 公司分析");
     expect(f.writes()).toBe(before);
     expect(modelCalls(f)).toBe(0);

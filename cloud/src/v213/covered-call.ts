@@ -904,7 +904,7 @@ function monthlyObservationMessages(cycle:CoveredCallCycle,style:"flex"|"text",o
   const hasBid=o.kind==="TWO_SIDED";
   const shortNotice=shortPeriodNoticeZh(cycle.dte);
   const rateLabel=annualizes(cycle)?"參考年化 ":"參考期間報酬 ";
-  const rate=o.annualized_yield===null?"無可用權利金價，年化不計":annualizes(cycle)?pct(o.annualized_yield)
+  const rate=o.annualized_yield===null?(annualizes(cycle)?"無可用權利金價，年化不計":"無可用權利金價，期間報酬不計"):annualizes(cycle)?pct(o.annualized_yield)
     :pct(o.annualized_yield*effectiveDays(cycle.dte)/365,2)+"（"+noAnnualZh(cycle)+"）";
   const eligibility=hasBid ? "未符合保守策略篩選，非策略" : "無雙邊報價，非策略";
   const band=hasBid ? "Bid "+money(o.bid!,cycle.currency)+"／Ask "+money(o.ask!,cycle.currency)
