@@ -453,6 +453,10 @@ def main(argv: list[str] | None = None) -> int:
     # the failed names of a window are only all in the sample from the first bucket the full-index covers (a periodic filer is in it from its oldest quarter on, one filing cadence later = survivor_lag_days)
     covered = date.fromisoformat(research_universe["coverage_start"]) if research_universe else sec_full_index.coverage_start(offslot.cache_path(args.root, "universe_prices").parent / "fullindex", run_on)
     survivor_floor = rows5.quarter_end(covered + timedelta(days=cfg["protocol"]["survivor_lag_days"])).isoformat() if covered else "9999-12-31"
+    member_floor = None
+    if research_universe and research_universe.get("floor_filed"):   # the research members were only taken from this filing day on (R27 P3-C): a failure that last filed earlier is absent from the buckets before it
+        member_floor = rows5.quarter_end(date.fromisoformat(research_universe["floor_filed"]) + timedelta(days=cfg["protocol"]["survivor_lag_days"])).isoformat()
+        survivor_floor = max(survivor_floor, member_floor)
     if research_universe:   # research bars + research survivors: the longer fit windows are allowed (they start at the first bucket the compact facts give features for)
         cfg["protocol"]["windows"] = cfg["protocol"]["windows_research"]
 
@@ -466,6 +470,7 @@ def main(argv: list[str] | None = None) -> int:
     meta = {"members": len(members), "universe_asof": payload["universe"]["asof"], "universe_receipt": payload["universe"]["receipt"], "build_counts": counts, "events_file": bool(events),
             "benchmarks_present": {t: get_series(t) is not None for t in ("QQQ", "SOXX")}, "bars_source": {"research_dir_present": use_research, **{k: sum(v == k for v in source.values()) for k in ("research", "collector")}},
             "survivor_coverage": {"source": "research" if research_universe else "collector", "index_coverage_start": covered.isoformat() if covered else None, "lag_days": cfg["protocol"]["survivor_lag_days"], "floor_bucket": survivor_floor,
+                                  "member_filter_floor_filed": research_universe.get("floor_filed") if research_universe else None, "member_filter_floor_bucket": member_floor,
                                   "windows_used": "research" if research_universe else "collector", "research_members_added": len(research_universe["members"]) if research_universe else 0},
             "research_universe": None if not research_universe else {**research_universe.get("progress", {"complete": False}), "members_with_listing_evidence": sum(bool(m.get("xd")) for m in research_universe["members"])},
             "settle": {**{k: payload.get("settle", {}).get(k) for k in ("members", "buckets", "with_2y_or_reason_pct")}, "complete": bool(payload.get("settle", {}).get("complete"))}}   # a missing flag = incomplete

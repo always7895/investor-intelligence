@@ -102,11 +102,15 @@ class ResearchUniverseTests(unittest.TestCase):
         res = self.run_it()
         state = json.loads((up.research_dir(self.root) / "universe.json").read_text(encoding="utf-8"))
         ciks = [m["cik"] for m in state["members"]]
-        self.assertEqual(ciks, [9001, 9005])                                                        # 9002 older than 5 years, 9003 is the collector's, 9004 a SPAC by name
-        self.assertEqual((res["status"], res["new_members"], res["looked_up"], res["coverage_start"]), ("OK", 2, 2, "2017-01-01"))
+        self.assertEqual(ciks, [9001, 9002, 9005])                                                  # the list is as long as the research history (10 years): 9002 (2018) is in it; 9003 is the collector's, 9004 a SPAC by name
+        self.assertEqual((res["status"], res["new_members"], res["looked_up"], res["coverage_start"]), ("OK", 3, 3, "2017-01-01"))
+        self.assertEqual(state["floor_filed"], "2016-11-28")                                       # R27 P3-C: the member bound is the research years, reported
+        self.assertEqual(state["progress"]["skipped_no_feature_window"], 1)
+        self.assertEqual(state["look"]["0000009002"], {"done": True, "skipped": "NO_FEATURE_WINDOW"})
+        self.assertFalse(any("CIK0000009002" in u for u in self.sec_log))                           # no request for a member that cannot have a row
         dead = state["members"][0]
         self.assertEqual((dead["bt"], dead["lines"], dead["filer"]), (True, ["DEAD"], "DOMESTIC"))
-        self.assertEqual(state["members"][1]["filer"], "FPI")
+        self.assertEqual(state["members"][2]["filer"], "FPI")
         self.assertEqual(state["look"]["0000009001"]["term"], "BANKRUPTCY")
         self.assertEqual(state["look"]["0000009001"]["xd"], "2022-04-02")
         self.assertTrue(pit_store.path(up.research_dir(self.root) / "sec_pit", 9001).is_file())
@@ -114,9 +118,9 @@ class ResearchUniverseTests(unittest.TestCase):
 
     def test_it_resumes_and_a_looked_up_member_is_not_asked_again(self):
         part = self.run_it(max_names=1)
-        self.assertEqual((part["status"], part["looked_up"], part["remaining"]), ("PARTIAL", 1, 1))
+        self.assertEqual((part["status"], part["looked_up"], part["remaining"]), ("PARTIAL", 2, 1))   # 9002 is settled without a request, 9001 asked, 9005 left
         done = self.run_it()
-        self.assertEqual((done["status"], done["looked_up"]), ("OK", 2))
+        self.assertEqual((done["status"], done["looked_up"]), ("OK", 3))
         n = len(self.sec_log)
         self.run_it()
         self.assertEqual(len([u for u in self.sec_log[n:] if "submissions" in u or "companyfacts" in u]), 0)
@@ -161,7 +165,7 @@ class ResearchUniverseTests(unittest.TestCase):
         self.assertEqual(bt5.main(cmd), 0)
         receipt = json.loads(out.read_text(encoding="utf-8"))
         self.assertEqual(receipt["inputs"]["research_universe"]["complete"], False)
-        self.assertEqual((receipt["inputs"]["research_universe"]["remaining"], receipt["inputs"]["research_universe"]["looked_up"]), (1, 1))
+        self.assertEqual((receipt["inputs"]["research_universe"]["remaining"], receipt["inputs"]["research_universe"]["looked_up"]), (1, 2))
         self.assertEqual(receipt["kept"], [])
         self.assertEqual(receipt["backtest"]["rules"]["R01_REV_GROWTH_20"]["reasons"], ["RESEARCH_LOOKUPS_INCOMPLETE"])
         self.run_it()                                                                               # the rest
@@ -181,9 +185,25 @@ class ResearchUniverseTests(unittest.TestCase):
         res = self.run_it()
         self.assertEqual((res["status"], res["remaining"]), ("PARTIAL", 1))
         state = json.loads((up.research_dir(self.root) / "universe.json").read_text(encoding="utf-8"))
-        self.assertEqual(state["progress"], {"new_members": 2, "looked_up": 1, "remaining": 1, "failing": 1, "complete": False})
+        self.assertEqual(state["progress"], {"new_members": 3, "looked_up": 2, "remaining": 1, "failing": 1, "complete": False, "skipped_no_feature_window": 1})
         full = up.run_research(self.root, NOW, 10, fetch_fn=lambda u: (b"{}", "x"), sleep_fn=lambda s: None, universe=True, sec_fetch=self.sec, sec_limiter=self.limiter())
         self.assertEqual(full["status"], "PARTIAL")                                                  # whatever stage 2 says, stage 1 is unfinished
+
+    def test_r27_p3_c_a_late_stage_one_day_lifts_the_survivor_floor_above_the_fit_window(self):
+        world, root, out, rows_out, cmd, coll = self.backtest_env()
+        self.run_it()
+        rdir = up.research_dir(root)
+        (rdir / "bars").mkdir(parents=True, exist_ok=True)
+        for t in ("T0", "QQQ", "SOXX"):
+            (rdir / "bars" / f"{t}.json").write_text((coll / f"{t}.json").read_text(encoding="utf-8"), encoding="utf-8")
+        state = json.loads((rdir / "universe.json").read_text(encoding="utf-8"))
+        state["floor_filed"] = "2022-03-01"                                                         # stage 1 would have run on 2027-03-01 with --research-years 5
+        (rdir / "universe.json").write_text(json.dumps(state), encoding="utf-8")
+        self.assertEqual(bt5.main(cmd), 0)
+        receipt = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual((receipt["survivor_floor_bucket"], receipt["inputs"]["survivor_coverage"]["member_filter_floor_bucket"]), ("2022-06-30", "2022-06-30"))
+        r01 = receipt["backtest"]["rules"]["R01_REV_GROWTH_20"]
+        self.assertTrue(r01["reasons"] and r01["reasons"][0] == "WINDOW_BEFORE_SURVIVOR_COVERAGE:EXC6M:2022-03-31<2022-06-30")   # the fit window opens at 2022-03-31
 
     def test_the_backtest_uses_the_research_survivor_list_the_longer_windows_and_the_coverage_floor(self):
         world, root, out, rows_out, cmd, coll = self.backtest_env()
@@ -201,7 +221,8 @@ class ResearchUniverseTests(unittest.TestCase):
         self.assertEqual(bt5.main(cmd), 0)
         research = json.loads(out.read_text(encoding="utf-8"))
         cov = research["inputs"]["survivor_coverage"]
-        self.assertEqual((cov["source"], cov["windows_used"], cov["floor_bucket"], cov["research_members_added"]), ("research", "research", "2017-06-30", 2))
+        self.assertEqual((cov["source"], cov["windows_used"], cov["floor_bucket"], cov["research_members_added"]), ("research", "research", "2017-06-30", 3))
+        self.assertEqual((cov["member_filter_floor_filed"], cov["member_filter_floor_bucket"]), ("2016-11-28", "2017-03-31"))
         self.assertEqual(research["protocol"]["windows"]["EXC6M"]["fit"], ["2022-03-31", "2024-03-31"])
         self.assertFalse(any(r.startswith("WINDOW_BEFORE_SURVIVOR_COVERAGE") for v in research["backtest"]["rules"].values() for r in v.get("reasons", [])))
         import gzip

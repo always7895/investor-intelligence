@@ -334,7 +334,7 @@ def research_backfill(runtime: Path, today: date, years: int, tickers: Iterable[
             "ok": sum(names.get(t, {}).get("s") == "OK" for t in wanted), "no_data": sum(names.get(t, {}).get("s") == "NO_YAHOO_DATA" for t in wanted)}
 
 
-RESEARCH_FILED_YEARS = 5   # research-only backtest members must have filed a periodic report in the last 5 years: the compact facts (pit_store.WINDOW_YEARS = 6) give no features before that
+NO_FEATURE_YEARS = 5   # a member whose last periodic report is older than this has no row: the compact facts keep 6 years and a feature needs a year-on-year comparison. It stays in the survivor list but costs no SEC request
 
 
 def research_dir(runtime: Path) -> Path:
@@ -394,9 +394,13 @@ def run_research_universe(root: Path, now: datetime, years: int, *, sec_fetch: C
     if state.get("years") != years:
         state = {"years": years, "look": {}}
     look = state["look"]
-    floor_filed = listing_lineage.request_start(today, RESEARCH_FILED_YEARS).isoformat()
+    floor_filed = listing_lineage.request_start(today, years).isoformat()   # the member list is as long as the research history (R27 P3-C); the survivor floor of the backtest includes it
+    no_feature = listing_lineage.request_start(today, NO_FEATURE_YEARS).isoformat()
     new = research_new_members(sec_full_index.load_cached(rdir / "fullindex", today, n), collector_start.isoformat() if collector_start else None, floor_filed, existing, sic)
     started, asked, busy = clock_fn(), 0, False
+    for m in new:   # no request for a member that cannot have a row; it is settled at once (and counted)
+        if m["lf"] < no_feature and not look.get(f"{m['cik']:010d}", {}).get("done"):
+            look[f"{m['cik']:010d}"] = {"done": True, "skipped": "NO_FEATURE_WINDOW"}
     for m in new:
         key = f"{m['cik']:010d}"
         if look.get(key, {}).get("done"):
@@ -436,7 +440,8 @@ def run_research_universe(root: Path, now: datetime, years: int, *, sec_fetch: C
     failing = sum(bool(look.get(f"{m['cik']:010d}", {}).get("f")) and not look[f"{m['cik']:010d}"].get("done") for m in new)
     doc_out = {"asof": today.isoformat(), "years": years, "quarters": n, "coverage_start": coverage.isoformat(), "collector_coverage_start": collector_start.isoformat() if collector_start else None,
                "floor_filed": floor_filed, "members": members, "look": look,
-               "progress": {"new_members": len(new), "looked_up": done, "remaining": len(new) - done, "failing": failing, "complete": done == len(new)}}   # the backtest reads `complete` (R27 P2-D)
+               "progress": {"new_members": len(new), "looked_up": done, "remaining": len(new) - done, "failing": failing, "complete": done == len(new),
+                            "skipped_no_feature_window": sum(look.get(f"{m['cik']:010d}", {}).get("skipped") == "NO_FEATURE_WINDOW" for m in new)}}   # the backtest reads `complete` (R27 P2-D)
     state_path.parent.mkdir(parents=True, exist_ok=True)
     t05.write_cache_atomic(state_path, doc_out)
     return {"status": "SKIPPED_SEC_BUSY" if busy else ("OK" if done == len(new) else "PARTIAL"), "index": index_run, "coverage_start": coverage.isoformat(), "new_members": len(new), "looked_up": done,
