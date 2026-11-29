@@ -55,7 +55,8 @@ describe("v3.5.0 scorecard", () => {
     expect(text).toContain("上期預估 vs 實際（股價 P/S 6M）");
     expect(text).toContain("預估 +3%｜實際 +10%｜未命中");
     expect(text).toContain("預估 " + "USD 310");
-    expect(text).toContain("此方法命中率 1/1（100%）");
+    expect(text).toContain("命中率 股價 P/S 0/1（0%）、營收 L3 1/1（100%）");
+    expect(text.split("營收命中=實際落在回測帶內").length - 1).toBe(1);   // the rule is printed once per card, not per row
     const t = parseV345Top20ViewModel(top({ sc: TOP_SC }), sha, now)!;
     expect(all(buildTop20FlexFromViewModel(t))).toContain("預估核對｜已登錄 40 筆，已核對 2 筆｜命中率 營收 L3 1/1（100%）、股價 P/S 0/1（0%）");
     expect(top20ScoreLine({ rec: 3, n: 0, m: {} })).toBe("預估核對｜已登錄 3 筆，尚無到期可核對");

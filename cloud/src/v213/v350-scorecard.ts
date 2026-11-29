@@ -32,9 +32,9 @@ export function scoreLines(sc: CardScore, ccy: string): unknown[] {
   for (const [kind, h, lv, est, act, hit] of sc.p) {
     const text = kind === "rev" ? `預估 ${amt(est, ccy)}｜實際 ${amt(act, ccy)}` : `預估 ${pct(est)}｜實際 ${pct(act)}`;
     out.push(labelValue(`上期預估 vs 實際（${METHOD_TEXT(`${kind}:${lv}`)} ${h}M）`, `${text}｜${hit === null ? "未定義區間" : hit ? "命中" : "未命中"}`));
-    const r = sc.hr[`${kind}:${lv}`];
-    if (r && r[1] > 0) out.push(footnote(`此方法命中率 ${rate(r)}｜營收命中=實際落在回測帶內；股價命中=落在熊牛區間內；已到期樣本少時僅供參考`));
   }
+  const rates = [...new Set(sc.p.map(([kind, , lv]) => `${kind}:${lv}`))].flatMap((k) => (sc.hr[k]?.[1] ? [`${METHOD_TEXT(k)} ${rate(sc.hr[k])}`] : []));
+  if (rates.length) out.push(footnote(`命中率 ${rates.join("、")}｜營收命中=實際落在回測帶內；股價命中=落在熊牛區間內；已到期樣本少時僅供參考`));
   return out;
 }
 
