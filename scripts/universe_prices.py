@@ -313,6 +313,8 @@ def needs_terminal(m: dict[str, Any], names: dict[str, dict[str, Any]], today: d
         entry = (terms or {}).get(f"{m['cik']:010d}")
         if m.get("own") and (m["lines"] and not got or any(s.get("s") == "FETCH_FAILED" for s in got)):
             return False   # its own price series decides what a reason would mean: wait for the fetch
+        if entry and "xd" not in entry:
+            return True   # an answer stored before the listing evidence existed (R23-era `terms`): ask once more, it is cheap and one-off
         if entry and entry.get("term") == LIVE_OTC:
             return not any(is_live(s) for s in got)   # ask again only when the series has ended since
         return not term_known(entry, today)
