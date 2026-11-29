@@ -274,6 +274,8 @@ def reseed():
     confirmed snapshot (RETAINED_LAST_GOOD / NO_CHANGE inside the 6 h heartbeat), else with the KV pointer, so every case that
     must reach the PUT stage starts from the same prior state."""
     X["kv"].start()
+    # the local blob ledger says which blobs were uploaded; the reseeded KV no longer holds them (the deep blob repeats its sha256 within a UTC day): R31 G1
+    prune_blob_ledger(X["base"] / "V213Runtime" / "data" / "cache" / "kv-blob-ledger.json", lambda key: X["kv"].get(key) is not None)
     snaps = X["base"] / "V213Runtime" / "data" / "v342-snapshots"
     if snaps.exists():   # local last-good custody: a fresh machine has none, so the candidate is compared with the KV pointer
         for p in snaps.iterdir():

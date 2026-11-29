@@ -191,6 +191,21 @@ class FakeKV:
         return base64.b64decode(r["b64"]) if r and r.get("present") else None
 
 
+def prune_blob_ledger(path: Path, present) -> int:
+    """R31 G1: drop the entries of the local blob ledger (sha256 -> upload time) whose blob is not in the (reseeded) fake KV, so a later cycle uploads it
+    again instead of planning a 'reused' blob that the readback cannot find. `present(key)` is true when blob:v1:<sha> exists. Returns how many were dropped."""
+    try:
+        ledger = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(ledger, dict):
+        return 0
+    kept = {k: v for k, v in ledger.items() if present("blob:v1:" + k)}
+    if len(kept) != len(ledger):
+        Path(path).write_text(json.dumps(kept), encoding="utf-8")
+    return len(ledger) - len(kept)
+
+
 def kv_env_text(base_url: str) -> str:
     return "CLOUDFLARE_API_BASE_URL=%s\nCLOUDFLARE_API_TOKEN=%s\nCLOUDFLARE_ACCOUNT_ID=%s\n" % (base_url, DUMMY_TOKEN, DUMMY_ACCOUNT)
 
