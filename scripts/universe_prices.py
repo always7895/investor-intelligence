@@ -135,16 +135,17 @@ def liquidity(bars: list[list[Any]], asof: date) -> dict[str, Any] | None:
 
 def terminal_reason(recent: dict[str, Any], last_bar: date | None, today: date, sic: str | None = None) -> str:
     """SPAC_SHELL / BANKRUPTCY / MERGER / DELISTED / DEREGISTERED / NO_TERMINAL_FORM from the `filings.recent` arrays (and `sic`) of the SEC submissions JSON, in the window
-    around the last bar. SIC 6770 is a SPAC (a liquidated one returned trust cash: excluded, never -100%). 8-K item 1.03 is a bankruptcy. A delisting form (25, 25-NSE, 15-12B)
+    around the last bar. 8-K item 1.03 is a bankruptcy and wins over everything (a de-SPAC that failed is -100% even if EDGAR still shows SIC 6770). SIC 6770 is a SPAC (a liquidated
+    one returned trust cash: excluded, never -100%) only while no 8-K item 2.01 (business combination completed) was ever filed: after one it is an operating company. A delisting form (25, 25-NSE, 15-12B)
     is a merger only when TARGET-side evidence precedes it within a year (DEFM14A / DEFM14C / PREM14A, SC 14D9, SC TO-T: filings about this company as the subject);
     an acquirer's own S-4 or 8-K 2.01 never counts, so an acquirer that failed is a plain delisting. A voluntary deregistration (15-12G, 15-15D) alone is DEREGISTERED
     (went dark, outcome unknown: excluded in the primary run). shortcut: a take-private with no proxy form reads as DELISTED (-100%), upgrade with the 8-K text when T2 needs it."""
-    if sic in pit.SPAC_SIC:
-        return "SPAC_SHELL"
     lo = (last_bar or listing_lineage.request_start(today, HISTORY_YEARS)) - timedelta(days=365)
     hi = (last_bar or today) + timedelta(days=120)
-    rows, items = [], set()
+    rows, items, ever_items = [], set(), set()
     for form, filed, item in zip(recent.get("form", []), recent.get("filingDate", []), recent.get("items", []) or [""] * len(recent.get("form", []))):
+        if form == "8-K":
+            ever_items.update(str(item).split(","))   # any date: a business combination closed years ago still makes the 6770 code stale
         try:
             day = date.fromisoformat(filed)
         except (TypeError, ValueError):
@@ -155,6 +156,8 @@ def terminal_reason(recent: dict[str, Any], last_bar: date | None, today: date, 
                 items.update(str(item).split(","))
     if "1.03" in items:
         return "BANKRUPTCY"
+    if sic in pit.SPAC_SIC and "2.01" not in ever_items:
+        return "SPAC_SHELL"
     delisted = [d for f, d in rows if f in DELIST_FORMS]
     if delisted:
         first = min(delisted)

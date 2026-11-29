@@ -101,6 +101,15 @@ class TerminalReasonTests(unittest.TestCase):
         self.assertEqual(up.terminal_reason(recent, None, TODAY, "6770"), "SPAC_SHELL")               # ... with it, an excluded SPAC
         self.assertEqual(up.TERMINAL_TREATMENT["SPAC_SHELL"], "EXCLUDED_PRIMARY")
 
+    def test_r24_01_a_de_spac_that_kept_sic_6770_and_failed_is_a_bankruptcy_or_delisting_not_a_spac_shell(self):
+        def term(rows):
+            recent = {"form": [r[0] for r in rows], "filingDate": [r[1] for r in rows], "items": [r[2] if len(r) > 2 else "" for r in rows]}
+            return up.terminal_reason(recent, date(2026, 6, 1), TODAY, "6770")
+        self.assertEqual(term([("8-K", "2024-02-01", "2.01"), ("8-K", "2026-05-01", "1.03"), ("25-NSE", "2026-06-05")]), "BANKRUPTCY")
+        self.assertEqual(term([("8-K", "2024-02-01", "2.01,9.01"), ("25-NSE", "2026-06-05")]), "DELISTED")        # business combination done: the code is stale
+        self.assertEqual(term([("8-K", "2026-05-01", "1.03"), ("25-NSE", "2026-06-05")]), "BANKRUPTCY")           # failure evidence wins even without a 2.01
+        self.assertEqual(term([("8-K", "2026-03-01", "8.01"), ("25-NSE", "2026-06-05")]), "SPAC_SHELL")          # a liquidated shell stays excluded
+
 
 class RefreshTests(unittest.TestCase):
     def setUp(self):
