@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""v3.5.1 (M1): the one place that turns SEC companyfacts + the T05 price row into the owner's company metrics.
+
+Each metric is `[value, period_end, filed]` (percent with one decimal, `nde` as a ratio, `fcf` in USD) or a named reason string; nothing is ever
+silently blank. Formulas (all TTM = latest fiscal year + current YTD - prior-year YTD, balance items at the newest balance date B):
+  roic = NOPAT / (debt + equity - cash), NOPAT = operating income x (1 - tax rate), tax rate = tax / pretax clamped to 0..40 % (21 % when pretax <= 0)
+  roe  = net income / equity            dr  = Liabilities / Assets (else Assets - equity)        nde = (debt - cash) / EBITDA, EBITDA = operating income + D&A
+  fcf  = CFO - CapEx                    fm  = fcf / revenue                                      rc  = 2-year revenue CAGR (fiscal years)
+  r2   = 2-year annualised price return (T05 cagr_2y)                                            pc  = prepayments (contract liability + deposits) / revenue
+shortcut: a filer without any debt or cash tag is treated as debt-free / cash-free (a custom-tag debt is not seen); upgrade when a case shows up.
+"""
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any
+
+FORMS = frozenset({"10-K", "10-K/A", "10-Q", "10-Q/A", "20-F", "20-F/A", "40-F", "40-F/A"})
+TAGS = {
+    "rev": ("RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax", "Revenues", "SalesRevenueNet", "SalesRevenueGoodsNet"),
+    "oi": ("OperatingIncomeLoss",),
+    "pre": ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+            "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"),
+    "tax": ("IncomeTaxExpenseBenefit",), "ni": ("NetIncomeLoss", "ProfitLoss"),
+    "da": ("DepreciationDepletionAndAmortization", "DepreciationAndAmortization", "DepreciationAmortizationAndAccretionNet"),
+    "cfo": ("NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"),
+    "capex": ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets", "PaymentsForCapitalImprovements"),
+    "assets": ("Assets",), "liab": ("Liabilities",),
+    "eq": ("StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"),
+    "cash": ("CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"),
+    "debt_cur": ("DebtCurrent", "LongTermDebtCurrent"), "debt_lt": ("LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations"), "debt_tot": ("LongTermDebt", "DebtInstrumentCarryingAmount", "DebtAndCapitalLeaseObligations"),
+}
+KEYS = ("roic", "roe", "dr", "nde", "fcf", "fm", "rc", "r2", "pc")
+TAX_CAP, TAX_DEFAULT, STALE_DAYS = 0.40, 0.21, 400
+
+
+def _day(text: str) -> date:
+    return date.fromisoformat(text)
+
+
+def _cands(facts: dict[str, Any], key: str, duration: bool) -> list[list[dict[str, Any]]]:
+    """Per tag of the group, its rows deduped per period on the newest filing; the tag whose newest period ends last comes first (a filer that
+    switches tag keeps working), an incomplete series falls through to the next tag."""
+    out = []
+    for tag in TAGS[key]:
+        got: dict[tuple[str, str], dict[str, Any]] = {}
+        for r in ((((facts.get("facts") or {}).get("us-gaap") or {}).get(tag) or {}).get("units") or {}).get("USD") or []:
+            if not (isinstance(r, dict) and r.get("form") in FORMS and r.get("end") and isinstance(r.get("val"), (int, float)) and ("start" in r) == duration):
+                continue
+            k = (r.get("start", ""), r["end"])
+            if k not in got or str(r.get("filed")) >= str(got[k].get("filed")):
+                got[k] = r
+        if got:
+            out.append(list(got.values()))
+    return sorted(out, key=lambda rows: max(r["end"] for r in rows), reverse=True)
+
+
+def _near(a: date, b: date, days: int) -> bool:
+    return abs((a - b).days) <= days
+
+
+def _fy(r: dict[str, Any]) -> bool:
+    return 350 <= (_day(r["end"]) - _day(r["start"])).days <= 380
+
+
+def _ttm(rows: list[dict[str, Any]]) -> tuple[float, str, str] | None:
+    """(value, period end, filed) of the trailing twelve months, or None when the year-ago pieces are not all there."""
+    if not rows:
+        return None
+    last = max(rows, key=lambda r: (r["end"], (_day(r["end"]) - _day(r["start"])).days))
+    if _fy(last):
+        return last["val"], last["end"], str(last.get("filed"))
+    s, e = _day(last["start"]), _day(last["end"])
+    span = (e - s).days
+    fy = next((r for r in rows if _fy(r) and _near(_day(r["end"]), s - timedelta(days=1), 7)), None)
+    prior = next((r for r in rows if _near(_day(r["start"]), s - timedelta(days=365), 10) and _near(_day(r["end"]), e - timedelta(days=365), 10)
+                  and abs((_day(r["end"]) - _day(r["start"])).days - span) <= 12), None)
+    return (fy["val"] + last["val"] - prior["val"], last["end"], str(last.get("filed"))) if fy and prior else None
+
+
+def _at(facts: dict[str, Any], key: str, day: str) -> float | None:
+    return next((r["val"] for rows in _cands(facts, key, False) for r in rows if r["end"] == day), None)
+
+
+def _ttm_of(facts: dict[str, Any], key: str) -> tuple[float, str, str] | None:
+    return next((t for rows in _cands(facts, key, True) if (t := _ttm(rows)) is not None), None)
+
+
+def _fy_pair(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    fys = sorted((r for r in rows if _fy(r)), key=lambda r: r["end"])
+    if not fys:
+        return None
+    new = fys[-1]
+    old = next((r for r in fys if _near(_day(r["end"]), _day(new["end"]) - timedelta(days=730), 25)), None)
+    return (new, old) if old else None
+
+
+def _all(reason: str, r2: Any) -> dict[str, Any]:
+    return {k: r2 if k == "r2" else reason for k in KEYS}
+
+
+def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, today: date, prepay: dict[str, Any] | None = None) -> dict[str, Any]:
+    """{key: [value, period_end, filed] | REASON} for every key of KEYS; `prepay` is ladder_inputs.prepayments() of the same facts."""
+    out: dict[str, Any] = {}
+    px = price_row if isinstance(price_row, dict) else None
+    cagr = None if px is None else px.get("cagr_2y")
+    out["r2"] = ("NO_PRICE_ROW" if px is None else "NO_QUOTE" if px.get("price_state") != "QUOTED" else "PRICE_HISTORY_UNDER_2Y" if not isinstance(cagr, (int, float))
+                 else [round(cagr * 100, 1), str(px.get("asof")), str(px.get("asof"))])
+    if not facts or not (facts.get("facts") or {}).get("us-gaap"):
+        return _all("NO_US_GAAP_FACTS", out["r2"])
+    assets = next(iter(_cands(facts, "assets", False)), None)
+    if not assets:
+        return _all("NO_BALANCE_SHEET", out["r2"])
+    top = max(assets, key=lambda r: r["end"])
+    day, filed = top["end"], str(top.get("filed"))
+    if (today - _day(day)).days > STALE_DAYS:
+        return _all("FACTS_STALE", out["r2"])
+    ttm = {k: _ttm_of(facts, k) for k in ("rev", "oi", "pre", "tax", "ni", "da", "cfo", "capex")}
+    val = lambda k: None if ttm[k] is None else ttm[k][0]  # noqa: E731
+    eq, cash = _at(facts, "eq", day), _at(facts, "cash", day) or 0.0
+    lt = _at(facts, "debt_lt", day)
+    debt = (_at(facts, "debt_cur", day) or 0.0) + lt if lt is not None else (_at(facts, "debt_tot", day) or 0.0)   # the total-debt tag already holds its current part
+    ref = lambda v, d=day, f=filed: [v, d, f]  # noqa: E731
+
+    oi, rev = val("oi"), val("rev")
+    if oi is None:
+        out["roic"] = out["nde"] = "NO_OPERATING_INCOME_TTM"
+    else:
+        pre, tax = val("pre"), val("tax")
+        rate = min(max(tax / pre, 0.0), TAX_CAP) if pre and pre > 0 and tax is not None else TAX_DEFAULT
+        ic = None if eq is None else debt + eq - cash
+        out["roic"] = "NO_EQUITY" if ic is None else "INVESTED_CAPITAL_NONPOSITIVE" if ic <= 0 else ref(round(oi * (1 - rate) / ic * 100, 1))
+        ebitda = None if val("da") is None else oi + val("da")
+        out["nde"] = "NO_DA_TTM" if ebitda is None else "EBITDA_NONPOSITIVE" if ebitda <= 0 else ref(round((debt - cash) / ebitda, 2))
+    out["roe"] = "NO_NET_INCOME_TTM" if val("ni") is None else "NO_EQUITY" if eq is None else "EQUITY_NONPOSITIVE" if eq <= 0 else ref(round(val("ni") / eq * 100, 1))
+    liab = _at(facts, "liab", day)
+    liab = liab if liab is not None else (None if eq is None else top["val"] - eq)
+    out["dr"] = "NO_LIABILITIES" if liab is None else "ASSETS_NONPOSITIVE" if top["val"] <= 0 else ref(round(liab / top["val"] * 100, 1))
+    if val("cfo") is None:
+        out["fcf"] = out["fm"] = "NO_CFO_TTM"
+    elif val("capex") is None:
+        out["fcf"] = out["fm"] = "NO_CAPEX_TAG"   # missing CapEx is never read as zero: the FCF would be overstated
+    else:
+        f = val("cfo") - val("capex")
+        out["fcf"] = ref(round(f), ttm["cfo"][1], ttm["cfo"][2])
+        out["fm"] = "NO_REVENUE_TTM" if not rev or rev <= 0 else ref(round(f / rev * 100, 1), ttm["cfo"][1], ttm["cfo"][2])
+    pair = next((p for rows in _cands(facts, "rev", True) if (p := _fy_pair(rows)) is not None), None)
+    out["rc"] = "REVENUE_HISTORY_UNDER_2Y" if pair is None else "REVENUE_NONPOSITIVE" if pair[0]["val"] <= 0 or pair[1]["val"] <= 0 \
+        else [round(((pair[0]["val"] / pair[1]["val"]) ** 0.5 - 1) * 100, 1), pair[0]["end"], str(pair[0].get("filed"))]
+    out["pc"] = "NO_PREPAYMENTS" if not prepay else "NO_REVENUE_TTM" if not rev or rev <= 0 else [round(prepay["amount"] / rev * 100, 1), prepay["as_of"], filed]
+    return {k: out[k] for k in KEYS}
+
+
+def build(universe: list[str], index: dict[str, tuple[str, Any]], prices: dict[str, Any] | None, today: date, load=None) -> dict[str, dict[str, Any]]:
+    """{TICKER: compute(...)} for every symbol; `index` is ladder_inputs.facts_index (ticker -> (cik, companyfacts path)). One unreadable file loses only its own row."""
+    import json
+
+    from ladder_inputs import prepayments
+    out: dict[str, dict[str, Any]] = {}
+    for sym in universe:
+        sym = sym.upper()
+        facts = None
+        try:
+            _cik, path = index.get(sym, (None, None))
+            facts = (load or (lambda p: json.loads(p.read_text(encoding="utf-8"))))(path) if path and path.is_file() else None
+        except (OSError, ValueError):
+            facts = None
+        try:
+            out[sym] = compute(facts, ((prices or {}).get("symbols") or {}).get(sym), today, prepayments(facts, "USD") if facts else None)
+        except Exception:   # a defect in one name never withholds the others
+            out[sym] = {k: "METRIC_ERROR" for k in KEYS}
+    return out
