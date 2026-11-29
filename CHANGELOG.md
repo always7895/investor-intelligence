@@ -2,6 +2,11 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v3.5.0.2 (v3.5.0.1 + T1 collector) — full-SEC point-in-time universe collector (candidate, not released)
+
+- `/health` reports `product_version: "3.5.0.2"`; package and installer names move to `3.5.0.2`.
+- Collector only (R24 PASS on a5c7a08): PIT store, SEC full-index historical members, universe_prices job; no Worker or seal change beyond the version string.
+
 ## v3.5.0.1 (v3.5.0b) — P0 fixes: method labels, non-US options route, design tokens (candidate, not released)
 
 - `/health` reports `product_version: "3.5.0.1"`; package and installer names move to `3.5.0.1`.
