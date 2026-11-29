@@ -1,0 +1,161 @@
+"""v3.5.1-r U2/U3/U4: PIT universe price+volume backfill (parse, floors, terminal reasons, resume, rate, collector job). Fixture fetch only, no network."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+import urllib.error
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import universe_prices as up  # noqa: E402
+
+NOW = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc)   # outside every slot window
+TODAY = NOW.date()
+
+
+def ts(day: date) -> int:
+    return int(datetime(day.year, day.month, day.day, 14, 30, tzinfo=timezone.utc).timestamp())
+
+
+def chart(rows):
+    """Yahoo v8 chart JSON for [(date, close, volume)] (adjclose = 0.9 * close)."""
+    return json.dumps({"chart": {"result": [{"meta": {}, "timestamp": [ts(d) for d, _, _ in rows], "indicators": {
+        "quote": [{"close": [c for _, c, _ in rows], "volume": [v for _, _, v in rows]}],
+        "adjclose": [{"adjclose": [None if c is None else c * 0.9 for _, c, _ in rows]}]}}], "error": None}}).encode()
+
+
+def weekdays(start: date, end: date):
+    d = start
+    while d <= end:
+        if d.weekday() < 5:
+            yield d
+        d += timedelta(days=1)
+
+
+class ParseAndFloorTests(unittest.TestCase):
+    def test_parse_bars_keeps_volume_and_drops_bad_bars(self):
+        rows = [(date(2026, 11, 2), 10.0, 1000), (date(2026, 11, 3), None, 5), (date(2026, 11, 4), 12.5, None), (date(2026, 11, 5), -1.0, 9)]
+        bars = up.parse_bars(chart(rows))
+        self.assertEqual(bars, [[20261102, 10.0, 9.0, 1000], [20261104, 12.5, 11.25, 0]])
+        with self.assertRaises(ValueError):
+            up.parse_bars(b'{"chart":{"result":null}}')
+
+    def test_floors_are_point_in_time_and_tiered(self):
+        days = list(weekdays(date(2026, 8, 1), date(2026, 11, 27)))
+        bars = [[up.day_int(d), 5.0, 5.0, 100_000] for d in days]                  # 500,000 USD a day: exactly on the floor
+        liq = up.liquidity(bars, TODAY)
+        self.assertTrue(liq["price_ok"] and liq["dv_ok"] and liq["tiers"] == {"0.3M": True, "0.5M": True, "1M": False})
+        self.assertFalse(up.liquidity([[b[0], 0.99, 0.99, 10 ** 9] for b in bars], TODAY)["price_ok"])      # under 1 USD
+        self.assertFalse(up.liquidity([[b[0], 5.0, 5.0, 99_999] for b in bars], TODAY)["dv_ok"])           # 499,995 USD
+        self.assertFalse(up.liquidity(bars[:19], TODAY)["dv_ok"])                                           # short history is no verdict
+        spike = bars + [[up.day_int(date(2026, 11, 30)), 50.0, 50.0, 10 ** 9]]                              # a bar after the as-of date is never read
+        self.assertEqual(up.liquidity(spike, TODAY), liq)
+        self.assertIsNone(up.liquidity(bars, date(2026, 1, 1)))
+
+    def test_median_not_mean_so_one_huge_day_does_not_pass_the_floor(self):
+        bars = [[20260901 + i, 5.0, 5.0, 10_000] for i in range(59)] + [[20261101, 5.0, 5.0, 10 ** 9]]
+        self.assertFalse(up.liquidity(bars, TODAY)["dv_ok"])
+
+
+class TerminalReasonTests(unittest.TestCase):
+    LAST = date(2026, 6, 1)
+
+    def reason(self, rows):
+        recent = {"form": [r[0] for r in rows], "filingDate": [r[1] for r in rows], "items": [r[2] if len(r) > 2 else "" for r in rows]}
+        return up.terminal_reason(recent, self.LAST, TODAY)
+
+    def test_merger_needs_a_delisting_form_after_a_deal_filing(self):
+        self.assertEqual(self.reason([("DEFM14A", "2026-03-01"), ("25-NSE", "2026-06-05")]), "MERGER")
+        self.assertEqual(self.reason([("8-K", "2026-05-20", "2.01,9.01"), ("25", "2026-06-02")]), "MERGER")
+        self.assertEqual(self.reason([("SC 14D9", "2026-04-01"), ("15-12B", "2026-06-10")]), "MERGER")
+
+    def test_failure_and_plain_delisting_are_not_a_merger(self):
+        self.assertEqual(self.reason([("8-K", "2026-05-01", "1.03"), ("25-NSE", "2026-06-05")]), "BANKRUPTCY")
+        self.assertEqual(self.reason([("25-NSE", "2026-06-05")]), "DELISTED")
+        self.assertEqual(self.reason([("15-12G", "2026-06-20")]), "DELISTED")
+
+    def test_events_outside_the_window_and_unrelated_filings_do_not_count(self):
+        self.assertEqual(self.reason([("10-K", "2026-03-01"), ("8-K", "2026-04-01", "5.02")]), "NO_TERMINAL_FORM")
+        self.assertEqual(self.reason([("25-NSE", "2024-01-01")]), "NO_TERMINAL_FORM")             # two years before the last bar
+        self.assertEqual(self.reason([("DEFM14A", "2024-01-01"), ("25", "2026-06-05")]), "DELISTED")   # the deal is older than a year
+        self.assertEqual(self.reason([]), "NO_TERMINAL_FORM")
+        self.assertEqual(set(up.TERMINAL_TREATMENT), {"MERGER", "BANKRUPTCY", "DELISTED"})
+
+
+class RefreshTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.bars_dir = Path(self.tmp.name) / "bars"
+        self.sleeps: list[float] = []
+        self.urls: list[str] = []
+
+    def run_refresh(self, ticker, state, body=None, error=None):
+        def fetch(url):
+            self.urls.append(url)
+            if error:
+                raise error
+            return body, "application/json"
+        return up.refresh(ticker, state, self.bars_dir, fetch, up.t05.RateLimiter(0.6, sleep_fn=self.sleeps.append), TODAY, self.sleeps.append)
+
+    def period(self, url, key):
+        return datetime.fromtimestamp(int(parse_qs(urlparse(url).query)[key][0]), timezone.utc).date()
+
+    def test_first_fetch_is_three_years_then_only_the_days_since_the_last_bar(self):
+        first = self.run_refresh("ZZZ", None, chart([(date(2026, 11, 25), 10.0, 70_000), (date(2026, 11, 27), 11.0, 80_000)]))
+        self.assertEqual(self.period(self.urls[0], "period1"), date(2023, 11, 28))
+        self.assertEqual((first["s"], first["n"], first["last"], first["px"], first["u"]), ("OK", 2, "2026-11-27", 11.0, "2026-11-28"))
+        again = self.run_refresh("ZZZ", first, chart([(date(2026, 11, 27), 11.5, 90_000), (date(2026, 11, 30), 12.0, 1)]))
+        self.assertEqual(self.period(self.urls[1], "period1"), date(2026, 11, 20))                   # last bar minus 7 days
+        bars = up.load_bars(self.bars_dir, "ZZZ")
+        self.assertEqual([b[0] for b in bars], [20261125, 20261127, 20261130])
+        self.assertEqual(bars[1][1], 11.5)                                                           # the correction replaced the old bar
+        self.assertEqual(again["n"], 3)
+
+    def test_not_found_is_final_and_a_transient_error_keeps_the_bars_and_retries(self):
+        gone = self.run_refresh("GONE", None, error=urllib.error.HTTPError("u", 404, "nf", {}, None))
+        self.assertEqual((gone["s"], gone["f"]), ("NO_YAHOO_DATA", up.MAX_FAILURES))
+        ok = self.run_refresh("ZZZ", None, chart([(date(2026, 11, 25), 10.0, 70_000)]))
+        down = self.run_refresh("ZZZ", ok, error=urllib.error.URLError("down"))
+        self.assertEqual((down["s"], down["f"], down["n"], down["u"]), ("OK", 1, 1, ok["u"]))        # bars kept
+        fresh = self.run_refresh("NEW", None, error=TimeoutError())
+        self.assertEqual((fresh["s"], fresh["f"], "u" in fresh), ("FETCH_FAILED", 1, False))         # no u: tried again next run
+        with self.assertRaises(ValueError):
+            up.bars_file(self.bars_dir, "../x")
+
+
+class SettleTests(unittest.TestCase):
+    def s(self, last="2026-11-27", first="2023-12-01", px=10.0, dv=2e6, n=60, **extra):
+        return {"s": "OK", "last": last, "first": first, "px": px, "dv60": dv, "n60": n, **extra}
+
+    def test_dedupe_keeps_the_most_liquid_line_and_every_member_gets_one_bucket(self):
+        members = [{"cik": 1, "filer": "DOMESTIC", "lines": ["GOOG", "GOOGL"]}, {"cik": 2, "filer": "DOMESTIC", "lines": ["PENNY"]}, {"cik": 3, "filer": "DOMESTIC", "lines": ["THIN"]},
+                   {"cik": 4, "filer": "FPI", "lines": ["NEWCO"]}, {"cik": 5, "filer": "DOMESTIC", "lines": ["MRGD"]}, {"cik": 6, "filer": "DOMESTIC", "lines": ["FAIL"]},
+                   {"cik": 7, "filer": "DOMESTIC", "lines": ["TODO"]}, {"cik": 8, "filer": "DOMESTIC", "lines": ["WAIT"]}, {"cik": 9, "filer": "DOMESTIC", "lines": ["NOFORM"]}]
+        names = {"GOOG": self.s(dv=5e6), "GOOGL": self.s(dv=9e6), "PENNY": self.s(px=0.5), "THIN": self.s(dv=4e5),
+                 "NEWCO": self.s(first="2026-03-01", dv=3e5 * 4),
+                 "MRGD": self.s(last="2026-06-01", term="MERGER"), "FAIL": {"s": "NO_YAHOO_DATA", "term": "BANKRUPTCY"},
+                 "WAIT": {"s": "NO_YAHOO_DATA"}, "NOFORM": {"s": "NO_YAHOO_DATA", "term": "NO_TERMINAL_FORM"}}
+        r = up.settle(members, names, TODAY)
+        self.assertEqual(r["buckets"], {"ELIGIBLE": 2, "FLOOR_LIQUIDITY": 1, "FLOOR_PRICE": 1, "NO_TERMINAL_FORM": 1, "PENDING": 1,
+                                         "TERMINAL_BANKRUPTCY": 1, "TERMINAL_MERGER": 1, "TERMINAL_PENDING": 1})
+        self.assertEqual((r["duplicate_lines_dropped"], sum(r["buckets"].values())), (1, 9))
+        self.assertEqual([(e["cik"], e["ticker"]) for e in r["eligible_rows"]], [(1, "GOOGL"), (4, "NEWCO")])
+        self.assertEqual(r["tier_counts_price_ok"], {"0.3M": 3, "0.5M": 2, "1M": 2})
+        self.assertEqual(r["history"], {"HISTORY_2Y": 3, "RECENT_LISTING": 1, "TERMINAL_BANKRUPTCY": 1, "TERMINAL_MERGER": 1})
+        self.assertEqual(r["with_2y_or_reason_pct"], round(100 * 6 / 9, 2))
+        self.assertFalse(r["complete"])
+
+    def test_a_stale_series_is_ended_not_floored(self):
+        members = [{"cik": 1, "filer": "DOMESTIC", "lines": ["OLD"]}]
+        r = up.settle(members, {"OLD": self.s(last="2026-10-01", px=0.1)}, TODAY)
+        self.assertEqual(r["buckets"], {"TERMINAL_PENDING": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()
