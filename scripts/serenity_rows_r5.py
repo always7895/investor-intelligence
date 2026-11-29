@@ -6,7 +6,7 @@ Inputs are local only: the compact PIT store (scripts/pit_store.py, first-filed 
 (serenity_rules_r4.pit_facts) and bars up to D only; the forward outcomes (revenue, 6M / 12M total return) and the terminal class are stored RAW beside it and are
 read by serenity_backtest_r5, never by a feature (lookahead trap tests in tests/test_v351_serenity_r5.py).
 
-Row = {cik, asof, q (calendar quarter end), tk (price line), bt, elig, px, dv60, f (features), rev, r6, r12 (raw forward outcomes, None until the horizon is covered), tc (FAIL | EXCL), td (terminal day)}.
+Row = {cik, asof, q (calendar quarter end), tk (price line), bt, elig, lk (eligibility from the last liquid bar of an already ended series, failures only), px, dv60, f (features), rev, r6, r12 (raw forward outcomes, None until the horizon is covered), tc (FAIL | EXCL), td (terminal day)}.
 Terminal class: BANKRUPTCY / DELISTED = FAIL (-100 % in the primary treatment), MERGER / DEREGISTERED / SPAC_SHELL = EXCL (excluded); LIVE_OTC and no reason = none.
 
 shortcut: SIC 3674 only marks a semiconductor name (R08), upgrade with a SOXX holdings list; the quarter bucket mixes as-of days of one quarter, upgrade with a per-day benchmark.
@@ -157,8 +157,14 @@ def member_rows(member: dict[str, Any], rec: dict[str, Any], ctx: dict[str, Any]
         seen.add(feats["quarter_end"])
         best = min(((-(liq["dv60"]), t, s, liq) for t, s in lines if (liq := up.liquidity(s.bars, day)) and s.idx(day) is not None), default=None, key=lambda x: x[:2])
         t, s, liq = (best[1], best[2], best[3]) if best else (None, None, None)
+        last_known = False
+        if best is None and tc == "FAIL":   # the series stopped before the as-of day (a halt) and the failure follows: eligibility is the last liquid state of the line (R25 P2-03)
+            ended = [(-(lq["dv60"]), tk, sr, lq) for tk, sr in lines if sr.days and (lq := up.liquidity(sr.bars, up.int_day(sr.days[-1]))) and up.int_day(sr.days[-1]) < day]
+            if ended:
+                t, s, liq = (lambda b: (b[1], b[2], b[3]))(min(ended, key=lambda x: x[:2]))
+                last_known = True
         f = {k: _r(feats.get(k)) for k in FEATURE_KEYS} | {k: _r(v) for k, v in price_features(s, ctx["get_series"]("QQQ"), ctx["get_series"]("SOXX"), semi, day).items()}
-        row = {"cik": cik, "asof": day.isoformat(), "q": quarter_end(day).isoformat(), "tk": t, "bt": bool(member.get("bt")), "elig": bool(liq and liq["price_ok"] and liq["dv_ok"]),
+        row = {"cik": cik, "asof": day.isoformat(), "q": quarter_end(day).isoformat(), "tk": t, "bt": bool(member.get("bt")), "elig": bool(liq and liq["price_ok"] and liq["dv_ok"]), "lk": last_known,
                "px": liq and liq["px"], "dv60": liq and liq["dv60"], "semi": semi, "f": f, "rev": revenue_outcome(series, feats["quarter_end"]),
                "r6": _r(s.forward(day, 182)) if s else None, "r12": _r(s.forward(day, 365)) if s else None, "tc": tc, "td": td}
         if row["rev"] is None and row["r6"] is None and row["r12"] is None and not tc:

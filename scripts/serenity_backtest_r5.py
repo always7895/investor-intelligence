@@ -212,10 +212,11 @@ def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: st
         results[rid] = res
     family = {(rid, o): res["outcomes"][o]["PRIMARY"]["test"]["p_one_sided"] for rid, res in results.items() for o in OUTCOMES if res["outcomes"][o]["PRIMARY"]["test"]["enough"]}
     qvalues = benjamini_hochberg(family)
+    coverage = terminal_coverage(rows, cfg, last_price)
     for rid, res in results.items():
         for o in OUTCOMES:
             res["outcomes"][o]["q"] = None if (rid, o) not in qvalues else round(qvalues[(rid, o)], 6)
-        res["verdict"], res["reasons"] = decide(res, proto)
+        res["verdict"], res["reasons"] = decide(res, proto, coverage)
     blocks = {}
     for r in cfg["rules"]:
         if r["id"] in results:
@@ -226,15 +227,34 @@ def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: st
     counts: dict[str, int] = defaultdict(int)
     for b in {**blocks, **extra}.values():
         counts[b["verdict"]] += 1
-    return {"rules": blocks, "extra_lines": extra, "counts": dict(sorted(counts.items())), "family_size": len(family), "rows": len(rows),
+    return {"rules": blocks, "extra_lines": extra, "counts": dict(sorted(counts.items())), "family_size": len(family), "terminal_coverage": coverage, "rows": len(rows),
             "capture": {"quantile": cfg["extra_lines"][CAPTURE]["quantile"], "names_per_quarter_basis": "every PIT row of the quarter bucket", "cut_by_quarter": {q: round(v, 4) for q, v in cuts.items()}}}
 
 
-def decide(res: dict[str, Any], proto: dict[str, Any]) -> tuple[str, list[str]]:
-    """UNVALIDATED (data) -> DROPPED (sign, FDR, confirmation) -> KEPT, with every reason named."""
+def terminal_coverage(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str) -> dict[str, Any]:
+    """Per price outcome and treatment: how many failure / delisting rows (terminal inside a completed horizon) got -100 % and how many were dropped for want of a price or liquidity at the
+    as-of day, plus the merger-class rows excluded. SENSITIVITY applies nothing by design (every terminal row is excluded). `failure_coverage` = applied / failure rows (None without any)."""
+    floor, out = cfg["protocol"]["failure_coverage_floor"], {}
+    for outcome in ("EXC6M", "EXC12M"):
+        days = OUTCOMES[outcome][1]
+        done = [r for r in rows if r.get("tc") and r.get("td") and (date.fromisoformat(r["asof"]) + timedelta(days=days)).isoformat() <= last_price
+                and r["asof"] < r["td"] <= (date.fromisoformat(r["asof"]) + timedelta(days=days)).isoformat()]
+        fail = [r for r in done if r["tc"] == "FAIL"]
+        applied = sum(bool(r["elig"]) for r in fail)
+        share = applied / len(fail) if fail else None
+        out[outcome] = {"PRIMARY": {"failure_rows": len(fail), "minus_100_applied": applied, "dropped_no_price_or_liquidity": len(fail) - applied, "applied_from_last_known_eligibility": sum(bool(r["elig"] and r.get("lk")) for r in fail),
+                                    "merger_class_excluded": len(done) - len(fail)},
+                        "SENSITIVITY": {"terminal_rows_excluded": len(done)}, "failure_coverage": None if share is None else round(share, 4), "floor": floor, "ok": share is None or share >= floor}
+    return out
+
+
+def decide(res: dict[str, Any], proto: dict[str, Any], coverage: dict[str, Any]) -> tuple[str, list[str]]:
+    """UNVALIDATED (data, survivor coverage) -> DROPPED (sign, FDR, confirmation) -> KEPT, with every reason named."""
     expect, prim, conf = res["expect"], proto["primary_price_outcome"], proto["confirm_price_outcome"]
     if res["rows_pass"] == 0 or res["rows_fail"] == 0:
         return "UNVALIDATED", ["NO_INPUT" if res["rows_pass"] + res["rows_fail"] == 0 else "ONE_SIDED_GROUPS"]
+    if not coverage[prim]["ok"]:   # PRIMARY would silently equal SENSITIVITY: the survivorship guard is not measured, so no price verdict stands
+        return "UNVALIDATED", [f"TERMINAL_PRICE_COVERAGE:{prim}:{coverage[prim]['failure_coverage']}<{coverage[prim]['floor']}"]
     # the revenue outcome only confirms the sign in the test period (a price rule's inputs may not exist in the longer revenue fit window); the price outcome needs fit and test under both treatments
     short = [f"{'ZERO_VARIANCE' if res['outcomes'][o][t][phase]['zero_variance'] else 'N_TOO_SMALL'}:{o}:{t}:{phase}" for o, ts, phases in (("REV4Q", ("PRIMARY",), ("test",)), (prim, TREATMENTS, ("fit", "test"))) for t in ts for phase in phases if not res["outcomes"][o][t][phase]["enough"]]
     if short:
@@ -268,8 +288,8 @@ def build_receipt(rows: list[dict[str, Any]], cfg: dict[str, Any], meta: dict[st
         "survivorship": {"rows_backtest_only": sum(r["bt"] for r in rows), "rows_terminal_fail": sum(r.get("tc") == "FAIL" for r in rows), "rows_terminal_excluded_class": sum(r.get("tc") == "EXCL" for r in rows),
                          "rows_eligible": sum(r["elig"] for r in rows),
                          "statement": "membership is point in time (filing date + 1 business day, exchange-listed backtest members end at their delisting day); failure/delisting = -100 % in PRIMARY, merger excluded; SENSITIVITY excludes every terminal name"},
-        "protocol": {k: cfg["protocol"][k] for k in ("windows", "treatments", "inference", "fdr", "keep_rule", "weights", "min_pass_names_per_period", "min_test_quarters")},
-        "counts": back["counts"], "family_size": back["family_size"], "verdicts": {rid: v["verdict"] for rid, v in every.items()},
+        "protocol": {k: cfg["protocol"][k] for k in ("windows", "treatments", "inference", "fdr", "keep_rule", "weights", "min_pass_names_per_period", "min_test_quarters", "failure_coverage_floor")},
+        "counts": back["counts"], "family_size": back["family_size"], "terminal_coverage": back["terminal_coverage"], "verdicts": {rid: v["verdict"] for rid, v in every.items()},
         "kept": ids("KEPT"), "dropped": ids("DROPPED"), "unvalidated": ids("UNVALIDATED"), "undefined": ids("UNDEFINED"), "risk_flags": risk_flags(back, cfg),
         "capture_h6_recalibration": {**back["capture"], "h6_definition": cfg["extra_lines"][H6]["note"], "vs_r4": cfg["changes_vs_r4"][6]},
         "backtest": {"rules": back["rules"], "extra_lines": back["extra_lines"]},

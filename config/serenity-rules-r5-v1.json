@@ -402,6 +402,7 @@
       3.0
     ],
     "min_pass_names_per_group": 30,
+    "failure_coverage_floor": 0.8,
     "min_pass_names_per_period": 30,
     "min_test_quarters": {
       "REV4Q": 6,
@@ -419,7 +420,7 @@
       "q": 0.1,
       "family": "every (rule, outcome) test period p-value with enough data, over rules x outcomes"
     },
-    "keep_rule": "KEPT = enough data, fit spread and test spread both have the expected sign on the primary price outcome under BOTH treatments, test FDR q <= 0.10 on the primary price outcome (PRIMARY treatment), the same sign on REV4Q (test), and no contradicting sign on the confirm price outcome when it has enough data. Not enough data = UNVALIDATED (reason stated). Otherwise DROPPED = risk flag (shown, never scored).",
+    "keep_rule": "KEPT = enough data, fit spread and test spread both have the expected sign on the primary price outcome under BOTH treatments, test FDR q <= 0.10 on the primary price outcome (PRIMARY treatment), the same sign on REV4Q (test), and no contradicting sign on the confirm price outcome when it has enough data. Not enough data = UNVALIDATED (reason stated). otherwise DROPPED = risk flag (shown, never scored). Survivor guard: when fewer than failure_coverage_floor (80 %) of the failure / delisting rows of a completed horizon could get -100 % (the rest had no price or liquidity at the as-of day; a series that ended before it counts through its last liquid bar), every verdict is UNVALIDATED with TERMINAL_PRICE_COVERAGE; the receipt reports the coverage per outcome and treatment.",
     "weights": "equal; none fitted"
   },
   "changes_vs_r4": [

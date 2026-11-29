@@ -184,6 +184,52 @@ class RowTests(unittest.TestCase):
         self.assertEqual((rows5.rows_sha256(rows), counts), (rows5.rows_sha256(self.rows), self.counts))
 
 
+class CoverageTests(unittest.TestCase):
+    def fail_row(self, k, elig, lk=False):
+        return {"cik": 9000 + k, "asof": "2025-01-10", "q": "2025-03-31", "elig": elig, "lk": lk, "tc": "FAIL", "td": "2025-03-01", "r6": None, "f": {}}
+
+    def test_r25_p2_03_the_receipt_counts_applied_and_dropped_failures_and_a_low_coverage_caps_every_price_verdict(self):
+        cfg = cfg_small()
+        rows = [self.fail_row(k, k < 3, lk=k == 0) for k in range(10)] + [dict(self.fail_row(50, True), tc="EXCL")]
+        cov = bt5.terminal_coverage(rows, cfg, "2026-11-27")["EXC6M"]
+        self.assertEqual(cov["PRIMARY"], {"failure_rows": 10, "minus_100_applied": 3, "dropped_no_price_or_liquidity": 7, "applied_from_last_known_eligibility": 1, "merger_class_excluded": 1})
+        self.assertEqual((cov["SENSITIVITY"], cov["failure_coverage"], cov["ok"]), ({"terminal_rows_excluded": 11}, 0.3, False))
+        self.assertEqual(bt5.terminal_coverage(rows, cfg, "2025-05-01")["EXC6M"]["PRIMARY"]["failure_rows"], 0)   # horizon still open: not counted
+        self.assertIsNone(bt5.terminal_coverage([], cfg, "2026-11-27")["EXC6M"]["failure_coverage"])
+        base = synthetic_rows(survivors_only=True)
+        good = bt5.run_backtest(base, VerdictTests().cfg(), FAR)
+        self.assertEqual(good["rules"]["R01_REV_GROWTH_20"]["verdict"], "KEPT")
+        thin = [r for r in synthetic_rows() if r["bt"]]                                           # the planted failures
+        for r in thin:
+            r["elig"] = False                                                                       # ... all without a price: nothing can get -100 %
+        capped = bt5.run_backtest(base + thin, VerdictTests().cfg(), FAR)
+        got = capped["rules"]["R01_REV_GROWTH_20"]
+        self.assertEqual(got["verdict"], "UNVALIDATED")
+        self.assertTrue(got["reasons"][0].startswith("TERMINAL_PRICE_COVERAGE:EXC6M:0.0<0.8"))
+        self.assertEqual(capped["extra_lines"]["CAPTURE_SCORE_TOP_QUINTILE"]["verdict"], "UNVALIDATED")
+        self.assertEqual(capped["terminal_coverage"]["EXC6M"]["PRIMARY"]["minus_100_applied"], 0)
+
+    def test_r25_p2_03_a_failure_whose_series_ended_before_the_as_of_day_is_eligible_from_its_last_liquid_bar(self):
+        world = World()
+        cik = 3000
+        world.records[cik] = pit_store.record(facts_for(cik, 0.30, last_end="2024-06-30"), cik, TODAY)
+        world.bars["HALT"] = weekday_bars(date(2023, 11, 1), date(2024, 6, 1), 0.0, 77)                  # halted 2024-06-01, filing of the quarter on 2024-08-04
+        world.members.append({"cik": cik, "filer": "DOMESTIC", "lines": ["HALT"], "bt": True, "xd": "2024-09-01"})
+        world.names["HALT"] = {"s": "OK", "last": "2024-06-01"}
+        world.terms[f"{cik:010d}"] = {"term": "DELISTED", "xd": "2024-09-01", "tu": "2026-11-28"}
+        rows, _ = world.rows()
+        late = [r for r in rows if r["cik"] == cik and r["asof"] > "2024-06-12"]
+        self.assertTrue(late and all(r["tc"] == "FAIL" and r["elig"] and r["lk"] and r["tk"] == "HALT" for r in late))
+        self.assertTrue(all(not r["lk"] for r in rows if r["cik"] != cik))
+        self.assertTrue(all(r["f"]["rel_qqq_6m"] is None for r in late))                           # no price feature from a series that was gone
+        nobars = World()
+        nobars.members.append({"cik": cik, "filer": "DOMESTIC", "lines": ["NOPX"], "bt": True, "xd": "2024-09-01"})
+        nobars.records[cik] = world.records[cik]
+        nobars.terms[f"{cik:010d}"] = {"term": "DELISTED", "xd": "2024-09-01", "tu": "2026-11-28"}
+        missing = [r for r in nobars.rows()[0] if r["cik"] == cik]
+        self.assertTrue(missing and not any(r["elig"] for r in missing))                          # no bars at all: counted as dropped, never invented
+
+
 class PipelineTests(unittest.TestCase):
     """Rows built from PIT records and bars, then validated: the planted survivor bias flips R01, a price rule is validated, a rule that needs 2 years of prices is UNVALIDATED."""
 
