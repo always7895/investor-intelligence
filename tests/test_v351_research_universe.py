@@ -147,7 +147,8 @@ class ResearchUniverseTests(unittest.TestCase):
             pit_store.write(pit_dir, rec)
         payload = {"universe": {"asof": "2026-11-28", "receipt": {"n_total": 48}, "members": world.members}, "names": world.names, "terms": world.terms, "settle": {"members": 40, "complete": True}}
         offslot.write_stamped_cache(root, "universe_prices", payload, now=datetime.now(timezone.utc) - timedelta(hours=1))
-        cmd = ["--root", str(root), "--pit-dir", str(pit_dir), "--run-on", "2026-11-28", "--receipt", str(out)]
+        rows_out = Path(self.tmp.name) / "rows.json.gz"
+        cmd = ["--root", str(root), "--pit-dir", str(pit_dir), "--run-on", "2026-11-28", "--receipt", str(out), "--rows-out", str(rows_out)]
         self.assertEqual(bt5.main(cmd), 0)
         plain = json.loads(out.read_text(encoding="utf-8"))
         cov = plain["inputs"]["survivor_coverage"]
@@ -165,6 +166,13 @@ class ResearchUniverseTests(unittest.TestCase):
         self.assertEqual((cov["source"], cov["windows_used"], cov["floor_bucket"], cov["research_members_added"]), ("research", "research", "2017-06-30", 2))
         self.assertEqual(research["protocol"]["windows"]["EXC6M"]["fit"], ["2022-03-31", "2024-03-31"])
         self.assertFalse(any(r.startswith("WINDOW_BEFORE_SURVIVOR_COVERAGE") for v in research["backtest"]["rules"].values() for r in v.get("reasons", [])))
+        import gzip
+        rows = json.loads(gzip.decompress(rows_out.read_bytes()).decode("utf-8"))
+        dead = [r for r in rows if r["cik"] == 9001]                                                # R27 P2-C: the research survivor list must reach the rows
+        self.assertTrue(dead and all(r["bt"] and r["tc"] == "FAIL" and r["td"] == "2022-04-02" for r in dead))
+        self.assertTrue(any(r["q"] == "2022-03-31" for r in dead))                                  # in the research fit window
+        self.assertEqual(research["terminal_coverage"]["EXC6M"]["windows"]["fit"]["window"], ["2022-03-31", "2024-03-31"])
+        self.assertEqual(research["inputs"]["build_counts"].get("bt_without_listing_evidence", 0), 0)
 
 
 if __name__ == "__main__":

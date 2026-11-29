@@ -431,7 +431,7 @@ def run_research_universe(root: Path, now: datetime, years: int, *, sec_fetch: C
         e = look.get(f"{m['cik']:010d}") or {}
         if e.get("sic") in pit.SPAC_SIC or e.get("sic") in pit.FUND_SIC | pit.TRUST_SIC:
             continue   # structural by the SIC the lookup found
-        members.append({**m, "lines": e.get("tk") or []})
+        members.append({**m, "lines": e.get("tk") or [], **({"xd": e["xd"]} if e.get("xd") else {})})   # xd = the delisting day: without it the row builder takes no row of a backtest member
     doc_out = {"asof": today.isoformat(), "years": years, "quarters": n, "coverage_start": coverage.isoformat(), "collector_coverage_start": collector_start.isoformat() if collector_start else None,
                "floor_filed": floor_filed, "members": members, "look": look}
     state_path.parent.mkdir(parents=True, exist_ok=True)

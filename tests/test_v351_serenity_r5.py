@@ -242,7 +242,7 @@ class CoverageTests(unittest.TestCase):
         cfg = cfg_small()
         rows = [self.fail_row(k, k < 3, lk=k == 0) for k in range(10)] + [dict(self.fail_row(50, True), tc="EXCL")]
         cov = bt5.terminal_coverage(rows, cfg, "2026-11-27")["EXC6M"]
-        self.assertEqual(cov["PRIMARY"], {"failure_rows": 10, "minus_100_applied": 3, "dropped_no_price_or_liquidity": 7, "applied_from_last_known_eligibility": 1, "merger_class_excluded": 1})
+        self.assertEqual(cov["PRIMARY"], {"failure_rows": 10, "minus_100_applied": 3, "dropped_no_price_or_liquidity": 7, "applied_from_last_known_eligibility": 1, "applied_from_eligibility_proxy": 0, "merger_class_excluded": 1})
         self.assertEqual((cov["SENSITIVITY"], cov["failure_coverage"], cov["ok"]), ({"terminal_rows_excluded": 11}, 0.3, False))
         self.assertEqual(bt5.terminal_coverage(rows, cfg, "2025-05-01")["EXC6M"]["PRIMARY"]["failure_rows"], 0)   # horizon still open: not counted
         self.assertIsNone(bt5.terminal_coverage([], cfg, "2026-11-27")["EXC6M"]["failure_coverage"])
@@ -255,7 +255,7 @@ class CoverageTests(unittest.TestCase):
         capped = bt5.run_backtest(base + thin, VerdictTests().cfg(), FAR)
         got = capped["rules"]["R01_REV_GROWTH_20"]
         self.assertEqual(got["verdict"], "UNVALIDATED")
-        self.assertTrue(got["reasons"][0].startswith("TERMINAL_PRICE_COVERAGE:EXC6M:0.0<0.8"))
+        self.assertTrue(got["reasons"][0].startswith("TERMINAL_PRICE_COVERAGE:EXC6M:fit:0.0<0.8"))
         self.assertEqual(capped["extra_lines"]["CAPTURE_SCORE_TOP_QUINTILE"]["verdict"], "UNVALIDATED")
         self.assertEqual(capped["terminal_coverage"]["EXC6M"]["PRIMARY"]["minus_100_applied"], 0)
 
@@ -292,7 +292,7 @@ class SurvivorGateTests(unittest.TestCase):
         self.assertEqual(bt5.run_backtest(survivors, VerdictTests().cfg(), FAR)["rules"]["R01_REV_GROWTH_20"]["verdict"], "KEPT")   # a small universe has no such floor
         got = bt5.run_backtest(survivors, cfg, FAR)
         self.assertEqual(got["rules"]["R01_REV_GROWTH_20"]["verdict"], "UNVALIDATED")
-        self.assertEqual(got["rules"]["R01_REV_GROWTH_20"]["reasons"], ["NO_FAILURE_ROWS:EXC6M:0<5"])
+        self.assertEqual(got["rules"]["R01_REV_GROWTH_20"]["reasons"], ["NO_FAILURE_ROWS:EXC6M:fit:0<5", "NO_FAILURE_ROWS:EXC6M:test:0<5"])
         self.assertEqual(got["terminal_coverage"]["EXC6M"]["reason"], "NO_FAILURE_ROWS")
 
     def test_r26_p2_a_failures_without_a_class_stay_in_the_denominator_and_the_planted_survivor_bias_is_unvalidated(self):
@@ -309,7 +309,7 @@ class SurvivorGateTests(unittest.TestCase):
         loose = dict(cfg["protocol"]["failure_gate"], min_failure_rows=0)
         cfg["protocol"]["failure_gate"] = loose
         again = bt5.run_backtest(rows, cfg, FAR)["rules"]["R01_REV_GROWTH_20"]
-        self.assertTrue(again["verdict"] == "UNVALIDATED" and again["reasons"][0].startswith("TERMINAL_PRICE_COVERAGE:EXC6M:0.0"))   # and the coverage floor catches them even without the count floor
+        self.assertTrue(again["verdict"] == "UNVALIDATED" and again["reasons"][0].startswith("TERMINAL_PRICE_COVERAGE:EXC6M:fit:0.0"))   # and the coverage floor catches them even without the count floor
 
     def test_r26b_a_window_before_the_survivor_list_is_unvalidated_with_the_reason(self):
         rows = synthetic_rows(survivors_only=True)
@@ -341,6 +341,18 @@ class SurvivorGateTests(unittest.TestCase):
         self.assertEqual(got["verdicts"]["R01_REV_GROWTH_20"], "UNVALIDATED")
         self.assertGreater(got["terminal_coverage"]["EXC6M"]["unclassified_endings"], 0)
         self.assertNotIn("R01_REV_GROWTH_20", got["kept"])
+
+    def test_r27_p2_c_the_gate_is_per_window_failures_of_one_window_do_not_pay_for_a_survivor_only_other(self):
+        cfg = self.gate_cfg()
+        rows = [r for r in synthetic_rows() if not (r["bt"] and r["q"] <= "2024-12-31")]          # the failures exist only from 2025 on: the fit window (2024) is survivor-only
+        got = bt5.run_backtest(rows, cfg, FAR)
+        cov = got["terminal_coverage"]["EXC6M"]
+        self.assertEqual((cov["windows"]["fit"]["PRIMARY"]["failure_rows"] > 0, cov["windows"]["test"]["PRIMARY"]["failure_rows"] > 0), (False, True))
+        self.assertEqual((cov["PRIMARY"]["failure_rows"] > 5, cov["ok"], cov["reason"]), (True, False, "NO_FAILURE_ROWS"))   # the whole sample would pass the old global count
+        r01 = got["rules"]["R01_REV_GROWTH_20"]
+        self.assertEqual((r01["verdict"], r01["reasons"]), ("UNVALIDATED", ["NO_FAILURE_ROWS:EXC6M:fit:0<5"]))
+        full = bt5.run_backtest(synthetic_rows(), cfg, FAR)["terminal_coverage"]["EXC6M"]
+        self.assertTrue(all(full["windows"][p]["PRIMARY"]["failure_rows"] > 5 for p in ("fit", "test")) and full["windows"]["fit"]["window"] == ["2024-03-31", "2024-12-31"])
 
     def test_r26_p2_a_incomplete_terminal_lookups_cap_every_verdict(self):
         rows = synthetic_rows(survivors_only=True)

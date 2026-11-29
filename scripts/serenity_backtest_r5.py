@@ -263,31 +263,42 @@ def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: st
             "capture": {"quantile": cfg["extra_lines"][CAPTURE]["quantile"], "names_per_quarter_basis": "every PIT row of the quarter bucket (the end-of-bucket cut, for the receipt; each row is judged by the cut of the rows filed on or before its as-of day)", "cut_by_quarter": {q: round(v, 4) for q, v in cuts.items()}}}
 
 
-def terminal_coverage(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str, *, settle_complete: bool = True, unplaced_endings: int = 0) -> dict[str, Any]:
-    """Per price outcome and treatment: how many failure / delisting rows (terminal inside a completed horizon) got -100 % and how many were dropped for want of a price or liquidity at the
-    as-of day, plus the merger-class rows excluded. SENSITIVITY applies nothing by design (every terminal row is excluded). The denominator of `failure_coverage` is every terminal CANDIDATE:
-    failure rows + unclassified endings (tc UNK: the series, the listing or the filing stream ended with no known reason) + `unplaced_endings` (ended names that cannot be dated), so a failure
-    nobody classified cannot hide (R26 P2-A). `ok` also needs failure rows >= protocol.failure_gate.min_failure_rows whenever the universe is big and the sample long enough to contain failures,
-    and the terminal lookups of the universe job complete (`settle_complete`)."""
-    floor, gate, out = cfg["protocol"]["failure_coverage_floor"], cfg["protocol"]["failure_gate"], {}
-    days_all = sorted(r["asof"] for r in rows)
-    required = len({r["cik"] for r in rows}) > gate["universe_names"] and bool(days_all) and (date.fromisoformat(days_all[-1]) - date.fromisoformat(days_all[0])).days >= gate["min_span_days"]
+def _gate_block(rows: list[dict[str, Any]], days: int, last_price: str, cfg: dict[str, Any], unplaced_endings: int, require: bool) -> dict[str, Any]:
+    """The survivor arithmetic of one set of rows (a whole sample or one window) for one price horizon: failure rows with -100 % applied, dropped, unclassified endings, the coverage share and the
+    verdict of the gate (ok, reason). `require` = the set holds enough names that failures must be in it."""
+    floor, gate = cfg["protocol"]["failure_coverage_floor"], cfg["protocol"]["failure_gate"]
+    done = [r for r in rows if r.get("tc") and r.get("td") and (date.fromisoformat(r["asof"]) + timedelta(days=days)).isoformat() <= last_price
+            and r["asof"] < r["td"] <= (date.fromisoformat(r["asof"]) + timedelta(days=days)).isoformat()]
+    fail = [r for r in done if r["tc"] == "FAIL"]
+    unknown = [r for r in done if r["tc"] == "UNK"]
+    applied = sum(bool(r["elig"]) for r in fail)
+    candidates = len(fail) + len(unknown) + unplaced_endings
+    share = applied / candidates if candidates else None
+    reason = None if not require or len(fail) >= gate["min_failure_rows"] else "NO_FAILURE_ROWS"
+    reason = reason or (None if share is None or share >= floor else "COVERAGE")
+    return {"PRIMARY": {"failure_rows": len(fail), "minus_100_applied": applied, "dropped_no_price_or_liquidity": len(fail) - applied, "applied_from_last_known_eligibility": sum(bool(r["elig"] and r.get("lk")) for r in fail),
+                        "applied_from_eligibility_proxy": sum(bool(r["elig"] and r.get("pe")) for r in fail), "merger_class_excluded": len(done) - len(fail) - len(unknown)},
+            "SENSITIVITY": {"terminal_rows_excluded": len(done)}, "unclassified_endings": len(unknown), "unplaced_endings": unplaced_endings,
+            "failure_coverage": None if share is None else round(share, 4), "floor": floor, "gate_required": require, "min_failure_rows": gate["min_failure_rows"], "ok": reason is None, "reason": reason}
+
+
+def terminal_coverage(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str, *, settle_complete: bool = True, unplaced_endings: int = 0, research_complete: bool = True) -> dict[str, Any]:
+    """Per price outcome: the survivor arithmetic of the whole sample (information) and, decisive, of each walk-forward window separately (`windows.fit`, `windows.test`): failure rows with -100 %
+    applied (a price at the as-of day, the last liquid bar of an ended series, or the PIT eligibility proxy), dropped ones, unclassified endings, `unplaced_endings`, merger-class rows excluded.
+    A window with more than failure_gate.universe_names names must hold >= failure_gate.min_failure_rows failure rows and a coverage >= failure_coverage_floor, else the outcome is not ok
+    (R27 P2-C: a collector-era failure must not pay for a survivor-only fit window). SENSITIVITY applies nothing by design. `settle_complete` / `research_complete`: the SEC lookups of the
+    universe job / of the research stage are finished (a verdict needs both)."""
+    gate, out = cfg["protocol"]["failure_gate"], {}
     for outcome in ("EXC6M", "EXC12M"):
         days = OUTCOMES[outcome][1]
-        done = [r for r in rows if r.get("tc") and r.get("td") and (date.fromisoformat(r["asof"]) + timedelta(days=days)).isoformat() <= last_price
-                and r["asof"] < r["td"] <= (date.fromisoformat(r["asof"]) + timedelta(days=days)).isoformat()]
-        fail = [r for r in done if r["tc"] == "FAIL"]
-        unknown = [r for r in done if r["tc"] == "UNK"]
-        applied = sum(bool(r["elig"]) for r in fail)
-        candidates = len(fail) + len(unknown) + unplaced_endings
-        share = applied / candidates if candidates else None
-        reason = None if not required or len(fail) >= gate["min_failure_rows"] else "NO_FAILURE_ROWS"
-        reason = reason or (None if share is None or share >= floor else "COVERAGE")
-        out[outcome] = {"PRIMARY": {"failure_rows": len(fail), "minus_100_applied": applied, "dropped_no_price_or_liquidity": len(fail) - applied, "applied_from_last_known_eligibility": sum(bool(r["elig"] and r.get("lk")) for r in fail),
-                                    "merger_class_excluded": len(done) - len(fail) - len(unknown)},
-                        "SENSITIVITY": {"terminal_rows_excluded": len(done)}, "unclassified_endings": len(unknown), "unplaced_endings": unplaced_endings,
-                        "failure_coverage": None if share is None else round(share, 4), "floor": floor, "gate_required": required, "min_failure_rows": gate["min_failure_rows"],
-                        "settle_complete": settle_complete, "ok": reason is None, "reason": reason}
+        whole = _gate_block(rows, days, last_price, cfg, unplaced_endings, False)
+        windows = {}
+        for phase in ("fit", "test"):
+            lo, hi = cfg["protocol"]["windows"][outcome][phase]
+            part = [r for r in rows if lo <= r["q"] <= hi]
+            windows[phase] = {"window": [lo, hi], **_gate_block(part, days, last_price, cfg, unplaced_endings, len({r["cik"] for r in part}) > gate["universe_names"])}
+        bad = [(p, w) for p, w in windows.items() if not w["ok"]]
+        out[outcome] = {**whole, "windows": windows, "settle_complete": settle_complete, "research_complete": research_complete, "ok": not bad, "reason": bad[0][1]["reason"] if bad else None}
     out["REV4Q"] = {"failure_rows_left_out": sum(r.get("tc") == "FAIL" and bool(r.get("td")) and r["asof"] < r["td"] <= (date.fromisoformat(r["asof"]) + timedelta(days=365)).isoformat() for r in rows),
                     "note": "a failed company has no four-quarter revenue growth to score: left out of REV4Q (the price outcomes carry the -100 %)"}
     return out
@@ -305,10 +316,14 @@ def decide(res: dict[str, Any], proto: dict[str, Any], coverage: dict[str, Any],
             return "UNVALIDATED", early
     if not coverage[prim]["settle_complete"]:   # terminal lookups of the universe job still pending: failures may sit unclassified
         return "UNVALIDATED", ["TERMINAL_LOOKUPS_INCOMPLETE"]
-    if not coverage[prim]["ok"]:   # PRIMARY would silently equal SENSITIVITY: the survivorship guard is not measured, so no price verdict stands
-        if coverage[prim]["reason"] == "NO_FAILURE_ROWS":
-            return "UNVALIDATED", [f"NO_FAILURE_ROWS:{prim}:{coverage[prim]['PRIMARY']['failure_rows']}<{coverage[prim]['min_failure_rows']}"]
-        return "UNVALIDATED", [f"TERMINAL_PRICE_COVERAGE:{prim}:{coverage[prim]['failure_coverage']}<{coverage[prim]['floor']}"]
+    if not coverage[prim]["ok"]:   # PRIMARY would silently equal SENSITIVITY in some window: the survivorship guard is not measured there, so no price verdict stands
+        out = []
+        for phase, w in coverage[prim]["windows"].items():
+            if w["reason"] == "NO_FAILURE_ROWS":
+                out.append(f"NO_FAILURE_ROWS:{prim}:{phase}:{w['PRIMARY']['failure_rows']}<{w['min_failure_rows']}")
+            elif w["reason"]:
+                out.append(f"TERMINAL_PRICE_COVERAGE:{prim}:{phase}:{w['failure_coverage']}<{w['floor']}")
+        return "UNVALIDATED", out
     # the revenue outcome only confirms the sign in the test period (a price rule's inputs may not exist in the longer revenue fit window); the price outcome needs fit and test under both treatments
     short = [f"{'ZERO_VARIANCE' if res['outcomes'][o][t][phase]['zero_variance'] else 'N_TOO_SMALL'}:{o}:{t}:{phase}" for o, ts, phases in (("REV4Q", ("PRIMARY",), ("test",)), (prim, TREATMENTS, ("fit", "test"))) for t in ts for phase in phases if not res["outcomes"][o][t][phase]["enough"]]
     if short:
