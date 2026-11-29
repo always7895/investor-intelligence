@@ -31,7 +31,7 @@ const baseline = JSON.parse(readFileSync(resolve(__dirname, "fixtures/v352-flag-
 const RAW_CODE = /\b[A-Z][A-Z0-9]{1,}(?:_[A-Z0-9]+)+\b/;
 const SCORE = /成長分|分數|評分|score|SCORE/;
 
-describe("flag OFF: byte-identical to the live v3.5.1 (3a6ded9)", () => {
+describe("flag OFF: byte-identical to the merged flag-OFF output (d3ad15a plus the S14 wording fixes)", () => {
   for (const explicitOff of [false, true]) {
     it(`Top20, company, macro and options payloads match the 3a6ded9 hashes (${explicitOff ? "ux: false passed" : "no option passed"})`, async () => {
       for (const [name, payload] of Object.entries(await offPayloads(explicitOff))) {
