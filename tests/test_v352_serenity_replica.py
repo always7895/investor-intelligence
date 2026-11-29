@@ -279,7 +279,10 @@ class ModelTests(unittest.TestCase):
             return {"covered": covered, "methods": {"replica": {"recall@50": r50, "median_rank": med},
                                                     "r4": {"recall@50": 0.3, "median_rank": 60.0, "replica_minus_recall@50": {"mean": d_r4, "se": se_r4}},
                                                     "momentum": {"recall@50": 0.3, "median_rank": 60.0, "replica_minus_recall@50": {"mean": d_mo, "se": se_mo}}}}
+        self.assertEqual(rep.MARGIN_Z, 1.645)   # one-sided 95 % bound, master decision
         good = block(40, 0.6, 20.0, 0.30, 0.08, 0.25, 0.08)
+        edge = block(40, 0.6, 20.0, 0.30, 0.08, 0.15, 0.10)   # 0.15 - 1.0 * 0.10 > 0 but 0.15 - 1.645 * 0.10 < 0: passes at 1 se, refused at the 95 % bound
+        self.assertFalse(rep.acceptance(edge, edge)["accepted"])
         self.assertTrue(rep.acceptance(good, good)["accepted"])
         noise = block(40, 0.6, 20.0, 0.30, 0.08, 0.08, 0.10)   # the old fixture: +0.08 with se 0.10 is noise
         a = rep.acceptance(noise, noise)
