@@ -175,7 +175,8 @@ describe("OPTIONS-NONUS-02 bridge: exact Python-emitted bodies through the Worke
         const text = textOf(await reply(env, `${key} 每月期權`));
         expect(text, `${caseId} ${key}`).toContain(key);
         if (monthly.unavailable) {
-          expect(text, `${caseId} ${key}`).toContain(monthly.unavailable);
+          // v3.5.0b B2: the producer's generic chain read failure routes to the rights-matrix reason; every other diagnostic stays verbatim
+          expect(text, `${caseId} ${key}`).toContain(/期權鏈讀取或解析失敗/.test(monthly.unavailable) ? "瑞典市場：營運者接受（未授權）的延遲來源" : monthly.unavailable);
           expect(text, `${caseId} ${key}`).not.toMatch(/\d+\.\d\d SEK/);
           expect(text, `${caseId} ${key}`).not.toContain("限價");
         } else {
@@ -259,7 +260,7 @@ describe("OPTIONS-NONUS-02 bridge: exact Python-emitted bodies through the Worke
     expect(await read("TSIZE50.ST")).toContain("合約單位非標準100股");
     const identity = await sealedEnv("identity_matrix");
     expect(textOf(await reply(identity, "IDPUT.ST 每月期權"))).toContain("是否上市未確認");
-    expect(textOf(await reply(identity, "IDEXC.ST 每月期權"))).toContain("讀取或解析失敗");
+    expect(textOf(await reply(identity, "IDEXC.ST 每月期權"))).toContain("瑞典市場：營運者接受（未授權）的延遲來源");
   });
 
   it("keeps integrity, freshness, unsealed and malformed-document refusals on the exact bodies", async () => {

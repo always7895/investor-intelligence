@@ -4,7 +4,7 @@ import {
   buildBottleneckDetail, buildBottleneckTop20Messages, buildIndustryExplosionMessages, findBottleneckEntry, loadBottleneckV3,
 } from "./bottleneck-v3";
 import { loadDetailedOptionObservation, loadOptionObservation, observationSymbol, optionStockholmQuery, optionTickerKeys } from "./market-observations";
-import { adrNote, adrRoute, GLOBAL_SOURCE_STATUS_COMMAND, isGlobalSourceStatusCommand, marketHasOptions, uncoveredReason } from "./option-routes";
+import { adrNote, adrRoute, GLOBAL_SOURCE_STATUS_COMMAND, isGlobalSourceStatusCommand, marketHasOptions, nordicReadFailureReason, uncoveredReason } from "./option-routes";
 import { buildOptionsCoverageMessages, loadOptionsCoverage } from "./options-coverage";
 import { OPTIONS_MAX_AGE_DEFAULT_MS, optionsMaxAgeHoursText } from "./options-max-age";
 import { findUsIdentityConflict, parseIdentityRequest, resolveGlobalIdentity, type GlobalIdentityCatalog, type GlobalIdentityRecord } from "./global-identity";
@@ -709,6 +709,8 @@ export async function v213PublicLineAnswer(env: Env, query: ParsedQuery, answerO
           }
           if (detailed.status === "PERIOD_UNAVAILABLE") {
             const displayTicker = detailed.ticker ?? shown;
+            const nordic = nordicReadFailureReason(displayTicker, detailed.unavailable);
+            if (nordic) return { handled: true, messages: optionsUnavailableReport(displayTicker, period, (note ?? "") + nordic, isText) };
             const perStrategy = detailed.strategyReasons
               ? ["備兌買權：" + detailed.strategyReasons.cc,
                  "現金擔保賣權：" + detailed.strategyReasons.csp,

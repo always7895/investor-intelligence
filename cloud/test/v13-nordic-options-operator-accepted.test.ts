@@ -318,3 +318,23 @@ describe("through the real LINE entry", () => {
     expect(() => denied.covered.buildCoveredCallMessages(again, "每月期權", "text")).toThrow(denied.admission.OptionRightsNotAdmittedError);
   });
 });
+
+// v3.5.0b B2: a Stockholm chain read failure routes to the rights-matrix reason, weekly and monthly, typed with and without the suffix; US is unchanged.
+describe("v3.5.0b B2: non-US option queries show the rights-matrix reason, not the producer's read-failure text", () => {
+  const FAIL = "Nasdaq Nordic 期權鏈讀取或解析失敗";
+  const failed = { ...clone(DOC), "SIVE.ST": { weekly: { unavailable: FAIL }, monthly: { unavailable: FAIL } }, USFAIL: { monthly: { unavailable: "Nasdaq 期權鏈讀取失敗" } } };
+  for (const command of ["SIVE.ST 每月期權", "SIVE.ST 每週期權", "SIVE 每月期權", "SIVE 每週期權"]) {
+    it(`${command}: rights reason, no old failure text`, async () => {
+      const reply = await lineReply(await world(catalogWith()), await sealedEnv(failed), command);
+      expect(reply).toContain("瑞典市場：營運者接受（未授權）的延遲來源");
+      expect(reply).toContain("全球期權來源與缺口");
+      expect(reply).not.toContain("讀取或解析失敗");
+    });
+  }
+  it("a US read failure keeps its sealed text and an admitted US quote is unchanged", async () => {
+    const w = await world(catalogWith());
+    const env = await sealedEnv(failed);
+    expect(await lineReply(w, env, "USFAIL 每月期權")).toContain("Nasdaq 期權鏈讀取失敗");
+    expect(await lineReply(w, env, "SYNTHUS00 每月期權")).toContain("Yahoo Finance 期權鏈（非官方，延遲）");
+  });
+});

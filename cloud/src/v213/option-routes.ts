@@ -41,6 +41,13 @@ export function adrNote(route: AdrRoute): string {
     + "台股個股期權沒有本服務可用的公開報價來源。賣出買權被履約時交付的是 ADR，不是台股。";
 }
 
+/** A Nasdaq Stockholm key whose sealed cycle is a chain read failure: the rights-matrix reason (same wording as the Top20 deep card, v349-deep.ts),
+ * not the producer's generic read-failure text. null for any other key or reason: a US failure and a specific Nordic diagnostic keep their sealed text. */
+export function nordicReadFailureReason(key: string, sealedReason: string | undefined): string | null {
+  if (!/\.ST$/i.test(key) || !sealedReason || !/期權鏈讀取或解析失敗/.test(sealedReason)) return null;
+  return `${key} 瑞典市場：營運者接受（未授權）的延遲來源；本輪未取得可驗證的期權鏈，不顯示推估值。各市場來源與缺口：輸入「${GLOBAL_SOURCE_STATUS_COMMAND}」（僅來源說明，不代表已涵蓋）。`;
+}
+
 /** Why a resolved listing has no options answer here. */
 export function uncoveredReason(record: Pick<GlobalIdentityRecord, "symbol" | "market" | "venue">): string {
   const pointer = `各市場來源與缺口：輸入「${GLOBAL_SOURCE_STATUS_COMMAND}」（僅來源說明，不代表已涵蓋）。`;
