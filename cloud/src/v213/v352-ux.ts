@@ -17,7 +17,8 @@ import { deepLines, type V349Deep } from "./v349-deep";
 import { reasonZh, type MxKey } from "./v351-metrics";
 
 export type UxTag = "利多" | "利空" | "中性" | "ATM" | "併購" | "訂單" | "13F" | "Serenity";
-export interface UxEvent { date: string; tag: UxTag; text: string; src: string }
+export interface UxEvent { date: string; tag: UxTag; text: string; src: string; url?: string }
+const EDGAR = "https://www.sec.gov/Archives/edgar/data/";
 export interface UxPotential { level: "高" | "中" | "低"; trend: "加速" | "持平" | "減速" }
 /** Phase B inputs (the sealed view models carry none of them yet): `news` = classified news and Serenity mentions, `d1` = 1-day change in percent, `potential` = 成長潛力
  * of the r5 rule set, `oos` = its out-of-sample annualised excess return with n (`mock` draws a MOCK pill), `cards` = the joined company cards of the Top20 names. */
@@ -48,12 +49,12 @@ const tagPill = (tag: UxTag) => uiBox([uiText(tag, "xxs", T.onInk, { weight: "bo
 /** The events the sealed deep block already holds (SEC filings, each with its date and form); the news classifier and the Serenity archive add more on top (phase B). */
 export function eventsFromDeep(dc: V349Deep | undefined): UxEvent[] {
   const out: UxEvent[] = [];
-  for (const [filed, sentence, amount, customer] of dc?.on ?? []) out.push({ date: filed, tag: "訂單", text: sentence, src: `SEC 8-K ${filed}${amount === null ? "" : `｜${amt(amount, "USD")}`}${customer === null ? "" : `｜對象 ${customer}`}` });
-  for (const [form, filed] of dc?.ma ?? []) out.push({ date: filed, tag: "併購", text: `${form} 申報（申報不等於交易成立）`, src: `SEC ${form} ${filed}` });
-  if (dc?.atm?.p) { const [filed, , atm, cap] = dc.atm.p; out.push({ date: filed, tag: "ATM", text: atm ? `424B5 含 ATM 增資計畫${cap === null ? "" : `，規模 ${amt(cap, "USD")}`}` : "424B5 增發（非 ATM）", src: `SEC 424B5 ${filed}` }); }
-  if (dc?.atm?.q) { const [filed, sentence] = dc.atm.q; out.push({ date: filed, tag: "ATM", text: sentence ?? "10-Q 揭露 ATM 銷售", src: `SEC 10-Q ${filed}` }); }
-  if (dc?.atm?.sh) { const [form, filed] = dc.atm.sh; out.push({ date: filed, tag: "ATM", text: `${form} 貨架註冊（註冊上限不是已售金額）`, src: `SEC ${form} ${filed}` }); }
-  for (const [date, headline, , reviewed] of dc?.ev ?? []) out.push({ date, tag: "中性", text: headline, src: reviewed ? "公告（已審核）" : "公告（內容待查）" });
+  for (const [filed, sentence, amount, customer, p] of dc?.on ?? []) out.push({ date: filed, tag: "訂單", text: sentence, url: EDGAR + p, src: `SEC 8-K ${filed}${amount === null ? "" : `｜${amt(amount, "USD")}`}${customer === null ? "" : `｜對象 ${customer}`}` });
+  for (const [form, filed, p] of dc?.ma ?? []) out.push({ date: filed, tag: "併購", text: `${form} 申報（申報不等於交易成立）`, url: EDGAR + p, src: `SEC ${form} ${filed}` });
+  if (dc?.atm?.p) { const [filed, p, atm, cap] = dc.atm.p; out.push({ date: filed, tag: "ATM", url: EDGAR + p, text: atm ? `424B5 含 ATM 增資計畫${cap === null ? "" : `，規模 ${amt(cap, "USD")}`}` : "424B5 增發（非 ATM）", src: `SEC 424B5 ${filed}` }); }
+  if (dc?.atm?.q) { const [filed, sentence, , , p] = dc.atm.q; out.push({ date: filed, tag: "ATM", text: sentence ?? "10-Q 揭露 ATM 銷售", ...(p ? { url: EDGAR + p } : {}), src: `SEC 10-Q ${filed}` }); }
+  if (dc?.atm?.sh) { const [form, filed, p] = dc.atm.sh; out.push({ date: filed, tag: "ATM", text: `${form} 貨架註冊（註冊上限不是已售金額）`, url: EDGAR + p, src: `SEC ${form} ${filed}` }); }
+  for (const [date, headline, p, reviewed] of dc?.ev ?? []) out.push({ date, tag: "中性", text: headline, ...(p ? { url: EDGAR + p } : {}), src: reviewed ? "公告（已審核）" : "公告（內容待查）" });
   if (dc?.f13) out.push({ date: dc.f13[0], tag: "13F", text: `Situational Awareness LP 持倉${{ NEW: "新進", ADD: "加碼", TRIM: "減碼", EXIT: "清倉", UNCHANGED: "持平" }[dc.f13[1]] ?? ""}（季末，非即時）`, src: `SEC 13F-HR ${dc.f13[0]}` });
   return out;
 }
@@ -71,7 +72,7 @@ interface Co {
   rev: { amt: string; g12: number | null; method: string } | null; ord: { amt: string; note: string } | null;
   ev: UxEvent[]; hasOpt: boolean; asOf: string; tenK: string | null;
   /** Fields the v3.5.1 company card shows that the sections above do not: market cap, ROE, net debt / EBITDA, FCF, 2Y revenue CAGR, original screening layer and the deep keys that are not events. */
-  more: string; rest?: V349Deep;
+  more: string; rest?: V349Deep; mxAsOf: string | null; estNote: string | null;
 }
 const cellOf = (c: unknown): number | string | undefined => Array.isArray(c) ? c[0] as number : c as number | string | undefined;
 const ORD_NOTE = ["", "RPO（剩餘履約義務）", "公司指引", "同層 RPO 推估", "非實際訂單：預收款／合約負債", "營收推估需求量，非已簽約訂單"];
@@ -100,6 +101,9 @@ function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel 
     potential: ux.potential?.[ticker], px, rev, ord, ev: newest([...(ux.news?.[ticker] ?? []), ...eventsFromDeep(card?.dc)], events), hasOpt: card?.has_option_card ?? row?.has_option_card ?? false, asOf,
     more: [`市值 ${q?.mc === undefined ? DASH : amt(q.mc, "USD")}`, `ROE ${fig(mx.roe, plain) ?? DASH}`, `淨負債／EBITDA ${fig(mx.nde, v => `${v.toFixed(2)} 倍`) ?? DASH}`,
       `自由現金流 ${fig(mx.fcf, v => amt(v, "USD")) ?? DASH}`, `營收 2Y 年複合 ${fig(mx.rc, v => sgn(v)) ?? DASH}`, `原篩選層 ${card?.original_layer ?? row?.original_layer ?? DASH}`].join("｜"),
+    mxAsOf: (() => { const c = Object.entries(card?.mx ?? {}).find(([k, v]) => k !== "r2" && Array.isArray(v)); return c ? `財務比率：期末 ${(c[1] as string[])[1]}｜申報 ${(c[1] as string[])[2]}（SEC XBRL，近四季合計）` : null; })(),
+    estNote: lad ? [`as of ${lad.as_of}`, rp ? `營收 6M ${amt(rp.m6!, rp.ccy!)}，回測帶 ${rp.band!.pct === null ? "未定" : `±${rp.band!.pct}%`}` : "", lad.px.v ? `估值 6M ${lad.px.h6!.map(v => sgnAuto(v)).join("／")}，回測帶 ${lad.px.band!.pct === null ? "未定" : `±${lad.px.band!.pct}%`}` : "",
+      `覆蓋 營收 ${lad.cov.rev.join("/")}、訂單 ${lad.cov.ord.join("/")}、股價 ${lad.cov.px.join("/")}`].filter(Boolean).join("｜") : null,
     rest: card?.dc && (card.dc.ly || card.dc.ca || card.dc.op || card.dc.atm?.ab)
       ? { ...(card.dc.ly ? { ly: card.dc.ly } : {}), ...(card.dc.ca ? { ca: card.dc.ca } : {}), ...(card.dc.op ? { op: card.dc.op } : {}), ...(card.dc.atm?.ab ? { atm: { ab: card.dc.atm.ab } } : {}) } : undefined,
     tenK: bound && filed && end ? `10-K 申報 ${filed}｜期末 ${end}${rev$ && prior$ ? `｜營收 ${amt(rev$, "USD")}（前一年 ${amt(prior$, "USD")}）` : ""}` : null,
@@ -170,6 +174,7 @@ function headBubble(vm: V345Top20ViewModel, ux: UxContext): unknown {
         { layout: "horizontal", spacing: "md", alignItems: "center" }),
       ...(o ? [] : [uiText("尚未提供（規則組驗證完成後顯示）", "xxs", T.subtle, { wrap: true })]),
       { type: "separator", color: T.border },
+      uiText(`研究範圍：原 B8.2 ${vm.coverage.frozen_industry_layer_count} 產業層，候選 ${vm.coverage.screened_symbol_count}；SEC 身分 ${vm.coverage.sec_listing_identity_count}；雙年度可驗證 ${vm.coverage.annual_two_period_sec_bound_count}；最新年度申報 ${vm.coverage.latest_annual_filed_at}；財報期末 ${vm.coverage.latest_annual_period_end}；不代表整個美國股市。`, "xxs", T.subtle, { wrap: true }),
       uiText("每家公司只列：營收成長預估、估值空間（模型）、成長潛力、1Y 與 2Y 年化報酬，以及一則最重要事件。", "xs", T.ink, { wrap: true }),
       uiText("其他（6M 報酬、基本面、訂單、ATM、併購、新聞、13F、Serenity 公開提及）在每張卡的「完整報告」。向右滑看 20 家。", "xs", T.subtle, { wrap: true }),
     ], { paddingAll: "lg", spacing: "lg", backgroundColor: T.paper }),
@@ -207,6 +212,7 @@ function deepBubble(c: Co): unknown {
     row3([tile("營收 YoY", yoy, colorOf(yoy), "md", miss), tile("淨利率", nim, T.ink, "md", miss ?? (c.nim === null ? "未取得相符 SEC 分子" : undefined)), tile("ROIC", fig(c.mx.roic, plain), T.ink, "md", reasonOf(c.mx.roic))]),
     row3([tile("負債比", fig(c.mx.dr, plain), T.ink, "md", reasonOf(c.mx.dr)), tile("FCF 率", fig(c.mx.fm, v => sgn(v)), colorOf(fig(c.mx.fm, v => sgn(v))), "md", reasonOf(c.mx.fm)),
       tile("預收款覆蓋", fig(c.mx.pc, plain), T.ink, "md", reasonOf(c.mx.pc))]),
+    ...(c.mxAsOf ? [uiText(c.mxAsOf, "xxs", T.subtle, { wrap: true })] : []),
     ...(c.tenK ? [uiText(c.tenK, "xxs", T.subtle, { wrap: true })] : []),
     ...title("預估（12M）", `${MODEL}，非實績，不提供目標價`),
     c.rev?.g12 != null ? e("營收成長預估", sgnAuto(c.rev.g12), `${c.rev.amt}｜${c.rev.method}`, signColor(sgn(c.rev.g12))) : e("營收成長預估", DASH, "無預估", T.subtle),
@@ -214,11 +220,12 @@ function deepBubble(c: Co): unknown {
       : e("估值空間（模型）", DASH, "無預估", T.subtle),
     c.potential ? e("成長潛力", `${c.potential.level}｜${c.potential.trend}`, "r5 規則組分位＋營收趨勢（不含股價變動）", T.ink) : e("成長潛力", DASH, "尚未提供", T.subtle),
     c.ord ? e("訂單估", c.ord.amt, c.ord.note || "方法推估") : e("訂單估", DASH, "無預估", T.subtle),
+    ...(c.estNote ? [uiText(c.estNote, "xxs", T.subtle, { wrap: true })] : []),
     ...title("其他資料", "v3.5.1 卡片原有欄位，全數保留"),
     uiText(c.more, "xxs", T.subtle, { wrap: true }),
     ...(c.rest ? deepLines(c.rest).slice(2) : []),
     ...title("事件", `最新 ${DEEP_EVENTS} 筆，附日期與來源`),
-    ...(c.ev.length ? c.ev.map(v => uiBox([tagPill(v.tag), uiBox([uiText(clampText(v.text, 36), "xs", T.ink, { maxLines: 2, wrap: true }), uiText(`${v.date}｜${v.src}`, "xxs", T.subtle, { wrap: true })], { flex: 1, spacing: "xs" })],
+    ...(c.ev.length ? c.ev.map(v => uiBox([tagPill(v.tag), uiBox([uiText(clampText(v.text, 36), "xs", T.ink, { maxLines: 2, wrap: true }), uiText(`${v.date}｜${v.src}${v.url ? "｜點開看原文" : ""}`, "xxs", T.subtle, { wrap: true, ...(v.url ? { action: { type: "uri", label: "SEC原文", uri: v.url } } : {}) })], { flex: 1, spacing: "xs" })],
       { layout: "horizontal", spacing: "md", backgroundColor: TAG[v.tag][1], cornerRadius: "md", paddingAll: "sm" }))
       : [uiText("近期無已確認事件（來源：SEC 申報，非即時新聞）", "xs", T.subtle, { wrap: true })]),
   ];

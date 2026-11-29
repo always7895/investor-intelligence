@@ -90,6 +90,7 @@ describe("flag ON: Top20 (minimal)", () => {
     const t = texts(head);
     expect(t).toContain("規則組 OOS 年化（n=64）");
     expect(t).toContain("+18.4%");
+    expect(t.some(x => x.startsWith("研究範圍：原 B8.2") && x.includes("候選") && x.includes("最新年度申報"))).toBe(true);
     expect(t).toContain("MOCK");
     expect(cards.flatMap(c => texts(c)).filter(x => x.includes("OOS"))).toEqual([]);
     const none = nodes(buildTop20FlexFromViewModel(top20, { ux: { ...ux, oos: undefined } }), n => n.type === "bubble")[0]!;
@@ -194,10 +195,12 @@ describe("flag ON: company deep card", () => {
     const rows = nodes(msgs, n => n.type === "box" && n.layout === "horizontal" && n.cornerRadius === "md" && n.backgroundColor !== undefined && n.backgroundColor !== T.soft);
     expect(rows.length).toBe(6);
     expect(t.join("\n")).toContain("Serenity");
-    for (const kept of ["其他資料", "市值 US$ 172", "ROE 61.4%", "淨負債／EBITDA —", "自由現金流 US$ 59B", "營收 2Y 年複合 +130.3%", "原篩選層 memory", "瓶頸層", "公司行動", "ATM 規模", "每週期權", "SEC 8-K 2026-11-02｜US$ 2.4B"]) expect(t.join("\n"), kept).toContain(kept);
+    for (const kept of ["其他資料", "市值 US$ 172", "ROE 61.4%", "淨負債／EBITDA —", "自由現金流 US$ 59B", "營收 2Y 年複合 +130.3%", "原篩選層 memory", "瓶頸層", "公司行動", "ATM 規模", "每週期權", "SEC 8-K 2026-11-02｜US$ 2.4B", "財務比率：期末 2026-09-03｜申報 2026-10-09", "覆蓋 營收 40/61、訂單 22/61、股價 36/61", "，回測帶 ±14%"]) expect(t.join("\n"), kept).toContain(kept);
     expect(t.join("\n")).not.toMatch(SCORE);
     expect(t.join("\n").match(RAW_CODE)).toBeNull();
-    expect(bytes(msgs)).toBeLessThan(16_000);
+    expect(nodes(msgs, n => n.action?.type === "uri").every(n => n.action.uri.startsWith("https://www.sec.gov/Archives/edgar/data/"))).toBe(true);
+    expect(nodes(msgs, n => n.action?.type === "uri").length).toBeGreaterThanOrEqual(3);   // every sourced event links its filing
+    expect(bytes(msgs)).toBeLessThan(18_000);
     expect([...hexes(msgs)].filter(h => !PALETTE.has(h))).toEqual([]);
     expect(contrastFailures(msgs)).toEqual([]);
   });
