@@ -170,6 +170,19 @@ describe("M5 company card metrics block", () => {
     expect(all).toContain("—（本輪封存未含此資料）");
   });
 
+  it("every metric label stays on the card: a cell the Worker dropped or the seal never sent prints 「—」 (R30 F7)", async () => {
+    const { env, t } = await world();
+    const view = (await pinPublicSnapshot(env)) as any;
+    const raw = JSON.parse(await view.text(["v213:vm:company:v1"]));
+    raw.cards[t].mx = { roic: [Infinity, "x", "y"], dr: [29.4, "2026-09-03", "2026-10-09"] };   // roic is invalid, the other seven were never sealed
+    const shard = parseV345CompanyViewModel(raw, await sha256Hex(await view.text(["v213:top20-report:latest"])), NOW)!;
+    const all = texts(buildCompanyCardFromViewModel(shard, t)!);
+    for (const label of ["ROIC（投入資本報酬）", "ROE（股東權益報酬）", "負債比（負債／資產）", "淨負債／EBITDA", "自由現金流（近四季）", "FCF 率（自由現金流／營收）",
+      "營收 2Y 年複合成長", "股價 2Y 年化報酬", "預收款／合約負債覆蓋（占近四季營收）"]) expect(all, label).toContain(label);
+    expect(all.filter(x => x.startsWith("—（")).length).toBe(8);
+    expect(all).toContain("29.4%");
+  });
+
   it("a malformed mx cell is dropped on its own; the card and its other cells survive", async () => {
     const { env, t } = await world();
     const view = (await pinPublicSnapshot(env)) as any;

@@ -83,7 +83,7 @@ export function metricLines(mx: V351CardMetrics | undefined): unknown[] {
   if (!mx) return [...out, uiText(`${DASH}（本輪封存未含此資料）`, "xs", T.subtle)];
   for (const key of MX_KEYS) {
     const cell = mx[key];
-    if (cell === undefined) continue;
+    if (cell === undefined) { out.push(labelValue(LABEL[key], `${DASH}（本輪未提供）`, { color: T.subtle })); continue; }   // dropped by validation or never sealed: still on the card
     if (typeof cell === "string") { out.push(labelValue(LABEL[key], `${DASH}（${reasonZh(cell)}）`, { color: T.subtle })); continue; }
     const [value, end, filed] = cell;
     out.push(labelValue(LABEL[key], FORMAT[key](value), { weight: "bold", color: key === "r2" || key === "fm" || key === "rc" ? signColor(FORMAT[key](value)) : T.ink }));
