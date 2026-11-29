@@ -118,6 +118,14 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(self.m.find("micron technology rallies"), set())
         self.assertEqual(self.m.find("Agilent Technologies and Applied Optoelectronics"), {CIK["A"], CIK["AAOI"]})
 
+    def test_exchange_tags_in_any_case_and_single_word_names_need_a_tag_or_a_candidate(self):
+        self.assertEqual(self.m.find("Micron (Nasdaq: MU) rises"), {CIK["MU"]})
+        self.assertEqual(self.m.find("Gartner says demand is up"), set())
+        self.assertEqual(self.m.drops["SINGLE_WORD_UNCONFIRMED"], 1)
+        self.assertEqual(self.m.find("Gartner (NYSE: IT) says demand is up"), {CIK["IT"]})
+        self.m.trusted = {CIK["IT"]}
+        self.assertEqual(self.m.find("Gartner says demand is up"), {CIK["IT"]})
+
     def test_unknown_tags_and_ambiguous_names_are_dropped_and_counted(self):
         self.assertEqual(self.m.find("$ZZZZ moons, Zeta Systems jumps, $ZETA is one"), {900001})
         self.assertEqual(dict(self.m.drops), {"UNMAPPED": 1, "AMBIGUOUS": 1})
@@ -136,7 +144,7 @@ class JobTests(RadarCase):
         self.assertEqual((heat[CIK["AAOI"]]["sources"], heat[CIK["AAOI"]]["gate_ok"]), (["media"], False))   # one source, no 8-K: not eligible for the pool
         self.assertNotIn(CIK["TGT"], heat)                    # "Target date funds" is not the company
         self.assertNotIn(1234567, heat)                       # the Form 4 reporting person row is not the issuer
-        self.assertEqual(set(self.payload()["dropped"]), {"NO_COMPANY", "OLD_ITEM", "SEC_ROLE", "UNMAPPED"})   # counted per parsed document
+        self.assertEqual(self.payload()["dropped_per_document"], {"NO_COMPANY": 24, "OLD_ITEM": 12, "SEC_ROLE": 2, "UNMAPPED": 12})   # per fetched document: 12 Google URLs share one fixture, 2 Form 4 pages
         self.assertEqual(self.payload()["heat"][0]["gate_ok"], True)   # gated names first
         self.assertEqual(heat[CIK["NVDA"]]["first_seen"], "2026-11-30T01:30:00Z")   # the Atom +08:00 stamp, in UTC
 
@@ -146,9 +154,13 @@ class JobTests(RadarCase):
         new = {p.relative_to(self.root).as_posix() for p in self.root.rglob("*") if p not in before and p.is_file()}
         allowed = ("data/cache/news_radar/", "data/cache/news_radar/latest.json", "data/v342-publication/sec-fair-access.lock")
         self.assertTrue(all(n.startswith(allowed[0]) or n in allowed for n in new), new)
-        blob = " ".join(p.read_text(encoding="utf-8") for p in (self.root / "data" / "cache" / "news_radar").rglob("*.json") if "http" not in p.parts)
-        for text in ("Micron Technology (NASDAQ", "Reuters", "supply agreement", "n.example"):
+        files = list((self.root / "data" / "cache" / "news_radar").rglob("*.json"))
+        blob = " ".join(p.read_text(encoding="utf-8") for p in files)   # the response cache included
+        for text in ("Micron Technology (NASDAQ", "Reuters", "supply agreement", "n.example", "<item>", "<title>", "<entry>", "HBM"):
             self.assertNotIn(text, blob)
+        cached = [json.loads(p.read_text(encoding="utf-8")) for p in (self.root / "data" / "cache" / "news_radar" / "http").glob("*.json")]
+        self.assertTrue(cached and all(set(doc) <= {"at", "obs", "body"} for doc in cached))
+        self.assertTrue(all("body" in doc or "obs" in doc for doc in cached) and all(doc["body"].startswith("User-agent") for doc in cached if "body" in doc))   # text only for robots.txt
         self.assertEqual(offslot.run_all(self.root, collectors=(), now=NOW)["real_kv_puts"], 0)
 
     def test_a_second_run_does_not_double_count_and_the_response_cache_saves_requests(self):
@@ -276,6 +288,30 @@ class RobotsTests(RadarCase):
         self.run_job(NOW + timedelta(hours=1))
         self.assertEqual(self.web.count("news.google.com", robots=True), 1)       # 24 h cache
 
+    def test_rfc9309_longest_match_tie_goes_to_allow_and_wildcards(self):
+        ua = "Investor Intelligence news radar/1.0"
+        ok = lambda body, path: radar.robots_allows(body, ua, "https://h.example" + path)  # noqa: E731
+        self.assertFalse(ok("User-agent: *\nAllow: /\nDisallow: /rss/\n", "/rss/x"))                  # first-match parsers say allowed
+        self.assertTrue(ok("User-agent: *\nAllow: /\nDisallow: /rss/\n", "/news"))
+        self.assertTrue(ok("User-agent: *\nDisallow: /rss/\nAllow: /rss/public\n", "/rss/public/a.xml"))
+        self.assertFalse(ok("User-agent: *\nDisallow: /rss/\nAllow: /rss/public\n", "/rss/private"))
+        self.assertTrue(ok("User-agent: *\nDisallow: /a\nAllow: /a\n", "/a/b"))                      # same length: Allow wins
+        self.assertTrue(ok("User-agent: *\nAllow: /a\nDisallow: /a\n", "/a/b"))
+        self.assertFalse(ok("User-agent: *\nDisallow: /*?q=\n", "/rss/search?q=MU&hl=en"))             # wildcard
+        self.assertTrue(ok("User-agent: *\nDisallow: /*?q=\n", "/rss/search"))
+        self.assertFalse(ok("User-agent: *\nDisallow: /*.xml$\n", "/feed/a.xml"))                       # end anchor
+        self.assertTrue(ok("User-agent: *\nDisallow: /*.xml$\n", "/feed/a.xml?x=1"))
+        self.assertFalse(ok("User-agent: *\nDisallow: /fish*\n", "/fish/salmon"))
+        self.assertTrue(ok("User-agent: *\nDisallow: /fish*\nAllow: /fish/salmon$\n", "/fish/salmon"))  # longer Allow
+        self.assertTrue(ok("User-agent: *\nDisallow:\n", "/anything"))                                  # empty Disallow
+        self.assertTrue(ok("", "/anything"))
+        self.assertTrue(ok("User-agent: other\nDisallow: /\n", "/anything"))                            # no group for us, no *
+        self.assertFalse(ok("# c\nUser-agent: *  # all\nDisallow: / # everything\n", "/x"))
+        self.assertFalse(ok("User-agent: *\nDisallow: /Rss/\n", "/Rss/x"))
+        self.assertTrue(ok("User-agent: *\nDisallow: /Rss/\n", "/rss/x"))                              # paths are case sensitive
+        self.assertTrue(ok("User-agent: investor\nAllow: /\n\nUser-agent: *\nDisallow: /\n", "/x"))     # the named group beats *
+        self.assertFalse(ok("User-agent: a\nUser-agent: investor\nDisallow: /p\n\nUser-agent: *\nAllow: /\n", "/p/q"))   # two agents share one group
+
     def test_the_fetcher_refuses_other_hosts_plain_http_and_credentials(self):
         fetch = radar.http_fetcher(frozenset({"news.google.com"}), "ua")
         for url in ("https://evil.example/x", "http://news.google.com/rss", "https://u:p@news.google.com/rss", "https://news.google.com:8443/rss"):
@@ -295,6 +331,23 @@ class StoreAndWiringTests(RadarCase):
         self.assertEqual(sorted(held), ["media|n|4", "media|y|3", "wire|edge|2"])
         self.assertEqual(sorted(p.name for p in hdir.iterdir()), ["2026-11-24.json", "2026-11-29.json", "2026-11-30.json"])
         self.assertEqual(json.loads((hdir / "2026-11-30.json").read_text(encoding="utf-8"))["items"], {"media|n|4": "2026-11-30T00:00:00Z"})
+
+    def test_the_deadline_stops_robots_and_feed_requests(self):
+        self.run_job(deadline=0.0, clock_fn=lambda: 1.0)
+        src = self.payload()["sources"]
+        self.assertEqual((src["cnbc"], src["google_news"]), ({"status": "OFF", "reason": "DEADLINE"},) * 2)
+        self.assertEqual(self.web.calls, [])
+
+    def test_a_bad_ticker_map_body_does_not_replace_the_good_file(self):
+        self.tickers.write_bytes(TICKERS)
+        old = 0.0
+        import os
+        os.utime(self.tickers, (old, old))                    # stale: a refresh is attempted
+        orig = self.sec
+        self.sec = lambda url: b"<html>maintenance</html>" if url.endswith("company_tickers_exchange.json") else orig(url)   # type: ignore[method-assign]
+        self.run_job()
+        self.assertEqual(self.tickers.read_bytes(), TICKERS)
+        self.assertEqual(self.payload()["sources"]["sec_8k"]["status"], "OK")
 
     def test_the_missing_ticker_map_is_fetched_once_through_the_sec_path(self):
         self.tickers.unlink()

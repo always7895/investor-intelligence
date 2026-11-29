@@ -4,7 +4,8 @@
 Free public sources only, no API key, no login, no social source: the SEC current-filings Atom feeds (8-K, Form 4, SC 13D), public RSS/Atom
 feeds (Google News queries, GlobeNewswire / PR Newswire / Business Wire, CNBC, MarketWatch, Nasdaq and Yahoo per-symbol headlines; all in
 config/news-radar-v1.json with an enabled flag each) and the cashtags of the local Serenity public archive. Only headline, link and time are
-read; only counts, source groups and timestamps are kept (never text). Each feed has its own circuit breaker and a TTL cache, respects robots.txt
+read; only counts, source groups and timestamps are kept (never text: the response cache holds the parsed observations, ids and times, never a feed body;
+only robots.txt bodies are cached as text). Each feed has its own circuit breaker and a TTL cache, respects robots.txt
 (non-SEC), paces itself per host, and a failing feed is counted and skipped, never fatal. Output: data/cache/news_radar/latest.json (stamped cache,
 rolling 7-day heat list) plus data/cache/news_radar/heat/YYYY-MM-DD.json; local only, no KV, no LINE. Heat is a gate input for the candidate
 pool (a company needs >= 2 independent source groups or an 8-K), never a score.
@@ -26,7 +27,6 @@ from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Callable
-from urllib.robotparser import RobotFileParser
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -41,7 +41,7 @@ SEC_FEED_URL = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=
 _A = "{http://www.w3.org/2005/Atom}"
 _TITLE = re.compile(r"^(?P<form>.+?) - (?P<name>.+) \((?P<cik>\d{10})\) \((?P<role>[^()]+)\)$")
 _CASHTAG = re.compile(r"(?<![\w$])\$([A-Za-z][A-Za-z0-9.\-]{0,7})(?![A-Za-z0-9])")
-_EXCH = re.compile(r"\b(?:NASDAQ|NYSE(?: American| Arca)?|NYSEARCA|NYSEAMERICAN|AMEX|CBOE|OTCMKTS|OTC)\s*:\s*([A-Z][A-Z0-9.\-]{0,7})(?![A-Za-z0-9])")
+_EXCH = re.compile(r"\b(?i:NASDAQ|NYSE(?: American| Arca)?|NYSEARCA|NYSEAMERICAN|AMEX|CBOE|OTCMKTS|OTC)\s*:\s*([A-Z][A-Z0-9.\-]{0,7})(?![A-Za-z0-9])")
 _TOKEN = re.compile(r"[A-Za-z0-9&]+(?:'s)?")
 _SUFFIX = frozenset(("inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "plc", "llc", "lp", "holdings", "holding", "group", "sa", "nv", "ag"))
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}\.json$")
@@ -74,19 +74,66 @@ def _dt(raw: Any) -> datetime | None:
 
 # ---- cache + circuit breaker -------------------------------------------------------------------------------------------------------------------------
 
-def cached_get(cdir: Path, url: str, ttl_hours: float, now: datetime, get: Callable[[str], bytes]) -> tuple[str, str]:
-    """(body, how) with how = cache (a fresh entry, no request) or net (fetched, then cached). Errors propagate to the feed's breaker."""
-    target = Path(cdir) / (hashlib.sha256(url.encode("utf-8")).hexdigest()[:32] + ".json")
+def _cache_file(cdir: Path, url: str) -> Path:
+    return Path(cdir) / (hashlib.sha256(url.encode("utf-8")).hexdigest()[:32] + ".json")
+
+
+def cache_read(cdir: Path, url: str, ttl_hours: float, now: datetime) -> dict[str, Any] | None:
     try:
-        doc = json.loads(target.read_text(encoding="utf-8"))
+        doc = json.loads(_cache_file(cdir, url).read_text(encoding="utf-8"))
         at = oc._parse_utc(doc.get("at"))
-        if at is not None and isinstance(doc.get("body"), str) and 0 <= (now - at).total_seconds() <= ttl_hours * 3600.0:
-            return doc["body"], "cache"
-    except (OSError, ValueError):
-        pass
+        return doc if at is not None and 0 <= (now - at).total_seconds() <= ttl_hours * 3600.0 else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def cache_write(cdir: Path, url: str, now: datetime, value: dict[str, Any]) -> None:
+    oc.atomic_write_json(_cache_file(cdir, url), {"at": oc._iso(now), **value})
+
+
+def cached_robots(cdir: Path, url: str, ttl_hours: float, now: datetime, get: Callable[[str], bytes]) -> str:
+    """robots.txt body (the only text kept on disk; a policy file, not content), cached for `ttl_hours`. Errors propagate."""
+    hit = cache_read(cdir, url, ttl_hours, now)
+    if hit is not None and isinstance(hit.get("body"), str):
+        return hit["body"]
     body = get(url).decode("utf-8", "replace")
-    oc.atomic_write_json(target, {"at": oc._iso(now), "body": body})
-    return body, "net"
+    cache_write(cdir, url, now, {"body": body})
+    return body
+
+
+def robots_allows(body: str, user_agent: str, url: str) -> bool:
+    """RFC 9309: the group of the longest user-agent token contained in ours (else `*`; groups of the same agent merge); the longest matching rule wins,
+    Allow wins a tie; `*` matches any run, a trailing `$` anchors the end; an empty Disallow allows everything."""
+    groups: dict[str, list[tuple[bool, str]]] = {}
+    agents: list[str] = []
+    in_rules = False
+    for line in body.splitlines():
+        field, sep, value = line.split("#", 1)[0].partition(":")
+        field, value = field.strip().lower(), value.strip()
+        if not sep:
+            continue
+        if field == "user-agent":
+            if in_rules:
+                agents, in_rules = [], False
+            agents.append(value.lower())
+            groups.setdefault(value.lower(), [])
+        elif field in ("allow", "disallow") and agents:
+            in_rules = True
+            for agent in agents:
+                groups[agent].append((field == "allow", value))
+    ua = user_agent.lower()
+    named = [a for a in groups if a != "*" and a and a in ua]
+    rules = groups.get(max(named, key=len)) if named else groups.get("*")
+    parsed = urllib.parse.urlparse(url)
+    target = (parsed.path or "/") + ("?" + parsed.query if parsed.query else "")
+    best_len, allowed = -1, True
+    for allow, pattern in rules or ():
+        if not pattern:
+            continue
+        rx = re.escape(pattern.removesuffix("$")).replace("\\*", ".*") + ("$" if pattern.endswith("$") else "")
+        if re.match(rx, target) and (len(pattern) > best_len or (len(pattern) == best_len and allow)):
+            best_len, allowed = len(pattern), allow
+    return allowed
 
 
 def breaker_open(state: dict[str, Any], now: datetime) -> bool:
@@ -133,6 +180,7 @@ class Matcher:
             if key and not (len(key) == 1 and (len(key[0]) < 5 or key[0] in conf_names)):
                 self.names.setdefault(key, set()).add(rec["cik"])
         self.maxn = min(4, max((len(k) for k in self.names), default=1))
+        self.trusted: set[int] = set()   # CIKs of the tracked candidate symbols: a single-word name is believed only for these or next to a cashtag / exchange tag
 
     def cik_of(self, ticker: str) -> int | None:
         return self.t2c.get(ticker.upper().rstrip("."), self.t2c.get(ticker.upper().rstrip(".").replace(".", "-")))
@@ -152,6 +200,7 @@ class Matcher:
                     found.add(cik)
         if not names:
             return found
+        believed = found | self.trusted
         tokens = [m.group() for m in _TOKEN.finditer(text)]
         norm = [t.lower().removesuffix("'s") for t in tokens]
         i = 0
@@ -161,10 +210,12 @@ class Matcher:
                 raw = tokens[i].removesuffix("'s")
                 if ciks is None or not raw[0].isupper() or ((norm[i] in self.conf_words or len(norm[i]) <= 3) and raw != raw.upper()):
                     continue
-                if len(ciks) == 1:
+                if len(ciks) != 1:
+                    self.drops["AMBIGUOUS"] += 1
+                elif n > 1 or ciks <= believed:
                     found |= ciks
                 else:
-                    self.drops["AMBIGUOUS"] += 1
+                    self.drops["SINGLE_WORD_UNCONFIRMED"] += 1
                 i += n - 1
                 break
             i += 1
@@ -379,7 +430,8 @@ def collect(
     candidates: list[str] | None = None,
     config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """`limit` caps the network requests of every source group (dry runs). Never writes outside data/cache/news_radar, the stamped cache and the SEC lock."""
+    """`limit` caps the network requests of every source group (dry runs). Writes only data/cache/news_radar, the stamped cache, the SEC lock and (as the
+    universe_prices job does) the shared SEC ticker file in the companyfacts cache dir, refreshed at most daily and only with a body that parses."""
     runtime = Path(root).resolve()
     cfg = config or load_config(runtime)
     if not force and oc.load_fresh_cache(runtime, "news_radar", now, max_age_hours=cfg["refresh_hours"]) is not None:
@@ -438,8 +490,12 @@ def collect(
                 s["reason"] = "DEADLINE"
                 break
             try:
-                body, how = cached_get(http_dir, url, ttl, now, net)
-                found = parse(body)
+                hit = cache_read(http_dir, url, ttl, now)
+                if hit is not None and isinstance(hit.get("obs"), list):
+                    found, how = [tuple(o) for o in hit["obs"]], "cache"
+                else:   # only the parsed observations are cached, never the feed body
+                    found, how = parse(net(url).decode("utf-8", "replace")), "net"
+                    cache_write(http_dir, url, now, {"obs": found})
             except _Bound:
                 s["reason"] = "BOUND"
                 break
@@ -466,7 +522,9 @@ def collect(
     lines = Path(tickers_file) if tickers_file else oc.companyfacts_cache_dir(runtime) / "company_tickers_exchange.json"
     try:
         if not lines.is_file() or not 0 <= (now - datetime.fromtimestamp(lines.stat().st_mtime, timezone.utc)).total_seconds() < 24 * 3600:
-            oc.atomic_write_bytes(lines, sec_get(oc.SEC_TICKERS_EXCHANGE_URL))
+            raw = sec_get(oc.SEC_TICKERS_EXCHANGE_URL)
+            oc.parse_sec_universe(raw)   # a bad 200 body must not replace the file other jobs read
+            oc.atomic_write_bytes(lines, raw)
     except Exception:  # noqa: BLE001 - busy lock, network or identity error: use the file we have, else the text sources are off (counted)
         pass
     try:
@@ -486,7 +544,7 @@ def collect(
         budget = max(0, budget - summary[key].get("requests", 0))
 
     # 2) public RSS/Atom feeds (need the ticker map; robots.txt respected)
-    robots: dict[str, RobotFileParser | None] = {}
+    robots: dict[str, str] = {}
     ua = cfg["user_agent"]
 
     def robots_ok(url: str) -> bool:
@@ -501,13 +559,12 @@ def collect(
                     if 400 <= err.code < 500:
                         return b""
                     raise
-            body, _ = cached_get(http_dir, f"https://{host}/robots.txt", cfg["rss"]["robots_ttl_hours"], now, rget)
-            parser = RobotFileParser()
-            parser.parse(body.splitlines())
-            robots[host] = parser
-        return robots[host].can_fetch(ua, url)
+            robots[host] = cached_robots(http_dir, f"https://{host}/robots.txt", cfg["rss"]["robots_ttl_hours"], now, rget)
+        return robots_allows(robots[host], ua, url)
 
     symbols = candidates if candidates is not None else candidate_symbols(runtime)
+    if matcher is not None:
+        matcher.trusted = {c for c in map(matcher.cik_of, symbols) if c is not None}
     for key, feed in cfg["rss"]["feeds"].items():
         if not feed["enabled"]:
             summary[key] = {"status": "OFF", "reason": "DISABLED"}
@@ -517,6 +574,9 @@ def collect(
             continue
         if breaker_open(breakers.get(key, {}), now):
             summary[key] = {"status": "BREAKER_OPEN", "until": breakers[key]["open_until"]}
+            continue
+        if out_of_time():   # robots.txt requests are requests too
+            summary[key] = {"status": "OFF", "reason": "DEADLINE"}
             continue
         if feed["kind"] == "google_query":
             urls = [(feed["url"].format(q=urllib.parse.quote_plus(q + " when:2d")), feed["ttl_hours"]) for q in feed["queries"].values()]
@@ -553,12 +613,12 @@ def collect(
     items = merge_heat(base / "heat", now.date(), cfg["window_days"], obs)
     rows, truncated = heat_rows(items, cfg["heat_rows_max"])
     payload = {"schema": SCHEMA, "asof": oc._iso(now), "window_days": cfg["window_days"], "heat": rows, "heat_truncated": truncated,
-               "sources": summary, "breakers": {k: v for k, v in breakers.items() if v}, "dropped": dict(sorted(drops.items()))}
+               "sources": summary, "breakers": {k: v for k, v in breakers.items() if v}, "dropped_per_document": dict(sorted(drops.items()))}
     oc.write_stamped_cache(runtime, "news_radar", payload, now=now, max_age_hours=oc.COLLECTOR_SPECS["news_radar"]["max_age_hours"])
     live = [v for v in summary.values() if v["status"] in ("OK", "PARTIAL")]
     return {"collector": "news_radar", "status": "OK" if live else "DEGRADED", "heat_rows": len(rows), "gate_ok": sum(r["gate_ok"] for r in rows), "new_observations": len(obs),
             "requests": sum(v.get("requests", 0) for v in summary.values()), "sources": {k: v["status"] + (":" + v["reason"] if v.get("reason") else "") for k, v in summary.items()},
-            "dropped": dict(sorted(drops.items()))}
+            "dropped_per_document": dict(sorted(drops.items()))}
 
 
 def main(argv: list[str] | None = None) -> int:
