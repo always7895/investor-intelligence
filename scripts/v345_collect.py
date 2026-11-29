@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -738,6 +739,12 @@ def collect_sec_companyfacts(
     universe = parse_sec_universe(tickers_raw)
     if not universe:
         raise ValueError("SEC_UNIVERSE_EMPTY")
+    # F6: CIKs that filed in the last 12 quarters (EDGAR full-index, written by the universe_prices job) but have no current ticker follow the current-ticker CIKs: backtest-only members.
+    import sec_full_index
+    n_current = len(universe)
+    known = {item["cik"] for item in universe}
+    universe += [{"cik": c, "tickers": [], "name": h["name"], "exchange": ""}
+                 for c, h in sorted(sec_full_index.load_cached(cache_path(runtime, "universe_prices").parent / "fullindex", now.date()).items(), key=lambda kv: kv[1]["lf"], reverse=True) if c not in known]
 
     prev = load_fresh_cache(root, "sec_companyfacts", now, max_age_hours=30 * 24.0)
     prev_entries: dict[str, Any] = {}
@@ -779,9 +786,12 @@ def collect_sec_companyfacts(
     queued = set(queue)
     stale_ts = now.timestamp() - pit_store.REFRESH_DAYS * 86400.0
     queue += sorted((n for n in range(total) if universe[n]["cik"] not in have and n not in queued),
-                    key=lambda n: (listed is not None and universe[n]["cik"] not in listed, universe[n]["cik"]))
+                    key=lambda n: (n >= n_current, listed is not None and universe[n]["cik"] not in listed, n if n >= n_current else universe[n]["cik"]))
     queue += sorted((n for n in range(total) if have.get(universe[n]["cik"], stale_ts) < stale_ts and n not in queued), key=lambda n: have[universe[n]["cik"]])
     pit_written = pit_failed = 0
+    # CIKs that answered 404 (no XBRL companyfacts) are not asked again for a week; the payload carries them between runs
+    stale_day = (now - timedelta(days=pit_store.REFRESH_DAYS)).date().isoformat()
+    empty: dict[str, str] = {k: v for k, v in ((prev or {}).get("payload", {}).get("empty") or {}).items() if v >= stale_day}
 
     def pit_write(doc: dict[str, Any], cik: int, file: Path) -> None:
         nonlocal pit_written, pit_failed
@@ -804,6 +814,8 @@ def collect_sec_companyfacts(
             stamp = _parse_utc(meta.get("collected_at"))
             if stamp is not None and 0 <= (now - stamp).total_seconds() < ttl_seconds:
                 fresh = True
+        if cik_key in empty:
+            fresh = True
         if fresh:
             skipped_fresh += 1
             if cik not in have:   # resident and fresh, but no record yet: build it from the file, no request
@@ -831,6 +843,13 @@ def collect_sec_companyfacts(
             except sec_lock.SecLockBusy:
                 busy = True
                 break
+            except urllib.error.HTTPError as err:
+                if err.code != 404:
+                    failed += 1
+                else:   # no XBRL companyfacts for this CIK (a pre-2009 filer, a fund): an empty record, so the queue moves on and asks again after a week
+                    pit_store.write(pit_dir, {"v": pit_store.VERSION, "cik": cik, "at": now.date().isoformat(), "m": None, "i": [], "r": {}, "c": None, "facts": {}})
+                    have[cik] = now.timestamp()
+                    empty[cik_key] = now.date().isoformat()
             except (OSError, ValueError, TypeError, KeyError, UnicodeError):
                 failed += 1
         if rotating:
@@ -845,6 +864,7 @@ def collect_sec_companyfacts(
         "cached_count": len(prev_entries),
         "cache_pruned": pruned,
         "pit": {"written": pit_written, "failed": pit_failed, "records": len(have) + pit_written},
+        "empty": empty,
         "cursor": cursor,
         "max_rps": rate.max_rps,
         "batch_size": batch_size,
@@ -1026,7 +1046,7 @@ def collect_sec_universe(
 UNIVERSE_PRICES_MAX_NAMES = 400        # lines per hourly run at most (the time budget binds first): the first 3y fill takes about 20 runs
 UNIVERSE_PRICES_MAX_SECONDS = 900.0    # own budget inside the 40 min collector deadline; measured about 2.7 s per line, so about 330 lines per run
 UNIVERSE_PRICES_MIN_INTERVAL = 0.6     # seconds between Yahoo requests (the admitted limit is 2 req/s)
-UNIVERSE_PRICES_TERMINAL_PER_RUN = 40  # SEC submissions lookups per run for price series that ended
+UNIVERSE_PRICES_TERMINAL_PER_RUN = 150  # SEC submissions lookups per run (about 25 s at 6.5 req/s) for price series that ended and backtest-only members
 UNIVERSE_PRICES_UNIVERSE_DAYS = 7      # the PIT universe is rebuilt weekly from the companyfacts cache
 UNIVERSE_PRICES_SAVE_EVERY = 100
 UNIVERSE_PRICES_CANDIDATE_CAP = 1000    # names refreshed daily; every other eligible line once a week
@@ -1090,6 +1110,7 @@ def collect_universe_prices(
     prev = load_fresh_cache(runtime, "universe_prices", now, ignore_age=True)
     state: dict[str, Any] = dict(prev["payload"]) if prev and isinstance(prev.get("payload"), dict) else {}
     names: dict[str, dict[str, Any]] = state.setdefault("names", {})
+    terms: dict[str, dict[str, Any]] = state.setdefault("terms", {})   # terminal reason per backtest-only CIK (it may have no price line)
     uni = state.get("universe")
     rebuilt = universe_only or not uni or (today - date.fromisoformat(uni["asof"])).days >= UNIVERSE_PRICES_UNIVERSE_DAYS
     started = clock_fn()
@@ -1098,7 +1119,7 @@ def collect_universe_prices(
         return (deadline is not None and clock_fn() >= deadline) or (max_seconds is not None and clock_fn() - started >= max_seconds)
 
     def save() -> None:
-        state["settle"] = {k: v for k, v in up.settle(state["universe"]["members"], names, today).items() if k != "eligible_rows"}
+        state["settle"] = {k: v for k, v in up.settle(state["universe"]["members"], names, today, terms).items() if k != "eligible_rows"}
         write_stamped_cache(runtime, "universe_prices", state, now=now, max_age_hours=COLLECTOR_SPECS["universe_prices"]["max_age_hours"],
                             source_meta={"provider": t05.PROVIDER_ID, "min_interval": min_interval, "kv": False})
 
@@ -1113,14 +1134,20 @@ def collect_universe_prices(
             cohort = t05.load_capturer_symbols(runtime / "config" / "bottleneck-layers-v3.json")
         except (OSError, ValueError, KeyError, TypeError):
             cohort = []
+        import sec_full_index
+        fi_dir = cache_path(runtime, "universe_prices").parent / "fullindex"
+        try:
+            index_run = sec_full_index.refresh(fi_dir, today, now, locked_fetch)
+        except sec_lock.SecLockBusy:
+            index_run = {"fetched": 0, "failed": 0, "busy": True}   # the cached quarters still count
         cap_seconds = rebuild_seconds if rebuild_seconds is not None else up.REBUILD_MAX_SECONDS
         if deadline is not None:
             cap_seconds = min(cap_seconds, max(0.0, deadline - clock_fn()))
-        built = up.rebuild(lines_file.read_bytes(), base_dir / "ciks", base_dir.parent / "sec_pit", today, historical={},
+        built = up.rebuild(lines_file.read_bytes(), base_dir / "ciks", base_dir.parent / "sec_pit", today, historical=sec_full_index.load_cached(fi_dir, today),
                            sic={int(k): r.get("s") for k, r in records.items()}, last_tickers=last_tickers, names={int(k): r.get("n", "") for k, r in records.items()},
                            cohort_tickers=cohort, top_ciks=[r["c"] for r in t11.ranked(records)[:up.TOP_N]], cap=candidate_cap, max_seconds=cap_seconds, clock_fn=clock_fn)
         if built["complete"]:
-            uni = state["universe"] = {k: built[k] for k in ("asof", "receipt", "members")} | {"rebuild_seconds": built["seconds"]}
+            uni = state["universe"] = {k: built[k] for k in ("asof", "receipt", "members")} | {"rebuild_seconds": built["seconds"], "full_index": index_run}
         elif not uni:
             return {"collector": "universe_prices", "status": "PARTIAL_UNIVERSE_SCAN", "scanned": built["scanned"], "remaining": built["remaining"], "seconds": built["seconds"]}
         else:
@@ -1136,9 +1163,9 @@ def collect_universe_prices(
     bars_dir = cache_path(runtime, "universe_prices").parent / "bars"
     started = clock_fn()
 
-    def ended_lookups() -> list[tuple[int, str]]:
-        """(cik, one line) of every member whose price ended and whose terminal reason is missing (see universe_prices.needs_terminal)."""
-        return [(m["cik"], next(t for t in m["lines"] if t in names)) for m in members if up.needs_terminal(m, names, today)]
+    def ended_lookups() -> list[dict[str, Any]]:
+        """The members whose price ended (or that are backtest-only) and whose terminal reason is missing (see universe_prices.needs_terminal)."""
+        return [m for m in members if up.needs_terminal(m, names, today, terms)]
 
     if not todo and not ended_lookups() and not rebuilt:
         return {"collector": "universe_prices", "status": "SKIPPED_FRESH", "lines": len(tickers)}
@@ -1153,13 +1180,18 @@ def collect_universe_prices(
         done += 1
         if done % UNIVERSE_PRICES_SAVE_EVERY == 0:
             save()
-    for cik, t in ended_lookups():
+    for m in ended_lookups():
         if lookups >= UNIVERSE_PRICES_TERMINAL_PER_RUN or out_of_time():
             break
+        line = next((t for t in m["lines"] if t in names), None)
         try:
-            recent = (json.loads(locked_fetch(SEC_SUBMISSIONS_URL.format(cik=cik)).decode("utf-8")).get("filings") or {}).get("recent") or {}
-            last = names[t].get("last")
-            names[t].update(term=up.terminal_reason(recent, date.fromisoformat(last) if last else None, today), tu=day)
+            recent = (json.loads(locked_fetch(SEC_SUBMISSIONS_URL.format(cik=m["cik"])).decode("utf-8")).get("filings") or {}).get("recent") or {}
+            anchor = (names.get(line) or {}).get("last") or m.get("lf")   # the last bar, else (backtest-only, no price) the last filing the index saw
+            reason = up.terminal_reason(recent, date.fromisoformat(anchor) if anchor else None, today)
+            if m.get("bt"):
+                terms[f"{m['cik']:010d}"] = {"term": reason, "tu": day}
+            else:
+                names[line].update(term=reason, tu=day)
         except sec_lock.SecLockBusy:
             busy = True
             break
