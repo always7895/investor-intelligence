@@ -104,7 +104,7 @@ class UniverseTests(unittest.TestCase):
         self.assertEqual(bt, [{"cik": 101, "name": "Gone Corp", "filer": "DOMESTIC", "lines": ["GONE"], "bt": True},
                               {"cik": 103, "name": "No Ticker Inc", "filer": "DOMESTIC", "lines": [], "bt": True},      # a member without a price line: PRICE_MISSING later
                               {"cik": 104, "name": "Reuse Corp", "filer": "DOMESTIC", "lines": [], "bt": True}])        # AAA belongs to CIK 1 now: never priced as this CIK
-        self.assertEqual(out["receipt"]["legacy"], {"n_total": 8, "n_members": 3, "buckets": {"SPAC_SHELL": 1, "FUND": 0, "TRUST": 0, "NO_LISTING_IN_WINDOW": 0, "OUTSIDE_WINDOW": 4}, "no_ticker": 2, "ticker_reused": 1, "own_ticker_unlisted": 0})   # + the OTC and the Frankfurt CIK of LINES: no filing in the window
+        self.assertEqual(out["receipt"]["legacy"], {"n_total": 8, "n_members": 3, "buckets": {"SPAC_SHELL": 1, "FUND": 0, "TRUST": 0, "NO_LISTING_IN_WINDOW": 0, "OUTSIDE_WINDOW": 4}, "no_ticker": 2, "ticker_reused": 1, "own_ticker_unlisted": 0, "spac_name_only": 0})   # + the OTC and the Frankfurt CIK of LINES: no filing in the window
         self.assertEqual(out["receipt"]["n_eligible"], self.out["receipt"]["n_eligible"])   # the current-list counts are untouched
         self.assertEqual([m for m in out["members"] if not m.get("bt")], self.out["members"])
         self.assertEqual(pit.build(ASOF, LINES, filings, SIC, [{"cik": 101, "ticker": "GONE", "name": "G"}])["members"][-1]["bt"], True)
@@ -122,7 +122,7 @@ class UniverseTests(unittest.TestCase):
         self.assertEqual((bt[2]["lines"], bt[2]["own"], bt[3]["lines"]), (["FAIL"], True, ["GONE"]))        # own ticker kept, never read as a reuse
         self.assertEqual(out["receipt"]["buckets"]["OTC_EXCLUDED"], 3)                                         # the current-universe buckets are unchanged
         self.assertEqual(out["receipt"]["buckets"]["NOT_US_LISTED"], 1)
-        self.assertEqual(out["receipt"]["legacy"], {"n_total": 4, "n_members": 2, "buckets": {"SPAC_SHELL": 1, "FUND": 0, "TRUST": 0, "NO_LISTING_IN_WINDOW": 0, "OUTSIDE_WINDOW": 1}, "no_ticker": 0, "ticker_reused": 0, "own_ticker_unlisted": 2})
+        self.assertEqual(out["receipt"]["legacy"], {"n_total": 4, "n_members": 2, "buckets": {"SPAC_SHELL": 1, "FUND": 0, "TRUST": 0, "NO_LISTING_IN_WINDOW": 0, "OUTSIDE_WINDOW": 1}, "no_ticker": 0, "ticker_reused": 0, "own_ticker_unlisted": 2, "spac_name_only": 1})
         self.assertEqual(out["receipt"]["survivorship"], "CURRENT_LIST_PLUS_FULL_INDEX_PLUS_UNLISTED_AS_BACKTEST_ONLY")
         self.assertEqual([m["cik"] for m in out["members"] if not m.get("bt")], [1])
 
@@ -149,6 +149,16 @@ class UniverseTests(unittest.TestCase):
         for name in ("Alive Inc", "Acme Acquisitions Group", "Nvidia Corp", "Merger Mill Systems"):
             self.assertIsNone(pit.structural_bucket(name, None), name)
         self.assertEqual(pit.structural_bucket("Plain Co", "6770"), "SPAC_SHELL")
+
+    def test_r24_06_the_name_rule_is_only_the_fallback_for_a_missing_sic_and_its_hits_are_counted(self):
+        self.assertIsNone(pit.structural_bucket("Acquisition Holdings Inc", "7372"))             # a real SIC says operating company: the wording is not read
+        self.assertIsNone(pit.structural_bucket("Mergers Acquisition Corp", "3674"))
+        self.assertEqual(pit.structural_bucket("Example Acquisition Corp", ""), "SPAC_SHELL")     # no SIC (empty counts as missing): the wording decides
+        lines = [{"cik": 1, "ticker": "AAA", "name": "Alive Inc", "exchange": "Nasdaq"}, {"cik": 2, "ticker": "ACQH", "name": "Acquisition Holdings Inc", "exchange": "Nasdaq"},
+                 {"cik": 3, "ticker": "BLNK", "name": "Blank Check Corp", "exchange": "Nasdaq"}, {"cik": 4, "ticker": "SHEL", "name": "Plain Shell Co", "exchange": "Nasdaq"}]
+        filings = {c: [("2024-01-05", "10-K")] for c in (1, 2, 3, 4)}
+        out = pit.build(ASOF, lines, filings, {2: "7372", 4: "6770"})                              # 2: operating (SIC), 3: SPAC by name only, 4: SPAC by SIC
+        self.assertEqual((out["receipt"]["buckets"]["SPAC_SHELL"], out["receipt"]["spac_name_only"], out["receipt"]["n_eligible"]), (2, 1, 2))
         out = pit.build(ASOF, LINES, FILINGS, SIC, [{"cik": 77, "ticker": "SPCX", "name": "Example Acquisition Corp"}])
         self.assertEqual(out["receipt"]["legacy"]["buckets"]["SPAC_SHELL"], 1)
         self.assertNotIn(77, [m["cik"] for m in out["members"]])                                              # a liquidated SPAC is a counted exclusion, not a member

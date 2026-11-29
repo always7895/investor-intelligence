@@ -97,7 +97,7 @@ def is_derivative(ticker: str, siblings: Iterable[str]) -> bool:
 def structural_bucket(name: str, sic: str | None) -> str | None:
     # shortcut: `sic` is today's value from the SEC submissions, not the SIC at the as-of date (a de-SPACed name shows its new SIC), upgrade when T2 needs the SIC as filed.
     # shortcut: a SIC-less row (historical full-index CIKs) is caught by name only, so a SPAC without the wording slips through until its terminal lookup reads the SIC (universe_prices.terminal_reason), upgrade with a SIC fetch per member.
-    if sic in SPAC_SIC or SPAC_NAME.search(name):
+    if sic in SPAC_SIC or (not sic and SPAC_NAME.search(name)):   # the wording is the fallback for a missing SIC only: "Acquisition Holdings Inc" with a real SIC is an operating company
         return "SPAC_SHELL"
     if sic in FUND_SIC or FUND_NAME.search(name):
         return "FUND"
@@ -118,7 +118,7 @@ def legacy_members(asof: date, legacy: Iterable[dict[str, Any]], current_tickers
     with the form the member carries "xd" and its membership ends that day."""
     out: list[dict[str, Any]] = []
     buckets: Counter[str] = Counter()
-    reused = 0
+    reused = name_only = 0
     rows = sorted(legacy, key=lambda x: x["cik"])
     floor = (asof - timedelta(days=WINDOW_DAYS)).isoformat()
     listing = listing or {}
@@ -132,6 +132,7 @@ def legacy_members(asof: date, legacy: Iterable[dict[str, Any]], current_tickers
             bucket = "OUTSIDE_WINDOW"
         if bucket:
             buckets[bucket] += 1
+            name_only += bucket == "SPAC_SHELL" and sic.get(cik) not in SPAC_SIC
             continue
         last_day = max(f for f, _ in usable)
         forms = {form for f, form in usable if f == last_day}
@@ -140,7 +141,7 @@ def legacy_members(asof: date, legacy: Iterable[dict[str, Any]], current_tickers
         out.append({"cik": cik, "name": row.get("name") or "", "filer": "FPI" if forms <= FPI_FORMS else "DOMESTIC", "lines": [ticker] if ticker and (own or ticker not in current_tickers) else [], "bt": True,
                     **({"own": True} if own else {}), **({"xd": listing[cik]} if listing.get(cik) else {})})
     counts = {"n_total": len(rows), "n_members": len(out), "buckets": {b: buckets[b] for b in LEGACY_BUCKETS}, "no_ticker": sum(not m["lines"] for m in out), "ticker_reused": reused,
-              "own_ticker_unlisted": sum(bool(m.get("own")) for m in out)}
+              "own_ticker_unlisted": sum(bool(m.get("own")) for m in out), "spac_name_only": name_only}
     assert counts["n_total"] == counts["n_members"] + sum(counts["buckets"].values())
     return out, counts
 
@@ -155,7 +156,7 @@ def build(asof: date, lines: list[dict[str, Any]], filings: dict[int, list[tuple
         by_cik.setdefault(line["cik"], []).append(line)
     members: list[dict[str, Any]] = []
     buckets: Counter[str] = Counter()
-    derivative_dropped = 0
+    derivative_dropped = spac_name_only = 0   # spac_name_only: SPAC_SHELL hits by the name rule alone (no SIC), counted so a wrong name hit is visible
     unlisted: list[dict[str, Any]] = []   # CIKs in today's list with no US-exchange line: delisted to OTC or elsewhere, possibly still filing (backtest-only members below)
     for cik in sorted(by_cik):
         group = sorted(by_cik[cik], key=lambda x: x["ticker"])
@@ -176,6 +177,7 @@ def build(asof: date, lines: list[dict[str, Any]], filings: dict[int, list[tuple
         bucket = structural_bucket(name, sic.get(cik))
         if bucket:
             buckets[bucket] += 1
+            spac_name_only += bucket == "SPAC_SHELL" and sic.get(cik) not in SPAC_SIC
             continue
         index = filings.get(cik)
         if index is None:
@@ -190,7 +192,7 @@ def build(asof: date, lines: list[dict[str, Any]], filings: dict[int, list[tuple
         members.append({"cik": cik, "name": name, "filer": "FPI" if forms <= FPI_FORMS else "DOMESTIC", "lines": common})
     receipt = {"asof": asof.isoformat(), "n_total": len(by_cik), "n_eligible": len(members), "buckets": {b: buckets[b] for b in BUCKETS},
                "lines_eligible": sum(len(m["lines"]) for m in members), "multi_line_ciks": sum(len(m["lines"]) > 1 for m in members),
-               "derivative_lines_dropped": derivative_dropped, "survivorship": "CURRENT_LIST_PLUS_FULL_INDEX_PLUS_UNLISTED_AS_BACKTEST_ONLY", "sic_basis": "CURRENT_SUBMISSIONS"}
+               "derivative_lines_dropped": derivative_dropped, "spac_name_only": spac_name_only, "survivorship": "CURRENT_LIST_PLUS_FULL_INDEX_PLUS_UNLISTED_AS_BACKTEST_ONLY", "sic_basis": "CURRENT_SUBMISSIONS"}
     assert receipt["n_total"] == receipt["n_eligible"] + sum(receipt["buckets"].values())
     current = {x["ticker"] for x in lines}
     bt, receipt["legacy"] = legacy_members(asof, [x for x in legacy if x["cik"] not in by_cik] + unlisted, current, filings, sic, listing)
