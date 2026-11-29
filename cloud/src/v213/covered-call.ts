@@ -687,7 +687,8 @@ const yieldHero = (limit: number, bid: number, capital: number, cycle: CoveredCa
 };
 
 function bidCaseZh(bid: number, capital: number, cycle: CoveredCallCycle): string {
-  return `Bid情境：權利金 每股 ${money(bid, cycle.currency)}｜${yieldZh(bid / capital, cycle)}（非保證）`;
+  const head = `Bid情境：權利金 每股 ${money(bid, cycle.currency)}｜`;
+  return annualizes(cycle) ? `${head}${yieldZh(bid / capital, cycle)}（非保證）` : `${head}期間報酬 ${pct(bid / capital, 2)}（${noAnnualZh(cycle)}，非保證）`;
 }
 
 /** These exact tier details are shown in both Text and the strategy's visible Flex bubble. */
