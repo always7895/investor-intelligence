@@ -125,7 +125,7 @@ def terminal_of(member: dict[str, Any], names: dict[str, dict[str, Any]], terms:
     if reason == up.LIVE_OTC:
         return None, None
     if member.get("bt"):
-        return "UNK", member.get("xd")
+        return "UNK", listing_end(member, terms)
     if state and not any(up.is_live(s) for s in state if s.get("s") == "OK") and last:
         return "UNK", max(s["last"] for s in state if s.get("last"))
     if last_filing and today and (today - date.fromisoformat(last_filing)).days > SILENT_FILER_DAYS:
@@ -148,7 +148,15 @@ def listing_evidence(member: dict[str, Any], terms: dict[str, dict[str, Any]]) -
     if not member.get("bt"):
         return "TICKER_FILE"
     entry = terms.get(f"{member['cik']:010d}") or {}
-    return "FORM_25" if member.get("xd") or entry.get("xd") else ("ITEM_3_01" if entry.get("x301d") else None)
+    if entry.get("xd"):
+        return "FORM_25"
+    return "ITEM_3_01" if entry.get("x301d") else ("FORM_25" if member.get("xd") else None)
+
+
+def listing_end(member: dict[str, Any], terms: dict[str, dict[str, Any]]) -> str | None:
+    """The day a backtest member's membership ends: its Form 25 day, else the first 8-K item 3.01 (the delisting notice): a member with only a 3.01 reaches the evidence check instead of being dropped."""
+    entry = terms.get(f"{member['cik']:010d}") or {}
+    return member.get("xd") or entry.get("xd") or entry.get("x301d")
 
 
 def stop_day(member: dict[str, Any], names: dict[str, dict[str, Any]], terms: dict[str, dict[str, Any]]) -> str | None:
@@ -209,7 +217,8 @@ def member_rows(member: dict[str, Any], rec: dict[str, Any], ctx: dict[str, Any]
     if not series:
         counts["no_revenue_basis"] += 1
         return []
-    if member.get("bt") and not member.get("xd"):
+    end = listing_end(member, ctx["terms"]) if member.get("bt") else None
+    if member.get("bt") and not end:
         counts["bt_without_listing_evidence"] += 1   # pending or never exchange-listed: not a member the live strategy could have held
         return []
     semi = (ctx["sic"].get(cik) or "") in ctx["cfg"]["semiconductor_sic"]
@@ -224,7 +233,7 @@ def member_rows(member: dict[str, Any], rec: dict[str, Any], ctx: dict[str, Any]
     rows, seen = [], set()
     for filed in sorted({f for f, _ in rec.get("i", []) if f >= floor}):
         day = pit.usable_day(date.fromisoformat(filed))
-        if day > ctx["today"] or (member.get("bt") and day.isoformat() > member["xd"]) or (tc and td and day.isoformat() > td):
+        if day > ctx["today"] or (member.get("bt") and day.isoformat() > end) or (tc and td and day.isoformat() > td):
             continue   # not yet usable, or the name had already left the exchange / ended
         offerings, late = event_counts(ctx["events"], cik, day)
         feats = r4.features(facts, cik, day.isoformat(), offerings_12m=offerings, late_notices_12m=late)

@@ -158,6 +158,7 @@ class RowTests(unittest.TestCase):
         world.members = [dict(m, xd=None) if m.get("bt") else m for m in world.members]
         for m in world.members:
             m.pop("xd", None) if m.get("bt") else None
+        world.terms = {k: {**v, "xd": None} for k, v in world.terms.items()}                        # the lookup found no Form 25 and no 3.01 either
         rows, counts = world.rows()
         self.assertEqual(counts["bt_without_listing_evidence"], World.FAIL)
         self.assertFalse([r for r in rows if r["bt"]])
@@ -318,6 +319,29 @@ class ProxyTests(unittest.TestCase):
         self.assertTrue(mine)
         late = [r for r in mine if r["asof"] >= "2024-04-05"]
         self.assertTrue(late and not any(r["elig"] for r in late))                                   # stale float, and 1.03 on 2024-10-15: dropped, as the price path would drop it
+
+    def test_r28_p3_d_a_backtest_member_with_only_an_8k_3_01_reaches_the_evidence_check_and_is_a_member_until_that_day(self):
+        world = World()
+        cik = 3400
+        facts = facts_for(cik, 0.30, last_end="2024-12-31")
+        facts["facts"].update(self.dei(filed="2024-02-20", end="2023-12-31"))
+        world.records[cik] = pit_store.record(facts, cik, TODAY)
+        world.members.append({"cik": cik, "filer": "DOMESTIC", "lines": ["NOPX"], "bt": True})                    # no Form 25, no xd on the member
+        world.terms[f"{cik:010d}"] = {"term": "DELISTED", "xd": None, "x301d": "2024-12-15", "x103d": None, "tu": "2026-11-28"}
+        rows, counts = world.rows()
+        mine = [r for r in rows if r["cik"] == cik]
+        self.assertTrue(mine)                                                                                   # it used to be dropped as bt_without_listing_evidence
+        self.assertEqual(counts.get("bt_without_listing_evidence", 0), 0)
+        self.assertTrue(all(r["asof"] <= "2024-12-15" for r in mine))                                           # membership ends on the notice day
+        early = [r for r in mine if "2024-03-01" <= r["asof"] < "2024-12-15"]
+        self.assertTrue(early and all(r["ep"] == "proxy" for r in early))                                       # admitted through ITEM_3_01 + a fresh float
+        self.assertEqual(rows5.listing_evidence({"cik": cik, "bt": True}, world.terms), "ITEM_3_01")
+        self.assertEqual(rows5.listing_end({"cik": cik, "bt": True}, world.terms), "2024-12-15")
+        self.assertEqual(rows5.listing_end({"cik": cik, "bt": True, "xd": "2025-01-02"}, world.terms), "2025-01-02")
+        none = World()
+        none.members.append({"cik": cik, "filer": "DOMESTIC", "lines": ["NOPX"], "bt": True})
+        none.records[cik] = world.records[cik]
+        self.assertFalse([r for r in none.rows()[0] if r["cik"] == cik])                                        # no evidence at all: still not a member
 
     def test_r27b_listing_evidence_comes_from_the_ticker_file_a_form_25_or_an_8k_item_3_01(self):
         self.assertEqual(rows5.listing_evidence({"cik": 1, "lines": ["A"]}, {}), "TICKER_FILE")                              # a current member: an exchange line in the SEC list

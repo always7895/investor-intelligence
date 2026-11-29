@@ -443,7 +443,7 @@ def run_research_universe(root: Path, now: datetime, years: int, *, sec_fetch: C
         e = look.get(f"{m['cik']:010d}") or {}
         if e.get("sic") in pit.SPAC_SIC or e.get("sic") in pit.FUND_SIC | pit.TRUST_SIC:
             continue   # structural by the SIC the lookup found
-        members.append({**m, "lines": e.get("tk") or [], **({"xd": e["xd"]} if e.get("xd") else {})})   # xd = the delisting day: without it the row builder takes no row of a backtest member
+        members.append({**m, "lines": e.get("tk") or [], **({"xd": e.get("xd") or e["x301d"]} if e.get("xd") or e.get("x301d") else {})})   # xd = the day the exchange listing ended (Form 25), else the first delisting notice (8-K 3.01): without it the row builder takes no row of a backtest member
     done = sum(bool(look.get(f"{m['cik']:010d}", {}).get("done")) for m in new)
     failing = sum(bool(look.get(f"{m['cik']:010d}", {}).get("f")) and not look[f"{m['cik']:010d}"].get("done") for m in new)
     doc_out = {"asof": today.isoformat(), "years": years, "quarters": n, "coverage_start": coverage.isoformat(), "collector_coverage_start": collector_start.isoformat() if collector_start else None,
