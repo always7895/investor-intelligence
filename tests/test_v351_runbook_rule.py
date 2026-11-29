@@ -16,6 +16,17 @@ class RollbackRule(unittest.TestCase):
         for needle in ("company-deep", "7.1", "7.1b", "7.2", "7.3", "7.4", "never the Worker alone", "Never run 7.3 before 7.2", "rejects the whole seal", "no production switch"):
             self.assertIn(needle, rule)
 
+    def test_the_per_cycle_budget_sentence_matches_the_cadence_constants(self):
+        # R31 G4
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import v342_cadence as cadence
+        line = next(l for l in RUNBOOK.splitlines() if "Per-cycle PUT budget is" in l)
+        sentence = line[line.index("Per-cycle PUT budget is"):][:200]
+        self.assertIn(f"budget is {cadence.PUTS_PER_CYCLE} retry-inclusive", sentence)
+        self.assertIn(f"{cadence.VIEW_MODEL_BLOBS} view models", sentence)
+        self.assertEqual(cadence.PUTS_PER_CYCLE, 96)
+
     def test_no_file_still_claims_a_flag_switch_before_a_worker_rollback(self):
         stale = []
         for rel in ("CHANGELOG.md", "scripts/v342_cadence.py", "scripts/v342_sec_seal.py", "scripts/v345_view_models.py", "cloud/test/v351-payload-contract.test.ts",
