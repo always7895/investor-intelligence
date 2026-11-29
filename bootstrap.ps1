@@ -50,7 +50,6 @@ function Assert-RequiredSourceFiles {
 
     $required = @(
         'README.md',
-        'README.zh-TW.md',
         'release-metadata.json',
         'requirements-ci.txt',
         'launcher\InvestorIntelligenceLauncher.cs',

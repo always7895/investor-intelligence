@@ -47,6 +47,14 @@ class FinalDistributionScriptTests(unittest.TestCase):
         self.assertIn("LINE/Cloudflare, IBKR, billing and automatic trading remain disabled", text)
         self.assertIn("UpgradeStaging", text)
 
+    def test_bootstrap_required_source_files_exist(self) -> None:
+        import re
+        block = re.search(r"\$required = @\((.*?)\n    \)", self._read("bootstrap.ps1"), re.S).group(1)
+        for name in re.findall(r"'([^']+)'", block):
+            if name == "release-metadata.json":   # written by the release build, not in the repo
+                continue
+            self.assertTrue((ROOT / name.replace("\\", "/")).is_file(), name)
+
     def test_portable_python_bootstrap_is_windows_powershell_51_compatible(self) -> None:
         text = self._read("scripts/bootstrap_portable_python.ps1")
         self.assertIn(
