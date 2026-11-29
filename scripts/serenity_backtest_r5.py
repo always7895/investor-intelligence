@@ -103,8 +103,9 @@ rev_due = rows5.rev_due   # the filing-calendar due day of the report four quart
 
 def outcome_values(rows: list[dict[str, Any]], outcome: str, treatment: str, cfg: dict[str, Any], last_price: str, run_on: str | None = None) -> dict[int, float]:
     """{row index: y}. A row is in the sample only when its whole horizon has elapsed for everyone (as-of + horizon <= `last_price`, the last price date of the run): a failure inside a
-    horizon that is still open must not enter early while its survivors cannot (R25 P2-01). The revenue outcome is read from a filing, not a price: a row is in the sample as soon as its forward report is
-    on file (a value) or after it is due (`rev_due`: fiscal slot + 365 days + the form's filing deadline, against `run_on`, default `last_price`: no value, counted as missing); nothing waits for a price date. Terminal inside the horizon: FAIL = -1.0 on the PRICE outcomes in PRIMARY only (a failed company has no revenue growth to score: REV4Q
+    horizon that is still open must not enter early while its survivors cannot (R25 P2-01). The revenue outcome is read from a filing, not a price: a row is in the sample once its forward report is on file
+    AND the report is due (`rev_due`: fiscal slot + 365 days + the form's filing deadline, against `run_on`, default `last_price`): every filer of a bucket enters on the same rule, fast or slow; a due and unfiled
+    report has no value and is counted as missing; nothing waits for a price date. Terminal inside the horizon: FAIL = -1.0 on the PRICE outcomes in PRIMARY only (a failed company has no revenue growth to score: REV4Q
     leaves it out and the receipt counts it), every other terminal class (and every terminal in SENSITIVITY) = no value. Price outcomes are the
     winsorised total return minus the equal-weight mean of the eligible rows of the same quarter bucket (that mean includes the -100 % names in PRIMARY)."""
     field, days = OUTCOMES[outcome]
@@ -114,8 +115,8 @@ def outcome_values(rows: list[dict[str, Any]], outcome: str, treatment: str, cfg
         if outcome != "REV4Q" and not row["elig"]:
             continue
         if outcome == "REV4Q":
-            if row.get(field) is None:
-                continue   # no forward report on file: due or not yet, there is no value (terminal_coverage counts the due ones)
+            if row.get(field) is None or rev_due(row, cfg) > (run_on or last_price):
+                continue   # no forward report on file (terminal_coverage counts the due ones), or not yet DUE: a report filed ahead of its deadline waits, so the newest bucket is not selected on filing speed (R28 P3-F)
         elif (date.fromisoformat(row["asof"]) + timedelta(days=days)).isoformat() > last_price:
             continue
         td = row.get("td")

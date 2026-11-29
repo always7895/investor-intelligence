@@ -238,8 +238,10 @@ class RevenueOutcomeTests(unittest.TestCase):
         self.assertEqual(bt5.rev_due({"asof": "2025-11-10"}, cfg), "2026-11-15")                                         # no `qe`: as-of - 40 d + 365 + 45
         pending = [{"cik": 1, "asof": "2025-11-05", "q": "2025-12-31", "elig": True, "qe": "2025-09-30", "ff": "10-Q", "rev": None, "r6": None, "tc": None, "td": None},       # due 2026-11-14, nothing filed
                    {"cik": 2, "asof": "2025-11-05", "q": "2025-12-31", "elig": True, "qe": "2025-09-30", "ff": "10-Q", "rev": 0.2, "r6": None, "tc": None, "td": None},       # filed early: a value, entered at once
-                   {"cik": 3, "asof": "2026-02-20", "q": "2026-03-31", "elig": True, "qe": "2025-12-31", "ff": "10-K", "rev": None, "r6": None, "tc": None, "td": None}]     # 10-K slot: not due yet
-        self.assertEqual(sorted(bt5.outcome_values(pending, "REV4Q", "PRIMARY", cfg, "2026-11-20", "2026-11-30")), [1])
+                   {"cik": 3, "asof": "2026-02-20", "q": "2026-03-31", "elig": True, "qe": "2025-12-31", "ff": "10-K", "rev": None, "r6": None, "tc": None, "td": None},    # 10-K slot: not due yet
+                   {"cik": 4, "asof": "2026-02-20", "q": "2026-03-31", "elig": True, "qe": "2025-12-31", "ff": "10-K", "rev": 0.5, "r6": None, "tc": None, "td": None}]      # filed ahead of its 2027-03-31 deadline
+        self.assertEqual(sorted(bt5.outcome_values(pending, "REV4Q", "PRIMARY", cfg, "2026-11-20", "2026-11-30")), [1])                  # R28 P3-F: row 4 has a value but is not due: it waits
+        self.assertEqual(sorted(bt5.outcome_values(pending, "REV4Q", "PRIMARY", cfg, "2026-11-20", "2027-03-31")), [1, 3])               # due on 2027-03-31: it enters
         self.assertEqual(bt5.terminal_coverage(pending, cfg, "2026-11-20", run_on="2026-11-30")["REV4Q"]["due_without_forward_report"], 1)   # row 3 is not counted: due 2027-03-31
 
     def test_r27_p2_e_a_research_run_has_enough_revenue_test_quarters_on_the_calendar_of_the_planned_run(self):
