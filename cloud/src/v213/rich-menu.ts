@@ -10,7 +10,6 @@ import { OPTIONS_MAX_AGE_DEFAULT_MS, optionsMaxAgeHoursText } from "./options-ma
 import { findUsIdentityConflict, parseIdentityRequest, resolveGlobalIdentity, type GlobalIdentityCatalog, type GlobalIdentityRecord } from "./global-identity";
 import { loadIdentityCatalogForQuery } from "./identity-shards";
 import { buildCoveredCallMessages, validateCoveredCallCycle } from "./covered-call";
-import { buildOptionsUxMessages } from "./v352-options-ux";
 import { admitPublicOption, OPTION_RIGHTS_NOT_ADMITTED_ZH, OptionRightsNotAdmittedError } from "./public-options-admission";
 import { pinPublicSnapshot } from "./public-snapshot";
 import { freshPotentialCompanyData, loadFreshMacroDocument } from "./macro-freshness";
@@ -52,7 +51,7 @@ import {
   optionsUnavailableReport,
 } from "./options-product";
 
-type Env = V213Top20Env & { V213_LINE_PRESENTATION?: string; V352_UX?: string };
+type Env = V213Top20Env & { V213_LINE_PRESENTATION?: string };
 
 /** Industry card and deep analysis travel inside the sealed TOP5 overview (the seal admits one macro
  * object); legacy per-industry keys are read only as a fallback. Invalid entries are ignored. */
@@ -692,7 +691,7 @@ export async function v213PublicLineAnswer(env: Env, query: ParsedQuery, answerO
             }
             let messages: LineOutboundMessage[];
             try {
-              messages = env.V352_UX === "1" && !isText ? buildOptionsUxMessages(detailed.quote!, label) : buildCoveredCallMessages(detailed.quote!, label, isText ? "text" : "flex");   // V352_UX: v3.5.2 card, default OFF
+              messages = buildCoveredCallMessages(detailed.quote!, label, isText ? "text" : "flex");
             } catch (error) {
               // Only the dedicated typed rights denial (the review window can close between the loader and the renderer) becomes the
               // truthful unavailable report; every other error still propagates and no older data is substituted.

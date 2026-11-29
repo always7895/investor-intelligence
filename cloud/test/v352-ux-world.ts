@@ -1,5 +1,5 @@
 // v3.5.2 UX phase A: a Top20 world for the redesigned cards. Tickers and SEC revenue are the real k013 fixture; EVERYTHING else is synthetic and marked:
-// quotes, 1-day change, estimates, metrics, the Chinese names (name_zh = [name, "MOCK"]) and every news event (text starts with "MOCK｜").
+// quotes, 1-day change, estimates, 成長潛力, the rule-set OOS figure, metrics, the Chinese names (name_zh = [name, "MOCK"]) and every news event (text starts with "MOCK｜").
 // Phase B data work: the news classifier (利多 / 利空 / 中性), the 1-day change and a batch loader for the 20 company cards.
 import { pinPublicSnapshot } from "../src/v213/public-snapshot";
 import { loadSealedCompanyViewModelFor, type V345CompanyCardViewModel, type V345Top20ViewModel } from "../src/v213/v345-view-models";
@@ -23,7 +23,8 @@ const SYN: Record<string, Syn> = {
 const REASON_ROWS = new Set(["SEI", "BE", "IREN"]);
 const news = (date: string, tag: UxEvent["tag"], text: string): UxEvent => ({ date, tag, text: `${MOCK}｜${text}`, src: `${MOCK} 新聞分類器` });
 const NEWS: Record<string, UxEvent[]> = {
-  MU: [news("2026-11-24", "利多", "HBM 供不應求，法說上修下季毛利率指引"), news("2026-11-20", "利空", "分析師下修 DRAM 現貨價預期"), news("2026-11-18", "中性", "財務長出席科技大會，重申資本支出計畫")],
+  MU: [news("2026-11-24", "利多", "HBM 供不應求，法說上修下季毛利率指引"), news("2026-11-20", "利空", "分析師下修 DRAM 現貨價預期"), news("2026-11-18", "中性", "財務長出席科技大會，重申資本支出計畫"),
+    { date: "2026-11-26", tag: "Serenity", text: `${MOCK}｜Serenity 公開文章再度提及記憶體缺貨`, src: `${MOCK} Serenity 公開檔` }],
   SNDK: [news("2026-11-25", "利多", "企業級 SSD 訂單增加，客戶預付款上升")], ALAB: [news("2026-11-22", "利空", "主要客戶延後新平台導入，營收認列遞延")],
   CRDO: [news("2026-11-23", "利多", "AEC 線纜新增雲端客戶")], AAOI: [news("2026-11-21", "利空", "公告增資，稀釋疑慮升高")], WDC: [news("2026-11-19", "中性", "董事會宣布股息不變")],
   AMD: [news("2026-11-26", "利多", "新一代加速器取得雲端客戶採用")], BE: [news("2026-11-24", "利多", "資料中心燃料電池訂單擴大")], IREN: [news("2026-11-25", "利空", "比特幣礦機折舊提列，毛利下滑")],
@@ -66,6 +67,6 @@ export async function uxWorld(): Promise<{ top20: V345Top20ViewModel; ux: UxCont
       estimate_ladders: ladders(row.ticker, i, base), ...(q ? { q } : {}), ...(DC[row.ticker] ? { dc: DC[row.ticker] } : {}) });
     cards[row.ticker] = card;
   }
-  const news2: Record<string, UxEvent[]> = NEWS;
-  return { top20, env, ux: { cards, news: news2, d1 }, shardOf: async t => (await loadSealedCompanyViewModelFor(view, t, NOW))! };
+  const potential = Object.fromEntries(top20.rows.map((r, i) => [r.ticker, { level: i < 6 ? "高" : i < 14 ? "中" : "低", trend: (["加速", "持平", "減速"] as const)[i % 3] }])) as UxContext["potential"];
+  return { top20, env, ux: { cards, news: NEWS, d1, potential, oos: { pct: 18.4, n: 64, mock: true } }, shardOf: async t => (await loadSealedCompanyViewModelFor(view, t, NOW))! };
 }
