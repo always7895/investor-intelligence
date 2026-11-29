@@ -1150,6 +1150,8 @@ def _collect_universe_prices(
         cap_seconds = rebuild_seconds if rebuild_seconds is not None else up.REBUILD_MAX_SECONDS
         if deadline is not None:
             cap_seconds = min(cap_seconds, max(0.0, deadline - clock_fn()))
+        if max_seconds is not None:   # one budget for the full-index refresh, the rebuild, the price fetches and the terminal lookups
+            cap_seconds = min(cap_seconds, max(0.0, max_seconds - (clock_fn() - started)))
         built = up.rebuild(lines_file.read_bytes(), base_dir / "ciks", (Path(pit_dir).resolve() if pit_dir is not None else base_dir.parent / "sec_pit"), today, historical=sec_full_index.load_cached(fi_dir, today),
                            sic={int(k): r.get("s") for k, r in records.items()}, last_tickers=last_tickers, names={int(k): r.get("n", "") for k, r in records.items()},
                            cohort_tickers=cohort, top_ciks=[r["c"] for r in t11.ranked(records)[:up.TOP_N]], cap=candidate_cap, max_seconds=cap_seconds, clock_fn=clock_fn)
@@ -1168,7 +1170,6 @@ def _collect_universe_prices(
     tickers = sorted(t for m in members for t in m["lines"])
     todo = up.plan(members, names, today)
     bars_dir = cache_path(runtime, "universe_prices").parent / "bars"
-    started = clock_fn()
 
     def ended_lookups() -> list[dict[str, Any]]:
         """The members whose price ended (or that are backtest-only) and whose terminal reason is missing (see universe_prices.needs_terminal)."""

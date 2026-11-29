@@ -183,6 +183,28 @@ class CollectorJobTests(unittest.TestCase):
         nxt.assert_called_once()                                                                         # sec_universe, behind it in the order, still ran
         self.assertEqual([r["status"] for r in out["results"]], ["FAILED_SOURCE", "OK"])
 
+    def test_rebuild_prices_and_lookups_share_one_wall_clock_budget(self):
+        from unittest import mock
+        now = [0.0]
+        real_rebuild = up.rebuild
+
+        def slow_rebuild(*a, **kw):
+            now[0] += 40.0                                                                              # the rebuild spends 40 s of the 100
+            return real_rebuild(*a, **kw)
+
+        fetch = self.fetch
+
+        def slow_fetch(url):
+            now[0] += 30.0
+            return fetch(url)
+
+        self.fetch = slow_fetch
+        with mock.patch.object(up, "rebuild", side_effect=slow_rebuild):
+            res = self.job(max_seconds=100.0, clock_fn=lambda: now[0], max_names=400)
+        self.assertEqual(res["processed"], 2)                                                           # 40 + 30 + 30 = 100: nothing starts after the shared budget
+        self.assertEqual(res["terminal_lookups"], 0)                                                    # and the lookups behind the fetches get no time either
+        self.assertLessEqual(now[0], 100.0)
+
     def test_registered_before_the_resumable_sec_universe_job_and_dispatched(self):
         order = offslot.COLLECTOR_ORDER
         self.assertLess(order.index("universe_prices"), order.index("sec_universe"))
