@@ -10,6 +10,7 @@ import tempfile
 import unittest
 import urllib.error
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import unquote
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,6 +125,21 @@ class ResearchUniverseTests(unittest.TestCase):
         n = len(self.sec_log)
         self.run_it()
         self.assertEqual(len([u for u in self.sec_log[n:] if "submissions" in u or "companyfacts" in u]), 0)
+
+    def test_the_research_stage_selector_runs_only_the_sec_side_or_only_the_price_side(self):
+        yahoo: list[str] = []
+        sec_only = up.run_research(self.root, NOW, 10, fetch_fn=lambda u: yahoo.append(u) or (b"{}", "x"), sleep_fn=lambda s: None, universe=True, stage="universe", sec_fetch=self.sec, sec_limiter=self.limiter())
+        self.assertEqual((sec_only["status"], yahoo), ("OK", []))                                   # no Yahoo request, the status is the status of stage 1
+        self.assertTrue(any("submissions" in u for u in self.sec_log))
+        n = len(self.sec_log)
+
+        def fetch(url):
+            yahoo.append(url)
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        prices = up.run_research(self.root, NOW, 10, fetch_fn=fetch, sleep_fn=lambda s: None, universe=True, stage="prices", sec_fetch=self.sec, sec_limiter=self.limiter())
+        self.assertEqual(len(self.sec_log), n)                                                      # no SEC request in the price stage
+        self.assertEqual(sorted(unquote(u.split("/chart/")[1].split("?")[0]) for u in yahoo), ["AAA", "DEAD", "QQQ", "SOXX"])   # the collector member, the research member with a ticker, the benchmarks
+        self.assertEqual(prices["status"], "OK")
 
     def test_r29_p3_h_a_look_entry_of_an_older_schema_is_asked_again(self):
         self.run_it()

@@ -462,7 +462,8 @@ def run_research_universe(root: Path, now: datetime, years: int, *, sec_fetch: C
 
 
 def run_research(root: Path, now: datetime, years: int, *, fetch_fn: t05.FetchFn | None = None, min_interval: float = 0.6, max_names: int | None = None, max_seconds: float | None = None,
-                 sleep_fn: Callable[[float], None] = time.sleep, universe: bool = False, sec_fetch: Callable[[str], bytes] | None = None, sec_limiter: Any = None) -> dict[str, Any]:
+                 sleep_fn: Callable[[float], None] = time.sleep, universe: bool = False, sec_fetch: Callable[[str], bytes] | None = None, sec_limiter: Any = None,
+                 stage: str = "both") -> dict[str, Any]:
     """The research run: (with `universe`) stage 1 the research-only backtest members and their SEC lookups over a full-index of `years` x 4 quarters, then the price backfill for the lines of the
     current universe_prices state (every member line, backtest-only ones included), the research-only members' tickers and the benchmarks, behind the same price rights gate."""
     import v345_collect as offslot
@@ -474,8 +475,11 @@ def run_research(root: Path, now: datetime, years: int, *, fetch_fn: t05.FetchFn
     if not members:
         return {"status": "NO_UNIVERSE_STATE"}
     stage1: dict[str, Any] | None = None
-    if universe:
+    if universe and stage in ("both", "universe"):
         stage1 = run_research_universe(runtime, now, years, sec_fetch=sec_fetch, limiter=sec_limiter, max_names=max_names, max_seconds=max_seconds)
+        if stage == "universe":
+            return stage1   # SEC only: the status of stage 1 is the status of the run
+    if universe:
         try:
             members = members + json.loads((research_dir(runtime) / "universe.json").read_text(encoding="utf-8"))["members"]
         except (OSError, ValueError, KeyError):
@@ -610,11 +614,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache-dir", type=Path, default=None, help="companyfacts cache dir (read only here); default <runtime parent>/Cache/sec_companyfacts")
     parser.add_argument("--lines-dir", type=Path, default=None, help="where company_tickers_exchange.json is read and refreshed; default: the cache dir")
     parser.add_argument("--pit-dir", type=Path, default=None, help="the PIT store (written by the catch-up); default <cache dir>/../sec_pit")
+    parser.add_argument("--research-stage", choices=("both", "universe", "prices"), default="both", help="research mode: universe = SEC only (full-index, research members, their lookups), prices = Yahoo only (the members' lines are read from the saved universe), both = one after the other")
     parser.add_argument("--research-skip-universe", action="store_true", help="research mode: price backfill only, without the research full-index / backtest members / SEC lookups")
     parser.add_argument("--research-years", type=int, default=None, help="research mode: fetch up to this many years (4-15) of daily history per line into data/cache/universe_prices_research (never read by the collector); --limit / --max-seconds bound a run")
     args = parser.parse_args(argv)
     if args.research_years is not None:
-        res = run_research(args.root, datetime.now(timezone.utc), args.research_years, min_interval=args.min_interval, max_names=args.limit, max_seconds=args.max_seconds, universe=not args.research_skip_universe)
+        res = run_research(args.root, datetime.now(timezone.utc), args.research_years, min_interval=args.min_interval, max_names=args.limit, max_seconds=args.max_seconds, universe=not args.research_skip_universe, stage=args.research_stage)
         print(json.dumps(res, sort_keys=True, separators=(",", ":")))
         return 0 if res.get("status") in ("OK", "PARTIAL") else 1
     import v345_collect as offslot
