@@ -37,7 +37,7 @@ const REASON_ZH: Record<string, string> = {
   NO_EQUITY: "缺股東權益", INVESTED_CAPITAL_NONPOSITIVE: "投入資本不為正", EQUITY_NONPOSITIVE: "股東權益不為正", NO_NET_INCOME_TTM: "缺近四季淨利",
   NO_LIABILITIES: "缺負債科目", ASSETS_NONPOSITIVE: "資產不為正", NO_DA_TTM: "缺折舊攤銷", EBITDA_NONPOSITIVE: "EBITDA 不為正", NO_CFO_TTM: "缺營業現金流",
   NO_CAPEX_TAG: "缺資本支出科目", TTM_PERIOD_MISMATCH: "各組成項目的期間不同期", NO_REVENUE_TTM: "缺近四季營收", REVENUE_HISTORY_UNDER_2Y: "營收歷史不足兩年", REVENUE_FY_STALE: "最近一個完整會計年度已過舊", REVENUE_NONPOSITIVE: "營收不為正",
-  NO_PRICE_ROW: "無股價資料", NO_GROSS_PROFIT_TTM: "缺毛利科目", NO_QUOTE: "無報價", PRICE_HISTORY_UNDER_2Y: "股價歷史不足兩年",
+  NO_PRICE_ROW: "無股價資料", NO_GROSS_PROFIT_TTM: "缺毛利科目", GM_OUT_OF_RANGE: "毛利率超出可顯示範圍", NO_QUOTE: "無報價", PRICE_HISTORY_UNDER_2Y: "股價歷史不足兩年",
   DISTRIBUTION_IN_WINDOW: "兩年內有配發，年化報酬未還原", TWO_YEAR_RETURN_BELOW_MINUS_100: "兩年跌幅達 100%", NO_PREPAYMENTS: "無預收款科目", METRIC_ERROR: "計算失敗",
 };
 /** The reason as Chinese text; an unknown code prints a generic phrase, never the code. */

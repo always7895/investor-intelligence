@@ -73,6 +73,7 @@ export function eventsFromDeep(dc: V349Deep | undefined): UxEvent[] {
   for (const [filed, sentence, amount, customer, p] of dc?.on ?? []) out.push({ date: filed, tag: "訂單", text: sentence, url: EDGAR + p,
     src: `SEC 8-K ${filed}${amount === null ? "" : `｜${amt(amount, "USD")}`}${customer === null ? "" : `｜${customerLabel(sentence, customer)} ${customer}`}` });
   for (const [filed, item, p] of dc?.k8 ?? []) out.push({ date: filed, tag: K8_ITEMS[item]!.tag, text: `8-K 項目 ${item}｜${K8_ITEMS[item]!.zh}`, url: EDGAR + p, src: `SEC 8-K ${filed}` });
+  // the radar heat has no SEC link by design: it is a count and a date, not a document (the contract: every event has a date and a source; every SEC document has its link)
   if (dc?.hm) out.push({ date: dc.hm[0], tag: "中性", text: `新聞熱度：${dc.hm[1]} 則、${dc.hm[2]} 個來源${dc.hm[3] ? "（含 8-K）" : ""}`, src: "新聞雷達（只計數，不含標題）" });
   for (const [form, filed, p] of dc?.ma ?? []) out.push({ date: filed, tag: "併購", text: `${form} 申報（申報不等於交易成立）`, url: EDGAR + p, src: `SEC ${form} ${filed}` });
   if (dc?.atm?.p) { const [filed, p, atm, cap] = dc.atm.p; out.push({ date: filed, tag: "ATM", url: EDGAR + p, text: atm ? `424B5 含 ATM 增資計畫${cap === null ? "（規模未載明）" : `，規模 ${amt(cap, "USD")}`}` : "424B5 增發（非 ATM）", src: `SEC 424B5 ${filed}` }); }
@@ -137,7 +138,7 @@ function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel 
   const px = lad?.px.v ? { base: lad.px.h12![1], low: lad.px.h12![0], high: lad.px.h12![2], method: method(lad.px.v) }
     : est?.px ? { base: est.px[1], low: null, high: null, method: method(est.px[0]) } : null;
   const rev = rp ? { amt: amt(rp.m12!, rp.ccy!), g12: rp.g12 ?? null, method: rp.label ?? REV_NOTE[rp.lv!] ?? "" }
-    : est?.rev ? { amt: amt(est.rev[2], est.rev[1]), g12: est.rev[3] ?? null, method: REV_NOTE[est.rev[0]] ?? "" } : null;   // the row carries the ladder's own g12: the same figure as the company card
+    : est?.rev ? { amt: amt(est.rev[2], est.rev[1]), g12: est.rg ?? null, method: REV_NOTE[est.rev[0]] ?? "" } : null;   // the row carries the ladder's own g12: the same figure as the company card
   const ord = op ? { amt: amt(op.m12!, op.ccy!), note: ORD_NOTE[op.lv!] ?? "" } : est?.ord ? { amt: amt(est.ord[2], est.ord[1]), note: ORD_NOTE[est.ord[0]] ?? "" } : null;
   const deepEvents = [...(ux.news?.[ticker] ?? []), ...eventsFromDeep(card?.dc)];
   const allEvents = [...deepEvents, ...(card?.dc ? [] : eventsFromMarkers(row?.bd, deepEvents))];
@@ -250,7 +251,7 @@ function headBubble(vm: V345Top20ViewModel, ux: UxContext): unknown {
     ], { ...headerStyle, spacing: "sm", paddingAll: "lg" }),
     body: uiBox([
       ...(o ? [
-        uiBox([uiText(`規則組樣本外回測年化（${o.n} 期）`, "sm", T.ink, { weight: "bold" }), uiText("規則組在樣本外的回測年化報酬；整份榜單只列這一次", "xxs", T.subtle, { wrap: true })], { spacing: "xs" }),
+        uiBox([uiText(`規則組樣本外回測年化（${o.n} 期）`, "sm", T.ink, { weight: "bold" }), uiText("通過檢定的規則，通過組相對未通過組的 12M 超額報酬，樣本外平均；整份榜單只列這一次", "xxs", T.subtle, { wrap: true })], { spacing: "xs" }),
         uiBox([uiText(v!, "3xl", signColor(v!), { weight: "bold" })], { layout: "horizontal", spacing: "md", alignItems: "center" }),
       ] : [uiText("規則組回測進行中", "xs", T.subtle)]),   // no r5 receipt yet: one grey line, no number
       { type: "separator", color: T.border },

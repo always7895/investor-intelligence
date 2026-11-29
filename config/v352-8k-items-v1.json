@@ -1,6 +1,6 @@
 {
  "schema": "v352-8k-items-v1",
- "note": "8-K item -> tag and Chinese label. A tag is the structural meaning of the item (a termination, impairment, listing notice or restatement is bad news; a results release, an agreement and an officer change are neutral until a figure says more); nothing is inferred from the text.",
+ "note": "8-K item -> tag and Chinese label. Master decision: only 4.02 (restatement), 3.01 (listing notice) and 2.06 (impairment) are 利空; every other item is 中性 until a figure says more. Nothing is inferred from the text, and no 利多 is ever inferred from an item code.",
  "window_days": 45,
  "max_per_name": 3,
  "items": {
@@ -9,7 +9,7 @@
    "zh": "簽訂重大協議"
   },
   "1.02": {
-   "tag": "利空",
+   "tag": "中性",
    "zh": "重大協議終止"
   },
   "2.02": {
@@ -17,7 +17,7 @@
    "zh": "財報發布"
   },
   "2.05": {
-   "tag": "利空",
+   "tag": "中性",
    "zh": "重組或離職成本"
   },
   "2.06": {

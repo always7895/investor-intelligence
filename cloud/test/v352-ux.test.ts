@@ -444,7 +444,7 @@ describe("phase B: real data behind the flag", () => {
     const { world351 } = await import("./v352-world");
     const base = (await world351()).top20;
     const est: Record<string, unknown> = {}, rowMx: Record<string, unknown> = {};
-    base.rows.forEach((r, i) => { est[r.ticker] = { rev: [3, "USD", 1.2e9, 20 + i], ord: null, px: ["QUOTED", 10] }; rowMx[r.ticker] = { r2: 40 + i }; });
+    base.rows.forEach((r, i) => { est[r.ticker] = { rev: [3, "USD", 1.2e9], ord: null, px: ["QUOTED", 10], rg: 20 + i }; rowMx[r.ticker] = { r2: 40 + i }; });
     return sealedEnvWithViewModels({ extra: { est, rowMx, split: true, ...extra } as any });
   };
   const ask = async (env: any, q: string) => { const { v342SecLineAnswer } = await import("../src/v213/v342-sec-growth"); return v342SecLineAnswer({ ...env, V352_UX: "1" } as any, { normalized: q, raw: q } as any) as Promise<any[]>; };
@@ -460,11 +460,14 @@ describe("phase B: real data behind the flag", () => {
     expect(t1.join("|")).not.toContain("增速未提供");
     const view = (await pinPublicSnapshot(env)) as any;
     const raw = JSON.parse(await view.text(["v213:vm:top20:v1"]));
-    raw.rows[0].est.rev = [3, "USD", 1.2e9];   // an older seal: no growth
-    raw.rows[1].est.rev = [3, "USD", 1.2e9, "x"];   // a bad growth: the whole row estimate is dropped, never fatal
+    delete raw.rows[0].est.rg;   // an older seal: no growth
+    raw.rows[1].est.rg = "x";   // a bad growth: only the growth is dropped, the row keeps its estimate
     const vm = parseV345Top20ViewModel(raw, await sha256Hex(await view.text(["v213:top20-report:latest"])), Date.parse("2026-11-27T01:05:00Z"))!;
-    expect(vm.rows[0]!.est!.rev).toEqual([3, "USD", 1.2e9]);
-    expect(vm.rows[1]!.est).toBeUndefined();
+    expect(vm.rows[0]!.est!.rg).toBeUndefined();
+    expect(vm.rows[1]!.est!.rev).toEqual([3, "USD", 1.2e9]);
+    expect(vm.rows[1]!.est!.rg).toBeUndefined();
+    raw.rows[2].est.rev = [3, "USD", 1.2e9, 20];   // a four-element revenue tuple is NOT a shape of any reader: the whole row estimate goes
+    expect(parseV345Top20ViewModel(raw, await sha256Hex(await view.text(["v213:top20-report:latest"])), Date.parse("2026-11-27T01:05:00Z"))!.rows[2]!.est).toBeUndefined();
     const same = nodes(await ask(env, "Top20 公司 MU"), n => n.type === "bubble");
     expect(texts(same[0]!).join("|")).toContain("+20.0%");   // the deep card shows the same growth through the same row
   });
@@ -501,6 +504,11 @@ describe("phase B: real data behind the flag", () => {
     expect(nodes(rows, n => n.action?.type === "uri").every(n => n.action.uri.startsWith("https://www.sec.gov/Archives/edgar/data/"))).toBe(true);
     expect(nodes(rows, n => n.action?.type === "uri").length).toBe(3);   // every 8-K row links its filing; the heat has no link (a count, not a document)
     expect(t).not.toMatch(/MOCK|利多/);
+  });
+
+  it("B3: the 8-K item table is pinned: only 4.02, 3.01 and 2.06 are 利空, every other item is 中性, and no item is 利多", async () => {
+    const { K8_ITEMS } = await import("../src/v213/v349-deep");
+    expect(Object.fromEntries(Object.entries(K8_ITEMS).map(([k, v]) => [k, v.tag]))).toEqual({ "1.01": "中性", "1.02": "中性", "2.02": "中性", "2.05": "中性", "2.06": "利空", "3.01": "利空", "4.02": "利空", "5.02": "中性" });
   });
 
   it("B3: the Top20 card shows one event only when one exists: a sealed restatement beats results; no event, no row", async () => {

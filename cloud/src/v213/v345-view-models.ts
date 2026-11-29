@@ -82,8 +82,10 @@ export interface V345Top20ViewModelRow {
 export interface V345Quote { p: number; c: string; d: string; mc?: number; r6?: number; r1?: number }
 
 export interface Top20Estimate {
-  /** [level, ccy, 12M amount, 12M growth %]: the growth is the ladder's own g12 (the figure the company card shows); absent on a seal without it. */
-  rev: [number, string, number] | [number, string, number, number] | null; ord: [number, string, number] | null; px: ["QUOTED" | "無報價情境", number] | null;
+  rev: [number, string, number] | null; ord: [number, string, number] | null; px: ["QUOTED" | "無報價情境", number] | null;
+  /** v3.5.2: the revenue ladder's own g12 (percent), the figure the company card shows. A key of its own, NOT a fourth element of `rev`: the v3.5.1 reader drops a row estimate whose `rev`
+   * is not exactly three elements, but ignores a key it does not know (tests/v352-old-worker-contract). Absent on an older seal. */
+  rg?: number;
 }
 
 /** v3.5.2 (B4): the r5 receipt's Top20 display block: the rule set's out-of-sample annualised return [pct, periods] and the potential [level, trend] per name. Absent until the receipt exists. */
@@ -273,6 +275,7 @@ export function parseV345Top20ViewModel(
     ) return null;
     // an invalid estimate is dropped, never fatal: the sealed SEC row stays readable
     if (row.est !== undefined && !validTop20Est(row.est)) delete row.est;
+    else if (isObj(row.est) && row.est.rg !== undefined && !(isFiniteNum(row.est.rg) && Math.abs(row.est.rg) < 100_000)) delete row.est.rg;   // a bad growth costs only itself
     cleanQuote(row);
     cleanBadges(row);
     cleanRowMx(row);
@@ -285,7 +288,7 @@ export function parseV345Top20ViewModel(
   return input as unknown as V345Top20ViewModel;
 }
 
-const validAmt = (t: unknown, growth = false) => t === null || (Array.isArray(t) && (t.length === 3 || (growth && t.length === 4 && isFiniteNum(t[3]) && t[3] > -100 && t[3] < 100_000)) && Number.isSafeInteger(t[0]) && t[0] >= 1 && t[0] <= 5
+const validAmt = (t: unknown) => t === null || (Array.isArray(t) && t.length === 3 && Number.isSafeInteger(t[0]) && t[0] >= 1 && t[0] <= 5
   && typeof t[1] === "string" && /^[A-Z]{3}$/.test(t[1]) && isFiniteNum(t[2]) && t[2] > 0);
 const LEVELS = ["高", "中", "低"], TRENDS = ["加速", "持平", "減速"];
 /** Keeps the valid halves of the r5 block (oos, pot), drops the invalid ones; false = nothing valid is left. */
@@ -301,7 +304,7 @@ function cleanR5(holder: { r5?: unknown }): boolean {
   for (const k of Object.keys(r)) if (k !== "oos" && k !== "pot") delete r[k];
   return r.oos !== undefined || r.pot !== undefined;
 }
-const validTop20Est = (e: unknown) => isObj(e) && validAmt(e.rev, true) && validAmt(e.ord)
+const validTop20Est = (e: unknown) => isObj(e) && validAmt(e.rev) && validAmt(e.ord)
   && (e.px === null || (Array.isArray(e.px) && e.px.length === 2 && (e.px[0] === "QUOTED" || e.px[0] === "無報價情境") && isFiniteNum(e.px[1]) && e.px[1] > -100 && e.px[1] < 100_000));
 
 export function parseV345CompanyViewModel(
@@ -450,7 +453,7 @@ const REV_TAG = ["", "財測", "共識", "趨勢", "歷史年增", "同層中位
 const ORD_TAG = ["", "RPO", "公司指引", "同層RPO", ORDER_FLOOR_LABEL, ORDER_DEMAND_LABEL];
 /** The one compact Top20 row line: 12M revenue and order estimates with their method tags and the base 12M price growth (percent only). */
 export function top20EstimateLine(e: Top20Estimate): string {
-  const part = (t: readonly [number, string, number, ...number[]] | null, tags: string[]) => t ? `${amt(t[2], t[1])}（${tags[t[0]]}）` : "無預估";
+  const part = (t: readonly [number, string, number] | null, tags: string[]) => t ? `${amt(t[2], t[1])}（${tags[t[0]]}）` : "無預估";
   const px = e.px ? `${pctS(e.px[1])}（${e.px[0] === "QUOTED" ? "P/S中位" : "固定倍數"}）` : "無預估";
   return `12M預估｜營收 ${part(e.rev, REV_TAG)}｜訂單 ${part(e.ord, ORD_TAG)}｜股價成長 ${px}`;
 }

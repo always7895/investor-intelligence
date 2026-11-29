@@ -32,13 +32,16 @@ def recent(rows):
 
 
 class RowEstimateGrowth(unittest.TestCase):
-    def test_the_row_carries_the_ladders_own_g12_and_nothing_else_changes(self):
+    def test_the_growth_is_its_own_key_and_every_old_shape_is_unchanged(self):
         block = {"rev": {"lv": 3, "ccy": "USD", "m12": 1.2e9, "g12": 12.345}, "ord": {"lv": 2, "ccy": "USD", "m12": 5e8}, "px": {"v": "QUOTED", "h12": [-1, 18, 30]}}
-        self.assertEqual(vm.compact_estimate(block), {"rev": [3, "USD", 1.2e9, 12.3], "ord": [2, "USD", 5e8], "px": ["QUOTED", 18]})
-        for g in (None, float("nan"), True, "12"):   # a ladder without a usable growth keeps the old three-element form
-            self.assertEqual(vm.compact_estimate({**block, "rev": {**block["rev"], "g12": g}})["rev"], [3, "USD", 1.2e9], g)
-        self.assertEqual(vm.compact_estimate({**block, "rev": {"lv": 3, "ccy": "USD", "m12": 1.0}})["rev"], [3, "USD", 1.0])
-        self.assertIsNone(vm.compact_estimate({**block, "rev": {"lv": None}})["rev"])
+        got = vm.compact_estimate(block)
+        self.assertEqual(got, {"rev": [3, "USD", 1.2e9], "ord": [2, "USD", 5e8], "px": ["QUOTED", 18], "rg": 12.345})   # rev stays a 3-tuple (the v3.5.1 validator needs exactly 3); rg as the ladder has it
+        self.assertEqual(len(got["rev"]), 3)
+        for g in (None, float("nan"), True, "12", 1e9):   # a ladder without a usable growth gives no rg at all
+            self.assertNotIn("rg", vm.compact_estimate({**block, "rev": {**block["rev"], "g12": g}}), g)
+        self.assertNotIn("rg", vm.compact_estimate({**block, "rev": {"lv": 3, "ccy": "USD", "m12": 1.0}}))
+        self.assertIsNone(vm.compact_estimate({**block, "rev": {"lv": None, "g12": 5}})["rev"])
+        self.assertNotIn("rg", vm.compact_estimate({**block, "rev": {"lv": None, "g12": 5}}))   # no estimate, no growth
 
 
 class GrossMargin(unittest.TestCase):
@@ -63,6 +66,12 @@ class GrossMargin(unittest.TestCase):
         mismatch = flows(**{self.GP: {("2025-04-01", "2026-03-31"): 700.0}})
         self.assertEqual(m.compute(facts(mismatch, STOCKS), None, M_TODAY)["gm"], "NO_GROSS_PROFIT_TTM")
 
+    def test_an_extreme_margin_is_a_named_reason_not_a_cell_the_worker_would_drop(self):
+        tiny = flows(**{self.GP: {self.FY25: -2.0e5, self.YTD26: -1.6e5, self.YTD25: -1.2e5}})   # gross loss 200000 on revenue 1640 = about -12195 %
+        self.assertEqual(m.compute(facts(tiny, STOCKS), None, M_TODAY)["gm"], "GM_OUT_OF_RANGE")
+        edge = flows(**{self.GP: {self.FY25: 1639.0, self.YTD26: 1640.0, self.YTD25: 1640.0}})   # gross profit about 100 % of revenue: fine
+        self.assertEqual(m.compute(facts(edge, STOCKS), None, M_TODAY)["gm"][0], round((1639 + 1640 - 1640) / 1640 * 100, 1))
+
     def test_the_sealed_row_form_does_not_carry_it(self):
         self.assertNotIn("gm", vm.ROW_METRICS)
 
@@ -70,7 +79,8 @@ class GrossMargin(unittest.TestCase):
 class EightKItems(unittest.TestCase):
     def test_the_table_is_the_plan_list_and_only_bad_news_items_are_tagged_bad(self):
         self.assertEqual(set(CFG["items"]), {"1.01", "1.02", "2.02", "2.05", "2.06", "3.01", "4.02", "5.02"})
-        self.assertEqual({k for k, v in CFG["items"].items() if v["tag"] == "利空"}, {"1.02", "2.05", "2.06", "3.01", "4.02"})
+        self.assertEqual({k: v["tag"] for k, v in CFG["items"].items()},   # master decision: the full table is pinned
+                         {"1.01": "中性", "1.02": "中性", "2.02": "中性", "2.05": "中性", "2.06": "利空", "3.01": "利空", "4.02": "利空", "5.02": "中性"})
         self.assertEqual({v["tag"] for v in CFG["items"].values()} - {"利空", "中性"}, set())   # no 利多 is inferred from an item code
         self.assertTrue(all(v["zh"] for v in CFG["items"].values()))
 
@@ -85,6 +95,20 @@ class EightKItems(unittest.TestCase):
         self.assertEqual(t12.k8_events(recent([("8-K", "2026-11-20", "0000000001-26-000060", "k.htm", "")]), 5, TODAY), [])
         self.assertEqual(t12.k8_events({}, 5, TODAY), [])
         self.assertEqual(len(t12.k8_events(recent([("8-K", "2026-11-2%d" % d, "0000000001-26-00007%d" % d, "k.htm", "1.01,1.02,2.02") for d in range(1, 6)]), 5, TODAY)), 3)   # the per-name cap
+
+    def test_the_cap_never_crowds_out_bad_news_and_an_amendment_counts(self):
+        rows = recent([("8-K", "2026-11-01", "0000000001-26-000010", "r.htm", "4.02"),   # an old restatement ...
+                       ("8-K", "2026-11-20", "0000000001-26-000011", "a.htm", "5.02"), ("8-K", "2026-11-21", "0000000001-26-000012", "b.htm", "5.02"),
+                       ("8-K", "2026-11-22", "0000000001-26-000013", "c.htm", "2.02"), ("8-K", "2026-11-23", "0000000001-26-000014", "d.htm", "2.02"),   # ... under four newer neutral rows
+                       ("8-K/A", "2026-11-24", "0000000001-26-000015", "e.htm", "3.01")])   # an amended listing notice
+        got = t12.k8_events(rows, 5, TODAY)
+        self.assertEqual(len(got), 3)
+        self.assertEqual({r[1] for r in got}, {"4.02", "3.01", "2.02"})   # the bad-news items first, then the newest neutral one
+        self.assertEqual(got[0][:2], ["2026-11-24", "3.01"])   # shown newest first
+        self.assertIn(["2026-11-01", "4.02", "5/000000000126000010/r.htm"], got)
+        same_day = recent([("8-K", "2026-11-20", "0000000001-26-000020", "o.htm", "4.02"), ("8-K/A", "2026-11-20", "0000000001-26-000021", "oa.htm", "4.02")])
+        self.assertEqual(len(t12.k8_events(same_day, 5, TODAY)), 1)   # the amendment of the same day reports the same item once
+        self.assertEqual(t12.k8_events(recent([("8-K/A", "2026-11-20", "0000000001-26-000022", "oa.htm", "4.02")]), 5, TODAY)[0][1], "4.02")
 
     def test_the_record_carries_k8_and_the_seal_block_passes_it_on_unchanged(self):
         rec = t12.company_record(recent([("8-K", "2026-11-20", "0000000001-26-000060", "k.htm", "2.02")]), 5, TODAY, None)
@@ -111,6 +135,11 @@ class RadarHeat(unittest.TestCase):
         old = [{**heat[0], "last_seen": "2026-11-01T20:00:00Z"}]
         self.assertEqual(blocks.radar_heat(self.runtime(old), NOW), {})   # a week-old heat is not shown
 
+    def test_one_malformed_row_loses_only_itself(self):
+        good = {"cik": 5, "mentions": 6, "sources": ["a", "b"], "n_sources": 2, "eight_k": False, "gate_ok": True, "last_seen": "2026-11-27T20:00:00Z"}
+        bad = [{**good, "cik": 6, "mentions": "many"}, {**good, "cik": 6, "n_sources": None}, "junk", {"cik": "x"}]
+        self.assertEqual(blocks.radar_heat(self.runtime(bad + [good]), NOW), {"MU": ["2026-11-27", 6, 2, 0]})
+
     def test_no_text_can_reach_the_seal_and_no_cache_gives_nothing(self):
         heat = [{"cik": 5, "mentions": 2, "sources": ["sec_8k"], "n_sources": 1, "eight_k": True, "gate_ok": True, "last_seen": "2026-11-27T20:00:00Z", "headline": "SECRET HEADLINE"}]
         got = blocks.radar_heat(self.runtime(heat), NOW)
@@ -121,31 +150,60 @@ class RadarHeat(unittest.TestCase):
             self.assertEqual(blocks.deep_cards(Path(tmp), NOW, ["MU"]), {})
 
 
-class R5Display(unittest.TestCase):
-    OK = {"schema": "serenity-r5-receipt-v1", "top20_display": {"oos": {"annualised_excess_pct": 12.34, "periods": 36}, "potential": {"MU": ["高", "加速"], "zz": ["中", "持平"], "BAD": ["極高", "加速"]}}}
+def real_receipt(kept: bool = True) -> dict:
+    """A receipt written by scripts/serenity_backtest_r5.py itself on its own synthetic test rows (survivors only = R01 is KEPT; the default sample keeps nothing)."""
+    import serenity_backtest_r5 as bt5
+    import test_v351_serenity_r5 as t5
+    return bt5.build_receipt(t5.synthetic_rows(survivors_only=kept), t5.VerdictTests().cfg(), {}, "2099-12-31", "x", t5.FAR)
 
-    def test_state_one_there_is_no_receipt_so_nothing_is_sealed(self):
+
+class R5Display(unittest.TestCase):
+    def test_state_one_no_receipt_or_no_kept_evidence_shows_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIsNone(r5.display(Path(tmp)))
         self.assertIsNone(r5.display(ROOT))   # the repository holds no r5 receipt yet
-        for bad in ({}, {"schema": "serenity-r5-receipt-v1"}, {"schema": "other", "top20_display": {"oos": {"annualised_excess_pct": 1, "periods": 3}}}, {"schema": "serenity-r5-receipt-v1", "top20_display": "x"}):
+        none_kept = real_receipt(kept=False)
+        self.assertEqual(none_kept["kept"], [])
+        self.assertIsNone(r5.display(ROOT, receipt=none_kept))   # a real receipt whose rules are all DROPPED / UNVALIDATED: no number
+        for bad in ({}, {"schema": "other"}, {"schema": "serenity-r5-receipt-v1"}, {"schema": "serenity-r5-receipt-v1", "kept": ["R01_REV_GROWTH_20"]}, {"top20_display": {"oos": {"annualised_excess_pct": 5, "periods": 9}}}):
             self.assertIsNone(r5.display(ROOT, receipt=bad), bad)
 
-    def test_state_two_the_receipt_gives_the_cover_figure_and_the_pills_and_every_half_is_checked(self):
-        got = r5.display(ROOT, receipt=self.OK)
-        self.assertEqual(got, {"oos": [12.3, 36], "pot": {"MU": ["高", "加速"], "ZZ": ["中", "持平"]}})   # the invalid level is dropped, the key is upper-cased
-        self.assertEqual(r5.display(ROOT, receipt=self.OK, tickers={"MU"}), {"oos": [12.3, 36], "pot": {"MU": ["高", "加速"]}})
-        half = {"schema": "serenity-r5-receipt-v1", "top20_display": {"oos": {"annualised_excess_pct": float("nan"), "periods": 36}, "potential": {"MU": ["低", "減速"]}}}
-        self.assertEqual(r5.display(ROOT, receipt=half), {"pot": {"MU": ["低", "減速"]}})
-        for periods in (0, True, 1.5, 10_001):
-            self.assertIsNone(r5.display(ROOT, receipt={"schema": "serenity-r5-receipt-v1", "top20_display": {"oos": {"annualised_excess_pct": 5, "periods": periods}}}), periods)
+    def test_state_two_the_real_receipt_gives_the_cover_figure_from_its_own_fields(self):
+        receipt = real_receipt()
+        self.assertEqual(receipt["kept"], ["R01_REV_GROWTH_20"])
+        test = receipt["backtest"]["rules"]["R01_REV_GROWTH_20"]["outcomes"]["EXC12M"]["PRIMARY"]["test"]
+        got = r5.display(ROOT, receipt=receipt)
+        self.assertEqual(got, {"oos": [round(test["mean_spread"] * 100, 1), test["quarters_with_spread"]]})
+        self.assertNotIn("pot", got)   # the receipt carries no per-name score: no pill is ever derived from it
+
+    def test_only_kept_higher_rules_with_enough_test_data_count(self):
+        receipt = real_receipt()
+        block = receipt["backtest"]["rules"]["R01_REV_GROWTH_20"]
+        for change in ({"verdict": "DROPPED"}, {"expect": "lower"}):
+            tampered = json.loads(json.dumps(receipt))
+            tampered["backtest"]["rules"]["R01_REV_GROWTH_20"].update(change)
+            self.assertIsNone(r5.display(ROOT, receipt=tampered), change)
+        thin = json.loads(json.dumps(receipt))
+        thin["backtest"]["rules"]["R01_REV_GROWTH_20"]["outcomes"]["EXC12M"]["PRIMARY"]["test"]["enough"] = False
+        self.assertIsNone(r5.display(ROOT, receipt=thin))
+        nan = json.loads(json.dumps(receipt))
+        nan["backtest"]["rules"]["R01_REV_GROWTH_20"]["outcomes"]["EXC12M"]["PRIMARY"]["test"]["mean_spread"] = float("nan")
+        self.assertIsNone(r5.display(ROOT, receipt=nan))
+        # two kept rules: the equal-weight mean, and n is the smallest quarter count
+        two = json.loads(json.dumps(receipt))
+        two["kept"] = ["R01_REV_GROWTH_20", "R02_REV_ACCEL_10PP"]
+        other = json.loads(json.dumps(block))
+        other["outcomes"]["EXC12M"]["PRIMARY"]["test"].update(mean_spread=0.1, quarters_with_spread=3)
+        two["backtest"]["rules"]["R02_REV_ACCEL_10PP"] = other
+        want = round((block["outcomes"]["EXC12M"]["PRIMARY"]["test"]["mean_spread"] + 0.1) / 2 * 100, 1)
+        self.assertEqual(r5.display(ROOT, receipt=two), {"oos": [want, 3]})
 
     def test_it_reads_the_file_from_the_runtime_config_and_never_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "config").mkdir()
-            (root / r5.RECEIPT).write_text(json.dumps(self.OK), encoding="utf-8")
-            self.assertEqual(r5.display(root)["oos"], [12.3, 36])
+            (root / r5.RECEIPT).write_text(json.dumps(real_receipt()), encoding="utf-8")
+            self.assertEqual(r5.display(root)["oos"][1], 4)
             (root / r5.RECEIPT).write_text("{not json", encoding="utf-8")
             self.assertIsNone(r5.display(root))
 
@@ -155,9 +213,9 @@ class SealedShapes(unittest.TestCase):
         self.assertEqual(vm.VM_TOP20_KEY, "v213:vm:top20:v1")
         report = json.loads((ROOT / "tests/golive/fixtures/kv-prior/k013.bin").read_text(encoding="utf-8"))
         report["generated_at"] = "2026-11-27T01:00:00Z"
-        body = vm.build_view_model_lazy(report, report_body=json.dumps(report), extras={"r5": {"oos": [12.3, 36], "pot": {"MU": ["高", "加速"]}}})
+        body = vm.build_view_model_lazy(report, report_body=json.dumps(report), extras={"r5": {"oos": [12.3, 36]}})
         self.assertEqual(set(body), {vm.VM_TOP20_KEY, vm.VM_COMPANY_KEY})   # the same keys as before: no new PUT
-        self.assertEqual(json.loads(body[vm.VM_TOP20_KEY])["r5"], {"oos": [12.3, 36], "pot": {"MU": ["高", "加速"]}})
+        self.assertEqual(json.loads(body[vm.VM_TOP20_KEY])["r5"], {"oos": [12.3, 36]})
 
 
 if __name__ == "__main__":

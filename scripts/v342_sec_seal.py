@@ -262,7 +262,7 @@ def main():
     except Exception as error:   # v3.5.0-r1 F7: a scorecard defect never fails the seal
         sc,sc_reason=None,"SC_"+type(error).__name__
     import v352_r5_display as r5display
-    r5=r5display.display(SCRATCH,tickers={str(row["ticker"]).upper() for row in report["ranks"]}) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.5.2 B4: the r5 receipt's cover figure and potential pills (None until the receipt exists: nothing is sealed, nothing is shown)
+    r5=r5display.display(SCRATCH) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.5.2 B4: the r5 receipt's cover figure and potential pills (None until a real r5 receipt with KEPT rules exists: nothing is sealed, nothing is shown)
     extras={**({} if l13f is None else {"l13f":l13f}),**({} if rot is None else {"rot":rot}),**({} if sc is None else {"sc":sc}),**({} if r5 is None else {"r5":r5})}
     quotes=vm_builder.quote_map(prices,[str(row["ticker"]) for row in report["universe"]],utc) if cadence.v346_flag("V346_SEAL_PRICES") else None   # v3.4.8: sealed T05 quote per Top20 row and company card (additive; a v3.4.7 Worker ignores it and shows NO_QUOTE)
     lookup=nonus_lookup(report) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.4.8 T13: reviewed non-US identity rows inside the company blob (no new blob)

@@ -203,10 +203,13 @@ def radar_heat(root: Path, now: datetime) -> dict[str, list[Any]]:
             sym_of.setdefault(int(e["cik"]), str(e["tickers"][0]).upper())
     out: dict[str, list[Any]] = {}
     for r in heat:
-        sym = sym_of.get(int(r.get("cik", -1)))
-        seen = str(r.get("last_seen") or "")[:10]
-        if sym and r.get("gate_ok") is True and re.fullmatch(r"\d{4}-\d{2}-\d{2}", seen) and 0 <= (now.date() - date.fromisoformat(seen)).days <= HEAT_MAX_AGE.days:
-            out[sym] = [seen, int(r["mentions"]), int(r["n_sources"]), 1 if r.get("eight_k") else 0]
+        try:   # one malformed row loses only itself
+            sym = sym_of.get(int(r.get("cik", -1)))
+            seen = str(r.get("last_seen") or "")[:10]
+            if sym and r.get("gate_ok") is True and re.fullmatch(r"\d{4}-\d{2}-\d{2}", seen) and 0 <= (now.date() - date.fromisoformat(seen)).days <= HEAT_MAX_AGE.days:
+                out[sym] = [seen, int(r["mentions"]), int(r["n_sources"]), 1 if r.get("eight_k") else 0]
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
     return out
 
 

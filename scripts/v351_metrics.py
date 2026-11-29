@@ -177,7 +177,7 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
         else [round(((pair[0]["val"] / pair[1]["val"]) ** 0.5 - 1) * 100, 1), pair[0]["end"], str(pair[0].get("filed"))]
     out["pc"] = "NO_PREPAYMENTS" if not prepay else "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if not _same(prepay["as_of"], ttm["rev"][1]) else [round(prepay["amount"] / rev * 100, 1), prepay["as_of"], filed]
     out["gm"] = ("NO_GROSS_PROFIT_TTM" if val("gp") is None else "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if not _same(ttm["gp"][1], ttm["rev"][1])
-                 else ref(round(val("gp") / rev * 100, 1), ttm["gp"][1], ttm["gp"][2]))
+                 else "GM_OUT_OF_RANGE" if abs(val("gp") / rev * 100) > 1000 else ref(round(val("gp") / rev * 100, 1), ttm["gp"][1], ttm["gp"][2]))   # a tiny-revenue filer: the Worker shows up to +-1000 %
     return {k: out[k] for k in KEYS}
 
 

@@ -89,14 +89,16 @@ def _clean_zh(entry: Any) -> list[str] | None:
 
 
 def compact_estimate(block: dict[str, Any]) -> dict[str, Any]:
-    """The one-line Top20 form of an estimate_ladders block: [level, ccy, 12M, 12M growth %] for revenue (the growth is the ladder's own g12, the same figure the company card
-    shows; absent when the ladder has none), [level, ccy, 12M] for orders, [variant, base 12M %] for price (None = no estimate)."""
+    """The one-line Top20 form of an estimate_ladders block: [level, ccy, 12M] for revenue and orders, [variant, base 12M %] for price (None = no estimate).
+    Plus `rg` = the revenue ladder's own g12, as the ladder has it (the Worker formats it for the Top20 card and the company card alike). It is a separate key on purpose:
+    the v3.5.1 reader validates the shape of `rev` and drops the whole row estimate when it is not exactly three elements, but it ignores a key it does not know."""
     rev, order, px = block.get("rev") or {}, block.get("ord") or {}, block.get("px") or {}
     try:
         return {
-            "rev": [rev["lv"], rev["ccy"], rev["m12"], *([round(rev["g12"], 1)] if isinstance(rev.get("g12"), (int, float)) and not isinstance(rev.get("g12"), bool) and rev["g12"] == rev["g12"] else [])] if rev.get("lv") else None,
+            "rev": [rev["lv"], rev["ccy"], rev["m12"]] if rev.get("lv") else None,
             "ord": [order["lv"], order["ccy"], order["m12"]] if order.get("lv") else None,
             "px": [px["v"], px["h12"][1]] if px.get("v") else None,
+            **({"rg": rev["g12"]} if rev.get("lv") and isinstance(rev.get("g12"), (int, float)) and not isinstance(rev.get("g12"), bool) and abs(rev["g12"]) < 100_000 else {}),
         }
     except (KeyError, IndexError, TypeError):
         return None   # one malformed block loses only its own row estimate, never the whole view model (R1-F13)
