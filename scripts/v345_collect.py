@@ -989,8 +989,8 @@ def collect_sec_universe(
             "max_rps": rate.max_rps}
 
 
-UNIVERSE_PRICES_MAX_NAMES = 400        # lines per hourly run: about 15 runs for the first 3y fill, then each line once a day (about 250 per hour)
-UNIVERSE_PRICES_MAX_SECONDS = 600.0    # own budget inside the 40 min collector deadline
+UNIVERSE_PRICES_MAX_NAMES = 400        # lines per hourly run at most (the time budget binds first): the first 3y fill takes about 20 runs, then each line once a day
+UNIVERSE_PRICES_MAX_SECONDS = 900.0    # own budget inside the 40 min collector deadline; measured about 2.7 s per line, so about 330 lines per run
 UNIVERSE_PRICES_MIN_INTERVAL = 0.6     # seconds between Yahoo requests (the admitted limit is 2 req/s)
 UNIVERSE_PRICES_TERMINAL_PER_RUN = 40  # SEC submissions lookups per run for price series that ended
 UNIVERSE_PRICES_UNIVERSE_DAYS = 7      # the PIT universe is rebuilt weekly from the companyfacts cache
