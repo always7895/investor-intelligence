@@ -19,6 +19,8 @@ Collectors:
   - sec_universe    : v3.4.7 T11a every SEC-listed filer classified into a layer and scored (submissions over the network at <= 8 req/s,
                       companyfacts from the local cache, 10-K Item 1 only for layer candidates); incremental, resumable, weekly record refresh;
                       T11b quarterly rotation state is advanced at the end of a complete cycle
+  - news_radar      : v3.5.2 T2 free news heat: SEC 8-K/Form 4/SC 13D feeds + public RSS (Google News, wires, CNBC, MarketWatch, Nasdaq/Yahoo per symbol) + Serenity
+                      archive cashtags -> CIK -> rolling 7-day heat list in data/cache/news_radar (local only, never KV; scripts/v352_news_radar.py)
   - universe_prices : v3.5.1-r T1 3y daily close+volume of the PIT SEC universe (Yahoo, admitted provider) -> data/cache/universe_prices (local only, never KV);
                       N lines per run until complete, then each line once a day; terminal reason of ended series from SEC forms
 
@@ -142,6 +144,11 @@ COLLECTOR_SPECS: dict[str, dict[str, Any]] = {
         "max_age_hours": 72.0,
         "timeout_seconds": 900,
     },
+    "news_radar": {
+        "refresh_hours": 0.75,       # config/news-radar-v1.json refresh_hours wins inside the job; each feed has its own TTL cache
+        "max_age_hours": 12.0,
+        "timeout_seconds": 600,
+    },
 }
 COLLECTOR_ORDER = (
     "macro_industry",
@@ -153,6 +160,7 @@ COLLECTOR_ORDER = (
     "prices_fx",
     "leopold_13f",
     "sec_filings",
+    "news_radar",        # bounded (<= 5 min, about 35 requests), before the resumable jobs that take whatever deadline is left
     "universe_prices",   # before sec_universe: that job is resumable and takes whatever deadline is left
     "sec_universe",
 )
@@ -1243,6 +1251,16 @@ def collect_universe_prices(*args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"collector": "universe_prices", "status": "FAILED_SOURCE", "error": type(err).__name__}
 
 
+def collect_news_radar(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    """Failure isolation for scripts/v352_news_radar.py: any error becomes a named FAILED_SOURCE result, so it can never stop the jobs or the slot path behind it."""
+    try:
+        import v352_news_radar as radar
+
+        return radar.collect(*args, **kwargs)
+    except Exception as err:  # noqa: BLE001
+        return {"collector": "news_radar", "status": "FAILED_SOURCE", "error": type(err).__name__}
+
+
 def _macro_payload(root: Path, now: datetime) -> dict[str, Any] | None:
     cached = load_fresh_cache(root, "macro_industry", now, ignore_age=True)
     return cached["payload"] if cached and isinstance(cached.get("payload"), dict) else None
@@ -1667,6 +1685,8 @@ def run_all(
                 res = collect_leopold_13f(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
             elif name == "sec_filings":
                 res = collect_sec_filings(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn, max_rps=sec_max_rps)
+            elif name == "news_radar":
+                res = collect_news_radar(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn, max_rps=sec_max_rps)
             elif name == "universe_prices":
                 res = collect_universe_prices(root, ref_now, deadline=deadline, clock_fn=clock_fn, max_rps=sec_max_rps)
             elif name == "sec_universe":

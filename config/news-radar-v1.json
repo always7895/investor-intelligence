@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "policy_id": "news-radar-v1",
+  "description": "v3.5.2 T2 free news radar. Public RSS/Atom feeds and the SEC current-filings feeds only: no API key, no login, no social source. Only headline, link and time are read, and only counts, source groups and timestamps are stored: never article text. The output is a local heat list, never a fact and never a score.",
+  "window_days": 7,
+  "item_max_age_days": 3,
+  "heat_rows_max": 5000,
+  "max_seconds": 300,
+  "refresh_hours": 0.75,
+  "user_agent": "Investor Intelligence news radar/1.0 (public RSS reader; headline, link and time only)",
+  "breaker": {"fail_threshold": 3, "cooldown_hours": 6},
+  "sec": {
+    "requests_per_run": 6,
+    "feed_count": 100,
+    "feeds": {
+      "sec_8k": {"enabled": true, "types": ["8-K"], "roles": ["Filer"], "pages": 2, "ttl_hours": 0.5},
+      "sec_form4": {"enabled": true, "types": ["4"], "roles": ["Issuer"], "pages": 2, "ttl_hours": 1.0},
+      "sec_13d": {"enabled": true, "types": ["SCHEDULE 13D", "SC 13D"], "roles": ["Subject"], "pages": 1, "ttl_hours": 1.0}
+    }
+  },
+  "rss": {
+    "min_interval_seconds": 1.5,
+    "robots_ttl_hours": 24,
+    "feeds": {
+      "google_news": {
+        "enabled": true, "group": "media", "kind": "google_query", "requests_per_run": 12, "ttl_hours": 3.0, "candidate_ttl_hours": 12.0,
+        "url": "https://news.google.com/rss/search?q={q}&hl=en-US&gl=US&ceid=US:en",
+        "queries": {
+          "memory": "HBM OR DRAM OR NAND memory shortage",
+          "optics": "co-packaged optics OR optical transceiver OR EML laser",
+          "photonics_foundry": "silicon photonics OR indium phosphide",
+          "network_silicon": "AI networking switch OR custom ASIC OR SerDes",
+          "packaging": "advanced packaging OR CoWoS OR chiplet",
+          "compute": "AI accelerator OR GPU supply OR data center processors",
+          "power_generation": "nuclear power data center OR gas turbine OR fuel cell",
+          "grid": "power transformer shortage OR switchgear OR grid equipment",
+          "datacenter_capacity": "data center capacity OR hyperscale OR AI cloud",
+          "cooling_power_train": "liquid cooling data center OR power distribution",
+          "passives": "MLCC OR capacitor shortage OR passive components",
+          "critical_materials": "rare earth OR gallium OR germanium OR uranium supply",
+          "physical_ai_robotics": "humanoid robot OR robotics automation OR machine vision"
+        }
+      },
+      "globenewswire": {"enabled": true, "group": "wire", "kind": "feed", "requests_per_run": 1, "ttl_hours": 0.5,
+        "urls": ["https://www.globenewswire.com/RssFeed/orgclass/1/feedTitle/GlobeNewswire%20-%20News%20about%20Public%20Companies"]},
+      "prnewswire": {"enabled": true, "group": "wire", "kind": "feed", "requests_per_run": 1, "ttl_hours": 0.5,
+        "urls": ["https://www.prnewswire.com/rss/news-releases-list.rss"]},
+      "businesswire": {"enabled": true, "group": "wire", "kind": "feed", "requests_per_run": 1, "ttl_hours": 0.5,
+        "urls": ["https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeEFpRWA=="]},
+      "cnbc": {"enabled": true, "group": "media", "kind": "feed", "requests_per_run": 2, "ttl_hours": 1.0,
+        "urls": ["https://www.cnbc.com/id/100003114/device/rss/rss.html", "https://www.cnbc.com/id/10000664/device/rss/rss.html"]},
+      "marketwatch": {"enabled": true, "group": "media", "kind": "feed", "requests_per_run": 2, "ttl_hours": 1.0,
+        "urls": ["https://feeds.content.dowjones.io/public/rss/mw_topstories", "https://feeds.content.dowjones.io/public/rss/mw_marketpulse"]},
+      "nasdaq_symbol": {"enabled": true, "group": "media", "kind": "symbol", "requests_per_run": 6, "ttl_hours": 12.0,
+        "url": "https://www.nasdaq.com/feed/rssoutbound?symbol={s}"},
+      "yahoo_symbol": {"enabled": true, "group": "media", "kind": "symbol", "requests_per_run": 6, "ttl_hours": 12.0,
+        "url": "https://feeds.finance.yahoo.com/rss/2.0/headline?s={s}&region=US&lang=en-US"}
+    }
+  },
+  "serenity": {"enabled": true, "group": "serenity", "archive": "data/cache/serenity_archive.json", "max_bytes": 67108864},
+  "confusable_words": ["on", "it", "a", "all", "well", "one", "real", "best", "fast", "ever", "are", "can", "for", "now", "new", "big", "key", "run", "so", "go", "he", "us", "or", "any", "many", "than"],
+  "confusable_names": ["target", "block", "cloud", "visa", "square", "nation", "first", "american", "united", "global", "general", "national", "premier", "pioneer", "summit", "frontier", "legacy", "vision", "focus", "energy", "future", "sunrise", "genie", "trade", "water", "digital", "alpha", "beta", "delta", "omega", "apex", "core", "union", "liberty", "freedom"]
+}
