@@ -37,7 +37,7 @@ CONCEPTS = frozenset(
         "IncomeTaxExpenseBenefit", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
         "CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
         "LongTermDebt", "LongTermDebtNoncurrent", "LongTermDebtCurrent", "DebtCurrent", "ShortTermBorrowings")]   # debt
-    + [("dei", "EntityCommonStockSharesOutstanding")]
+    + [("dei", "EntityCommonStockSharesOutstanding"), ("dei", "SecurityExchangeName"), ("dei", "EntityPublicFloat"), ("dei", "TradingSymbol")]   # cover data: the PIT eligibility proxy of serenity_rows_r5 (exchange + public float)
     + [("ifrs-full", t) for t in (
         "Revenue", "GrossProfit", "CostOfSales", "Assets", "Liabilities", "Equity", "ProfitLoss", "ProfitLossFromOperatingActivities", "CashFlowsFromUsedInOperatingActivities",
         "PurchaseOfPropertyPlantAndEquipment", "DepreciationAndAmortisationExpense", "CashAndCashEquivalents", "Borrowings", "IncomeTaxExpenseContinuingOperations")])
