@@ -95,6 +95,12 @@ class Formulas(unittest.TestCase):
         self.assertEqual(m.compute(facts(flows(), no_liab), None, TODAY)["dr"][0], 40.0)
         self.assertEqual(m.compute(facts(flows(), {k: v for k, v in no_liab.items() if k != "StockholdersEquity"}), None, TODAY)["dr"], "NO_LIABILITIES")
 
+    def test_the_liabilities_fallback_does_not_count_noncontrolling_interest_as_a_liability(self):
+        # R30 F6: Assets 2000, parent equity 1000, NCI 200 -> liabilities 800 (40 %), not 1000 (50 %)
+        stocks = {k: v for k, v in STOCKS.items() if k not in ("Liabilities", "StockholdersEquity")}
+        stocks.update(StockholdersEquity=1000.0, StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest=1200.0)
+        self.assertEqual(m.compute(facts(flows(), stocks), None, TODAY)["dr"][0], 40.0)
+
     def test_only_annual_and_quarterly_filings_feed_a_metric(self):
         doc = facts(flows(), STOCKS)
         for row in doc["facts"]["us-gaap"]["OperatingIncomeLoss"]["units"]["USD"]:

@@ -27,6 +27,7 @@ TAGS = {
     "capex": ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets", "PaymentsForCapitalImprovements"),
     "assets": ("Assets",), "liab": ("Liabilities",),
     "eq": ("StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"),
+    "eq_nci": ("StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",),
     "cash": ("CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"),
     "debt_cur": ("DebtCurrent", "LongTermDebtCurrent"), "debt_lt": ("LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations"), "debt_tot": ("LongTermDebt", "DebtInstrumentCarryingAmount", "DebtAndCapitalLeaseObligations"),
 }
@@ -147,7 +148,8 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
         out["nde"] = "NO_DA_TTM" if ebitda is None else "EBITDA_NONPOSITIVE" if ebitda <= 0 else ref(round((debt - cash) / ebitda, 2))
     out["roe"] = "NO_NET_INCOME_TTM" if val("ni") is None else "NO_EQUITY" if eq is None else "EQUITY_NONPOSITIVE" if eq <= 0 else ref(round(val("ni") / eq * 100, 1))
     liab = _at(facts, "liab", day)
-    liab = liab if liab is not None else (None if eq is None else top["val"] - eq)
+    equity_all = _at(facts, "eq_nci", day)   # R30 F6: the fallback must not count the noncontrolling interest as a liability
+    liab = liab if liab is not None else (None if eq is None else top["val"] - (equity_all if equity_all is not None else eq))
     out["dr"] = "NO_LIABILITIES" if liab is None else "ASSETS_NONPOSITIVE" if top["val"] <= 0 else ref(round(liab / top["val"] * 100, 1))
     if val("cfo") is None:
         out["fcf"] = out["fm"] = "NO_CFO_TTM"
