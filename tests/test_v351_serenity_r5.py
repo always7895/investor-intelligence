@@ -267,8 +267,8 @@ class RevenueOutcomeTests(unittest.TestCase):
 
 
 class ProxyTests(unittest.TestCase):
-    def dei(self, public_float=100_000_000.0, filed="2023-03-01", form="10-K"):
-        return {"dei": {"EntityPublicFloat": {"units": {"USD": [{"end": "2022-12-31", "val": public_float, "filed": filed, "form": form}]}}}}
+    def dei(self, public_float=100_000_000.0, filed="2023-03-01", form="10-K", end="2022-12-31"):
+        return {"dei": {"EntityPublicFloat": {"units": {"USD": [{"end": end, "val": public_float, "filed": filed, "form": form}]}}}}
 
     def test_r27b_the_proxy_needs_listing_evidence_and_a_float_of_75m_on_the_latest_annual_cover_filed_by_the_as_of_day(self):
         day, floor = date(2023, 6, 1), 75_000_000
@@ -286,32 +286,65 @@ class ProxyTests(unittest.TestCase):
         self.assertTrue(rows5.proxy_eligible(later, day, floor, "FORM_25"))                         # the later small float is not yet filed on `day`
         self.assertFalse(rows5.proxy_eligible(later, date(2024, 6, 1), floor, "FORM_25"))
 
+    def test_r28_p2_f_the_proxy_is_aligned_with_the_price_path_a_stale_float_a_delisting_notice_or_a_bankruptcy_stop_it(self):
+        day, floor = date(2025, 2, 5), 75_000_000
+        cover = self.dei(filed="2023-03-01")                                                          # float period end 2022-12-31
+        self.assertFalse(rows5.proxy_eligible(cover, day, floor, "FORM_25"))                        # 25 months old: the price path would have rejected the name long before
+        self.assertTrue(rows5.proxy_eligible(cover, date(2024, 3, 1), floor, "FORM_25"))            # 14 months: still fresh
+        self.assertFalse(rows5.proxy_eligible(cover, date(2024, 4, 5), floor, "FORM_25"))           # 15 months and a few days: stale
+        fresh = self.dei(filed="2025-02-01")
+        fresh["dei"]["EntityPublicFloat"]["units"]["USD"][0]["end"] = "2024-12-31"
+        self.assertTrue(rows5.proxy_eligible(fresh, day, floor, "FORM_25"))
+        self.assertTrue(rows5.proxy_eligible(fresh, day, floor, "FORM_25", stop="2025-02-06"))     # the notice comes after the as-of day
+        self.assertFalse(rows5.proxy_eligible(fresh, day, floor, "FORM_25", stop="2025-02-05"))    # on the notice day and after: no proxy
+        self.assertFalse(rows5.proxy_eligible(fresh, day, floor, "FORM_25", stop="2024-12-01"))
+        member = {"cik": 7, "bt": True, "xd": "2025-06-01"}
+        self.assertEqual(rows5.stop_day(member, {}, {"0000000007": {"x301d": "2024-11-04", "x103d": "2025-01-10"}}), "2024-11-04")   # the earlier of 3.01 and 1.03
+        self.assertEqual(rows5.stop_day(member, {}, {"0000000007": {"x103d": "2025-01-10"}}), "2025-01-10")
+        self.assertIsNone(rows5.stop_day(member, {}, {}))
+        current = {"cik": 8, "lines": ["AAA"]}
+        self.assertEqual(rows5.stop_day(current, {"AAA": {"x301d": "2025-03-03"}}, {}), "2025-03-03")   # a current member: read from its price line state
+
+    def test_r28_p2_f_the_probe_failure_has_the_same_last_quarters_with_and_without_bars(self):
+        world = World()
+        cik = 3300
+        facts = facts_for(cik, 0.30, last_end="2024-12-31")
+        facts["facts"].update(self.dei(filed="2023-03-01"))                                          # the only annual cover is the 2022 one (stale by 2024-04)
+        world.records[cik] = pit_store.record(facts, cik, TODAY)
+        world.members.append({"cik": cik, "filer": "DOMESTIC", "lines": ["NOPX"], "bt": True, "xd": "2025-03-01"})
+        world.terms[f"{cik:010d}"] = {"term": "BANKRUPTCY", "xd": "2025-03-01", "x301d": None, "x103d": "2024-10-15", "tu": "2026-11-28"}
+        rows, _ = world.rows()
+        mine = [r for r in rows if r["cik"] == cik]
+        self.assertTrue(mine)
+        late = [r for r in mine if r["asof"] >= "2024-04-05"]
+        self.assertTrue(late and not any(r["elig"] for r in late))                                   # stale float, and 1.03 on 2024-10-15: dropped, as the price path would drop it
+
     def test_r27b_listing_evidence_comes_from_the_ticker_file_a_form_25_or_an_8k_item_3_01(self):
         self.assertEqual(rows5.listing_evidence({"cik": 1, "lines": ["A"]}, {}), "TICKER_FILE")                              # a current member: an exchange line in the SEC list
         self.assertEqual(rows5.listing_evidence({"cik": 2, "bt": True, "xd": "2025-01-02"}, {}), "FORM_25")
         self.assertEqual(rows5.listing_evidence({"cik": 3, "bt": True}, {"0000000003": {"xd": "2025-01-02"}}), "FORM_25")
-        self.assertEqual(rows5.listing_evidence({"cik": 4, "bt": True}, {"0000000004": {"x301": True}}), "ITEM_3_01")
-        self.assertIsNone(rows5.listing_evidence({"cik": 5, "bt": True}, {"0000000005": {"xd": None, "x301": False}}))
+        self.assertEqual(rows5.listing_evidence({"cik": 4, "bt": True}, {"0000000004": {"x301d": "2024-05-05"}}), "ITEM_3_01")
+        self.assertIsNone(rows5.listing_evidence({"cik": 5, "bt": True}, {"0000000005": {"xd": None, "x301d": None}}))
         up = sys.modules["universe_prices"]
-        recent = {"form": ["10-K", "8-K", "8-K"], "items": ["", "2.02", "3.01,9.01"]}
-        self.assertTrue(up.has_8k_item(recent, "3.01"))
-        self.assertFalse(up.has_8k_item({"form": ["8-K"], "items": ["2.02"]}, "3.01"))
-        self.assertFalse(up.has_8k_item({"form": ["10-Q"], "items": ["3.01"]}, "3.01"))            # only an 8-K counts
+        recent = {"form": ["10-K", "8-K", "8-K", "8-K"], "filingDate": ["2024-02-01", "2024-03-01", "2024-09-10", "2024-05-05"], "items": ["", "2.02", "3.01,9.01", "3.01"]}
+        self.assertEqual(up.item_day(recent, "3.01"), "2024-05-05")                                 # the earliest day, not a flag
+        self.assertIsNone(up.item_day({"form": ["8-K"], "filingDate": ["2024-01-01"], "items": ["2.02"]}, "3.01"))
+        self.assertIsNone(up.item_day({"form": ["10-Q"], "filingDate": ["2024-01-01"], "items": ["3.01"]}, "3.01"))   # only an 8-K counts
 
     def test_r27b_one_definition_for_every_row_failures_and_survivors_without_a_price_use_the_same_proxy_and_the_receipt_counts_each_path(self):
         world = World()
         fail_cik, surv_cik = 3100, 3200
         for cik, last_end in ((fail_cik, "2024-12-31"), (surv_cik, "2026-09-30")):
             facts = facts_for(cik, 0.30, last_end=last_end)
-            facts["facts"].update(self.dei(filed="2024-02-20"))
+            facts["facts"].update(self.dei(filed="2024-02-20", end="2023-12-31"))                     # fresh until 15 months after 2023-12-31
             world.records[cik] = pit_store.record(facts, cik, TODAY)
         self.assertIn("EntityPublicFloat", world.records[fail_cik]["facts"]["dei"])                 # the float survives the compact record; no string cover tag is needed
         world.members.append({"cik": fail_cik, "filer": "DOMESTIC", "lines": ["NOPX"], "bt": True, "xd": "2025-06-01"})     # a failure whose Form 25 proves the listing, no bars
-        world.terms[f"{fail_cik:010d}"] = {"term": "BANKRUPTCY", "xd": "2025-06-01", "x301": False, "tu": "2026-11-28"}
+        world.terms[f"{fail_cik:010d}"] = {"term": "BANKRUPTCY", "xd": "2025-06-01", "x301d": None, "x103d": None, "tu": "2026-11-28"}
         world.members.append({"cik": surv_cik, "filer": "DOMESTIC", "lines": ["NOBR"]})                                    # a current name, listed per the ticker file, the provider has no bars
         rows, _ = world.rows()
-        fail = [r for r in rows if r["cik"] == fail_cik and r["asof"] >= "2024-03-01"]
-        surv = [r for r in rows if r["cik"] == surv_cik and r["asof"] >= "2024-03-01"]
+        fail = [r for r in rows if r["cik"] == fail_cik and "2024-03-01" <= r["asof"] <= "2025-03-15"]
+        surv = [r for r in rows if r["cik"] == surv_cik and "2024-03-01" <= r["asof"] <= "2025-03-15"]
         self.assertTrue(fail and all(r["elig"] and r["ep"] == "proxy" and r["tk"] is None and r["tc"] == "FAIL" for r in fail))
         self.assertTrue(surv and all(r["elig"] and r["ep"] == "proxy" and r["tc"] is None for r in surv))   # the survivor is admitted by the SAME rule
         self.assertTrue(all(r["r6"] is None and r["r12"] is None for r in surv))                       # ... and has no price return: it enters no price outcome (no looser rule for failures)

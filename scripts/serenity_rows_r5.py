@@ -148,18 +148,31 @@ def listing_evidence(member: dict[str, Any], terms: dict[str, dict[str, Any]]) -
     if not member.get("bt"):
         return "TICKER_FILE"
     entry = terms.get(f"{member['cik']:010d}") or {}
-    return "FORM_25" if member.get("xd") or entry.get("xd") else ("ITEM_3_01" if entry.get("x301") else None)
+    return "FORM_25" if member.get("xd") or entry.get("xd") else ("ITEM_3_01" if entry.get("x301d") else None)
 
 
-def proxy_eligible(compact: dict[str, Any], day: date, min_float: float, evidence: str | None) -> bool:
+def stop_day(member: dict[str, Any], names: dict[str, dict[str, Any]], terms: dict[str, dict[str, Any]]) -> str | None:
+    """The first day the member stops being proxy-eligible: its earliest 8-K item 3.01 (delisting / listing-rule notice) or item 1.03 (bankruptcy), as stored by the terminal lookup (terms for a
+    backtest member, the price line state for a current one). A priced name fails the price floors by then; the proxy must not carry it past the same point. A going-concern warning has no 8-K item
+    of its own and is not seen here."""
+    entries = [terms.get(f"{member['cik']:010d}") or {}] if member.get("bt") else [names[t] for t in member["lines"] if t in names]
+    days = [e[k] for e in entries for k in ("x301d", "x103d") if e.get(k)]
+    return min(days) if days else None
+
+
+def proxy_eligible(compact: dict[str, Any], day: date, min_float: float, evidence: str | None, stop: str | None = None, max_float_age_days: int = 456) -> bool:
     """PIT eligibility proxy for a member with NO price at the as-of day (a delisted name Yahoo has no history of; a survivor the provider lacks): exchange-listing `evidence` (listing_evidence) AND
-    dei:EntityPublicFloat >= `min_float` USD on the latest annual cover (10-K / 20-F / 40-F or an amendment) filed on or before `day`. One rule for failures and survivors alike."""
+    dei:EntityPublicFloat >= `min_float` USD on the latest annual cover (10-K / 20-F / 40-F or an amendment) filed on or before `day`, whose period end is within `max_float_age_days` (15 months) of
+    `day`, and `day` before `stop` (stop_day). One rule for failures and survivors alike, aligned with the price path (a name below the floors or in distress is not admitted)."""
+    if stop and day.isoformat() >= stop:
+        return False
     best = None
     for rows in ((((compact or {}).get("dei") or {}).get("EntityPublicFloat") or {}).get("units") or {}).values():
         for r in rows:
             if r.get("val") is not None and r.get("filed", "9999") <= day.isoformat() and pit.base_form(str(r.get("form") or "")) in PROXY_FORMS and (best is None or (r["filed"], r["end"]) > (best["filed"], best["end"])):
                 best = r
-    return bool(evidence) and best is not None and isinstance(best["val"], (int, float)) and best["val"] >= min_float
+    return (bool(evidence) and best is not None and isinstance(best["val"], (int, float)) and best["val"] >= min_float
+            and best.get("end", "") >= (day - timedelta(days=max_float_age_days)).isoformat())
 
 
 def rev_due(row: dict[str, Any], cfg: dict[str, Any]) -> str:
@@ -227,7 +240,8 @@ def member_rows(member: dict[str, Any], rec: dict[str, Any], ctx: dict[str, Any]
                 t, s, liq = (lambda b: (b[1], b[2], b[3]))(min(ended, key=lambda x: x[:2]))
                 last_known = True
         if best is None and not last_known:   # no price at the as-of day at all: the PIT eligibility proxy (cover data filed by then), used for nothing else (R27, master decision)
-            proxy = proxy_eligible(rec.get("facts") or {}, day, ctx["cfg"]["protocol"]["eligibility_proxy"]["min_public_float_usd"], listing_evidence(member, ctx["terms"]))
+            proxy = proxy_eligible(rec.get("facts") or {}, day, ctx["cfg"]["protocol"]["eligibility_proxy"]["min_public_float_usd"], listing_evidence(member, ctx["terms"]),
+                                  stop_day(member, ctx["names"], ctx["terms"]), ctx["cfg"]["protocol"]["eligibility_proxy"]["max_float_age_days"])
         f = {k: _r(feats.get(k)) for k in FEATURE_KEYS} | {k: _r(v) for k, v in price_features(s, ctx["get_series"]("QQQ"), ctx["get_series"]("SOXX"), semi, day).items()}
         row = {"cik": cik, "asof": day.isoformat(), "q": quarter_end(day).isoformat(), "tk": t, "bt": bool(member.get("bt")), "elig": bool(liq and liq["price_ok"] and liq["dv_ok"]) or proxy, "lk": last_known, "pe": proxy, "ep": "proxy" if proxy else ("last_bar" if last_known and (liq and liq["price_ok"] and liq["dv_ok"]) else ("price" if liq and liq["price_ok"] and liq["dv_ok"] else None)), "qe": feats["quarter_end"], "ff": form_on.get(filed, "10-Q"),
                "px": liq and liq["px"], "dv60": liq and liq["dv60"], "semi": semi, "f": f, "rev": revenue_outcome(series, feats["quarter_end"]),

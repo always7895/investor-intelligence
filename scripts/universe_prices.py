@@ -179,10 +179,12 @@ def terminal_reason(recent: dict[str, Any], last_bar: date | None, today: date, 
     return "DEREGISTERED" if any(f in DEREG_FORMS for f, _ in rows) else "NO_TERMINAL_FORM"
 
 
-def has_8k_item(recent: dict[str, Any], item: str) -> bool:
-    """True when any 8-K of the `filings.recent` block carries `item` (3.01 = notice of delisting or failure to satisfy a listing rule): the filer had an exchange listing."""
+def item_day(recent: dict[str, Any], item: str) -> str | None:
+    """The earliest filing day of an 8-K in the `filings.recent` block that carries `item` (3.01 = notice of delisting or failure to satisfy a listing rule: the filer had an exchange listing;
+    1.03 = bankruptcy), else None. The day, not a flag: the eligibility proxy stops at it."""
     n = len(recent.get("form", []))
-    return any(f == "8-K" and item in str(i).split(",") for f, i in zip(recent.get("form", []), recent.get("items", []) or [""] * n))
+    days = [d for f, d, i in zip(recent.get("form", []), recent.get("filingDate", []), recent.get("items", []) or [""] * n) if f == "8-K" and item in str(i).split(",") and isinstance(d, str) and pit._DAY.fullmatch(d)]
+    return min(days) if days else None
 
 
 def delisting_day(recent: dict[str, Any]) -> str | None:
@@ -419,7 +421,7 @@ def run_research_universe(root: Path, now: datetime, years: int, *, sec_fetch: C
                 sub = json.loads(locked(offslot.SEC_SUBMISSIONS_URL.format(cik=m["cik"])).decode("utf-8"))
                 recent = (sub.get("filings") or {}).get("recent") or {}
                 sic_now = str(sub.get("sic") or "") or None
-                entry.update(term=terminal_reason(recent, date.fromisoformat(m["lf"]), today, sic_now), xd=delisting_day(recent), x301=has_8k_item(recent, "3.01"), tu=today.isoformat(),
+                entry.update(term=terminal_reason(recent, date.fromisoformat(m["lf"]), today, sic_now), xd=delisting_day(recent), x301d=item_day(recent, "3.01"), x103d=item_day(recent, "1.03"), tu=today.isoformat(),
                              tk=[str(t).upper() for t in (sub.get("tickers") or []) if isinstance(t, str)][:1], sic=sic_now)
             if not pit_store.path(rdir / "sec_pit", m["cik"]).is_file() and entry.get("sic") not in pit.SPAC_SIC and entry.get("sic") not in pit.FUND_SIC | pit.TRUST_SIC:
                 try:

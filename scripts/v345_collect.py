@@ -1216,9 +1216,9 @@ def _collect_universe_prices(
             reason = up.terminal_reason(recent, date.fromisoformat(anchor) if anchor else None, today, str(doc.get("sic") or "") or None)
             if m.get("bt"):
                 live = m.get("own") and any(up.is_live(names[t]) for t in m["lines"] if t in names)   # a still-trading own line has no terminal event, whatever form was filed
-                terms[f"{m['cik']:010d}"] = {"term": up.LIVE_OTC if live else reason, "xd": up.delisting_day(recent), "x301": up.has_8k_item(recent, "3.01"), "tu": day}
+                terms[f"{m['cik']:010d}"] = {"term": up.LIVE_OTC if live else reason, "xd": up.delisting_day(recent), "x301d": up.item_day(recent, "3.01"), "x103d": up.item_day(recent, "1.03"), "tu": day}
             else:
-                names[line].update(term=reason, tu=day)
+                names[line].update(term=reason, x301d=up.item_day(recent, "3.01"), x103d=up.item_day(recent, "1.03"), tu=day)
         except sec_lock.SecLockBusy:
             busy = True
             break

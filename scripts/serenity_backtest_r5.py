@@ -453,7 +453,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             research_universe = json.loads((rdir / "universe.json").read_text(encoding="utf-8"))
             members += research_universe["members"]
-            terms.update({k: {"term": e["term"], "xd": e.get("xd"), "x301": e.get("x301"), "tu": e.get("tu")} for k, e in research_universe["look"].items() if e.get("term")})
+            terms.update({k: {"term": e["term"], "xd": e.get("xd"), "x301d": e.get("x301d"), "x103d": e.get("x103d"), "tu": e.get("tu")} for k, e in research_universe["look"].items() if e.get("term")})
         except (OSError, ValueError, KeyError):
             research_universe = None
         try:   # the research price state: last bar of the research-only lines (an ended series without a reason is a terminal candidate)
