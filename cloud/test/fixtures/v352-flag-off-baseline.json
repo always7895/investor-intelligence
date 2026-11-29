@@ -1,0 +1,23 @@
+{
+ "base": "3a6ded9",
+ "Top20": {
+  "bytes": 145211,
+  "sha256": "312c107980104b39fbb14a75fd28977d40dc1e79ff713158767899c00a213124"
+ },
+ "Company": {
+  "bytes": 9274,
+  "sha256": "becea2af2cb7323cb61e2facc278d6b3a8cdc7ec6c65810b4064dca40431a4a5"
+ },
+ "Macro": {
+  "bytes": 69822,
+  "sha256": "dcc8da603d0eb2cf4094da4c008b341590de1f6884cd32bb2f59fa071428ea70"
+ },
+ "Options": {
+  "bytes": 27726,
+  "sha256": "9750c3a55cc4a0b0e1f6fcae7d0b476f54430db6848cd39f2ea3792117f07179"
+ },
+ "FreeText": {
+  "bytes": 121,
+  "sha256": "af2c6156c88e87fb6d66d7484b18a679799d741d38c3e5e35efcf037e480ea34"
+ }
+}
