@@ -106,6 +106,20 @@ class Formulas(unittest.TestCase):
             self.assertEqual({v for k, v in m.compute(doc, None, TODAY).items() if k != "r2"}, {why})
         self.assertEqual(m.compute(facts(flows(), STOCKS), None, date(2028, 1, 1))["dr"], "FACTS_STALE")
 
+    def test_an_old_tag_never_feeds_a_current_figure(self):
+        # R30 F4: the newest revenue tag holds only a 3-month quarter; SalesRevenueNet ended in 2017. Its old fiscal year used to become the TTM and gave FCF margin 380 %.
+        quarter = {("2026-07-01", "2026-09-30"): 500.0}
+        old_fy = {("2015-01-01", "2015-12-31"): 100.0, ("2017-01-01", "2017-12-31"): 150.0}
+        got = m.compute(facts(flows(**{REV: quarter, "SalesRevenueNet": old_fy}), STOCKS), None, TODAY, {"amount": 164.0, "as_of": "2026-09-30", "deposits": 0})
+        self.assertEqual((got["fm"], got["pc"]), ("NO_REVENUE_TTM", "NO_REVENUE_TTM"))
+        self.assertEqual(got["fcf"][0], 280)                       # the CFO and CapEx TTMs are current and stay
+        self.assertEqual(got["rc"], "REVENUE_FY_STALE")
+        # a stale D&A tag cannot feed net debt / EBITDA either
+        stale_da = flows(DepreciationDepletionAndAmortization=None, DepreciationAndAmortization={("2015-01-01", "2015-12-31"): 90.0})
+        self.assertEqual(m.compute(facts(stale_da, STOCKS), None, TODAY)["nde"], "NO_DA_TTM")
+        # the current tag still wins and a TTM two weeks off the balance date is accepted
+        self.assertEqual(m.compute(facts(flows(), STOCKS), None, TODAY)["fm"][0], round(280 / 1640 * 100, 1))
+
     def test_two_year_price_return_comes_from_the_price_cache(self):
         row = {"price_state": "QUOTED", "cagr_2y": 0.5736, "asof": "2026-11-27", "long_term_basis": "TWO_YEAR"}
         self.assertEqual(m.compute(None, row, TODAY)["r2"], [57.4, "2026-11-27", "2026-11-27"])

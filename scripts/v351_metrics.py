@@ -31,6 +31,7 @@ TAGS = {
 }
 KEYS = ("roic", "roe", "dr", "nde", "fcf", "fm", "rc", "r2", "pc")
 TAX_CAP, TAX_DEFAULT, STALE_DAYS = 0.40, 0.21, 400
+TTM_ALIGN_DAYS = 100   # a TTM must end within this many days of the balance date it is divided by (R30 F4)
 
 
 def _day(text: str) -> date:
@@ -81,8 +82,9 @@ def _at(facts: dict[str, Any], key: str, day: str) -> float | None:
     return next((r["val"] for rows in _cands(facts, key, False) for r in rows if r["end"] == day), None)
 
 
-def _ttm_of(facts: dict[str, Any], key: str) -> tuple[float, str, str] | None:
-    return next((t for rows in _cands(facts, key, True) if (t := _ttm(rows)) is not None), None)
+def _ttm_of(facts: dict[str, Any], key: str, day: str) -> tuple[float, str, str] | None:
+    """The first tag whose TTM can be built AND ends near the balance date `day`: an older tag that stopped years ago never feeds a current figure."""
+    return next((t for rows in _cands(facts, key, True) if (t := _ttm(rows)) is not None and abs((_day(t[1]) - _day(day)).days) <= TTM_ALIGN_DAYS), None)
 
 
 def _fy_pair(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]] | None:
@@ -116,7 +118,7 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
     day, filed = top["end"], str(top.get("filed"))
     if (today - _day(day)).days > STALE_DAYS:
         return _all("FACTS_STALE", out["r2"])
-    ttm = {k: _ttm_of(facts, k) for k in ("rev", "oi", "pre", "tax", "ni", "da", "cfo", "capex")}
+    ttm = {k: _ttm_of(facts, k, day) for k in ("rev", "oi", "pre", "tax", "ni", "da", "cfo", "capex")}
     val = lambda k: None if ttm[k] is None else ttm[k][0]  # noqa: E731
     eq, cash = _at(facts, "eq", day), _at(facts, "cash", day) or 0.0
     lt = _at(facts, "debt_lt", day)
@@ -145,8 +147,9 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
         f = val("cfo") - val("capex")
         out["fcf"] = ref(round(f), ttm["cfo"][1], ttm["cfo"][2])
         out["fm"] = "NO_REVENUE_TTM" if not rev or rev <= 0 else ref(round(f / rev * 100, 1), ttm["cfo"][1], ttm["cfo"][2])
-    pair = next((p for rows in _cands(facts, "rev", True) if (p := _fy_pair(rows)) is not None), None)
-    out["rc"] = "REVENUE_HISTORY_UNDER_2Y" if pair is None else "REVENUE_NONPOSITIVE" if pair[0]["val"] <= 0 or pair[1]["val"] <= 0 \
+    pairs = [p for rows in _cands(facts, "rev", True) if (p := _fy_pair(rows)) is not None]
+    pair = next((p for p in pairs if (today - _day(p[0]["end"])).days <= STALE_DAYS), None)
+    out["rc"] = ("REVENUE_FY_STALE" if pairs else "REVENUE_HISTORY_UNDER_2Y") if pair is None else "REVENUE_NONPOSITIVE" if pair[0]["val"] <= 0 or pair[1]["val"] <= 0 \
         else [round(((pair[0]["val"] / pair[1]["val"]) ** 0.5 - 1) * 100, 1), pair[0]["end"], str(pair[0].get("filed"))]
     out["pc"] = "NO_PREPAYMENTS" if not prepay else "NO_REVENUE_TTM" if not rev or rev <= 0 else [round(prepay["amount"] / rev * 100, 1), prepay["as_of"], filed]
     return {k: out[k] for k in KEYS}
