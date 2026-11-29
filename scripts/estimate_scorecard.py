@@ -25,7 +25,7 @@ import revenue_trend as rt  # noqa: E402
 DIR = Path("data/cache/estimate_scorecard")
 HORIZONS = (6, 12)
 MAX_AGE = timedelta(days=8)   # a scored.json older than this is not shown (the job is dead)
-PRICE_SLACK_DAYS = 14         # the weekly close used for the actual may be at most this late after the horizon
+PRICE_SLACK_DAYS = 7          # base and actual = the nearest close ON OR BEFORE the date, at most this many days earlier (the cache is resampled: the exact day may be missing)
 METHODS_SHOWN = 6
 
 
@@ -116,13 +116,16 @@ def score_row(r: dict[str, Any], inp: dict[str, Any], today: date) -> dict[str, 
         act = sum(got)
         err = (act / r["v"] - 1) * 100
         return {"act": float(f"{act:.4g}"), "hit": None if r["b"] is None else int(abs(err) <= r["b"])}
-    closes = [(date.fromisoformat(d), c) for d, c in ((inp.get("price") or {}).get("closes") or []) if c]
-    base = next((c for d, c in closes if d.isoformat() == r["as"]), None)
+    closes = sorted((date.fromisoformat(d), c) for d, c in ((inp.get("price") or {}).get("closes") or []) if c)
+
+    def at(day: date) -> float | None:
+        near = next(((d, c) for d, c in reversed(closes) if d <= day), None)
+        return near[1] if near and (day - near[0]).days <= PRICE_SLACK_DAYS else None
     target = date.fromisoformat(r["as"]) + timedelta(days=182 if r["h"] == 6 else 365)
-    later = next(((d, c) for d, c in closes if d >= target), None)
-    if base is None or later is None or later[0] > target + timedelta(days=PRICE_SLACK_DAYS) or today < target:
+    base, later = at(date.fromisoformat(r["as"])), at(target)
+    if base is None or later is None or today < target:
         return None
-    act = (later[1] / base - 1) * 100
+    act = (later / base - 1) * 100
     return {"act": float(f"{act:.3g}"), "hit": int(r["lo"] <= act <= r["hi"])}
 
 

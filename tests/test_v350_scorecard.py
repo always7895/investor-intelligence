@@ -5,7 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,6 +67,17 @@ class Scorecard(unittest.TestCase):
         full = sc.score(rows, {"T1": later(150.0, 160.0, 170.0, 180.0)}, NOW.date())["last"]["T1"]
         self.assertEqual([r[:2] for r in full], [["px", 6], ["rev", 6], ["rev", 12]])
         self.assertEqual(full[2][4], 660.0)   # 12M scored once four quarters exist
+
+    def test_price_rows_score_on_every_day_of_a_resampled_cache(self):
+        px6 = [r for r in sc.rows_from_block("T1", block(), "r") if r["m"] == "px" and r["h"] == 6]
+        start, scored = date(2026, 10, 1), 0
+        for k in range(12):   # the cache keeps every 5th bar counted back from the newest bar, so the exact as_of / target day is usually missing
+            newest = date(2027, 5, 29) + timedelta(days=k)
+            days = [newest - timedelta(days=5 * i) for i in range(60)]
+            closes = [[d.isoformat(), 100.0 + (d - start).days * 0.1] for d in sorted(days)]
+            out = sc.score(px6, {"T1": {"price": {"closes": closes}}}, newest)
+            scored += out["n"]
+        self.assertEqual(scored, 12)
 
     def test_unscorable_stays_pending(self):
         rows = sc.rows_from_block("T1", block(), "run1")
