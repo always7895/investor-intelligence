@@ -197,6 +197,40 @@ def facts_doc(cik, revenue, filed="2026-11-05"):
     return {"cik": cik, "facts": {"us-gaap": {"Revenues": {"units": {"USD": rows}}}}}
 
 
+class PlanTests(unittest.TestCase):
+    def members(self, n_cand, n_rest):
+        return [{"cik": i, "filer": "DOMESTIC", "lines": [f"T{i}"], **({"cand": True} if i < n_cand else {})} for i in range(n_cand + n_rest)]
+
+    def test_never_fetched_lines_are_always_due_then_candidates_daily_and_the_rest_weekly(self):
+        members = self.members(1, 3)
+        self.assertEqual(sorted(up.plan(members, {}, TODAY)), ["T0", "T1", "T2", "T3"])                  # the 3y fill, candidate or not
+        names = {t: {"u": "2026-11-27"} for t in ("T0", "T1", "T2", "T3")}
+        got = up.plan(members, names, TODAY)
+        self.assertEqual(got[0], "T0")                                                                    # candidate first
+        self.assertEqual(sorted(got), sorted(["T0", *[t for t in ("T1", "T2", "T3") if up.week_slot(t) == TODAY.weekday()]]))
+        self.assertEqual(up.plan(members, {t: {"u": TODAY.isoformat()} for t in names}, TODAY), [])       # done today
+        old = {**names, "T2": {"u": "2026-11-19"}}
+        self.assertIn("T2", up.plan(members, old, TODAY))                                                 # 9 days old: caught up whatever its weekday
+
+    def test_the_rest_spreads_evenly_and_the_daily_request_count_is_bounded(self):
+        slots = [up.week_slot(f"T{i}") for i in range(2100)]
+        self.assertTrue(all(250 <= slots.count(k) <= 350 for k in range(7)))                              # 300 per weekday on average
+        cand, rest = 100, 2000
+        members = self.members(cand, rest)
+        names: dict[str, dict] = {}
+        counts = []
+        for d in range(30):
+            day = TODAY + timedelta(days=d)
+            due = up.plan(members, names, day)
+            counts.append(len(due))
+            names.update({t: {"u": day.isoformat()} for t in due})                                        # every due line fetched the same day
+        self.assertEqual(counts[0], cand + rest)                                                          # the 3y fill
+        self.assertLessEqual(max(counts[1:]), cand + 1.2 * rest / 7)                                      # steady state: candidates + a seventh of the rest
+        self.assertGreater(min(counts[8:]), cand)                                                         # and the rest does get refreshed
+        week = counts[8:15]
+        self.assertEqual(sum(week), 7 * cand + rest)                                                      # in any 7 days: every candidate 7 times, every other line once
+
+
 class ScanAndCandidateTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -1023,7 +1023,8 @@ def collect_universe_prices(
     ticker list and the terminal reason of ended series. Manifest data/cache/universe_prices/latest.json, bars data/cache/universe_prices/bars/<TICKER>.json,
     scan data/cache/universe_prices/scan.json (companyfacts scan, survives the companyfacts eviction). `universe_only` rebuilds the universe and stops (no price fetch,
     no rights gate); the rebuild stops at `rebuild_seconds` (resumable, the previous universe stays in use meanwhile). `lines_dir` = where the SEC ticker file is
-    read and refreshed (default: the companyfacts cache dir)."""
+    read and refreshed (default: the companyfacts cache dir). Daily Yahoo requests: candidate lines every day, every other line once a week on its own weekday
+    (universe_prices.plan); first fetch 3y, later only the days since the last bar."""
     import build_t05_prices_fx as t05
     import universe_prices as up
     runtime = Path(root).resolve()
@@ -1097,7 +1098,7 @@ def collect_universe_prices(
         return {"collector": "universe_prices", "status": "UNIVERSE_OK", "seconds": built["seconds"], "scanned": built["scanned"], "receipt": uni["receipt"]}
     members = uni["members"]
     tickers = sorted(t for m in members for t in m["lines"])
-    todo = sorted((t for t in tickers if ((names.get(t) or {}).get("u") or "") < day), key=lambda t: ((names.get(t) or {}).get("u") or "", t))
+    todo = up.plan(members, names, today)
     bars_dir = cache_path(runtime, "universe_prices").parent / "bars"
     started = clock_fn()
 

@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
+import universe_prices as up  # noqa: E402
 import v345_collect as offslot  # noqa: E402
 from test_v351_universe_prices import NOW, TODAY, chart, weekdays  # noqa: E402
 
@@ -30,6 +31,7 @@ class CollectorJobTests(unittest.TestCase):
         self.root = base / "V213Runtime"
         (self.root / "config").mkdir(parents=True)
         shutil.copy(ROOT / "config" / "public-prices-provider-candidates.json", self.root / "config")
+        (self.root / "config" / "bottleneck-layers-v3.json").write_text(json.dumps({"layers": [{"capturers": [{"symbol": "AAA"}]}]}), encoding="utf-8")   # the live cohort
         self.cache = base / "Cache" / "sec_companyfacts"
         (self.cache / "ciks").mkdir(parents=True)
         for cik in (1, 2, 3, 4):
@@ -89,12 +91,24 @@ class CollectorJobTests(unittest.TestCase):
         self.sec.clear()
         tomorrow = NOW + timedelta(days=1)
         res = self.job(now=tomorrow)
-        self.assertEqual((res["processed"], res["terminal_lookups"]), (4, 0))
+        weekly = [t for t in ("BBB", "CCC", "DDD") if up.week_slot(t) == tomorrow.weekday()]
+        self.assertEqual((res["processed"], res["terminal_lookups"]), (1 + len(weekly), 0))              # the cohort name every day, the rest only on their weekday
         starts = {u.split("/chart/")[1].split("?")[0]: datetime.fromtimestamp(int(parse_qs(urlparse(u).query)["period1"][0]), timezone.utc).date() for u in self.yahoo}
-        self.assertEqual(starts["AAA"], date(2026, 11, 20))                                      # incremental, not 3y again
-        self.assertEqual(starts["CCC"], date(2023, 11, 29))                                             # nothing stored: asks the full window again
+        self.assertEqual(sorted(starts), sorted(["AAA", *weekly]))
+        self.assertEqual(starts["AAA"], date(2026, 11, 20))                                             # incremental, not 3y again
         self.assertEqual(self.sec, [])
         self.assertEqual(self.payload(tomorrow)["settle"]["buckets"]["TERMINAL_MERGER"], 1)
+
+    def test_a_week_of_daily_runs_fetches_the_cohort_daily_and_every_other_line_exactly_once(self):
+        self.job()
+        per_day: dict[str, list[str]] = {}
+        for d in range(1, 8):
+            self.yahoo.clear()
+            self.job(now=NOW + timedelta(days=d))
+            per_day[(NOW + timedelta(days=d)).date().isoformat()] = sorted(unquote(u.split("/chart/")[1].split("?")[0]) for u in self.yahoo)
+        self.assertTrue(all("AAA" in got for got in per_day.values()))
+        for t in ("BBB", "CCC", "DDD"):
+            self.assertEqual(sum(t in got for got in per_day.values()), 1, t)                          # once in 7 days
 
     def test_deadline_and_budget_stop_the_run_and_the_gate_blocks_it(self):
         self.job(max_names=0)   # builds the universe first: a rebuild that does not fit the deadline is its own case (below)

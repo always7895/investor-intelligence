@@ -10,6 +10,7 @@ CLI (the full backfill, run by the operator or the hourly collector): python scr
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import statistics
@@ -253,6 +254,26 @@ def rebuild(lines_raw: bytes, ciks_dir: Path, scan_path: Path, today: date, *, s
     members = [{**{k: m[k] for k in ("cik", "filer", "lines")}, **({"bt": True} if m.get("bt") else {}), **({"cand": True} if m["cik"] in cand else {})} for m in built["members"]]
     return {"complete": True, "asof": built["asof"], "receipt": {**built["receipt"], "candidates": counts}, "members": members, "scanned": res["scanned"],
             "seconds": round(clock_fn() - started, 1)}
+
+
+def week_slot(ticker: str) -> int:
+    """The weekday (0 = Monday) a non-candidate line is refreshed on: a stable hash, so the rest of the universe spreads evenly over the 7 days."""
+    return int(hashlib.sha256(ticker.encode("utf-8")).hexdigest(), 16) % 7
+
+
+def plan(members: Iterable[dict[str, Any]], names: dict[str, dict[str, Any]], today: date) -> list[str]:
+    """The lines to fetch today, in order. A line never fetched is always due (the 3y fill). After that a candidate line (member flag "cand": cohort, top 200, r4 KEPT
+    rule passes) is due every day, any other line once a week on its own weekday, or as soon as it is 8 days old (catch-up after missed runs). Daily request bound
+    = candidate lines + about one seventh of the rest."""
+    day, catch_up = today.isoformat(), (today - timedelta(days=8)).isoformat()
+    due: list[tuple[str, bool, str]] = []
+    for m in members:
+        cand = bool(m.get("cand"))
+        for t in m["lines"]:
+            u = (names.get(t) or {}).get("u") or ""
+            if not u or (u < day and (cand or week_slot(t) == today.weekday() or u <= catch_up)):
+                due.append((u, not cand, t))
+    return [t for _, _, t in sorted(set(due))]
 
 
 def is_live(s: dict[str, Any]) -> bool:
