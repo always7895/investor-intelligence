@@ -19,6 +19,8 @@ Collectors:
   - sec_universe    : v3.4.7 T11a every SEC-listed filer classified into a layer and scored (submissions over the network at <= 8 req/s,
                       companyfacts from the local cache, 10-K Item 1 only for layer candidates); incremental, resumable, weekly record refresh;
                       T11b quarterly rotation state is advanced at the end of a complete cycle
+  - universe_prices : v3.5.1-r T1 3y daily close+volume of the PIT SEC universe (Yahoo, admitted provider) -> data/cache/universe_prices (local only, never KV);
+                      N lines per run until complete, then each line once a day; terminal reason of ended series from SEC forms
 
 Every run stops at an overall deadline, never sleeps while holding the SEC fair-access lock, and checks the public-data rights gate
 before each source (a source the gate does not admit is skipped with a named reason).
@@ -35,7 +37,7 @@ import sys
 import tempfile
 import time
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -134,6 +136,11 @@ COLLECTOR_SPECS: dict[str, dict[str, Any]] = {
         "max_age_hours": 240.0,
         "timeout_seconds": 2700,
     },
+    "universe_prices": {
+        "refresh_hours": 1.0,        # the job itself fetches a line once a day; an hourly call resumes the backfill
+        "max_age_hours": 72.0,
+        "timeout_seconds": 900,
+    },
 }
 COLLECTOR_ORDER = (
     "macro_industry",
@@ -145,6 +152,7 @@ COLLECTOR_ORDER = (
     "prices_fx",
     "leopold_13f",
     "sec_filings",
+    "universe_prices",   # before sec_universe: that job is resumable and takes whatever deadline is left
     "sec_universe",
 )
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
@@ -981,6 +989,135 @@ def collect_sec_universe(
             "max_rps": rate.max_rps}
 
 
+UNIVERSE_PRICES_MAX_NAMES = 400        # lines per hourly run: about 15 runs for the first 3y fill, then each line once a day (about 250 per hour)
+UNIVERSE_PRICES_MAX_SECONDS = 600.0    # own budget inside the 40 min collector deadline
+UNIVERSE_PRICES_MIN_INTERVAL = 0.6     # seconds between Yahoo requests (the admitted limit is 2 req/s)
+UNIVERSE_PRICES_TERMINAL_PER_RUN = 40  # SEC submissions lookups per run for price series that ended
+UNIVERSE_PRICES_UNIVERSE_DAYS = 7      # the PIT universe is rebuilt weekly from the companyfacts cache
+UNIVERSE_PRICES_SAVE_EVERY = 100
+
+
+def collect_universe_prices(
+    root: Path,
+    now: datetime,
+    *,
+    fetch: Callable[[str], tuple[bytes, str]] | None = None,
+    sec_fetch: Callable[[str], bytes] | None = None,
+    limiter: SecRateLimiter | None = None,
+    max_rps: float = DEFAULT_SEC_RPS,
+    max_names: int = UNIVERSE_PRICES_MAX_NAMES,
+    min_interval: float = UNIVERSE_PRICES_MIN_INTERVAL,
+    max_seconds: float | None = UNIVERSE_PRICES_MAX_SECONDS,
+    cache_dir: Path | None = None,
+    lock_wait_seconds: float = SEC_LOCK_WAIT_SECONDS,
+    deadline: float | None = None,
+    clock_fn: Callable[[], float] = time.monotonic,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """T1 U2/U4: resumable 3y daily close+volume backfill of the PIT universe (scripts/universe_pit.py), Yahoo only for prices, SEC only for the
+    ticker list and the terminal reason of ended series. Manifest data/cache/universe_prices/latest.json, bars data/cache/universe_prices/bars/<TICKER>.json.
+    A line is fetched once per UTC day (first run: 3y; later: the days since its last bar), oldest first; a failure keeps the previous bars."""
+    import build_t05_prices_fx as t05
+    import universe_pit as pit
+    import universe_prices as up
+    runtime = Path(root).resolve()
+    if not t05.price_gate.price_provider_admitted(t05.PROVIDER_ID, runtime, today=now.date()):
+        return {"collector": "universe_prices", "status": "SKIPPED_RIGHTS_GATE", "providers": [t05.PROVIDER_ID]}
+    rate = limiter or SecRateLimiter(max_rps=max_rps)
+    base_dir = Path(cache_dir).resolve() if cache_dir is not None else companyfacts_cache_dir(runtime)
+    if base_dir == runtime or runtime in base_dir.parents:
+        raise ValueError("SEC_CACHE_INSIDE_RUNTIME")
+    sec = sec_fetch
+
+    def locked_fetch(url: str) -> bytes:
+        nonlocal sec
+        sec = sec or sec_http_fetcher()
+        rate.acquire()
+        with sec_lock.sec_fair_access(runtime, wait_seconds=lock_wait_seconds):
+            return sec(url)
+
+    today, day = now.date(), now.date().isoformat()
+    lines_file = base_dir / "company_tickers_exchange.json"
+    try:
+        if not lines_file.is_file() or not 0 <= (now - datetime.fromtimestamp(lines_file.stat().st_mtime, timezone.utc)).total_seconds() < 24 * 3600:
+            atomic_write_bytes(lines_file, locked_fetch(SEC_TICKERS_EXCHANGE_URL))
+    except sec_lock.SecLockBusy:
+        return {"collector": "universe_prices", "status": "SKIPPED_SEC_BUSY"}
+    except (OSError, ValueError):
+        if not lines_file.is_file():
+            raise
+    prev = load_fresh_cache(runtime, "universe_prices", now, ignore_age=True)
+    state: dict[str, Any] = dict(prev["payload"]) if prev and isinstance(prev.get("payload"), dict) else {}
+    names: dict[str, dict[str, Any]] = state.setdefault("names", {})
+    uni = state.get("universe")
+    rebuilt = not uni or (today - date.fromisoformat(uni["asof"])).days >= UNIVERSE_PRICES_UNIVERSE_DAYS
+    if rebuilt:
+        lines = pit.parse_exchange_lines(lines_file.read_bytes())
+        sic_doc = load_fresh_cache(runtime, "sec_universe", now, ignore_age=True)
+        sic = {int(k): r.get("s") for k, r in ((sic_doc or {}).get("payload", {}).get("records") or {}).items()}
+        filings = {c: pit.load_filing_index(base_dir / "ciks" / f"CIK{c:010d}.json") for c in {x["cik"] for x in lines}}
+        built = pit.build(today, lines, filings, sic)
+        uni = state["universe"] = {"asof": built["asof"], "receipt": built["receipt"], "members": [{k: m[k] for k in ("cik", "filer", "lines")} for m in built["members"]]}
+    members = uni["members"]
+    tickers = sorted(t for m in members for t in m["lines"])
+    todo = sorted((t for t in tickers if ((names.get(t) or {}).get("u") or "") < day), key=lambda t: ((names.get(t) or {}).get("u") or "", t))
+    bars_dir = cache_path(runtime, "universe_prices").parent / "bars"
+    started = clock_fn()
+
+    def out_of_time() -> bool:
+        return (deadline is not None and clock_fn() >= deadline) or (max_seconds is not None and clock_fn() - started >= max_seconds)
+
+    def save() -> None:
+        state["settle"] = {k: v for k, v in up.settle(members, names, today).items() if k != "eligible_rows"}
+        write_stamped_cache(runtime, "universe_prices", state, now=now, max_age_hours=COLLECTOR_SPECS["universe_prices"]["max_age_hours"],
+                            source_meta={"provider": t05.PROVIDER_ID, "min_interval": min_interval, "kv": False})
+
+    def ended_lookups() -> list[tuple[int, str]]:
+        """(cik, one line) of every member whose lines are all ended or unknown to Yahoo and whose terminal reason is missing (NO_TERMINAL_FORM: asked again after 30 days)."""
+        out = []
+        stale_before = (today - timedelta(days=30)).isoformat()
+        for m in members:
+            got = [names[t] for t in m["lines"] if t in names]
+            live = any(s.get("s") == "OK" and (today - date.fromisoformat(s["last"])).days <= up.STALE_DAYS for s in got)
+            known = any(s.get("term") and (s["term"] != "NO_TERMINAL_FORM" or s.get("tu", "") >= stale_before) for s in got)
+            if got and not live and not known and all(s.get("s") in ("OK", "NO_YAHOO_DATA") for s in got):
+                out.append((m["cik"], next(t for t in m["lines"] if t in names)))
+        return out
+
+    if not todo and not ended_lookups() and not rebuilt:
+        return {"collector": "universe_prices", "status": "SKIPPED_FRESH", "lines": len(tickers)}
+    yahoo = t05.RateLimiter(min_interval, sleep_fn=sleep_fn)
+    done = failed = lookups = 0
+    busy = False
+    for t in todo:
+        if done >= max_names or out_of_time():
+            break
+        names[t] = up.refresh(t, names.get(t), bars_dir, fetch or t05.default_http_fetch, yahoo, today, sleep_fn)
+        failed += names[t]["s"] == "FETCH_FAILED"
+        done += 1
+        if done % UNIVERSE_PRICES_SAVE_EVERY == 0:
+            save()
+    for cik, t in ended_lookups():
+        if lookups >= UNIVERSE_PRICES_TERMINAL_PER_RUN or out_of_time():
+            break
+        try:
+            recent = (json.loads(locked_fetch(SEC_SUBMISSIONS_URL.format(cik=cik)).decode("utf-8")).get("filings") or {}).get("recent") or {}
+            last = names[t].get("last")
+            names[t].update(term=up.terminal_reason(recent, date.fromisoformat(last) if last else None, today), tu=day)
+        except sec_lock.SecLockBusy:
+            busy = True
+            break
+        except (OSError, ValueError, TypeError, KeyError, UnicodeError):
+            failed += 1
+        lookups += 1
+    save()
+    receipt = state["settle"]
+    complete = not busy and receipt["complete"] and done >= len(todo) and failed == 0
+    return {"collector": "universe_prices", "status": "SKIPPED_SEC_BUSY" if busy else ("OK" if complete else "PARTIAL"), "lines": len(tickers), "processed": done,
+            "failed": failed, "remaining": len(todo) - done, "terminal_lookups": lookups, "members": receipt["members"], "eligible": receipt["eligible"],
+            "complete": complete, "universe_rebuilt": rebuilt}
+
+
 def _macro_payload(root: Path, now: datetime) -> dict[str, Any] | None:
     cached = load_fresh_cache(root, "macro_industry", now, ignore_age=True)
     return cached["payload"] if cached and isinstance(cached.get("payload"), dict) else None
@@ -1405,6 +1542,8 @@ def run_all(
                 res = collect_leopold_13f(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
             elif name == "sec_filings":
                 res = collect_sec_filings(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn, max_rps=sec_max_rps)
+            elif name == "universe_prices":
+                res = collect_universe_prices(root, ref_now, deadline=deadline, clock_fn=clock_fn, max_rps=sec_max_rps)
             elif name == "sec_universe":
                 res = collect_sec_universe(root, ref_now, force=False, deadline=deadline, clock_fn=clock_fn, max_rps=sec_max_rps)
             else:
