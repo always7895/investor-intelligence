@@ -88,7 +88,7 @@ function instant(x:unknown):x is string{
 // The signed publication/allowance gate is at the writer; a verified sealed published=true
 // report is admitted here without a privileged preview switch.
 const MISSING_TEXT="SEC 財報候選資料尚未取得有效封存或已逾有效時效，未以舊報價或未核實資料替代。";
-export const V342_NO_FREE_FORM_REPLY="LINE 自由問答已停用。可使用「Top20」、「宏觀產業分析」、「Top20 公司 AAOI」或直接輸入股票代碼（例如 AAOI）查詢已核驗 SEC 年度營收；本版不提供股價與目標價；期權卡片另依封存來源與時效檢查；輸入「選單」看全部功能。";
+export const V342_NO_FREE_FORM_REPLY="LINE 自由問答已停用。可使用「Top20」、「宏觀產業分析」、「Top20 公司 AAOI」或直接輸入股票代碼（例如 AAOI）查詢已核驗 SEC 年度營收；不提供即時股價與目標價（Top20 只列日收盤）；期權卡片另依封存來源與時效檢查；輸入「選單」看全部功能。";
 export function parseV342SecGrowth(input:unknown):V342GrowthReport|null{
  if(!obj(input)||input.schema!=="V342_SEC_GROWTH_TOP20_V2"||
    input.method!=="B34_SEC_ONLY_EXPLICIT_NO_QUOTE_V1"||

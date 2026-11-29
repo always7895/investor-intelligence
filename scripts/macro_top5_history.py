@@ -56,7 +56,7 @@ def _fmt(key: str, raw: float | None) -> str:
     return "無資料" if raw is None else (f"{raw:+.1f}pp" if key == "inv" else f"{raw:+.1f}%")
 
 
-def _why(before: dict[str, Any] | None, after: dict[str, Any] | None, qualified: bool = True) -> str:
+def _why(before: dict[str, Any] | None, after: dict[str, Any] | None, qualified: bool = True, priced: bool = True) -> str:
     """The strength input whose points changed most between the two seals (zero changes are not a reason); only what the data say."""
     if not qualified:
         return "未通過發布門檻（本輪不在合格名單）"
@@ -68,6 +68,8 @@ def _why(before: dict[str, Any] | None, after: dict[str, Any] | None, qualified:
         if isinstance(b, list) and isinstance(a, list) and len(b) == len(a) == 2 and b[1] is not None and a[1] is not None and abs(a[1] - b[1]) > 1e-9:
             moved.append((abs(a[1] - b[1]), key, label, b[0], a[0], a[1] - b[1]))
     if not moved:
+        if not priced:   # the formula file could not be read: no component was priced, so "nothing moved" would be a claim the data do not support
+            return "無法計算分數變動（設定檔不可讀）"
         return "本身各項分數與上次相同，名次來自其他產業的變動"
     _, key, label, rb, ra, delta = max(moved, key=lambda m: m[0])
     return f"最大變動：{label} {_fmt(key, rb)}→{_fmt(key, ra)}（機會分 {delta:+.1f}）"
@@ -89,8 +91,8 @@ def advance(prev: dict[str, Any] | None, top5: list[dict[str, str]], industries:
         old_ids, old_names, old_figs = prev["ids"], prev.get("names") or {}, prev.get("figs") or {}
         entered, left = [i for i in ids if i not in old_ids], [i for i in old_ids if i not in ids]
         event: dict[str, Any] = {"d": day,
-                                 "in": [[i, names[i], _why(old_figs.get(i), figs.get(i))] for i in entered],
-                                 "out": [[i, str(old_names.get(i, i)), _why(old_figs.get(i), figs.get(i), qualified is None or i in qualified)] for i in left]}
+                                 "in": [[i, names[i], _why(old_figs.get(i), figs.get(i), priced=bool(formula))] for i in entered],
+                                 "out": [[i, str(old_names.get(i, i)), _why(old_figs.get(i), figs.get(i), qualified is None or i in qualified, bool(formula))] for i in left]}
         if not entered and not left:
             event["mv"] = [[i, names[i], old_ids.index(i) + 1, ids.index(i) + 1] for i in ids if old_ids.index(i) != ids.index(i)]
         events.insert(0, event)

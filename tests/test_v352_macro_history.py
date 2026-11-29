@@ -66,6 +66,14 @@ class AdvanceTests(unittest.TestCase):
         self.assertEqual(self.event(same, same, qualified={"a", "c"})["out"][0][2], "未通過發布門檻（本輪不在合格名單）")
         self.assertEqual(self.event([row("b", 1.0)], same)["in"][0][2], "首次記錄，無前次數字可比")
 
+    def test_an_unreadable_formula_file_says_so_instead_of_claiming_nothing_moved(self):
+        same = [row("c", 3.0, 10.0), row("b", 4.0, 2.0)]
+        with patch.object(hist, "CONFIG", Path("does-not-exist.json")):
+            ev = self.event(same, same, qualified={"a", "b", "c"})
+        self.assertEqual(ev["in"][0][2], "無法計算分數變動（設定檔不可讀）")
+        self.assertEqual(ev["out"][0][2], "無法計算分數變動（設定檔不可讀）")
+        self.assertNotIn("名次來自其他產業", ev["in"][0][2])
+
     def test_pure_reorder_lists_the_rank_moves_and_missing_figures_are_said(self):
         s1 = hist.advance(None, top("a", "b"), [], "2026-11-01")
         s2 = hist.advance(s1, top("b", "a"), [], "2026-11-03")

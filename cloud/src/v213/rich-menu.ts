@@ -531,7 +531,7 @@ export async function v213PublicLineAnswer(env: Env, query: ParsedQuery, answerO
       const macro = macroOverviewState(overview);
       const knowledgeNotice = phaseKnowledgeWithheldNotice(macro.kind === "VALID" ? macro.overview : null);
       return panel("資料驅動潛力榜", "本輪未封存", [
-        "POTENTIAL_RANKING_UNAVAILABLE：本輪封存快照沒有可驗證的資料驅動潛力榜。",
+        "本輪封存快照沒有可驗證的資料驅動潛力榜。",
         "不以模型生成、舊資料或其他清單代替。",
         ...(knowledgeNotice ? [knowledgeNotice] : []),
       ], [["TOP5 產業總覽", "TOP5產業總覽"], ["回功能選單", "選單"]], isText);

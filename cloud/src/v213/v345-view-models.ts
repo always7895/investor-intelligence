@@ -563,7 +563,7 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel): unknown[] {
       detailsButton("Top20 文字版", "Top20 文字"),
       detailsButton("宏觀產業分析", "宏觀產業分析"),
       menuAction("回功能選單", "選單"),
-      disclosureLine([anyQuote ? "SEC 申報日不是行情日；報價為各列日收盤" : "SEC 申報日不是行情日；方法：SEC-only 無報價", ...withQuoteDisclosure(DISCLOSURE, anyQuote)]),
+      disclosureLine([anyQuote ? "SEC 申報日不是行情日；報價為各列日收盤" : "SEC 申報日不是行情日；方法：只用 SEC 財報（不含股價）", ...withQuoteDisclosure(DISCLOSURE, anyQuote)]),
     ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
   });
 

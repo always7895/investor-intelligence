@@ -98,7 +98,7 @@ describe("v3.5.0 scorecard", () => {
       : [...(typeof (v as { text?: unknown }).text === "string" ? [(v as { text: string }).text] : []), ...Object.values(v).flatMap(strings)];
     // v3.5.2 T3: the live ref shows NO_QUOTE as the generic 資料暫不可用; the new text says 無報價
     const tone = (s: string) => s.replace("歷史年增 歷史營收年增外推模型", "歷史年增").replace("±未定（資料暫不可用）", "±未定（訂單回測歷史不足）")
-      .replace("價格 資料暫不可用", "價格 無報價").replace("SEC-only 資料暫不可用", "SEC-only 無報價").replace("市值：資料暫不可用", "市值：無報價").replace("報酬：資料暫不可用", "報酬：無報價").replace(/^資料暫不可用(?=$|（無已核准來源）)/, "無報價");
+      .replace("價格 資料暫不可用", "價格 無報價").replace("SEC-only 資料暫不可用", "只用 SEC 財報（不含股價）").replace("市值：資料暫不可用", "市值：無報價").replace("報酬：資料暫不可用", "報酬：無報價").replace(/^資料暫不可用(?=$|（無已核准來源）)/, "無報價");
     const REPLACED = /^\d+\. [A-Z0-9.-]+｜|^榜單一覽$|^排名｜SEC 成長分｜年度營收 YoY$/;
     const lost = (now: string[], ref: string[]) => ref.map(tone).filter(t => !now.map(tone).includes(t) && !REPLACED.test(t));
     expect(lost(strings(buildTop20FlexFromViewModel(parseV345Top20ViewModel(clone(plainTop), sha, now)!)), strings(buildTop20Ref(parseTop20Ref(clone(plainTop), sha, now))))).toEqual([]);

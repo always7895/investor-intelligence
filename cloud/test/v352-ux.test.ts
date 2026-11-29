@@ -240,10 +240,11 @@ describe("flag ON: company deep card", () => {
 });
 
 describe("flag ON: free text", () => {
-  it("the refusal is plain Chinese: no machine code, names the working commands; the flag-OFF text is untouched", () => {
+  it("the refusal is plain Chinese: no machine code, names the working commands; the flag-OFF text is untouched", async () => {
     expect(V352_FREE_FORM_REPLY).not.toMatch(RAW_CODE);
     for (const s of ["Top20", "選單", "宏觀產業分析"]) expect(V352_FREE_FORM_REPLY).toContain(s);
-    expect(V342_NO_FREE_FORM_REPLY).toContain("NO_QUOTE");
+    expect(await hexOf(V342_NO_FREE_FORM_REPLY)).toBe(baseline.FreeText.sha256);   // the flag-OFF text is the merged T3 text, byte for byte
+    expect(V342_NO_FREE_FORM_REPLY).not.toBe(V352_FREE_FORM_REPLY);
   });
 });
 
@@ -316,7 +317,7 @@ describe("R34 fix round 1", () => {
       expect(flat, q).not.toMatch(/NO_QUOTE/);
     }
     // the flag OFF texts still carry them (the baseline hashes above prove it byte for byte)
-    expect(JSON.stringify(buildV342Top20Messages(doc))).toContain("NO_QUOTE");
+    expect(JSON.stringify(buildV342Top20Messages(doc))).toContain("SEC 成長分");
   });
 
   it("F9: the Worker layer with V352_UX unset or \"0\" equals the 3a6ded9 baseline; with \"1\" it answers with the new cards", async () => {

@@ -43,7 +43,7 @@ function summaryBubble(report: V342GrowthReport) {
       detailsButton("Top20 文字版", "Top20 文字"),
       detailsButton("宏觀產業分析", "宏觀產業分析"),
       menuAction("回功能選單", "選單"),
-      disclosureLine([`SEC 申報日不是行情日；方法：SEC-only 無報價`, ...DISCLOSURE]),
+      disclosureLine([`SEC 申報日不是行情日；方法：只用 SEC 財報（不含股價）`, ...DISCLOSURE]),
     ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
   };
 }

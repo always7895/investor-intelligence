@@ -288,6 +288,20 @@ class RobotsTests(RadarCase):
         self.run_job(NOW + timedelta(hours=1))
         self.assertEqual(self.web.count("news.google.com", robots=True), 1)       # 24 h cache
 
+    def test_a_bom_and_percent_encoding_do_not_change_the_rules(self):
+        ua = "Investor Intelligence news radar/1.0"
+        ok = lambda body, path: radar.robots_allows(body, ua, "https://h.example" + path)  # noqa: E731
+        self.assertFalse(ok("﻿User-agent: *\nDisallow: /\n", "/x"))                                # a BOM before the first field
+        with tempfile.TemporaryDirectory() as tmp:                                                      # and through the cached download
+            body = radar.cached_robots(Path(tmp), "https://h.example/robots.txt", 24, datetime(2026, 11, 30, tzinfo=timezone.utc), lambda u: b"\xef\xbb\xbfUser-agent: *\nDisallow: /\n")
+        self.assertFalse(ok(body, "/x"))
+        self.assertFalse(ok("User-agent: *\nDisallow: /a%3cd.html\n", "/a%3Cd.html"))                 # hex case
+        self.assertFalse(ok("User-agent: *\nDisallow: /foo/bar/ツ\n", "/foo/bar/%E3%83%84"))          # UTF-8 against its escape
+        self.assertFalse(ok("User-agent: *\nDisallow: /foo/bar/%E3%83%84\n", "/foo/bar/ツ"))
+        self.assertFalse(ok("User-agent: *\nDisallow: /%7Efoo\n", "/~foo"))                           # an unreserved escape is the character
+        self.assertTrue(ok("User-agent: *\nDisallow: /a%2Fb\n", "/a/b"))                             # %2F stays distinct from "/"
+        self.assertTrue(ok("User-agent: *\nDisallow: /rss/\n", "/news"))
+
     def test_rfc9309_longest_match_tie_goes_to_allow_and_wildcards(self):
         ua = "Investor Intelligence news radar/1.0"
         ok = lambda body, path: radar.robots_allows(body, ua, "https://h.example" + path)  # noqa: E731

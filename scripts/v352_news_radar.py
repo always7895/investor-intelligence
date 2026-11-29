@@ -96,9 +96,30 @@ def cached_robots(cdir: Path, url: str, ttl_hours: float, now: datetime, get: Ca
     hit = cache_read(cdir, url, ttl_hours, now)
     if hit is not None and isinstance(hit.get("body"), str):
         return hit["body"]
-    body = get(url).decode("utf-8", "replace")
+    body = get(url).decode("utf-8-sig", "replace")   # a BOM must not glue itself to the first field name
     cache_write(cdir, url, now, {"body": body})
     return body
+
+
+_UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+
+def _norm_path(path: str) -> str:
+    """RFC 9309 2.2.2: compare paths after percent-encoding normalisation: non-ASCII UTF-8 octets are percent-encoded, escapes of unreserved characters are decoded, other escapes are upper-cased."""
+    raw, out, i = path.encode("utf-8"), [], 0
+    while i < len(raw):
+        c = raw[i]
+        if c == 0x25 and i + 2 < len(raw) + 0 and re.fullmatch(rb"[0-9A-Fa-f]{2}", raw[i + 1:i + 3]):
+            v = int(raw[i + 1:i + 3], 16)
+            out.append(chr(v) if chr(v) in _UNRESERVED else f"%{v:02X}")
+            i += 3
+        elif c >= 0x80:
+            out.append(f"%{c:02X}")
+            i += 1
+        else:
+            out.append(chr(c))
+            i += 1
+    return "".join(out)
 
 
 def robots_allows(body: str, user_agent: str, url: str) -> bool:
@@ -107,7 +128,7 @@ def robots_allows(body: str, user_agent: str, url: str) -> bool:
     groups: dict[str, list[tuple[bool, str]]] = {}
     agents: list[str] = []
     in_rules = False
-    for line in body.splitlines():
+    for line in body.lstrip("﻿").splitlines():
         field, sep, value = line.split("#", 1)[0].partition(":")
         field, value = field.strip().lower(), value.strip()
         if not sep:
@@ -125,11 +146,12 @@ def robots_allows(body: str, user_agent: str, url: str) -> bool:
     named = [a for a in groups if a != "*" and a and a in ua]
     rules = groups.get(max(named, key=len)) if named else groups.get("*")
     parsed = urllib.parse.urlparse(url)
-    target = (parsed.path or "/") + ("?" + parsed.query if parsed.query else "")
+    target = _norm_path((parsed.path or "/") + ("?" + parsed.query if parsed.query else ""))
     best_len, allowed = -1, True
     for allow, pattern in rules or ():
         if not pattern:
             continue
+        pattern = _norm_path(pattern)
         rx = re.escape(pattern.removesuffix("$")).replace("\\*", ".*") + ("$" if pattern.endswith("$") else "")
         if re.match(rx, target) and (len(pattern) > best_len or (len(pattern) == best_len and allow)):
             best_len, allowed = len(pattern), allow

@@ -163,11 +163,11 @@ describe("v3.5.2 T3: no raw status code on any user text path", () => {
       String(w.sec.formatV342Company(report() as any, t)), flat(w.menu.buildV342MenuMessages(false)), flat(w.menu.buildV342MenuMessages(true)),
       flat(w.menu.buildV342SystemStatusMessages(STATUS, false)), flat(w.menu.buildV342SystemStatusMessages(STATUS, true))];
     const answers: string[] = [];
-    for (const cmd of ["Top20", "Top20 文字", `Top20 公司 ${t}`, "宏觀產業分析", "當輪產業分布", "當輪產業分布 文字"]) {
+    for (const cmd of ["Top20", "Top20 文字", `Top20 公司 ${t}`, "宏觀產業分析", "當輪產業分布", "當輪產業分布 文字", "潛力榜"]) {
       answers.push(flat(await w.sec.v342SecLineAnswer(env, w.core.parseQuery(cmd))));
     }
     expect(answers.map(x => x.length > 200), JSON.stringify(answers.map(x => x.slice(0, 60)))).toEqual(answers.map(() => true));   // real answers, not an empty pass
-    for (const [i, x] of [...seen, ...answers].entries()) expect(x, `path ${i}`).not.toMatch(/NO_QUOTE|PAUSED|GUIDANCE_NOT_VERIFIED/);
+    for (const [i, x] of [...seen, ...answers].entries()) expect(x, `path ${i}`).not.toMatch(/[A-Z]{3,}_[A-Z_]{3,}/);   // any machine code, not only the three seen first
   });
 });
 
