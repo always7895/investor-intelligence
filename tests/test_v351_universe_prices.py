@@ -114,6 +114,12 @@ class TerminalReasonTests(unittest.TestCase):
         self.assertEqual(fpi([("6-K", "2024-01-10", "Merger agreement signed"), ("25-NSE", "2026-05-01")]), "DELISTED")   # deal older than a year before the delisting
         self.assertEqual(fpi([("15-12G", "2026-05-12")]), "DEREGISTERED")                                     # the domestic form is unchanged
 
+    def test_r24_02_the_exchange_delisting_day_is_the_last_form_25_or_15_12b_not_a_deregistration(self):
+        recent = {"form": ["10-K", "25-NSE", "15-12G", "25", "15F-12B"], "filingDate": ["2026-02-01", "2025-03-01", "2025-05-01", "2025-04-01", "2025-06-01"]}
+        self.assertEqual(up.delisting_day(recent), "2025-06-01")
+        self.assertIsNone(up.delisting_day({"form": ["15-12G", "15-15D", "10-K"], "filingDate": ["2025-05-01", "2025-05-02", "2025-05-03"]}))
+        self.assertIsNone(up.delisting_day({}))
+
     def test_r24_01_a_de_spac_that_kept_sic_6770_and_failed_is_a_bankruptcy_or_delisting_not_a_spac_shell(self):
         def term(rows):
             recent = {"form": [r[0] for r in rows], "filingDate": [r[1] for r in rows], "items": [r[2] if len(r) > 2 else "" for r in rows]}

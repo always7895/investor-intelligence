@@ -45,6 +45,7 @@ DEAL_FORMS = frozenset(("DEFM14A", "PREM14A", "DEFM14C", "SC TO-T", "SC 14D9")) 
 DELIST_FORMS = frozenset(("25", "25-NSE", "15-12B", "15F-12B", "15F-12G", "15F-15D"))   # 15F-*: a foreign private issuer's exit from the Exchange Act, the counterpart of 15-12B/15-12G/15-15D
 FPI_DEAL_6K = re.compile(r"merger agreement|agreement and plan of merger|(?:scheme|plan) of arrangement|recommended (?:cash )?(?:offer|acquisition)|tender offer|to be acquired|business combination agreement", re.I)
 DEREG_FORMS = frozenset(("15-12G", "15-15D"))
+EXCHANGE_DELIST_FORMS = frozenset(("25", "25-NSE", "15-12B", "15F-12B"))   # evidence that the CIK had an exchange listing (a deregistration form alone says nothing about an exchange)
 MAX_FAILURES = 3
 REBUILD_MAX_SECONDS = 900.0
 TOP_N = 200
@@ -171,6 +172,14 @@ def terminal_reason(recent: dict[str, Any], last_bar: date | None, today: date, 
     return "DEREGISTERED" if any(f in DEREG_FORMS for f, _ in rows) else "NO_TERMINAL_FORM"
 
 
+def delisting_day(recent: dict[str, Any]) -> str | None:
+    """The day of the last exchange delisting form in the `filings.recent` arrays of the SEC submissions JSON (any date in the block), else None: the proof that a CIK without a
+    current exchange line was exchange-listed once (universe_pit.legacy_members `listing`).
+    shortcut: the block holds about the last year or 1000 filings, upgrade with the older submission files if a listing end before that matters."""
+    days = [d for f, d in zip(recent.get("form", []), recent.get("filingDate", [])) if f in EXCHANGE_DELIST_FORMS and isinstance(d, str) and pit._DAY.fullmatch(d)]
+    return max(days) if days else None
+
+
 def refresh(ticker: str, state: dict[str, Any] | None, bars_dir: Path, fetch_fn: t05.FetchFn, limiter: t05.RateLimiter, today: date, sleep_fn: Callable[[float], None]) -> dict[str, Any]:
     """One request for one line: the 3y history the first time, then the days since the last bar. Returns the new manifest entry; never raises on a data problem."""
     state = dict(state or {})
@@ -241,7 +250,8 @@ def pick_candidates(members: list[dict[str, Any]], scan: dict[str, dict[str, Any
 
 
 def rebuild(lines_raw: bytes, ciks_dir: Path, store_dir: Path, today: date, *, historical: dict[int, dict[str, Any]], sic: dict[int, str | None], last_tickers: dict[int, str], names: dict[int, str],
-            cohort_tickers: Iterable[str], top_ciks: Iterable[int], cap: int, max_seconds: float | None, clock_fn: Callable[[], float] = time.monotonic) -> dict[str, Any]:
+            cohort_tickers: Iterable[str], top_ciks: Iterable[int], cap: int, max_seconds: float | None, clock_fn: Callable[[], float] = time.monotonic,
+            listing: dict[int, str | None] | None = None) -> dict[str, Any]:
     """U1 on today's data, weekly: catch the PIT store up with the resident companyfacts files (resumable, wall-clock capped), then the PIT universe from the store, with its
     backtest-only members (CIKs of the 12-quarter EDGAR index `historical` = {cik: {"lf": last filed, "form", "name"}} without a current ticker) and the candidate set.
     {"complete": False, ...} when the cap stopped the catch-up: the caller keeps the previous universe and calls again."""
@@ -255,11 +265,11 @@ def rebuild(lines_raw: bytes, ciks_dir: Path, store_dir: Path, today: date, *, h
     filings = {c: [tuple(x) for x in scan[f"{c:010d}"]["i"]] if f"{c:010d}" in scan else None for c in current}
     legacy_ciks = sorted(({int(k) for k in scan} | set(historical)) - current)
     filings.update({c: [tuple(x) for x in scan[f"{c:010d}"]["i"]] if f"{c:010d}" in scan else [(historical[c]["lf"], historical[c]["form"])] for c in legacy_ciks})
-    built = pit.build(today, lines, filings, sic, [{"cik": c, "ticker": last_tickers.get(c), "name": names.get(c) or (historical.get(c) or {}).get("name", "")} for c in legacy_ciks])
+    built = pit.build(today, lines, filings, sic, [{"cik": c, "ticker": last_tickers.get(c), "name": names.get(c) or (historical.get(c) or {}).get("name", "")} for c in legacy_ciks], listing)
     by_ticker = {x["ticker"]: x["cik"] for x in lines}
     chosen, counts = pick_candidates(built["members"], scan, [by_ticker[t] for t in cohort_tickers if t in by_ticker], top_ciks, cap)
     cand = set(chosen)
-    members = [{**{k: m[k] for k in ("cik", "filer", "lines")}, **({"bt": True, "lf": (historical.get(m["cik"]) or {}).get("lf"), **({"own": True} if m.get("own") else {})} if m.get("bt") else {}), **({"cand": True} if m["cik"] in cand else {})} for m in built["members"]]
+    members = [{**{k: m[k] for k in ("cik", "filer", "lines")}, **({"bt": True, "lf": (historical.get(m["cik"]) or {}).get("lf"), **({"own": True} if m.get("own") else {}), **({"xd": m["xd"]} if m.get("xd") else {})} if m.get("bt") else {}), **({"cand": True} if m["cik"] in cand else {})} for m in built["members"]]
     return {"complete": True, "asof": built["asof"], "receipt": {**built["receipt"], "candidates": counts}, "members": members, "scanned": res["scanned"],
             "seconds": round(clock_fn() - started, 1)}
 

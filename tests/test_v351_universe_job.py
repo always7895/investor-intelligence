@@ -166,6 +166,18 @@ class CollectorJobTests(unittest.TestCase):
         self.assertEqual(sum("full-index" in u for u in self.sec), 12)                                # the quarters are cached: nothing refetched on the second run
         self.assertEqual(self.payload()["universe"]["receipt"]["buckets"]["OTC_EXCLUDED"], 1)
 
+    def test_r24_02_the_lookup_stores_the_delisting_day_and_the_next_rebuild_drops_members_that_were_never_exchange_listed(self):
+        self.add_legacy()
+        self.job()
+        self.job()
+        terms = self.payload()["terms"]
+        self.assertEqual({k: v["xd"] for k, v in terms.items()}, {"0000000009": "2026-04-01", "0000007777": None})   # GONE filed a 25-NSE, No Ticker Corp never did
+        self.job(now=NOW + timedelta(days=8))                                                                         # weekly rebuild: the evidence is read
+        uni = self.payload(NOW + timedelta(days=8))["universe"]
+        bt = {m["cik"]: m for m in uni["members"] if m.get("bt")}
+        self.assertEqual((sorted(bt), bt[9]["xd"]), ([9], "2026-04-01"))
+        self.assertEqual(uni["receipt"]["legacy"]["buckets"]["NO_LISTING_IN_WINDOW"], 1)
+
     def test_any_error_is_a_named_job_failure_that_never_blocks_the_next_job(self):
         from unittest import mock
         for exc in (KeyError("asof"), RuntimeError("SEC_CONTACT_MISSING"), AssertionError("n_total")):

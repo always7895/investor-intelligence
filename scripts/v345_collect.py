@@ -1162,7 +1162,8 @@ def _collect_universe_prices(
             cap_seconds = min(cap_seconds, max(0.0, max_seconds - (clock_fn() - started)))
         built = up.rebuild(lines_file.read_bytes(), base_dir / "ciks", (Path(pit_dir).resolve() if pit_dir is not None else base_dir.parent / "sec_pit"), today, historical=sec_full_index.load_cached(fi_dir, today),
                            sic={int(k): r.get("s") for k, r in records.items()}, last_tickers=last_tickers, names={int(k): r.get("n", "") for k, r in records.items()},
-                           cohort_tickers=cohort, top_ciks=[r["c"] for r in t11.ranked(records)[:up.TOP_N]], cap=candidate_cap, max_seconds=cap_seconds, clock_fn=clock_fn)
+                           cohort_tickers=cohort, top_ciks=[r["c"] for r in t11.ranked(records)[:up.TOP_N]], cap=candidate_cap, max_seconds=cap_seconds, clock_fn=clock_fn,
+                           listing={int(k): v.get("xd") for k, v in terms.items() if "xd" in v})   # exchange-listing evidence from the terminal lookups (None = looked up, never listed)
         if built["complete"]:
             uni = state["universe"] = {k: built[k] for k in ("asof", "receipt", "members")} | {"rebuild_seconds": built["seconds"], "full_index": index_run}
             gone = up.prune_bars(cache_path(runtime, "universe_prices").parent / "bars", {t for m in uni["members"] for t in m["lines"]}, now.timestamp())
@@ -1207,9 +1208,10 @@ def _collect_universe_prices(
         try:
             doc = json.loads(locked_fetch(SEC_SUBMISSIONS_URL.format(cik=m["cik"])).decode("utf-8"))
             anchor = (names.get(line) or {}).get("last") or m.get("lf")   # the last bar, else (backtest-only, no price) the last filing the index saw
-            reason = up.terminal_reason((doc.get("filings") or {}).get("recent") or {}, date.fromisoformat(anchor) if anchor else None, today, str(doc.get("sic") or "") or None)
+            recent = (doc.get("filings") or {}).get("recent") or {}
+            reason = up.terminal_reason(recent, date.fromisoformat(anchor) if anchor else None, today, str(doc.get("sic") or "") or None)
             if m.get("bt"):
-                terms[f"{m['cik']:010d}"] = {"term": reason, "tu": day}
+                terms[f"{m['cik']:010d}"] = {"term": reason, "xd": up.delisting_day(recent), "tu": day}
             else:
                 names[line].update(term=reason, tu=day)
         except sec_lock.SecLockBusy:

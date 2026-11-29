@@ -104,7 +104,7 @@ class UniverseTests(unittest.TestCase):
         self.assertEqual(bt, [{"cik": 101, "name": "Gone Corp", "filer": "DOMESTIC", "lines": ["GONE"], "bt": True},
                               {"cik": 103, "name": "No Ticker Inc", "filer": "DOMESTIC", "lines": [], "bt": True},      # a member without a price line: PRICE_MISSING later
                               {"cik": 104, "name": "Reuse Corp", "filer": "DOMESTIC", "lines": [], "bt": True}])        # AAA belongs to CIK 1 now: never priced as this CIK
-        self.assertEqual(out["receipt"]["legacy"], {"n_total": 8, "n_members": 3, "buckets": {"SPAC_SHELL": 1, "FUND": 0, "TRUST": 0, "OUTSIDE_WINDOW": 4}, "no_ticker": 2, "ticker_reused": 1, "own_ticker_unlisted": 0})   # + the OTC and the Frankfurt CIK of LINES: no filing in the window
+        self.assertEqual(out["receipt"]["legacy"], {"n_total": 8, "n_members": 3, "buckets": {"SPAC_SHELL": 1, "FUND": 0, "TRUST": 0, "NO_LISTING_IN_WINDOW": 0, "OUTSIDE_WINDOW": 4}, "no_ticker": 2, "ticker_reused": 1, "own_ticker_unlisted": 0})   # + the OTC and the Frankfurt CIK of LINES: no filing in the window
         self.assertEqual(out["receipt"]["n_eligible"], self.out["receipt"]["n_eligible"])   # the current-list counts are untouched
         self.assertEqual([m for m in out["members"] if not m.get("bt")], self.out["members"])
         self.assertEqual(pit.build(ASOF, LINES, filings, SIC, [{"cik": 101, "ticker": "GONE", "name": "G"}])["members"][-1]["bt"], True)
@@ -122,9 +122,26 @@ class UniverseTests(unittest.TestCase):
         self.assertEqual((bt[2]["lines"], bt[2]["own"], bt[3]["lines"]), (["FAIL"], True, ["GONE"]))        # own ticker kept, never read as a reuse
         self.assertEqual(out["receipt"]["buckets"]["OTC_EXCLUDED"], 3)                                         # the current-universe buckets are unchanged
         self.assertEqual(out["receipt"]["buckets"]["NOT_US_LISTED"], 1)
-        self.assertEqual(out["receipt"]["legacy"], {"n_total": 4, "n_members": 2, "buckets": {"SPAC_SHELL": 1, "FUND": 0, "TRUST": 0, "OUTSIDE_WINDOW": 1}, "no_ticker": 0, "ticker_reused": 0, "own_ticker_unlisted": 2})
+        self.assertEqual(out["receipt"]["legacy"], {"n_total": 4, "n_members": 2, "buckets": {"SPAC_SHELL": 1, "FUND": 0, "TRUST": 0, "NO_LISTING_IN_WINDOW": 0, "OUTSIDE_WINDOW": 1}, "no_ticker": 0, "ticker_reused": 0, "own_ticker_unlisted": 2})
         self.assertEqual(out["receipt"]["survivorship"], "CURRENT_LIST_PLUS_FULL_INDEX_PLUS_UNLISTED_AS_BACKTEST_ONLY")
         self.assertEqual([m["cik"] for m in out["members"] if not m.get("bt")], [1])
+
+    def test_r24_02_a_backtest_member_needs_exchange_listing_evidence_inside_the_window_and_stops_at_its_delisting_day(self):
+        lines = [{"cik": 1, "ticker": "AAA", "name": "Alive Inc", "exchange": "Nasdaq"}, {"cik": 2, "ticker": "FAIL", "name": "Failed Corp", "exchange": "OTC"},
+                 {"cik": 3, "ticker": "PNYX", "name": "Penny Corp", "exchange": "OTC"}, {"cik": 4, "ticker": "OLD", "name": "Old Corp", "exchange": "OTC"},
+                 {"cik": 6, "ticker": "NEW", "name": "Not Looked Up Corp", "exchange": "OTC"}]
+        filings = {c: [("2025-03-03", "10-K")] for c in (1, 2, 3, 4, 6)}
+        legacy = [{"cik": 8, "ticker": "GONE", "name": "Gone Corp"}, {"cik": 9, "ticker": None, "name": "Never Listed Inc"}]
+        filings.update({8: [("2025-03-03", "10-K")], 9: [("2025-03-03", "10-K")]})
+        asof = date(2026, 11, 29)
+        listing = {2: "2026-03-02", 3: None, 4: "2022-05-01", 8: "2025-09-30", 9: None}   # 3, 9: looked up, no exchange form; 4: delisted before the window; 6: not looked up yet
+        out = pit.build(asof, lines, filings, {}, legacy, listing)
+        bt = {m["cik"]: m for m in out["members"] if m.get("bt")}
+        self.assertEqual(sorted(bt), [2, 6, 8])
+        self.assertEqual((bt[2]["xd"], bt[8]["xd"], "xd" in bt[6]), ("2026-03-02", "2025-09-30", False))   # the membership ends on xd; a pending member has none
+        self.assertEqual(out["receipt"]["legacy"]["buckets"]["NO_LISTING_IN_WINDOW"], 3)                    # PNYX (always OTC), Old Corp (window), Never Listed Inc
+        self.assertEqual(out["receipt"]["legacy"]["n_total"], 6)
+        self.assertEqual(pit.build(asof, lines, filings, {}, legacy)["receipt"]["legacy"]["n_members"], 6)   # without evidence nobody is dropped (not looked up yet)
 
     def test_spac_names_are_excluded_without_a_sic_and_ordinary_names_are_not(self):
         for name in ("Example Acquisition Corp", "Capital Acquisition Corp II", "Hennessy Capital Acquisition Corp. IV", "Foo SPAC Inc", "Blank Check Holdings", "Blank-Check Co"):

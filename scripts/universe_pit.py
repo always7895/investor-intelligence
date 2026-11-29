@@ -32,7 +32,7 @@ FUND_NAME = re.compile(r"\b(etf|etn|fund)\b", re.I)
 TRUST_NAME = re.compile(r"\b(royalty|grantor|liquidating|bitcoin|ether(eum)?|gold|silver)\s+trust\b", re.I)
 DERIVATIVE_SUFFIX = re.compile(r"[-.](P[A-Z]?|WS[A-Z]?|W[A-Z]?|U|R|RT)$")
 WINDOW_DAYS = 1096                  # the 3-year price window the backtest members must have filed inside
-LEGACY_BUCKETS = ("SPAC_SHELL", "FUND", "TRUST", "OUTSIDE_WINDOW")
+LEGACY_BUCKETS = ("SPAC_SHELL", "FUND", "TRUST", "NO_LISTING_IN_WINDOW", "OUTSIDE_WINDOW")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 CIK_FILE = re.compile(r"CIK\d{10}\.json")
 BUCKETS = ("NOT_US_LISTED", "OTC_EXCLUDED", "NO_COMMON_LINE", "SPAC_SHELL", "FUND", "TRUST", "NO_COMPANYFACTS", "NOT_YET_FILED_AT_ASOF")
@@ -106,19 +106,27 @@ def structural_bucket(name: str, sic: str | None) -> str | None:
     return None
 
 
-def legacy_members(asof: date, legacy: Iterable[dict[str, Any]], current_tickers: set[str], filings: dict[int, list[tuple[str, str]] | None], sic: dict[int, str | None]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def legacy_members(asof: date, legacy: Iterable[dict[str, Any]], current_tickers: set[str], filings: dict[int, list[tuple[str, str]] | None], sic: dict[int, str | None],
+                   listing: dict[int, str | None] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Backtest-only members from CIKs without a current US-listed line (no ticker at all, or only OTC / blank-exchange lines: delisted but still filing): a usable
     10-K/10-Q/20-F/40-F filed inside the 3 years before `asof`, not SPAC/fund/trust. Returns (members flagged "bt", counts). A member keeps its last known ticker as its only
     line; with none known, or a ticker a current company now holds (reuse), it has no line and its price is PRICE_MISSING (counted as no_ticker / ticker_reused). A row with
-    "own": True is the CIK's own current ticker (OTC): never a reuse, and a series still trading under it is its own price."""
+    "own": True is the CIK's own current ticker (OTC): never a reuse, and a series still trading under it is its own price.
+    `listing` = {cik: day of its last exchange delisting form (25, 25-NSE, 15-12B, 15F-12B) or None} from the SEC submissions (universe_prices.delisting_day), filled by the terminal
+    lookup. A backtest member must have been exchange-listed inside the window: a CIK looked up with no such form, or whose last one is older than the window, is bucketed
+    NO_LISTING_IN_WINDOW (an always-OTC filer, counted, never a member). A CIK not looked up yet stays a member without "xd" (pending: T2 reads only members with "xd");
+    with the form the member carries "xd" and its membership ends that day."""
     out: list[dict[str, Any]] = []
     buckets: Counter[str] = Counter()
     reused = 0
     rows = sorted(legacy, key=lambda x: x["cik"])
     floor = (asof - timedelta(days=WINDOW_DAYS)).isoformat()
+    listing = listing or {}
     for row in rows:
         cik, ticker = row["cik"], (row.get("ticker") or "").upper()
         bucket = structural_bucket(row.get("name") or "", sic.get(cik))
+        if bucket is None and cik in listing and (listing[cik] is None or listing[cik] < floor):
+            bucket = "NO_LISTING_IN_WINDOW"
         usable = [(f, form) for f, form in filings.get(cik) or [] if f >= floor and usable_day(date.fromisoformat(f)) <= asof]
         if bucket is None and not usable:
             bucket = "OUTSIDE_WINDOW"
@@ -130,17 +138,18 @@ def legacy_members(asof: date, legacy: Iterable[dict[str, Any]], current_tickers
         own = bool(row.get("own"))
         reused += ticker in current_tickers and not own
         out.append({"cik": cik, "name": row.get("name") or "", "filer": "FPI" if forms <= FPI_FORMS else "DOMESTIC", "lines": [ticker] if ticker and (own or ticker not in current_tickers) else [], "bt": True,
-                    **({"own": True} if own else {})})
+                    **({"own": True} if own else {}), **({"xd": listing[cik]} if listing.get(cik) else {})})
     counts = {"n_total": len(rows), "n_members": len(out), "buckets": {b: buckets[b] for b in LEGACY_BUCKETS}, "no_ticker": sum(not m["lines"] for m in out), "ticker_reused": reused,
               "own_ticker_unlisted": sum(bool(m.get("own")) for m in out)}
     assert counts["n_total"] == counts["n_members"] + sum(counts["buckets"].values())
     return out, counts
 
 
-def build(asof: date, lines: list[dict[str, Any]], filings: dict[int, list[tuple[str, str]] | None], sic: dict[int, str | None], legacy: Iterable[dict[str, Any]] = ()) -> dict[str, Any]:
+def build(asof: date, lines: list[dict[str, Any]], filings: dict[int, list[tuple[str, str]] | None], sic: dict[int, str | None], legacy: Iterable[dict[str, Any]] = (),
+          listing: dict[int, str | None] | None = None) -> dict[str, Any]:
     """{"asof", "members": [{cik, name, filer, lines}], "receipt": {...}}; `filings[cik]` None = no readable companyfacts. Deterministic, order-independent.
     `legacy` = [{cik, ticker, name}] of CIKs without a current ticker, plus the current-list CIKs without a US-exchange line (OTC, blank): they become backtest-only members
-    (flag "bt") counted under receipt["legacy"]; the exclusion buckets above still describe the current universe only."""
+    (flag "bt") counted under receipt["legacy"] (`listing`: see legacy_members); the exclusion buckets above still describe the current universe only."""
     by_cik: dict[int, list[dict[str, Any]]] = {}
     for line in lines:
         by_cik.setdefault(line["cik"], []).append(line)
@@ -184,6 +193,6 @@ def build(asof: date, lines: list[dict[str, Any]], filings: dict[int, list[tuple
                "derivative_lines_dropped": derivative_dropped, "survivorship": "CURRENT_LIST_PLUS_FULL_INDEX_PLUS_UNLISTED_AS_BACKTEST_ONLY", "sic_basis": "CURRENT_SUBMISSIONS"}
     assert receipt["n_total"] == receipt["n_eligible"] + sum(receipt["buckets"].values())
     current = {x["ticker"] for x in lines}
-    bt, receipt["legacy"] = legacy_members(asof, [x for x in legacy if x["cik"] not in by_cik] + unlisted, current, filings, sic)
+    bt, receipt["legacy"] = legacy_members(asof, [x for x in legacy if x["cik"] not in by_cik] + unlisted, current, filings, sic, listing)
     members += bt
     return {"asof": asof.isoformat(), "members": members, "receipt": receipt}
