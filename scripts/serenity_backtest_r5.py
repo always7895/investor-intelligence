@@ -15,6 +15,7 @@ Real run (the master, after the compact store and the prices are complete; reads
 from __future__ import annotations
 
 import argparse
+import bisect
 import gzip
 import json
 import math
@@ -50,19 +51,46 @@ def rule_state(rule: dict[str, Any], f: dict[str, Any], semi: bool) -> str | Non
     return "UNKNOWN" if value is None else ("PASS" if OPS[rule["op"]](value, rule["threshold"]) else "FAIL")
 
 
+MIN_CUT_NAMES = 10
+
+
 def capture_cuts(rows: list[dict[str, Any]], cfg: dict[str, Any]) -> dict[str, float]:
-    """Per quarter bucket: the capture score at the 80th percentile of the WHOLE universe of that quarter (>= 10 names), as in r4 but without a sample."""
+    """Per quarter bucket: the capture score at the 80th percentile of ALL the rows of the bucket (>= 10 names), as in r4 but without a sample. For the receipt and for a single as-of day
+    (the score); the walk-forward itself uses `row_cuts`, which sees only what was filed by each row's as-of day."""
     by_q: dict[str, list[float]] = defaultdict(list)
     for row in rows:
         if row["f"].get("capture_score") is not None:
             by_q[row["q"]].append(row["f"]["capture_score"])
     quantile = cfg["extra_lines"][CAPTURE]["quantile"]
-    return {q: sorted(v)[int(len(v) * quantile)] for q, v in sorted(by_q.items()) if len(v) >= 10}
+    return {q: sorted(v)[int(len(v) * quantile)] for q, v in sorted(by_q.items()) if len(v) >= MIN_CUT_NAMES}
 
 
-def row_states(row: dict[str, Any], cfg: dict[str, Any], cuts: dict[str, float]) -> dict[str, str]:
+def row_cuts(rows: list[dict[str, Any]], cfg: dict[str, Any]) -> list[float | None]:
+    """The capture cut of each row from the capture scores of the rows of its bucket filed on or before the row's as-of day only (no later filing of the quarter is seen, R25 P3-06);
+    None until MIN_CUT_NAMES scores exist."""
+    quantile, out, by_q = cfg["extra_lines"][CAPTURE]["quantile"], [None] * len(rows), defaultdict(list)
+    for i, row in enumerate(rows):
+        by_q[row["q"]].append(i)
+    for idx in by_q.values():
+        idx.sort(key=lambda i: rows[i]["asof"])
+        seen: list[float] = []
+        j = 0
+        while j < len(idx):
+            k = j
+            while k < len(idx) and rows[idx[k]]["asof"] == rows[idx[j]]["asof"]:   # one as-of day sees all of its own day
+                if rows[idx[k]]["f"].get("capture_score") is not None:
+                    bisect.insort(seen, rows[idx[k]]["f"]["capture_score"])
+                k += 1
+            cut = seen[int(len(seen) * quantile)] if len(seen) >= MIN_CUT_NAMES else None
+            for m in range(j, k):
+                out[idx[m]] = cut
+            j = k
+    return out
+
+
+def row_states(row: dict[str, Any], cfg: dict[str, Any], cut: float | None) -> dict[str, str]:
     states = {r["id"]: s for r in cfg["rules"] if (s := rule_state(r, row["f"], row.get("semi", False))) is not None}
-    score, cut = row["f"].get("capture_score"), cuts.get(row["q"])
+    score = row["f"].get("capture_score")
     states[CAPTURE] = "UNKNOWN" if score is None or cut is None else ("PASS" if score >= cut and score > 0 else "FAIL")
     late = row["f"].get("late_notices_12m")
     states[H6] = "UNKNOWN" if late is None else ("FAIL" if late > 0 else "PASS")
@@ -197,7 +225,7 @@ def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: st
     """{"rules": {id: verdict block}, "extra_lines": {...}, "counts", "capture", "rows"}. Deterministic."""
     proto = cfg["protocol"]
     cuts = capture_cuts(rows, cfg)
-    states = [row_states(r, cfg, cuts) for r in rows]
+    states = [row_states(r, cfg, cut) for r, cut in zip(rows, row_cuts(rows, cfg))]
     tested = [(r["id"], r["expect"], r["status"]) for r in cfg["rules"] if r["status"] in SCORED] + [(i, cfg["extra_lines"][i]["expect"], "LINE") for i in (CAPTURE, H6)]
     ys = {(o, t): outcome_values(rows, o, t, cfg, last_price) for o in OUTCOMES for t in TREATMENTS}
     results: dict[str, dict[str, Any]] = {}
@@ -228,7 +256,7 @@ def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: st
     for b in {**blocks, **extra}.values():
         counts[b["verdict"]] += 1
     return {"rules": blocks, "extra_lines": extra, "counts": dict(sorted(counts.items())), "family_size": len(family), "terminal_coverage": coverage, "rows": len(rows),
-            "capture": {"quantile": cfg["extra_lines"][CAPTURE]["quantile"], "names_per_quarter_basis": "every PIT row of the quarter bucket", "cut_by_quarter": {q: round(v, 4) for q, v in cuts.items()}}}
+            "capture": {"quantile": cfg["extra_lines"][CAPTURE]["quantile"], "names_per_quarter_basis": "every PIT row of the quarter bucket (the end-of-bucket cut, for the receipt; each row is judged by the cut of the rows filed on or before its as-of day)", "cut_by_quarter": {q: round(v, 4) for q, v in cuts.items()}}}
 
 
 def terminal_coverage(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str) -> dict[str, Any]:

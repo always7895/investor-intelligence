@@ -55,7 +55,7 @@ def score_universe(cands: list[dict[str, Any]], receipt: dict[str, Any], cfg: di
     flags = receipt.get("risk_flags", {})
     scored, excluded = [], {}
     for c, row in zip(cands, rows):
-        states = bt5.row_states(row, cfg, cuts)
+        states = bt5.row_states(row, cfg, cuts.get(NOW))
         if gate_h6 and states[bt5.H6] == "FAIL":
             excluded[c["cik"]] = "H6_THESIS_KILLER"
             continue

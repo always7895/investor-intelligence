@@ -378,6 +378,18 @@ class VerdictTests(unittest.TestCase):
         q = back["rules"]["R01_REV_GROWTH_20"]["outcomes"]
         self.assertTrue(all(q[o]["q"] is not None for o in ("REV4Q", "EXC6M", "EXC12M")))
 
+    def test_r25_p3_06_a_rows_capture_cut_sees_only_rows_filed_on_or_before_its_as_of_day(self):
+        cfg = self.cfg()
+        early = [{"cik": i, "asof": "2025-04-10", "q": "2025-06-30", "f": {"capture_score": float(i)}} for i in range(1, 13)]
+        late = [{"cik": 100 + i, "asof": "2025-06-20", "q": "2025-06-30", "f": {"capture_score": 1000.0 + i}} for i in range(12)]   # filed ten weeks later, enormous scores
+        cuts_alone = bt5.row_cuts(early, cfg)
+        cuts_with_late = bt5.row_cuts(early + late, cfg)
+        self.assertEqual(cuts_with_late[:12], cuts_alone)                                          # the later filings do not move an earlier row's cut
+        self.assertEqual(cuts_alone[0], sorted(r["f"]["capture_score"] for r in early)[int(12 * 0.8)])
+        self.assertGreater(cuts_with_late[12], 1000)                                               # the later rows see everything filed so far
+        self.assertEqual(bt5.row_cuts(early[:5], cfg), [None] * 5)                                 # fewer than 10 names filed so far: no cut, UNKNOWN
+        self.assertEqual(bt5.capture_cuts(early + late, cfg)["2025-06-30"], sorted(r["f"]["capture_score"] for r in early + late)[int(24 * 0.8)])   # the receipt still shows the end-of-bucket cut
+
     def test_the_capture_cut_is_the_whole_universe_quintile_of_each_quarter(self):
         rows = synthetic_rows(survivors_only=True)
         cuts = bt5.capture_cuts(rows, self.cfg())
