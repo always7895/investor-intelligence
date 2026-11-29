@@ -184,6 +184,22 @@ class RowTests(unittest.TestCase):
         self.assertEqual((rows5.rows_sha256(rows), counts), (rows5.rows_sha256(self.rows), self.counts))
 
 
+class ProtocolTests(unittest.TestCase):
+    def test_r25_p3_08_09_windows_leave_an_embargo_bucket_and_start_at_the_backtest_member_floor(self):
+        cfg = rows5.load_config()
+        floor = cfg["protocol"]["backtest_member_floor_bucket"]
+        for outcome, w in cfg["protocol"]["windows"].items():
+            fit_end, test_start = date.fromisoformat(w["fit"][1]), date.fromisoformat(w["test"][0])
+            embargo = rows5.quarter_end(fit_end + timedelta(days=1))                                # the bucket right after the fit
+            self.assertEqual(rows5.quarter_end(embargo + timedelta(days=1)), rows5.quarter_end(test_start), outcome)   # exactly one bucket between fit and test
+            self.assertGreaterEqual(w["fit"][0], floor, outcome)                                   # no statistic for buckets that lack the failed names
+        for outcome, w in cfg["protocol"]["windows"].items():                                      # the window can hold the required number of test buckets, and no more is promised
+            d, n = date.fromisoformat(w["test"][0]), 0
+            while d <= date.fromisoformat(w["test"][1]):
+                n, d = n + 1, rows5.quarter_end(d + timedelta(days=1))
+            self.assertEqual(n, cfg["protocol"]["min_test_quarters"][outcome], outcome)
+
+
 class OutcomeTests(unittest.TestCase):
     def test_r25_p3_04_the_revenue_outcome_needs_the_forward_ttm_four_quarters_on(self):
         ends = ["2024-03-31", "2024-06-30", "2024-09-30", "2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30"]
