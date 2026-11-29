@@ -126,6 +126,37 @@ class HistoricalInTheCompanyfactsQueueTests(unittest.TestCase):
         self.run_job()
         self.assertEqual(self.seen, [])
 
+    def test_a_historical_cik_keeps_only_its_record_not_the_bulk_file_and_a_404_counts_toward_the_batch(self):
+        res = self.run_job()
+        resident = sorted(int(p.name[3:13]) for p in (self.cache / "ciks").glob("CIK*.json"))
+        self.assertEqual(resident, [1001, 1002])                                              # the two current-ticker files stay; 5001 and 5002 left no bulk file
+        manifest = offslot.load_fresh_cache(self.root, "sec_companyfacts", NOW)["payload"]
+        self.assertEqual(sorted(manifest["ciks"]), ["0000001001", "0000001002"])              # the bulk-cache manifest knows only the current names
+        self.assertEqual(res["cached_count"], 2)
+        for cik in (5001, 5002):
+            self.assertIsNotNone(pit_store.read(self.cache.parent / "sec_pit", cik))
+        self.seen.clear()
+        self.run_job()
+        self.assertEqual(self.seen, [])                                                       # the rotating pass does not refetch the historical CIKs
+        offslot.cache_path(self.root, "sec_companyfacts").unlink()                           # a new batch: three requests allowed, the 404 is one of them
+        import shutil
+        shutil.rmtree(self.cache.parent / "sec_pit")
+        self.seen.clear()
+        self.run_job_batch(3)
+        self.assertEqual(self.seen, [1001, 1002, 5002])
+
+    def run_job_batch(self, n):
+        limiter = offslot.SecRateLimiter(max_rps=8.0, clock_fn=lambda: 0.0, sleep_fn=lambda s: None)
+        return offslot.collect_sec_companyfacts(self.root, NOW, fetch=self.fetch, limiter=limiter, cache_dir=self.cache, batch_size=n)
+
+    def test_the_404_cik_is_one_of_the_requests_of_the_batch(self):
+        self.TICKERS = {"0": {"cik_str": 1001, "ticker": "NOXB", "title": "NOX"}, "1": {"cik_str": 1002, "ticker": "BBB", "title": "B"}, "2": {"cik_str": 1003, "ticker": "CCC", "title": "C"}}
+        fetch = self.fetch
+        self.fetch = lambda url: (_ for _ in ()).throw(urllib.error.HTTPError(url, 404, "nf", {}, None)) if url.endswith("CIK0000001001.json") else fetch(url)
+        res = self.run_job_batch(2)
+        self.assertEqual(self.seen, [1002])                                                   # 1001 answered 404 (not recorded as seen), 1002 fetched: two requests, batch full
+        self.assertEqual((res["fetched"], res["failed"]), (1, 0))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -94,6 +94,20 @@ def bars_file(bars_dir: Path, ticker: str) -> Path:
     return bars_dir / f"{ticker}.json"
 
 
+def prune_bars(bars_dir: Path, live: set[str], now_ts: float, days: float = 30.0) -> list[str]:
+    """Delete the bar files of tickers that left the universe more than `days` days ago (file age = the last refresh); returns the tickers removed."""
+    gone = []
+    try:
+        entries = list(os.scandir(bars_dir))
+    except OSError:
+        return gone
+    for e in entries:
+        if e.is_file() and e.name.endswith(".json") and e.name[:-5] not in live and now_ts - e.stat().st_mtime > days * 86400.0:
+            Path(e.path).unlink(missing_ok=True)
+            gone.append(e.name[:-5])
+    return sorted(gone)
+
+
 def load_bars(bars_dir: Path, ticker: str) -> list[list[Any]]:
     try:
         return json.loads(bars_file(bars_dir, ticker).read_text(encoding="utf-8"))

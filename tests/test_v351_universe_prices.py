@@ -295,5 +295,19 @@ class ScanAndCandidateTests(unittest.TestCase):
         self.assertNotIn(4, chosen)                                                                     # a FAIL is out
 
 
+class PruneBarsTests(unittest.TestCase):
+    def test_bars_of_tickers_that_left_the_universe_are_pruned_after_thirty_days(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for name, age in (("KEEP", 90), ("OLD", 40), ("RECENT", 10)):
+                f = d / f"{name}.json"
+                f.write_text("[]", encoding="utf-8")
+                os.utime(f, (NOW.timestamp() - age * 86400, NOW.timestamp() - age * 86400))
+            self.assertEqual(up.prune_bars(d, {"KEEP"}, NOW.timestamp()), ["OLD"])                  # in the universe: kept whatever its age; out for under 30 days: kept
+            self.assertEqual(sorted(p.stem for p in d.glob("*.json")), ["KEEP", "RECENT"])
+            self.assertEqual(up.prune_bars(d / "nowhere", set(), NOW.timestamp()), [])
+
+
 if __name__ == "__main__":
     unittest.main()

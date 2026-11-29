@@ -807,7 +807,8 @@ def collect_sec_companyfacts(
         except Exception:  # noqa: BLE001 - the bulk file is cached anyway; the record is a side product and must never fail the fetch
             pit_failed += 1   # the bulk file is cached anyway; the next run or the universe job's catch-up writes the record
 
-    while (queue or processed < total) and fetched < batch_size and (deadline is None or clock_fn() < deadline):
+    not_found = 0   # 404 answers are requests too: they count toward the batch
+    while (queue or processed < total) and fetched + not_found < batch_size and (deadline is None or clock_fn() < deadline):
         index, rotating = (queue.pop(0), False) if queue else (cursor, True)
         item = universe[index]
         cik = item["cik"]
@@ -819,8 +820,8 @@ def collect_sec_companyfacts(
             stamp = _parse_utc(meta.get("collected_at"))
             if stamp is not None and 0 <= (now - stamp).total_seconds() < ttl_seconds:
                 fresh = True
-        if cik_key in empty:
-            fresh = True
+        if cik_key in empty or (not item["tickers"] and have.get(cik, 0.0) >= stale_ts):
+            fresh = True   # a 404 of this week, or a historical CIK (no ticker) whose record is current: only the compact record is kept for it, never the bulk file
         if fresh:
             skipped_fresh += 1
             if cik not in have:   # resident and fresh, but no record yet: build it from the file, no request
@@ -837,13 +838,16 @@ def collect_sec_companyfacts(
                     raise ValueError("SEC_COMPANYFACTS_CIK_MISMATCH")
                 atomic_write_bytes(cik_file, raw)
                 pit_write(parsed, cik, cik_file)
-                prev_entries[cik_key] = {
-                    "cik": cik,
-                    "tickers": item["tickers"],
-                    "collected_at": _iso(now),
-                    "sha256": _sha256_bytes(raw),
-                    "bytes": len(raw),
-                }
+                if item["tickers"]:
+                    prev_entries[cik_key] = {
+                        "cik": cik,
+                        "tickers": item["tickers"],
+                        "collected_at": _iso(now),
+                        "sha256": _sha256_bytes(raw),
+                        "bytes": len(raw),
+                    }
+                else:   # historical CIK: the record is all T2 needs, the multi-MB file would only compete with the current names in the 4 GiB cache
+                    cik_file.unlink(missing_ok=True)
                 fetched += 1
             except sec_lock.SecLockBusy:
                 busy = True
@@ -852,9 +856,13 @@ def collect_sec_companyfacts(
                 if err.code != 404:
                     failed += 1
                 else:   # no XBRL companyfacts for this CIK (a pre-2009 filer, a fund): an empty record, so the queue moves on and asks again after a week
-                    pit_store.write(pit_dir, {"v": pit_store.VERSION, "cik": cik, "at": now.date().isoformat(), "m": None, "i": [], "r": {}, "c": None, "facts": {}})
-                    have[cik] = now.timestamp()
+                    not_found += 1
                     empty[cik_key] = now.date().isoformat()
+                    try:
+                        pit_store.write(pit_dir, {"v": pit_store.VERSION, "cik": cik, "at": now.date().isoformat(), "m": None, "i": [], "r": {}, "c": None, "facts": {}})
+                        have[cik] = now.timestamp()
+                    except OSError:
+                        pit_failed += 1
             except (OSError, ValueError, TypeError, KeyError, UnicodeError):
                 failed += 1
         if rotating:
@@ -1157,6 +1165,10 @@ def _collect_universe_prices(
                            cohort_tickers=cohort, top_ciks=[r["c"] for r in t11.ranked(records)[:up.TOP_N]], cap=candidate_cap, max_seconds=cap_seconds, clock_fn=clock_fn)
         if built["complete"]:
             uni = state["universe"] = {k: built[k] for k in ("asof", "receipt", "members")} | {"rebuild_seconds": built["seconds"], "full_index": index_run}
+            gone = up.prune_bars(cache_path(runtime, "universe_prices").parent / "bars", {t for m in uni["members"] for t in m["lines"]}, now.timestamp())
+            for t in gone:
+                names.pop(t, None)
+            uni["bars_pruned"] = len(gone)
         elif not uni:
             return {"collector": "universe_prices", "status": "PARTIAL_UNIVERSE_SCAN", "scanned": built["scanned"], "remaining": built["remaining"], "seconds": built["seconds"]}
         else:

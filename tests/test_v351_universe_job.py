@@ -205,6 +205,17 @@ class CollectorJobTests(unittest.TestCase):
         self.assertEqual(res["terminal_lookups"], 0)                                                    # and the lookups behind the fetches get no time either
         self.assertLessEqual(now[0], 100.0)
 
+    def test_the_rebuild_prunes_bars_of_tickers_that_left_the_universe(self):
+        bars = self.root / "data" / "cache" / "universe_prices" / "bars"
+        bars.mkdir(parents=True)
+        gone, kept = bars / "ZOMB.json", bars / "NEWX.json"
+        for f in (gone, kept):
+            f.write_text("[]", encoding="utf-8")
+        os.utime(gone, (NOW.timestamp() - 40 * 86400, NOW.timestamp() - 40 * 86400))
+        self.job(max_names=0)
+        self.assertEqual((gone.exists(), kept.exists()), (False, True))
+        self.assertEqual(self.payload()["universe"]["bars_pruned"], 1)
+
     def test_registered_before_the_resumable_sec_universe_job_and_dispatched(self):
         order = offslot.COLLECTOR_ORDER
         self.assertLess(order.index("universe_prices"), order.index("sec_universe"))
