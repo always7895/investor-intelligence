@@ -114,6 +114,24 @@ class FetchTimeTests(unittest.TestCase):
         self.assertLess(len(resident), 6)
         self.assertEqual(len(pit_store.scan_all(self.store)), 6)                              # all six records stay
 
+    def test_a_failing_record_or_store_never_fails_the_bulk_cache_job(self):
+        from unittest import mock
+        for exc in (KeyError("x"), RuntimeError("boom")):
+            with mock.patch.object(pit_store, "record", side_effect=exc):
+                res = self.run_job(batch_size=3)
+            self.assertEqual((res["status"], res["fetched"], res["failed"], res["pit_failed"]), ("OK", 3, 0, 3))   # the files are cached, the records wait
+            for f in (self.cache / "ciks").glob("CIK*.json"):
+                f.unlink()
+            offslot_cache = offslot.cache_path(self.root, "sec_companyfacts")
+            offslot_cache.unlink()
+        for exc in (KeyError("x"), RuntimeError("boom")):
+            with mock.patch.object(pit_store, "listing", side_effect=exc):
+                res = self.run_job(batch_size=2)
+            self.assertEqual((res["status"], res["pit_error"], res["fetched"]), ("OK", type(exc).__name__, 2))     # without the store: the cohort first, then the old rotating cursor, as before F5
+            offslot.cache_path(self.root, "sec_companyfacts").unlink()
+            for f in (self.cache / "ciks").glob("CIK*.json"):
+                f.unlink()
+
     def test_second_run_fetches_nothing_new_a_week_old_record_is_refreshed_oldest_first_and_resident_files_cost_no_request(self):
         self.run_job(batch_size=6)
         self.seen.clear()

@@ -778,17 +778,22 @@ def collect_sec_companyfacts(
     import pit_store
     import universe_pit as upit
     pit_dir = base_dir.parent / "sec_pit"
-    have = pit_store.listing(pit_dir)
-    try:
-        listed = {x["cik"] for x in upit.parse_exchange_lines((base_dir / "company_tickers_exchange.json").read_bytes()) if x["exchange"].lower() in upit.US_EXCHANGES}
-    except (OSError, ValueError):
-        listed = None
-    queued = set(queue)
-    stale_ts = now.timestamp() - pit_store.REFRESH_DAYS * 86400.0
-    queue += sorted((n for n in range(total) if universe[n]["cik"] not in have and n not in queued),
-                    key=lambda n: (n >= n_current, listed is not None and universe[n]["cik"] not in listed, n if n >= n_current else universe[n]["cik"]))
-    queue += sorted((n for n in range(total) if have.get(universe[n]["cik"], stale_ts) < stale_ts and n not in queued), key=lambda n: have[universe[n]["cik"]])
+    have: dict[int, float] = {}
     pit_written = pit_failed = 0
+    stale_ts = now.timestamp() - pit_store.REFRESH_DAYS * 86400.0
+    try:   # a bad store, index or exchange file must never stop the bulk-cache job: the queue is just the cohort then (pit_error names why)
+        have = pit_store.listing(pit_dir)
+        try:
+            listed = {x["cik"] for x in upit.parse_exchange_lines((base_dir / "company_tickers_exchange.json").read_bytes()) if x["exchange"].lower() in upit.US_EXCHANGES}
+        except (OSError, ValueError):
+            listed = None
+        queued = set(queue)
+        queue += sorted((n for n in range(total) if universe[n]["cik"] not in have and n not in queued),
+                        key=lambda n: (n >= n_current, listed is not None and universe[n]["cik"] not in listed, n if n >= n_current else universe[n]["cik"]))
+        queue += sorted((n for n in range(total) if have.get(universe[n]["cik"], stale_ts) < stale_ts and n not in queued), key=lambda n: have[universe[n]["cik"]])
+        pit_error = None
+    except Exception as err:  # noqa: BLE001 - one job must never crash the collector run (house pattern: leopold_13f)
+        pit_error = type(err).__name__
     # CIKs that answered 404 (no XBRL companyfacts) are not asked again for a week; the payload carries them between runs
     stale_day = (now - timedelta(days=pit_store.REFRESH_DAYS)).date().isoformat()
     empty: dict[str, str] = {k: v for k, v in ((prev or {}).get("payload", {}).get("empty") or {}).items() if v >= stale_day}
@@ -799,7 +804,7 @@ def collect_sec_companyfacts(
             pit_store.write(pit_dir, pit_store.record(doc, cik, now.date(), file.stat().st_mtime_ns))
             have[cik] = now.timestamp()
             pit_written += 1
-        except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError):
+        except Exception:  # noqa: BLE001 - the bulk file is cached anyway; the record is a side product and must never fail the fetch
             pit_failed += 1   # the bulk file is cached anyway; the next run or the universe job's catch-up writes the record
 
     while (queue or processed < total) and fetched < batch_size and (deadline is None or clock_fn() < deadline):
@@ -894,6 +899,7 @@ def collect_sec_companyfacts(
         "failed": failed,
         "pit_written": pit_written,
         "pit_failed": pit_failed,
+        **({"pit_error": pit_error} if pit_error else {}),
         "max_rps": rate.max_rps,
     }
 
@@ -1052,7 +1058,7 @@ UNIVERSE_PRICES_SAVE_EVERY = 100
 UNIVERSE_PRICES_CANDIDATE_CAP = 1000    # names refreshed daily; every other eligible line once a week
 
 
-def collect_universe_prices(
+def _collect_universe_prices(
     root: Path,
     now: datetime,
     *,
@@ -1205,6 +1211,16 @@ def collect_universe_prices(
     return {"collector": "universe_prices", "status": "SKIPPED_SEC_BUSY" if busy else ("OK" if complete else "PARTIAL"), "lines": len(tickers), "processed": done,
             "failed": failed, "remaining": len(todo) - done, "terminal_lookups": lookups, "members": receipt["members"], "eligible": receipt["eligible"],
             "complete": complete, "universe_rebuilt": rebuilt}
+
+
+def collect_universe_prices(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    """Failure isolation for `_collect_universe_prices`: any error becomes a named FAILED_SOURCE result (like leopold_13f), so it can never stop sec_universe or the slot path behind it."""
+    try:
+        return _collect_universe_prices(*args, **kwargs)
+    except sec_lock.SecLockBusy:
+        return {"collector": "universe_prices", "status": "SKIPPED_SEC_BUSY"}
+    except Exception as err:  # noqa: BLE001
+        return {"collector": "universe_prices", "status": "FAILED_SOURCE", "error": type(err).__name__}
 
 
 def _macro_payload(root: Path, now: datetime) -> dict[str, Any] | None:

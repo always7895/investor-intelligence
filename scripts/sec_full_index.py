@@ -80,10 +80,10 @@ def load_cached(cache_dir: Path, today: date) -> dict[int, dict[str, str]]:
     for year, q in reversed(quarters(today)):   # oldest first, so a later quarter overwrites
         try:
             doc = json.loads((cache_dir / f"{year}Q{q}.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        for cik, (lf, form, name) in doc["filers"].items():
-            out[int(cik)] = {"lf": lf, "form": form, "name": name}
+            filers = [(int(cik), {"lf": lf, "form": form, "name": name}) for cik, (lf, form, name) in doc["filers"].items()]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue   # an unreadable or older-schema quarter file counts as missing
+        out.update(filers)
     return out
 
 

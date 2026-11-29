@@ -166,6 +166,23 @@ class CollectorJobTests(unittest.TestCase):
         self.assertEqual(sum("full-index" in u for u in self.sec), 12)                                # the quarters are cached: nothing refetched on the second run
         self.assertEqual(self.payload()["universe"]["receipt"]["buckets"]["OTC_EXCLUDED"], 1)
 
+    def test_any_error_is_a_named_job_failure_that_never_blocks_the_next_job(self):
+        from unittest import mock
+        for exc in (KeyError("asof"), RuntimeError("SEC_CONTACT_MISSING"), AssertionError("n_total")):
+            with mock.patch.object(up, "rebuild", side_effect=exc):
+                res = self.job()
+            self.assertEqual(res, {"collector": "universe_prices", "status": "FAILED_SOURCE", "error": type(exc).__name__})
+        self.job()                                                                                      # a good run, then an older-schema payload (no "asof")
+        doc = offslot.load_fresh_cache(self.root, "universe_prices", NOW)["payload"]
+        doc["universe"].pop("asof")
+        offslot.write_stamped_cache(self.root, "universe_prices", doc, now=NOW)
+        self.assertEqual(self.job(now=NOW + timedelta(hours=1))["status"], "FAILED_SOURCE")
+        with mock.patch.object(offslot, "collect_universe_prices", wraps=offslot.collect_universe_prices) as job,                 mock.patch.object(offslot, "collect_sec_universe", return_value={"collector": "sec_universe", "status": "OK"}) as nxt,                 mock.patch.object(up, "rebuild", side_effect=KeyError("x")):
+            out = offslot.run_all(self.root, collectors=("universe_prices", "sec_universe"), now=NOW + timedelta(hours=2), sec_max_rps=8.0)
+        job.assert_called_once()
+        nxt.assert_called_once()                                                                         # sec_universe, behind it in the order, still ran
+        self.assertEqual([r["status"] for r in out["results"]], ["FAILED_SOURCE", "OK"])
+
     def test_registered_before_the_resumable_sec_universe_job_and_dispatched(self):
         order = offslot.COLLECTOR_ORDER
         self.assertLess(order.index("universe_prices"), order.index("sec_universe"))
