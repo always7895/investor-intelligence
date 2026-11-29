@@ -38,5 +38,13 @@ class L1Constants(unittest.TestCase):
         self.assertEqual(16 + constant("VIEW_MODEL_BLOBS"), 19)
 
 
+class FlagPolicy(unittest.TestCase):
+    def test_every_seal_flag_is_classified_for_the_l1_c19_gate(self):
+        # R30 F8: the c19 gate cannot see flags read through cadence.v346_flag(name), so the policy file is checked here
+        names = json.loads((ROOT / "tests/golive/flag-policy.json").read_text(encoding="utf-8"))["names"]
+        for flag in (*cadence.V346_SEAL_FLAGS, *cadence.V351_SEAL_FLAGS, "V347_SEAL_EXTRAS"):
+            self.assertEqual(names.get(flag, {}).get("class"), "optional_step_skip", flag)
+
+
 if __name__ == "__main__":
     unittest.main()

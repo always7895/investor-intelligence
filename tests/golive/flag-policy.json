@@ -109,6 +109,12 @@
   "V347_SEAL_EXTRAS": {
    "class": "optional_step_skip"
   },
+  "V351_SPLIT_COMPANY": {
+   "class": "optional_step_skip"
+  },
+  "V351_SEAL_METRICS": {
+   "class": "optional_step_skip"
+  },
   "II_ROLLOUT_LAUNCH_PROOF": {
    "class": "dead_in_v342"
   }
