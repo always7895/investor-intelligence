@@ -131,9 +131,12 @@ def ledger_bytes(base: Path):
 
 
 LEDGER_V345_CAP = 600
-# R3 item 1: per cycle the SEC seal is 15 objects + the pointer (16 PUTs) plus the 2 seal-time view-model blobs (Top20 + company cards,
-# blob:v1:, estimate_blobs partition) = 18 PUTs; v342_cadence.PUTS_PER_CYCLE = 48 ranking + 18 market/other = 66 retry-inclusive reserved tries.
-VIEW_MODEL_BLOBS = 2
+# R3 item 1 / v3.5.1 (R30 F1): per cycle the SEC seal is 15 objects + the pointer (16 PUTs) plus the seal-time view-model blobs (blob:v1:, estimate_blobs partition):
+# Top20 + company core + company deep = 3. The L1 fixture universe (tests/golive/fixtures/kv-prior/k013.bin) has 61 names and every one has a layer in
+# config/bottleneck-layers-v3.json, so v349_seal_blocks.deep_cards returns 61 dc blocks and the split (default ON) seals the deep blob:
+# 16 + 3 = 19 PUTs; v342_cadence.PUTS_PER_CYCLE = 48 ranking + 48 market/other (4 options + 3 view models + 9 prices) = 96 retry-inclusive reserved tries.
+# tests/test_v351_l1_constants.py recomputes the 3 from the fixture, so a data change cannot drift unnoticed.
+VIEW_MODEL_BLOBS = 3
 FIRST_CYCLE_PUTS = 16 + VIEW_MODEL_BLOBS
 RESERVED_TRIES_PER_SLOT = 96      # v3.5.1: 48 ranking + 48 market (4 options, 3 view models, 9 prices)
 LEDGER_V344_CAP = 240
@@ -722,7 +725,7 @@ def c05_install_twice_idempotent():
 
 def base_cycle_checks(r, prior_run, kv, label, expect_puts=FIRST_CYCLE_PUTS):
     check(label + "_rc0_complete", r["rc"] == 0 and r["status"] == "COMPLETE" and r["json_status"] == "PUBLISHED_READBACK_CONFIRMED", (r["rc"], r["status"], r["code"], r["outcome"]))
-    check(label + "_18_puts_all_200_16_seal_plus_2_view_models", len(r["puts"]) == expect_puts and len(r["ok_puts"]) == expect_puts, len(r["puts"]))
+    check(label + "_19_puts_all_200_16_seal_plus_3_view_models", len(r["puts"]) == expect_puts and len(r["ok_puts"]) == expect_puts, len(r["puts"]))
     if r["puts"]:
         last = r["puts"][-1]["key"]
         check(label + "_pointer_put_last", last == "snapshot:current" and all(e["key"] != "snapshot:current" for e in r["puts"][:-1]))
@@ -1786,7 +1789,7 @@ def c24_scheduler_fresh_install_and_real_run():
         except Exception as e:  # noqa
             diag["diag_error"] = type(e).__name__
         check("sched_run_did_work_cadence_decision_reached", not no_work, "no cadence file: production mutex state read before the run=%s (a later foreign holder cannot be excluded)" % foreign_at_start)
-        check("sched_18_puts_pointer_last", len(puts) == FIRST_CYCLE_PUTS and puts[-1]["key"] == "snapshot:current", (len(puts), diag))
+        check("sched_19_puts_pointer_last", len(puts) == FIRST_CYCLE_PUTS and puts[-1]["key"] == "snapshot:current", (len(puts), diag))
         check("sched_pointer_advanced", pointer_run(kv) != X["prior_run"])
         check("sched_ledger_counts", ledger(base)["used"] == FIRST_CYCLE_PUTS and ledger(base)["utc_day"] == day.isoformat(), ledger(base))
         check("sched_cadence_slot_1", (cadence(base) or {}).get("scheduled_slots") == [1], cadence(base))
