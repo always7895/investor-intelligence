@@ -7,7 +7,7 @@ Inputs are local only: the compact PIT store (scripts/pit_store.py, first-filed 
 read by serenity_backtest_r5, never by a feature (lookahead trap tests in tests/test_v351_serenity_r5.py).
 
 Row = {cik, asof, q (calendar quarter end), tk (price line), bt, elig, lk (eligibility from the last liquid bar of an already ended series, failures only), px, dv60, f (features), rev, r6, r12 (raw forward outcomes, None until the horizon is covered), tc (FAIL | EXCL), td (terminal day)}.
-Terminal class: BANKRUPTCY / DELISTED = FAIL (-100 % in the primary treatment), MERGER / DEREGISTERED / SPAC_SHELL = EXCL (excluded); LIVE_OTC and no reason = none.
+Terminal class: BANKRUPTCY / DELISTED = FAIL (-100 % in the primary treatment), MERGER / DEREGISTERED / SPAC_SHELL = EXCL (excluded); UNK = a terminal candidate with no class (series, listing or filing stream ended, no SEC reason known): no outcome value, but counted by the survivor gate; LIVE_OTC and a live name = none.
 
 shortcut: SIC 3674 only marks a semiconductor name (R08), upgrade with a SOXX holdings list; the quarter bucket mixes as-of days of one quarter, upgrade with a per-day benchmark.
 """
@@ -109,14 +109,34 @@ def event_counts(events: dict[str, dict[str, list[str]]] | None, cik: int, day: 
     return (sum(floor <= x <= end for x in entry.get("offerings", [])), sum(floor <= x <= end for x in entry.get("late", [])))
 
 
-def terminal_of(member: dict[str, Any], names: dict[str, dict[str, Any]], terms: dict[str, dict[str, Any]]) -> tuple[str | None, str | None]:
-    """(class, day) of the member's terminal event: FAIL / EXCL and the day its listing or price series ended; (None, None) for a live name or one with no reason."""
-    entry = (terms.get(f"{member['cik']:010d}") or {}) if member.get("bt") else next((names[t] for t in member["lines"] if names.get(t, {}).get("term") not in (None, "NO_TERMINAL_FORM")), {})
+SILENT_FILER_DAYS = 550   # no periodic filing for this long = the filer stopped filing (serenity_data_t09a.MAX_SILENCE_DAYS)
+
+
+def terminal_of(member: dict[str, Any], names: dict[str, dict[str, Any]], terms: dict[str, dict[str, Any]], last_filing: str | None = None, today: date | None = None) -> tuple[str | None, str | None]:
+    """(class, day) of the member's terminal event. FAIL / EXCL = classified (failure or delisting / merger and the like) with the day the listing or price series ended. UNK = a terminal
+    CANDIDATE with no usable class: the price series ended, the exchange listing ended (xd) or the filer went silent for SILENT_FILER_DAYS, and no SEC reason is known (pending lookup,
+    NO_TERMINAL_FORM). UNK rows never get a value but count in the survivor gate (R26 P2-A). (None, None) for a live name or a still-trading OTC member."""
+    state = [names[t] for t in member["lines"] if t in names]
+    entry = (terms.get(f"{member['cik']:010d}") or {}) if member.get("bt") else next((s for s in state if s.get("term") not in (None, "NO_TERMINAL_FORM")), {})
     reason = entry.get("term")
-    if reason not in up.TERMINAL_TREATMENT:
+    last = next((s.get("last") for s in state if s.get("last")), None)
+    if reason in up.TERMINAL_TREATMENT:
+        return ("FAIL" if up.TERMINAL_TREATMENT[reason] == "MINUS_100" else "EXCL"), (entry.get("xd") or last)
+    if reason == up.LIVE_OTC:
         return None, None
-    last = next((names[t].get("last") for t in member["lines"] if names.get(t, {}).get("last")), None)
-    return ("FAIL" if up.TERMINAL_TREATMENT[reason] == "MINUS_100" else "EXCL"), (entry.get("xd") or last)
+    if member.get("bt"):
+        return "UNK", member.get("xd")
+    if state and not any(up.is_live(s) for s in state if s.get("s") == "OK") and last:
+        return "UNK", max(s["last"] for s in state if s.get("last"))
+    if last_filing and today and (today - date.fromisoformat(last_filing)).days > SILENT_FILER_DAYS:
+        return "UNK", (date.fromisoformat(last_filing) + timedelta(days=SILENT_FILER_DAYS)).isoformat()
+    return None, None
+
+
+def unplaced_ending(member: dict[str, Any], names: dict[str, dict[str, Any]]) -> bool:
+    """A current member whose every line is known to the provider as having no data at all (an ended name that cannot be dated): a terminal candidate that no row can carry."""
+    state = [names[t] for t in member["lines"] if t in names]
+    return bool(state) and all(s.get("s") == "NO_YAHOO_DATA" for s in state) and not member.get("bt")
 
 
 def revenue_outcome(series: dict[str, Any], quarter: str) -> float | None:
@@ -150,7 +170,9 @@ def member_rows(member: dict[str, Any], rec: dict[str, Any], ctx: dict[str, Any]
         counts["bt_without_listing_evidence"] += 1   # pending or never exchange-listed: not a member the live strategy could have held
         return []
     semi = (ctx["sic"].get(cik) or "") in ctx["cfg"]["semiconductor_sic"]
-    tc, td = terminal_of(member, ctx["names"], ctx["terms"])
+    tc, td = terminal_of(member, ctx["names"], ctx["terms"], max((f for f, _ in rec.get("i", [])), default=None), ctx["today"])
+    if tc is None and unplaced_ending(member, ctx["names"]):
+        counts["terminal_candidates_unplaced"] += 1   # in the denominator of the survivor gate for every horizon
     floor = (date.fromisoformat(min(w["fit"][0] for w in ctx["cfg"]["protocol"]["windows"].values())) - timedelta(days=100)).isoformat()   # the earliest fit window needs the filing of its first quarter
     lines = [(t, s) for t in member["lines"] if (s := ctx["get_series"](t)) is not None]
     rows, seen = [], set()

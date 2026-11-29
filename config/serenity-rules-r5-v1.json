@@ -404,6 +404,11 @@
     ],
     "min_pass_names_per_group": 30,
     "failure_coverage_floor": 0.8,
+    "failure_gate": {
+      "universe_names": 500,
+      "min_span_days": 730,
+      "min_failure_rows": 10
+    },
     "min_pass_names_per_period": 30,
     "min_test_quarters": {
       "REV4Q": 6,
@@ -421,7 +426,7 @@
       "q": 0.1,
       "family": "every (rule, outcome) test period p-value with enough data, over rules x outcomes"
     },
-    "keep_rule": "KEPT = enough data, fit spread and test spread both have the expected sign on the primary price outcome under BOTH treatments, test FDR q <= 0.10 on the primary price outcome (PRIMARY treatment), the same sign on REV4Q (test), and no contradicting sign on the confirm price outcome when it has enough data. Not enough data = UNVALIDATED (reason stated). otherwise DROPPED = risk flag (shown, never scored). Survivor guard: when fewer than failure_coverage_floor (80 %) of the failure / delisting rows of a completed horizon could get -100 % (the rest had no price or liquidity at the as-of day; a series that ended before it counts through its last liquid bar), every verdict is UNVALIDATED with TERMINAL_PRICE_COVERAGE; the receipt reports the coverage per outcome and treatment.",
+    "keep_rule": "KEPT = enough data, fit spread and test spread both have the expected sign on the primary price outcome under BOTH treatments, test FDR q <= 0.10 on the primary price outcome (PRIMARY treatment), the same sign on REV4Q (test), and no contradicting sign on the confirm price outcome when it has enough data. Not enough data = UNVALIDATED (reason stated). otherwise DROPPED = risk flag (shown, never scored). Survivor guard: the denominator is every terminal candidate of a completed horizon (failure rows, unclassified endings = price series, listing or filing stream ended with no known SEC reason, and ended names that cannot be dated); when the universe has more than failure_gate.universe_names names over at least min_span_days, fewer than min_failure_rows failure rows is not a pass but UNVALIDATED (NO_FAILURE_ROWS); when the terminal lookups of the universe job are incomplete every verdict is UNVALIDATED (TERMINAL_LOOKUPS_INCOMPLETE); when fewer than failure_coverage_floor (80 %) of the candidates could get -100 % (the rest had no price or liquidity at the as-of day; a series that ended before it counts through its last liquid bar), every verdict is UNVALIDATED with TERMINAL_PRICE_COVERAGE; the receipt reports the coverage per outcome and treatment.",
     "weights": "equal; none fitted"
   },
   "changes_vs_r4": [

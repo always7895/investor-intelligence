@@ -221,7 +221,7 @@ def _signed(period: dict[str, Any], expect: str) -> bool:
     return period["mean_spread"] is not None and period["mean_spread"] * (1 if expect == "higher" else -1) > 0
 
 
-def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str) -> dict[str, Any]:
+def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str, *, settle_complete: bool = True, unplaced_endings: int = 0) -> dict[str, Any]:
     """{"rules": {id: verdict block}, "extra_lines": {...}, "counts", "capture", "rows"}. Deterministic."""
     proto = cfg["protocol"]
     cuts = capture_cuts(rows, cfg)
@@ -240,7 +240,7 @@ def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: st
         results[rid] = res
     family = {(rid, o): res["outcomes"][o]["PRIMARY"]["test"]["p_one_sided"] for rid, res in results.items() for o in OUTCOMES if res["outcomes"][o]["PRIMARY"]["test"]["enough"]}
     qvalues = benjamini_hochberg(family)
-    coverage = terminal_coverage(rows, cfg, last_price)
+    coverage = terminal_coverage(rows, cfg, last_price, settle_complete=settle_complete, unplaced_endings=unplaced_endings)
     for rid, res in results.items():
         for o in OUTCOMES:
             res["outcomes"][o]["q"] = None if (rid, o) not in qvalues else round(qvalues[(rid, o)], 6)
@@ -259,20 +259,31 @@ def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: st
             "capture": {"quantile": cfg["extra_lines"][CAPTURE]["quantile"], "names_per_quarter_basis": "every PIT row of the quarter bucket (the end-of-bucket cut, for the receipt; each row is judged by the cut of the rows filed on or before its as-of day)", "cut_by_quarter": {q: round(v, 4) for q, v in cuts.items()}}}
 
 
-def terminal_coverage(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str) -> dict[str, Any]:
+def terminal_coverage(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str, *, settle_complete: bool = True, unplaced_endings: int = 0) -> dict[str, Any]:
     """Per price outcome and treatment: how many failure / delisting rows (terminal inside a completed horizon) got -100 % and how many were dropped for want of a price or liquidity at the
-    as-of day, plus the merger-class rows excluded. SENSITIVITY applies nothing by design (every terminal row is excluded). `failure_coverage` = applied / failure rows (None without any)."""
-    floor, out = cfg["protocol"]["failure_coverage_floor"], {}
+    as-of day, plus the merger-class rows excluded. SENSITIVITY applies nothing by design (every terminal row is excluded). The denominator of `failure_coverage` is every terminal CANDIDATE:
+    failure rows + unclassified endings (tc UNK: the series, the listing or the filing stream ended with no known reason) + `unplaced_endings` (ended names that cannot be dated), so a failure
+    nobody classified cannot hide (R26 P2-A). `ok` also needs failure rows >= protocol.failure_gate.min_failure_rows whenever the universe is big and the sample long enough to contain failures,
+    and the terminal lookups of the universe job complete (`settle_complete`)."""
+    floor, gate, out = cfg["protocol"]["failure_coverage_floor"], cfg["protocol"]["failure_gate"], {}
+    days_all = sorted(r["asof"] for r in rows)
+    required = len({r["cik"] for r in rows}) > gate["universe_names"] and bool(days_all) and (date.fromisoformat(days_all[-1]) - date.fromisoformat(days_all[0])).days >= gate["min_span_days"]
     for outcome in ("EXC6M", "EXC12M"):
         days = OUTCOMES[outcome][1]
         done = [r for r in rows if r.get("tc") and r.get("td") and (date.fromisoformat(r["asof"]) + timedelta(days=days)).isoformat() <= last_price
                 and r["asof"] < r["td"] <= (date.fromisoformat(r["asof"]) + timedelta(days=days)).isoformat()]
         fail = [r for r in done if r["tc"] == "FAIL"]
+        unknown = [r for r in done if r["tc"] == "UNK"]
         applied = sum(bool(r["elig"]) for r in fail)
-        share = applied / len(fail) if fail else None
+        candidates = len(fail) + len(unknown) + unplaced_endings
+        share = applied / candidates if candidates else None
+        reason = None if not required or len(fail) >= gate["min_failure_rows"] else "NO_FAILURE_ROWS"
+        reason = reason or (None if share is None or share >= floor else "COVERAGE")
         out[outcome] = {"PRIMARY": {"failure_rows": len(fail), "minus_100_applied": applied, "dropped_no_price_or_liquidity": len(fail) - applied, "applied_from_last_known_eligibility": sum(bool(r["elig"] and r.get("lk")) for r in fail),
-                                    "merger_class_excluded": len(done) - len(fail)},
-                        "SENSITIVITY": {"terminal_rows_excluded": len(done)}, "failure_coverage": None if share is None else round(share, 4), "floor": floor, "ok": share is None or share >= floor}
+                                    "merger_class_excluded": len(done) - len(fail) - len(unknown)},
+                        "SENSITIVITY": {"terminal_rows_excluded": len(done)}, "unclassified_endings": len(unknown), "unplaced_endings": unplaced_endings,
+                        "failure_coverage": None if share is None else round(share, 4), "floor": floor, "gate_required": required, "min_failure_rows": gate["min_failure_rows"],
+                        "settle_complete": settle_complete, "ok": reason is None, "reason": reason}
     return out
 
 
@@ -281,7 +292,11 @@ def decide(res: dict[str, Any], proto: dict[str, Any], coverage: dict[str, Any])
     expect, prim, conf = res["expect"], proto["primary_price_outcome"], proto["confirm_price_outcome"]
     if res["rows_pass"] == 0 or res["rows_fail"] == 0:
         return "UNVALIDATED", ["NO_INPUT" if res["rows_pass"] + res["rows_fail"] == 0 else "ONE_SIDED_GROUPS"]
+    if not coverage[prim]["settle_complete"]:   # terminal lookups of the universe job still pending: failures may sit unclassified
+        return "UNVALIDATED", ["TERMINAL_LOOKUPS_INCOMPLETE"]
     if not coverage[prim]["ok"]:   # PRIMARY would silently equal SENSITIVITY: the survivorship guard is not measured, so no price verdict stands
+        if coverage[prim]["reason"] == "NO_FAILURE_ROWS":
+            return "UNVALIDATED", [f"NO_FAILURE_ROWS:{prim}:{coverage[prim]['PRIMARY']['failure_rows']}<{coverage[prim]['min_failure_rows']}"]
         return "UNVALIDATED", [f"TERMINAL_PRICE_COVERAGE:{prim}:{coverage[prim]['failure_coverage']}<{coverage[prim]['floor']}"]
     # the revenue outcome only confirms the sign in the test period (a price rule's inputs may not exist in the longer revenue fit window); the price outcome needs fit and test under both treatments
     short = [f"{'ZERO_VARIANCE' if res['outcomes'][o][t][phase]['zero_variance'] else 'N_TOO_SMALL'}:{o}:{t}:{phase}" for o, ts, phases in (("REV4Q", ("PRIMARY",), ("test",)), (prim, TREATMENTS, ("fit", "test"))) for t in ts for phase in phases if not res["outcomes"][o][t][phase]["enough"]]
@@ -306,7 +321,8 @@ def risk_flags(back: dict[str, Any], cfg: dict[str, Any]) -> dict[str, str]:
 
 
 def build_receipt(rows: list[dict[str, Any]], cfg: dict[str, Any], meta: dict[str, Any], run_on: str, config_sha: str, last_price: str) -> dict[str, Any]:
-    back = run_backtest(rows, cfg, last_price)
+    back = run_backtest(rows, cfg, last_price, settle_complete=bool(meta.get("settle", {}).get("complete", True)),
+                        unplaced_endings=int(meta.get("build_counts", {}).get("terminal_candidates_unplaced", 0)))
     every = {**back["rules"], **back["extra_lines"]}
     ids = lambda name: sorted(rid for rid, v in every.items() if v["verdict"] == name)  # noqa: E731
     return {
@@ -380,7 +396,8 @@ def main(argv: list[str] | None = None) -> int:
         with args.rows_out.open("wb") as out, gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as gz:
             gz.write(json.dumps(rows, separators=(",", ":"), sort_keys=True).encode("utf-8"))
     meta = {"members": len(members), "universe_asof": payload["universe"]["asof"], "universe_receipt": payload["universe"]["receipt"], "build_counts": counts, "events_file": bool(events),
-            "benchmarks_present": {t: get_series(t) is not None for t in ("QQQ", "SOXX")}, "settle": {k: payload.get("settle", {}).get(k) for k in ("members", "buckets", "complete", "with_2y_or_reason_pct")}}
+            "benchmarks_present": {t: get_series(t) is not None for t in ("QQQ", "SOXX")},
+            "settle": {**{k: payload.get("settle", {}).get(k) for k in ("members", "buckets", "with_2y_or_reason_pct")}, "complete": bool(payload.get("settle", {}).get("complete"))}}   # a missing flag = incomplete
     last_price = max((s.days[-1] for s in cache.values() if s is not None), default=0)   # the last price date of the run: no horizon beyond it is read
     if not last_price:
         print(json.dumps({"status": "NO_PRICES"}))

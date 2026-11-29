@@ -263,6 +263,76 @@ class CoverageTests(unittest.TestCase):
         self.assertTrue(missing and not any(r["elig"] for r in missing))                          # no bars at all: counted as dropped, never invented
 
 
+class SurvivorGateTests(unittest.TestCase):
+    def gate_cfg(self):
+        cfg = VerdictTests().cfg()
+        cfg["protocol"]["failure_gate"] = {"universe_names": 30, "min_span_days": 365, "min_failure_rows": 5}   # the fixture is small: 40 names over 21 months must already contain failures
+        return cfg
+
+    def test_r26_p2_a_a_big_enough_sample_without_any_failure_row_is_unvalidated_not_a_pass(self):
+        cfg = self.gate_cfg()
+        survivors = synthetic_rows(survivors_only=True)                                            # the R26 probe A: KEPT with zero failure rows
+        self.assertEqual(bt5.run_backtest(survivors, VerdictTests().cfg(), FAR)["rules"]["R01_REV_GROWTH_20"]["verdict"], "KEPT")   # a small universe has no such floor
+        got = bt5.run_backtest(survivors, cfg, FAR)
+        self.assertEqual(got["rules"]["R01_REV_GROWTH_20"]["verdict"], "UNVALIDATED")
+        self.assertEqual(got["rules"]["R01_REV_GROWTH_20"]["reasons"], ["NO_FAILURE_ROWS:EXC6M:0<5"])
+        self.assertEqual(got["terminal_coverage"]["EXC6M"]["reason"], "NO_FAILURE_ROWS")
+
+    def test_r26_p2_a_failures_without_a_class_stay_in_the_denominator_and_the_planted_survivor_bias_is_unvalidated(self):
+        cfg = self.gate_cfg()
+        rows = synthetic_rows()
+        for r in rows:
+            if r["tc"]:
+                r["tc"] = "UNK"                                                                    # the same failures, unclassified (pending lookup / NO_TERMINAL_FORM): not -100 %, not hidden
+        got = bt5.run_backtest(rows, cfg, FAR)
+        cov = got["terminal_coverage"]["EXC6M"]
+        self.assertEqual((cov["PRIMARY"]["failure_rows"], cov["unclassified_endings"] > 0, cov["failure_coverage"], cov["ok"]), (0, True, 0.0, False))
+        self.assertEqual(got["rules"]["R01_REV_GROWTH_20"]["verdict"], "UNVALIDATED")
+        self.assertTrue(got["rules"]["R01_REV_GROWTH_20"]["reasons"][0].startswith("NO_FAILURE_ROWS"))   # no classified failure at all
+        loose = dict(cfg["protocol"]["failure_gate"], min_failure_rows=0)
+        cfg["protocol"]["failure_gate"] = loose
+        again = bt5.run_backtest(rows, cfg, FAR)["rules"]["R01_REV_GROWTH_20"]
+        self.assertTrue(again["verdict"] == "UNVALIDATED" and again["reasons"][0].startswith("TERMINAL_PRICE_COVERAGE:EXC6M:0.0"))   # and the coverage floor catches them even without the count floor
+
+    def test_r26_p2_a_incomplete_terminal_lookups_cap_every_verdict(self):
+        rows = synthetic_rows(survivors_only=True)
+        done = bt5.run_backtest(rows, VerdictTests().cfg(), FAR, settle_complete=True)
+        self.assertEqual(done["rules"]["R01_REV_GROWTH_20"]["verdict"], "KEPT")
+        part = bt5.run_backtest(rows, VerdictTests().cfg(), FAR, settle_complete=False)
+        self.assertEqual(part["rules"]["R01_REV_GROWTH_20"]["reasons"], ["TERMINAL_LOOKUPS_INCOMPLETE"])
+        self.assertEqual(part["extra_lines"]["CAPTURE_SCORE_TOP_QUINTILE"]["verdict"], "UNVALIDATED")
+        r = bt5.build_receipt(rows, VerdictTests().cfg(), {"settle": {"complete": False}}, "2026-11-29", "x", FAR)
+        self.assertEqual(r["verdicts"]["R01_REV_GROWTH_20"], "UNVALIDATED")
+
+    def test_r26_p2_a_unplaced_endings_count_against_the_floor(self):
+        rows = synthetic_rows()
+        cov = bt5.terminal_coverage(rows, VerdictTests().cfg(), FAR, unplaced_endings=25)["EXC6M"]
+        self.assertEqual(cov["unplaced_endings"], 25)
+        self.assertLess(cov["failure_coverage"], 0.8)                                              # 12 failures a quarter x 8 on 25 more candidates: still counted, so the share falls
+
+    def test_r26_p2_a_the_builder_marks_unclassified_endings_and_silent_filers_as_terminal_candidates(self):
+        world = World()
+        for j in range(World.FAIL):
+            world.terms[f"{2000 + j:010d}"] = {"term": "NO_TERMINAL_FORM", "xd": "2025-03-05", "tu": "2026-11-28"}   # the lookup found no reason
+        rows, _ = world.rows()
+        bt_rows = [r for r in rows if r["cik"] >= 2000]
+        self.assertTrue(bt_rows and all(r["tc"] == "UNK" and r["td"] == "2025-03-05" for r in bt_rows))
+        cov = bt5.terminal_coverage(rows, cfg_small(), LAST)["EXC6M"]
+        self.assertEqual((cov["PRIMARY"]["failure_rows"], cov["unclassified_endings"] > 0, cov["ok"]), (0, True, False))
+        # a current name still trading but silent for over 550 days is a candidate too; an unplaceable one is counted
+        silent = World()
+        silent.records[1000] = pit_store.record(facts_for(1000, 0.30, last_end="2024-12-31"), 1000, TODAY)
+        srows, _ = silent.rows()
+        mine = [r for r in srows if r["cik"] == 1000]
+        self.assertTrue(mine and all(r["tc"] == "UNK" for r in mine))                                # a still-trading name that stopped filing is a candidate
+        self.assertEqual(rows5.terminal_of({"cik": 1, "lines": ["X"]}, {}, {}, "2024-12-31", TODAY), ("UNK", (date(2024, 12, 31) + timedelta(days=550)).isoformat()))
+        self.assertEqual(rows5.terminal_of({"cik": 1, "lines": ["X"]}, {}, {}, "2026-09-30", TODAY), (None, None))
+        self.assertEqual(rows5.terminal_of({"cik": 1, "lines": ["X"]}, {"X": {"s": "OK", "last": "2025-06-01", "u": "2026-11-28"}}, {}), ("UNK", "2025-06-01"))   # the price series ended, no reason
+        self.assertEqual(rows5.terminal_of({"cik": 1, "lines": ["X"]}, {"X": {"s": "OK", "last": "2026-11-27", "u": "2026-11-28"}}, {}), (None, None))
+        self.assertEqual(rows5.terminal_of({"cik": 1, "lines": ["X"], "bt": True, "xd": "2026-03-02"}, {}, {"0000000001": {"term": "LIVE_OTC", "xd": "2026-03-02"}}), (None, None))
+        self.assertTrue(rows5.unplaced_ending({"cik": 1, "lines": ["X"]}, {"X": {"s": "NO_YAHOO_DATA"}}))
+
+
 class PipelineTests(unittest.TestCase):
     """Rows built from PIT records and bars, then validated: the planted survivor bias flips R01, a price rule is validated, a rule that needs 2 years of prices is UNVALIDATED."""
 
