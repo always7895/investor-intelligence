@@ -225,7 +225,7 @@ def _signed(period: dict[str, Any], expect: str) -> bool:
 
 
 def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str, *, settle_complete: bool = True, unplaced_endings: int = 0, run_on: str | None = None,
-                 survivor_floor: str | None = None) -> dict[str, Any]:
+                 survivor_floor: str | None = None, research_complete: bool = True) -> dict[str, Any]:
     """{"rules": {id: verdict block}, "extra_lines": {...}, "counts", "capture", "rows"}. Deterministic."""
     proto = cfg["protocol"]
     cuts = capture_cuts(rows, cfg)
@@ -244,7 +244,7 @@ def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: st
         results[rid] = res
     family = {(rid, o): res["outcomes"][o]["PRIMARY"]["test"]["p_one_sided"] for rid, res in results.items() for o in OUTCOMES if res["outcomes"][o]["PRIMARY"]["test"]["enough"]}
     qvalues = benjamini_hochberg(family)
-    coverage = terminal_coverage(rows, cfg, last_price, settle_complete=settle_complete, unplaced_endings=unplaced_endings)
+    coverage = terminal_coverage(rows, cfg, last_price, settle_complete=settle_complete, unplaced_endings=unplaced_endings, research_complete=research_complete)
     for rid, res in results.items():
         for o in OUTCOMES:
             res["outcomes"][o]["q"] = None if (rid, o) not in qvalues else round(qvalues[(rid, o)], 6)
@@ -316,6 +316,8 @@ def decide(res: dict[str, Any], proto: dict[str, Any], coverage: dict[str, Any],
             return "UNVALIDATED", early
     if not coverage[prim]["settle_complete"]:   # terminal lookups of the universe job still pending: failures may sit unclassified
         return "UNVALIDATED", ["TERMINAL_LOOKUPS_INCOMPLETE"]
+    if not coverage[prim]["research_complete"]:   # the research stage 1 (SEC lookups of the research-only members) is unfinished or some lookup keeps failing: those members are silently absent
+        return "UNVALIDATED", ["RESEARCH_LOOKUPS_INCOMPLETE"]
     if not coverage[prim]["ok"]:   # PRIMARY would silently equal SENSITIVITY in some window: the survivorship guard is not measured there, so no price verdict stands
         out = []
         for phase, w in coverage[prim]["windows"].items():
@@ -348,7 +350,8 @@ def risk_flags(back: dict[str, Any], cfg: dict[str, Any]) -> dict[str, str]:
 
 def build_receipt(rows: list[dict[str, Any]], cfg: dict[str, Any], meta: dict[str, Any], run_on: str, config_sha: str, last_price: str, survivor_floor: str | None = None) -> dict[str, Any]:
     back = run_backtest(rows, cfg, last_price, settle_complete=bool(meta.get("settle", {}).get("complete", True)),
-                        unplaced_endings=int(meta.get("build_counts", {}).get("terminal_candidates_unplaced", 0)), run_on=run_on, survivor_floor=survivor_floor)
+                        unplaced_endings=int(meta.get("build_counts", {}).get("terminal_candidates_unplaced", 0)), run_on=run_on, survivor_floor=survivor_floor,
+                        research_complete=bool((meta.get("research_universe") or {}).get("complete", True)))
     every = {**back["rules"], **back["extra_lines"]}
     ids = lambda name: sorted(rid for rid, v in every.items() if v["verdict"] == name)  # noqa: E731
     return {
@@ -457,6 +460,7 @@ def main(argv: list[str] | None = None) -> int:
             "benchmarks_present": {t: get_series(t) is not None for t in ("QQQ", "SOXX")}, "bars_source": {"research_dir_present": use_research, **{k: sum(v == k for v in source.values()) for k in ("research", "collector")}},
             "survivor_coverage": {"source": "research" if research_universe else "collector", "index_coverage_start": covered.isoformat() if covered else None, "lag_days": cfg["protocol"]["survivor_lag_days"], "floor_bucket": survivor_floor,
                                   "windows_used": "research" if research_universe else "collector", "research_members_added": len(research_universe["members"]) if research_universe else 0},
+            "research_universe": None if not research_universe else {**research_universe.get("progress", {"complete": False}), "members_with_listing_evidence": sum(bool(m.get("xd")) for m in research_universe["members"])},
             "settle": {**{k: payload.get("settle", {}).get(k) for k in ("members", "buckets", "with_2y_or_reason_pct")}, "complete": bool(payload.get("settle", {}).get("complete"))}}   # a missing flag = incomplete
     research_ends = [s.days[-1] for t, s in cache.items() if s is not None and source.get(t) == "research"]
     last_price = max(research_ends or [s.days[-1] for s in cache.values() if s is not None], default=0)   # with research bars: their snapshot date, not a later collector bar   # the last price date of the run: no horizon beyond it is read

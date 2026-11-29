@@ -136,7 +136,7 @@ class ResearchUniverseTests(unittest.TestCase):
         self.assertNotIn(9006, [m["cik"] for m in state["members"]])                                # SIC 6770: out, and no companyfacts was fetched for it
         self.assertFalse(any("companyfacts/CIK0000009006" in u for u in self.sec_log))
 
-    def test_the_backtest_uses_the_research_survivor_list_the_longer_windows_and_the_coverage_floor(self):
+    def backtest_env(self):
         world = World()
         root, pit_dir, out = self.root, Path(self.tmp.name) / "sec_pit", Path(self.tmp.name) / "r5.json"
         coll = offslot.cache_path(root, "universe_prices").parent / "bars"
@@ -148,7 +148,45 @@ class ResearchUniverseTests(unittest.TestCase):
         payload = {"universe": {"asof": "2026-11-28", "receipt": {"n_total": 48}, "members": world.members}, "names": world.names, "terms": world.terms, "settle": {"members": 40, "complete": True}}
         offslot.write_stamped_cache(root, "universe_prices", payload, now=datetime.now(timezone.utc) - timedelta(hours=1))
         rows_out = Path(self.tmp.name) / "rows.json.gz"
-        cmd = ["--root", str(root), "--pit-dir", str(pit_dir), "--run-on", "2026-11-28", "--receipt", str(out), "--rows-out", str(rows_out)]
+        return world, root, out, rows_out, ["--root", str(root), "--pit-dir", str(pit_dir), "--run-on", "2026-11-28", "--receipt", str(out), "--rows-out", str(rows_out)], coll
+
+    def test_r27_p2_d_unfinished_research_lookups_cap_every_verdict_and_the_run_is_not_ok(self):
+        world, root, out, rows_out, cmd, coll = self.backtest_env()
+        part = self.run_it(max_names=1)                                                             # stage 1 stops after one of two lookups
+        self.assertEqual((part["status"], part["remaining"]), ("PARTIAL", 1))
+        rdir = up.research_dir(root)
+        (rdir / "bars").mkdir(parents=True, exist_ok=True)
+        for t in ("T0", "QQQ", "SOXX"):
+            (rdir / "bars" / f"{t}.json").write_text((coll / f"{t}.json").read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertEqual(bt5.main(cmd), 0)
+        receipt = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(receipt["inputs"]["research_universe"]["complete"], False)
+        self.assertEqual((receipt["inputs"]["research_universe"]["remaining"], receipt["inputs"]["research_universe"]["looked_up"]), (1, 1))
+        self.assertEqual(receipt["kept"], [])
+        self.assertEqual(receipt["backtest"]["rules"]["R01_REV_GROWTH_20"]["reasons"], ["RESEARCH_LOOKUPS_INCOMPLETE"])
+        self.run_it()                                                                               # the rest
+        self.assertEqual(bt5.main(cmd), 0)
+        done = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(done["inputs"]["research_universe"]["complete"], True)
+        self.assertNotEqual(done["backtest"]["rules"]["R01_REV_GROWTH_20"]["reasons"], ["RESEARCH_LOOKUPS_INCOMPLETE"])
+
+    def test_r27_p2_d_a_member_whose_lookup_keeps_failing_is_never_done_and_the_run_status_stays_partial(self):
+        broken = self.sec
+
+        def failing(url):
+            if "submissions/CIK0000009001" in url:
+                raise OSError("boom")
+            return broken(url)
+        self.sec = failing
+        res = self.run_it()
+        self.assertEqual((res["status"], res["remaining"]), ("PARTIAL", 1))
+        state = json.loads((up.research_dir(self.root) / "universe.json").read_text(encoding="utf-8"))
+        self.assertEqual(state["progress"], {"new_members": 2, "looked_up": 1, "remaining": 1, "failing": 1, "complete": False})
+        full = up.run_research(self.root, NOW, 10, fetch_fn=lambda u: (b"{}", "x"), sleep_fn=lambda s: None, universe=True, sec_fetch=self.sec, sec_limiter=self.limiter())
+        self.assertEqual(full["status"], "PARTIAL")                                                  # whatever stage 2 says, stage 1 is unfinished
+
+    def test_the_backtest_uses_the_research_survivor_list_the_longer_windows_and_the_coverage_floor(self):
+        world, root, out, rows_out, cmd, coll = self.backtest_env()
         self.assertEqual(bt5.main(cmd), 0)
         plain = json.loads(out.read_text(encoding="utf-8"))
         cov = plain["inputs"]["survivor_coverage"]

@@ -432,11 +432,13 @@ def run_research_universe(root: Path, now: datetime, years: int, *, sec_fetch: C
         if e.get("sic") in pit.SPAC_SIC or e.get("sic") in pit.FUND_SIC | pit.TRUST_SIC:
             continue   # structural by the SIC the lookup found
         members.append({**m, "lines": e.get("tk") or [], **({"xd": e["xd"]} if e.get("xd") else {})})   # xd = the delisting day: without it the row builder takes no row of a backtest member
+    done = sum(bool(look.get(f"{m['cik']:010d}", {}).get("done")) for m in new)
+    failing = sum(bool(look.get(f"{m['cik']:010d}", {}).get("f")) and not look[f"{m['cik']:010d}"].get("done") for m in new)
     doc_out = {"asof": today.isoformat(), "years": years, "quarters": n, "coverage_start": coverage.isoformat(), "collector_coverage_start": collector_start.isoformat() if collector_start else None,
-               "floor_filed": floor_filed, "members": members, "look": look}
+               "floor_filed": floor_filed, "members": members, "look": look,
+               "progress": {"new_members": len(new), "looked_up": done, "remaining": len(new) - done, "failing": failing, "complete": done == len(new)}}   # the backtest reads `complete` (R27 P2-D)
     state_path.parent.mkdir(parents=True, exist_ok=True)
     t05.write_cache_atomic(state_path, doc_out)
-    done = sum(bool(look.get(f"{m['cik']:010d}", {}).get("done")) for m in new)
     return {"status": "SKIPPED_SEC_BUSY" if busy else ("OK" if done == len(new) else "PARTIAL"), "index": index_run, "coverage_start": coverage.isoformat(), "new_members": len(new), "looked_up": done,
             "remaining": len(new) - done, "requests_this_run": asked}
 
@@ -463,7 +465,9 @@ def run_research(root: Path, now: datetime, years: int, *, fetch_fn: t05.FetchFn
     tickers = [t for m in members for t in m["lines"]] + list(RESEARCH_BENCHMARKS)
     res = research_backfill(runtime, now.date(), years, tickers, fetch_fn=fetch_fn or t05.default_http_fetch, limiter=t05.RateLimiter(min_interval, sleep_fn=sleep_fn), sleep_fn=sleep_fn,
                             max_names=max_names, max_seconds=max_seconds)
-    return {**res, "universe_stage": stage1} if stage1 is not None else res
+    if stage1 is None:
+        return res
+    return {**res, "status": "OK" if stage1.get("status") == "OK" and res["status"] == "OK" else "PARTIAL", "universe_stage": stage1}   # "repeat until OK" must not stop with stage 1 unfinished
 
 
 def week_slot(ticker: str) -> int:
