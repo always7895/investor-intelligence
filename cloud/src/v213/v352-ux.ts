@@ -315,9 +315,9 @@ function deepBubble(c: Co): unknown {
     ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
   };
 }
-/** One company deep card (the same data a Top20 card links to). */
-export function buildCompanyUxMessages(card: V345CompanyCardViewModel, generatedAt: string, asOf: string, ux: UxContext, hasOptionCard?: boolean): LineOutboundMessage[] {
-  const co = coOf(null, card, ux, asOf, DEEP_EVENTS);
+/** One company deep card. With the sealed Top20 row of the same name it is built by the same `coOf` as the Top20 card, so both show the same 12M estimates. */
+export function buildCompanyUxMessages(card: V345CompanyCardViewModel, generatedAt: string, asOf: string, ux: UxContext, hasOptionCard?: boolean, row?: V345Top20ViewModelRow): LineOutboundMessage[] {
+  const co = coOf(row ?? null, card, ux, asOf, DEEP_EVENTS);
   if (hasOptionCard !== undefined) co.hasOpt = hasOptionCard;
   return packCarousels([deepBubble(co)], () => `SEC 公司分析 ${card.ticker}｜日收盤｜非投資建議`, generatedAt);
 }

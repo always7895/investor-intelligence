@@ -1,4 +1,4 @@
-// v3.5.2 UX phase A: flag OFF = the 3a6ded9 payloads byte for byte; flag ON = the minimal Top20 and the company deep card
+// v3.5.2 UX phase A: flag OFF = the merged flag-OFF payloads (T3 plus the S14 wording) byte for byte; flag ON = the minimal Top20 and the company deep card
 // (no score, 「—」 plus reason, tokens only, AA contrast, byte limits). Set V352_WRITE_PREVIEWS=<dir> to write the proposed-card JSON (rendered by tools/flex_preview.py).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -33,7 +33,7 @@ const SCORE = /成長分|分數|評分|score|SCORE/;
 
 describe("flag OFF: byte-identical to the merged flag-OFF output (d3ad15a plus the S14 wording fixes)", () => {
   for (const explicitOff of [false, true]) {
-    it(`Top20, company, macro and options payloads match the 3a6ded9 hashes (${explicitOff ? "ux: false passed" : "no option passed"})`, async () => {
+    it(`Top20, company, macro and options payloads match the merged flag-OFF baseline (${explicitOff ? "ux: false passed" : "no option passed"})`, async () => {
       for (const [name, payload] of Object.entries(await offPayloads(explicitOff))) {
         expect(await hexOf(payload), name).toBe(baseline[name].sha256);
         expect(bytes(payload), name).toBe(baseline[name].bytes);
@@ -320,7 +320,7 @@ describe("R34 fix round 1", () => {
     expect(JSON.stringify(buildV342Top20Messages(doc))).toContain("SEC 成長分");
   });
 
-  it("F9: the Worker layer with V352_UX unset or \"0\" equals the 3a6ded9 baseline; with \"1\" it answers with the new cards", async () => {
+  it("F9: the Worker layer with V352_UX unset or \"0\" equals the merged flag-OFF baseline; with \"1\" it answers with the new cards", async () => {
     const { world351 } = await import("./v352-world");
     const { buildV342Top20Messages, formatV342Company, readV342Sealed, v342SecLineAnswer } = await import("../src/v213/v342-sec-growth");
     const { V342_COMPANY_USAGE_TEXT } = await import("../src/v213/v342-menu");
@@ -395,6 +395,40 @@ describe("R39 fix round 2", () => {
     const list = nodes(buildTop20FlexFromViewModel(top20, { ux: { ...ux, potential: undefined } }), n => n.type === "bubble")[6]!;
     const slots = nodes(list.body, n => n.type === "box" && n.action?.type === "message").map(r => texts(r).at(-1));
     expect(slots).toEqual(Array(15).fill("—"));
+  });
+});
+
+describe("R41 H1: the deep card carries the sealed 12M estimates of its Top20 row", () => {
+  it("on the flag-ON Worker path 「Top20 公司 MU」 and plain 「MU」 show the same revenue estimate as the Top20 card, never 「無預估」", async () => {
+    const { world351 } = await import("./v352-world");
+    const { v342SecLineAnswer } = await import("../src/v213/v342-sec-growth");
+    const { env } = await world351();
+    const on = { ...env, V352_UX: "1" } as any;
+    const top = (await v342SecLineAnswer(on, { normalized: "Top20", raw: "Top20" } as any)) as any[];
+    const bigCard = texts(nodes(top, n => n.type === "bubble")[1]!.body).join("|");
+    expect(bigCard).toContain("US$ 1.2B");
+    for (const q of ["Top20 公司 MU", "MU"]) {
+      const deep = texts(await v342SecLineAnswer(on, { normalized: q, raw: q } as any));
+      const at = deep.indexOf("營收成長預估");
+      expect(at, q).toBeGreaterThanOrEqual(0);
+      expect(deep[at + 1], q).toBe("US$ 1.2B");
+      expect(deep[at + 2], q).toBe("12M 預估金額｜增速未提供｜趨勢");
+      expect(deep.join("|"), q).not.toContain("營收成長預估|—");
+      expect(deep, q).toContain("#1");   // the rank comes from the same row
+    }
+    // flag OFF reads no Top20 row and answers as before (the baseline hashes above)
+    const off = texts(await v342SecLineAnswer(env, { normalized: "Top20 公司 MU", raw: "Top20 公司 MU" } as any));
+    expect(off).not.toContain("營收成長預估");
+  });
+  it("builder level: a company card with the Top20 row but no ladders shows the row's amount; without the row it still says 「無預估」 honestly", async () => {
+    const { top20, shardOf } = await uxWorld();
+    const { shard } = await shardOf("MU");
+    const row = top20.rows[0]!;
+    const withRow = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {}, row })!);
+    expect(withRow).toContain("US$ 6B");
+    expect(withRow).toContain("12M 預估金額｜增速未提供｜趨勢");
+    const without = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!);
+    expect(without.join("|")).toContain("營收成長預估|—|無預估");
   });
 });
 

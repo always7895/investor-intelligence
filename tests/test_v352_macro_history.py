@@ -74,6 +74,20 @@ class AdvanceTests(unittest.TestCase):
         self.assertEqual(ev["out"][0][2], "無法計算分數變動（設定檔不可讀）")
         self.assertNotIn("名次來自其他產業", ev["in"][0][2])
 
+    def test_a_readable_config_without_a_formula_has_its_own_reason(self):
+        same = [row("c", 3.0, 10.0), row("b", 4.0, 2.0)]
+        with TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "rotation.json"
+            for body in ('{"strength_formula": {}}', '{"other": 1}'):
+                cfg.write_text(body, encoding="utf-8")
+                with patch.object(hist, "CONFIG", cfg):
+                    ev = self.event(same, same, qualified={"a", "b", "c"})
+                self.assertEqual(ev["in"][0][2], "無法計算分數變動（設定檔沒有分數公式）", body)
+                self.assertEqual(ev["out"][0][2], "無法計算分數變動（設定檔沒有分數公式）", body)
+            cfg.write_text("{not json", encoding="utf-8")   # unparsable = unreadable
+            with patch.object(hist, "CONFIG", cfg):
+                self.assertEqual(self.event(same, same, qualified={"a", "b", "c"})["in"][0][2], "無法計算分數變動（設定檔不可讀）")
+
     def test_pure_reorder_lists_the_rank_moves_and_missing_figures_are_said(self):
         s1 = hist.advance(None, top("a", "b"), [], "2026-11-01")
         s2 = hist.advance(s1, top("b", "a"), [], "2026-11-03")

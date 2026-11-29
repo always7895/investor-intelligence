@@ -276,6 +276,12 @@ export async function readV342Sealed(env:Env):Promise<V342GrowthReport|null>{
 /** V352_UX=1 selects the v3.5.2 card design and score-free text (default OFF: the v3.5.1 cards and texts, byte for byte). */
 const uxOn=(env:Env)=>env.V352_UX==="1";
 const uxOf=(env:Env)=>uxOn(env)?{}:undefined;
+/** V352_UX only: the sealed Top20 row of a ticker, so its company card shows the same 12M estimates as its Top20 card (flag OFF reads nothing extra). */
+async function uxRowFor(env:Env,view:PublicSnapshotView,ticker:string){
+ if(!uxOn(env))return undefined;
+ const vm=await loadSealedTop20ViewModel(view,Date.now()).catch(()=>null);
+ return vm?.rows.find(r=>r.ticker===ticker);
+}
 /** v3.4.8 T13: a typed symbol, cashtag or company word of the reviewed non-US lookup: the sealed card when the name is covered, else its identity text. */
 async function v342LookupAnswer(view:PublicSnapshotView,token:string,now:number):Promise<LineOutboundMessage[]|null>{
  const hit=await loadSealedLookup(view,token,now).catch(()=>null);
@@ -294,7 +300,7 @@ async function v342BareTickerAnswer(env:Env,ticker:string,typed:string):Promise<
  let options:LineOutboundMessage[]|null=null;
  try{options=await v342OptionCardFor(env,ticker);}catch{options=null;}
  if(vmHit){
-  const company=buildCompanyCardFromViewModel(vmHit.shard,ticker,{hasOptionCard:options!=null,ux:uxOf(env)});
+  const company=buildCompanyCardFromViewModel(vmHit.shard,ticker,{hasOptionCard:options!=null,ux:uxOf(env),row:await uxRowFor(env,view,ticker)});
   let notCovered:LineOutboundMessage|null=null;
   if(!options){try{notCovered=await v342OptionNotCoveredMessage(env,ticker);}catch{notCovered=null;}}
   const messages=[...(company??[]),...(options??[]),...(notCovered?[notCovered]:[])];
@@ -361,7 +367,7 @@ export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineO
   const vmHit=await loadSealedCompanyViewModelFor(view,action.ticker!,Date.now()).catch(()=>null);
   if(vmHit){
    const options=await v342OptionCardFor(env,action.ticker!).catch(()=>null);
-   const built=buildCompanyCardFromViewModel(vmHit.shard,action.ticker!,{hasOptionCard:options!=null,ux:uxOf(env)});
+   const built=buildCompanyCardFromViewModel(vmHit.shard,action.ticker!,{hasOptionCard:options!=null,ux:uxOf(env),row:await uxRowFor(env,view,action.ticker!)});
    if(built)return built;
   }
   const looked=await v342LookupAnswer(view,action.ticker!,Date.now());

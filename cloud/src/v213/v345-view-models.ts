@@ -638,12 +638,12 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel, options: { u
 export function buildCompanyCardFromViewModel(
   shard: V345CompanyViewModelShard,
   rawSymbol: string,
-  options: { hasOptionCard?: boolean; ux?: UxContext | false } = {},
+  options: { hasOptionCard?: boolean; ux?: UxContext | false; row?: V345Top20ViewModelRow } = {},
 ): LineOutboundMessage[] | null {
   const symbol = rawSymbol.toUpperCase();
   const card = Object.prototype.hasOwnProperty.call(shard.cards, symbol) ? shard.cards[symbol] : undefined;
   if (!card) return null;
-  if (options.ux) return buildCompanyUxMessages(card, shard.generated_at, shard.sec_annual_retrieved_at, options.ux, options.hasOptionCard);
+  if (options.ux) return buildCompanyUxMessages(card, shard.generated_at, shard.sec_annual_retrieved_at, options.ux, options.hasOptionCard, options.row);
   const bound = card.state === "SEC_10K_TWO_YEAR_BOUND";
   const stateText = bound ? "兩年度 SEC 10-K 財報 accession 核對"
     : card.state === "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS" ? "有 SEC 掛牌身分，但缺可核對的兩期年度財報"
