@@ -228,7 +228,7 @@ class ResearchUniverseTests(unittest.TestCase):
         import gzip
         rows = json.loads(gzip.decompress(rows_out.read_bytes()).decode("utf-8"))
         dead = [r for r in rows if r["cik"] == 9001]                                                # R27 P2-C: the research survivor list must reach the rows
-        self.assertTrue(dead and all(r["bt"] and r["tc"] == "FAIL" and r["td"] == "2022-04-02" for r in dead))
+        self.assertTrue(dead and all(r["bt"] and r["tc"] == "FAIL" and r["td"] == "2022-03-01" for r in dead))   # the bankruptcy 8-K day (R29 P3-G), the Form 25 followed on 2022-04-02
         self.assertTrue(any(r["q"] == "2022-03-31" for r in dead))                                  # in the research fit window
         self.assertEqual(research["terminal_coverage"]["EXC6M"]["windows"]["fit"]["window"], ["2022-03-31", "2024-03-31"])
         self.assertEqual(research["inputs"]["build_counts"].get("bt_without_listing_evidence", 0), 0)

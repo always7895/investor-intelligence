@@ -121,7 +121,12 @@ def terminal_of(member: dict[str, Any], names: dict[str, dict[str, Any]], terms:
     reason = entry.get("term")
     last = next((s.get("last") for s in state if s.get("last")), None)
     if reason in up.TERMINAL_TREATMENT:
-        return ("FAIL" if up.TERMINAL_TREATMENT[reason] == "MINUS_100" else "EXCL"), (entry.get("xd") or last)
+        klass = "FAIL" if up.TERMINAL_TREATMENT[reason] == "MINUS_100" else "EXCL"
+        # never None (R29 P3-G): a failure with no day would escape the horizon test and the survivor gate. A failure: the bankruptcy 8-K day, else the end of its listing, else the last bar,
+        # else its last filing; a merger / other: the delisting day, else the last bar, else the end of the listing, else its last filing.
+        if klass == "FAIL":
+            return klass, (entry.get("x103d") or listing_end(member, terms) or entry.get("xd") or last or last_filing)
+        return klass, (entry.get("xd") or last or listing_end(member, terms) or last_filing)
     if reason == up.LIVE_OTC:
         return None, None
     if member.get("bt"):

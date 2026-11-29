@@ -322,6 +322,29 @@ class ProxyTests(unittest.TestCase):
         late = [r for r in mine if r["asof"] >= "2024-04-05"]
         self.assertTrue(late and not any(r["elig"] for r in late))                                   # stale float, and 1.03 on 2024-10-15: dropped, as the price path would drop it
 
+    def test_r29_p3_g_a_failure_with_only_a_3_01_or_a_1_03_gets_a_terminal_day_and_counts_in_the_failure_coverage(self):
+        cik = 3500
+        cases = (("DELISTED", {"xd": None, "x301d": "2024-12-15", "x103d": None}, "2024-12-15"),                 # the R29 probe: td used to be None
+                 ("BANKRUPTCY", {"xd": None, "x301d": "2024-12-15", "x103d": "2024-10-01"}, "2024-10-01"),       # the bankruptcy 8-K day wins
+                 ("BANKRUPTCY", {"xd": "2025-02-01", "x301d": None, "x103d": None}, "2025-02-01"))
+        for term, fields, expected in cases:
+            world = World()
+            facts = facts_for(cik, 0.30, last_end="2024-12-31")
+            facts["facts"].update(self.dei(filed="2024-02-20", end="2023-12-31"))
+            world.records[cik] = pit_store.record(facts, cik, TODAY)
+            world.members.append({"cik": cik, "filer": "DOMESTIC", "lines": ["NOPX"], "bt": True})
+            world.terms[f"{cik:010d}"] = {"term": term, **fields, "tu": "2026-11-28"}
+            rows, _ = world.rows()
+            mine = [r for r in rows if r["cik"] == cik]
+            self.assertTrue(mine and all(r["tc"] == "FAIL" and r["td"] == expected for r in mine), (term, expected))
+            cov = bt5.terminal_coverage(rows, cfg_small(), LAST)["EXC6M"]
+            self.assertGreater(cov["PRIMARY"]["failure_rows"], 0)                                              # it is in the denominator ...
+            self.assertGreater(cov["PRIMARY"]["minus_100_applied"], 0)                                         # ... and in the numerator through the proxy
+        # the day is never None for a classified member, whatever the evidence
+        self.assertEqual(rows5.terminal_of({"cik": 9, "bt": True, "lines": []}, {}, {"0000000009": {"term": "BANKRUPTCY"}}, "2024-06-01", TODAY), ("FAIL", "2024-06-01"))
+        self.assertEqual(rows5.terminal_of({"cik": 9, "bt": True, "lines": []}, {}, {"0000000009": {"term": "MERGER"}}, "2024-06-01", TODAY), ("EXCL", "2024-06-01"))
+        self.assertEqual(rows5.terminal_of({"cik": 9, "lines": ["A"]}, {"A": {"s": "OK", "term": "DELISTED", "last": "2025-05-02", "x103d": "2025-04-01"}}, {}), ("FAIL", "2025-04-01"))
+
     def test_r28_p3_e_the_config_note_describes_the_proxy_as_built_and_states_its_residual_limits(self):
         note = rows5.load_config()["protocol"]["eligibility_proxy"]["note"]
         self.assertNotIn("SecurityExchangeName", note)                                              # the string tag is gone
