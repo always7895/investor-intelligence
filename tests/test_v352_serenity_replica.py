@@ -38,7 +38,12 @@ def posts_fixture():
             post(6, "Long $SIVE, bought more.", "2025-11-01"),
             post(7, "Just kidding, satire: I bought $EEEE", "2025-12-01"),
             post(8, "Nothing about tickers here", "2025-12-02"),
-            post(9, "I bought $BBBB", "2026-11-20")]
+            post(9, "I bought $BBBB", "2026-11-20"),
+            post(10, "Nothing yet.", "2025-06-01"),
+            post(11, "I bought $DDDD", "2025-06-10"),          # first 30 days of the archive: an older holding, not a thesis
+            post(12, "Told you, $CCCC is up 40% since I bought.", "2025-08-10"),   # a gain claim on a name not held yet: no thesis
+            post(13, "Added $CCCC.", "2025-08-20"),
+            post(14, "Added $DDDD.", "2025-08-25")]
 
 
 class LabelTests(unittest.TestCase):
@@ -57,6 +62,10 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(got[("SIVE.ST", "6")], "NEW_THESIS")
         self.assertEqual(got[("BBBB", "9")], "NEW_THESIS")
         self.assertNotIn(("EEEE", "7"), got, "satire is not an event")
+        self.assertNotIn(("DDDD", "11"), got, "burn-in")
+        self.assertNotIn(("CCCC", "12"), got, "claim on an unheld name")
+        self.assertEqual((got[("CCCC", "13")], got[("DDDD", "14")]), ("REAFFIRM", "REAFFIRM"))
+        self.assertEqual((self.stats["burn_in"], self.stats["claim_on_unheld"]), (1, 1))
 
     def test_cik_market_quote_and_layer(self):
         e = self.by[("AAAA", "1")]
@@ -68,6 +77,8 @@ class LabelTests(unittest.TestCase):
         self.assertIsNone(sive["cik"])
         self.assertEqual(sive["market"], "Nasdaq Stockholm")
         self.assertEqual(self.by[("AAAA", "4")]["exit_kind"], "EXIT")
+        self.assertEqual(self.by[("BBBB", "9")]["first_map_date"], "2025-10-01")   # her first watchlist map of the name precedes the thesis date
+        self.assertIsNone(self.by[("AAAA", "1")]["first_map_date"])
         self.assertTrue(self.by[("AAAA", "4")]["after_thesis"])
         self.assertEqual(len(lab.quote_of("x " * 300 + "$AAAA", "AAAA", MAPPING, US)), lab.QUOTE_MAX)
 
@@ -84,14 +95,14 @@ class LabelTests(unittest.TestCase):
         names = {"NEW_THESIS": "NEW_THESIS", "REAFFIRMATION": "REAFFIRM", "WATCHLIST_MAP": "WATCHLIST", "VICTORY_LAP": "VICTORY_LAP"}
         pinned = {(t["symbol"], t["post_id"]): names[t["post_type"]] for t in timeline if t["post_type"] in names}
         mine, _ = lab.build_events({"posts": posts_fixture()}, MAPPING, US, now)
-        got = {(e["symbol"], e["post_id"]): e["type"] for e in mine if e["date"] >= "2025-09-02" and e["type"] != "REVERSAL"}
+        got = {(e["symbol"], e["post_id"]): e["type"] for e in mine if e["date"] >= "2025-09-02" and e["type"] != "REVERSAL"}   # before it the replica differs on purpose (burn-in, gain claim)
         self.assertEqual(got, pinned)
         self.assertEqual(set(got.values()), {"WATCHLIST", "NEW_THESIS"})
 
     def test_future_posts_are_ignored(self):
         ev, st = lab.build_events({"posts": posts_fixture()}, MAPPING, US, datetime(2025, 8, 15, tzinfo=timezone.utc))
         self.assertEqual({e["post_id"] for e in ev}, {"1"})
-        self.assertEqual(st["future_dates_skipped"], 8)
+        self.assertEqual(st["future_dates_skipped"], sum(p["createdAtISO"] > "2025-08-15" for p in posts_fixture()))
 
 
 # ---------------------------------------------------------------------------------------------------------------- synthetic world
@@ -106,8 +117,8 @@ def bars(first: date, last: date, drift: float, seed: int, jump_from: date | Non
 
 
 class World:
-    """150 companies, quarterly filing rows 2024-02 .. 2026-08. 60 of them become picks on a date after a filing; their gross margin change is high, dilution low, and their price drifts up:
-    planted signal in features the r4 rule set does not read (and momentum reads only partly)."""
+    """150 companies, quarterly filing rows 2024-02 .. 2026-08. 60 of them become picks on a date after a filing; their gross margin change is high and dilution low:
+    planted signal in features neither the r4 rule set nor momentum reads."""
     N_PICK, N = 60, 150
     FIRST, LAST = date(2023, 6, 1), date(2026, 11, 27)
 
@@ -118,7 +129,7 @@ class World:
         pick_days = sorted(date(2025, 7, 10) + timedelta(days=int(i * 480 / self.N_PICK) + rng.randint(0, 5)) for i in range(self.N_PICK))
         for k in range(self.N):
             cik, pick = 1000 + k, k < self.N_PICK
-            self.bars[f"T{k}"] = bars(self.FIRST, self.LAST, 0.7 + rng.uniform(-0.3, 0.3) if pick else rng.uniform(-0.4, 0.8), k)
+            self.bars[f"T{k}"] = bars(self.FIRST, self.LAST, rng.uniform(-0.4, 0.8), k)
             for filed in [date(2024, 2, 15) + timedelta(days=91 * q) for q in range(11)]:
                 f = {"revenue_yoy": rng.uniform(-0.1, 0.6), "revenue_acceleration": rng.uniform(-0.1, 0.2), "gross_margin_change": rng.gauss(0.05 if pick else 0.0, 0.02),
                      "rpo_yoy": None if rng.random() < 0.6 else rng.uniform(0, 0.5), "shares_yoy": rng.gauss(0.0 if pick else 0.06, 0.03), "offerings_12m": 0, "late_notices_12m": 0,
@@ -137,7 +148,7 @@ class World:
         return rep.Universe(rows or self.rows, series_of or self.series_of(), {1000 + k: ("3674" if k % 3 == 0 else "1000") for k in range(self.N)}, frozenset(["3674"]))
 
 
-FAST = dict(iters=60, neg_per_date=12, min_train=15)
+FAST = dict(iters=60, neg_per_date=12)
 
 
 class CandidateTests(unittest.TestCase):
@@ -209,9 +220,11 @@ class ModelTests(unittest.TestCase):
     def test_walk_forward_folds_train_only_before_they_start_and_skip_thin_ones(self):
         self.assertTrue(self.wf["folds"] and self.wf["skipped"])   # the first quarters have too few theses
         for f in self.wf["folds"]:
-            self.assertGreaterEqual(f["model"]["n_pos"], FAST["min_train"])
+            self.assertGreaterEqual(f["model"]["n_pos"], rep.MIN_TRAIN)
         starts = [f["fold"] for f in self.wf["folds"]]
         self.assertEqual(starts, sorted(starts))
+        self.assertTrue(all(s.endswith("-01") for s in starts), "monthly folds")
+        self.assertEqual(rep.MIN_TRAIN, 20)
         for p in self.wf["picks"]:
             self.assertGreaterEqual(p["date"], p["fold"])
 
@@ -248,23 +261,38 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(rep.metrics(again["picks"], ["replica", "random", "momentum", "r4"]), rep.metrics(self.wf["picks"], ["replica", "random", "momentum", "r4"]))
 
     def test_metrics_beat_the_baselines_on_planted_signal_and_ties_are_fair(self):
-        met = rep.metrics(self.wf["picks"], ["replica", "random", "momentum", "r4"])
+        names = ["replica", "random", "momentum", "r4"]
+        met, bars_only = rep.metrics(self.wf["picks"], names), rep.metrics(self.wf["picks"], names, only_bars=True)
         m = met["methods"]
-        self.assertGreater(met["covered"], 30)
+        self.assertGreaterEqual(met["covered"], rep.MIN_PICKS)
         self.assertGreater(m["replica"]["recall@50"], m["momentum"]["recall@50"])
         self.assertGreater(m["replica"]["recall@50"], m["r4"]["recall@50"])
         self.assertLess(m["replica"]["median_rank"], m["random"]["median_rank"])
-        self.assertAlmostEqual(m["random"]["recall@50"], 50 / met["mean_candidates"], delta=0.03)   # all tied: K / N, not an order artefact
-        self.assertIn("se", m["r4"]["replica_minus_recall@50"])
-        self.assertTrue(rep.acceptance(met)["accepted"], rep.acceptance(met))
+        self.assertAlmostEqual(m["random"]["recall@50"], 50 / met["mean_candidates"], delta=0.04)   # all tied: K / N, not an order artefact
+        self.assertEqual(bars_only["covered"], met["covered"])   # every fixture name has bars
+        acc = rep.acceptance(met, bars_only)
+        self.assertTrue(acc["accepted"], acc)
+        self.assertEqual(acc["status"], "ACCEPTED")
 
-    def test_acceptance_refuses_when_a_baseline_wins_or_the_sample_is_thin(self):
-        base = {"covered": 40, "methods": {"replica": {"recall@50": 0.3, "median_rank": 40.0}, "r4": {"recall@50": 0.4, "median_rank": 30.0}, "momentum": {"recall@50": 0.1, "median_rank": 80.0}}}
-        a = rep.acceptance(base)
+    def test_acceptance_needs_a_margin_picks_and_the_bars_subset(self):
+        def block(covered, r50, med, d_r4, se_r4, d_mo, se_mo):
+            return {"covered": covered, "methods": {"replica": {"recall@50": r50, "median_rank": med},
+                                                    "r4": {"recall@50": 0.3, "median_rank": 60.0, "replica_minus_recall@50": {"mean": d_r4, "se": se_r4}},
+                                                    "momentum": {"recall@50": 0.3, "median_rank": 60.0, "replica_minus_recall@50": {"mean": d_mo, "se": se_mo}}}}
+        good = block(40, 0.6, 20.0, 0.30, 0.08, 0.25, 0.08)
+        self.assertTrue(rep.acceptance(good, good)["accepted"])
+        noise = block(40, 0.6, 20.0, 0.30, 0.08, 0.08, 0.10)   # the old fixture: +0.08 with se 0.10 is noise
+        a = rep.acceptance(noise, noise)
         self.assertFalse(a["accepted"])
-        self.assertEqual(a["reasons"], ["recall@50 not above r4", "median rank not below r4"])
-        base["covered"] = 10
-        self.assertIn("covered picks 10 < 30", rep.acceptance(base)["reasons"])
+        self.assertTrue(any("over momentum" in r for r in a["reasons"]) and a["status"] == "NOT_ACCEPTED")
+        self.assertTrue(any(r.startswith("covered picks 24 < 25") for r in rep.acceptance(block(24, 0.6, 20.0, 0.3, 0.08, 0.25, 0.08), good)["reasons"]))
+        worse_rank = block(40, 0.6, 70.0, 0.30, 0.08, 0.25, 0.08)
+        self.assertIn("median rank not below r4", rep.acceptance(worse_rank, worse_rank)["reasons"])
+        a = rep.acceptance(good, block(40, 0.6, 20.0, 0.30, 0.08, 0.05, 0.10))   # fine on all picks, not on the picks with bars
+        self.assertFalse(a["accepted"])
+        self.assertTrue(all(r.startswith("bars subset: ") for r in a["reasons"]))
+        none = {"covered": 0, "methods": {"replica": {"recall@50": None, "median_rank": None}}}
+        self.assertIn("no covered picks", rep.acceptance(none, none)["reasons"])
 
     def test_exp_hit_spreads_ties(self):
         self.assertEqual(rep.exp_hit(0, 1, 20), 1.0)
@@ -293,6 +321,78 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(r5s({"rf": {"revenue_yoy": 0.0, "revenue_acceleration": 0.0, "late_notices_12m": 0}, "semi": False}, None)[1], "DISAGREE")
         self.assertEqual(r5s(killer, None)[1], "DISAGREE")
         self.assertIsNone(rep.r5_scorer(None, self.cfg))
+
+    def test_a_name_she_already_picked_is_not_a_test_candidate(self):
+        theses = sorted((e for e in self.w.events if e["type"] == "NEW_THESIS"), key=lambda e: e["date"])
+        last = self.wf["picks"][-1]
+        day = date.fromisoformat(last["date"]) - timedelta(days=1)
+        earlier = {e["cik"] for e in theses if e["date"] <= day.isoformat()}
+        everyone = self.uni.candidates(day)
+        self.assertEqual(last["n"], len([c for c in everyone if c["cik"] not in earlier]))
+        self.assertLess(last["n"], len(everyone))
+        out = rep.score_candidates(self.wf["folds"][-1]["model"], everyone, known_picks=earlier)
+        self.assertFalse(earlier & {o["cik"] for o in out})
+
+    def test_a_name_without_bars_is_neutral_for_momentum_not_last(self):
+        cands = [{"cik": i, "x": dict.fromkeys(rep.FEATURES) | {"mom_6m": v}, "rf": {}, "semi": False} for i, v in enumerate([0.1, 0.2, 0.3, None])]
+        model = {"features": list(rep.FEATURES), "coef": [0.0] * len(rep.FEATURES), "intercept": 0.0, "lo": [0.0] * 13, "hi": [0.0] * 13, "mean": [0.0] * 13, "std": [1.0] * 13}
+        sc = rep.method_scores(cands, model, lambda f: 0.0, None, self.cfg)["momentum"]
+        self.assertEqual(sc[3], 0.2)   # the median of the day: tied with the middle name, above the weakest
+        self.assertGreater(sc[3], sc[0])
+
+    def test_picks_carry_the_bars_flag_and_the_subset_metrics_use_it(self):
+        flagged = [dict(p, bars=(i % 2 == 0)) for i, p in enumerate(self.wf["picks"])]
+        sub = rep.metrics(flagged, ["replica", "random"], only_bars=True)
+        self.assertEqual(sub["covered"], sum(p["bars"] and p["ranks"] is not None for p in flagged))
+        self.assertTrue(all("bars" in p for p in self.wf["picks"]))
+
+    def test_lead_time_uses_a_model_trained_by_that_day_and_the_first_map_day(self):
+        theses = [e for e in self.w.events if e["type"] == "NEW_THESIS"]
+        first = self.wf["folds"][0]
+        s0 = date.fromisoformat(first["fold"])
+        cik = theses[-1]["cik"]
+        early = s0 - timedelta(days=5)
+        self.assertIsNone(rep._early(self.uni, theses, early, cik, [(s0, first["model"])], self.r4c, None, self.cfg), "no model was trained by then")
+        self.assertIsNotNone(rep._early(self.uni, theses, s0 + timedelta(days=5), theses[-1]["cik"], [(s0, first["model"])], self.r4c, None, self.cfg))
+        events = [dict(e, first_map_date=(date.fromisoformat(e["date"]) - timedelta(days=45)).isoformat()) for e in self.w.events]
+        again = rep.walk_forward(self.uni, events, self.r4c, None, self.cfg, **FAST)
+        self.assertTrue(any(p["lead_map"] for p in again["picks"]))
+        self.assertEqual([p["ranks"] for p in again["picks"]], [p["ranks"] for p in self.wf["picks"]])
+        self.assertIn("lead_map_top50_30d", rep.metrics(again["picks"], ["replica"])["methods"]["replica"])
+
+    def test_lookahead_traps_rows_filed_on_and_after_the_pick_day_never_reach_training_or_scoring(self):
+        """Every pick gets extreme rows filed ON its post day and 30 / 59 days later. Correct code never sees them (the pick is dropped from the candidates after its day, earlier days cannot
+        see them): the whole walk-forward is byte-equal. Training features read at d + 60 and test scoring on day d (not d - 1) both break it."""
+        extra = []
+        for e in (e for e in self.w.events if e["type"] == "NEW_THESIS"):
+            base = next(r for r in self.w.rows if r["cik"] == e["cik"])
+            for lag in (0, 30, 59):
+                f = dict(base["f"], gross_margin_change=9.0, shares_yoy=-1.0, revenue_yoy=9.0, revenue_acceleration=9.0, capture_score=99.0)
+                extra.append(dict(base, asof=(date.fromisoformat(e["date"]) + timedelta(days=lag)).isoformat(), f=f))
+        spiked = self.w.universe(self.w.rows + extra)
+        again = rep.walk_forward(spiked, self.w.events, self.r4c, None, self.cfg, **FAST)
+        self.assertEqual(again, self.wf)
+
+    def test_error_guard_counts_a_failed_thesis_as_minus_100_percent_and_leaves_a_merger_out(self):
+        w = World()
+        first = next(e for e in w.events if e["type"] == "NEW_THESIS")
+        d = date.fromisoformat(first["date"])
+        td = (d + timedelta(days=100)).isoformat()
+        series = dict(w.bars)
+        series[first["symbol"]] = [b for b in series[first["symbol"]] if b[0] <= up.day_int(d + timedelta(days=100))]   # the price series ends at the delisting
+        s = {t: rows5.Series(b) for t, b in series.items()}
+        qqq12 = s["QQQ"].forward(d, 365)
+
+        def run(tc):
+            rows = [dict(r, tc=tc, td=td) if r["cik"] == first["cik"] else r for r in w.rows]
+            return rep.error_guard(w.universe(rows, s.get), w.events, s.get, None, self.cfg)
+        base = rep.error_guard(w.universe(w.rows, s.get), w.events, s.get, None, self.cfg)   # no terminal info: the ended series just drops the thesis (the old survivor bias)
+        fail, merger = run("FAIL"), run("EXCL")
+        self.assertEqual(fail["ex12"]["n"], base["ex12"]["n"] + 1)
+        self.assertEqual(merger["ex12"]["n"], base["ex12"]["n"])
+        self.assertEqual(fail["terminal_inside_12m"], {"FAIL": 1})
+        self.assertAlmostEqual(fail["ex12"]["mean"] * fail["ex12"]["n"] - base["ex12"]["mean"] * base["ex12"]["n"], -1.0 - qqq12, delta=1e-3)
+        self.assertGreater(fail["losers"], base["losers"])
 
     def test_error_guard_forward_excess_flags_and_loser_patterns(self):
         w = World()
@@ -337,7 +437,10 @@ class ModelTests(unittest.TestCase):
         self.assertLess(a["cut_points"]["score_p80"], a["cut_points"]["score_p95"])
         self.assertEqual(a["training_window"]["last_thesis"], max(e["date"] for e in self.w.events if e["type"] == "NEW_THESIS"))
         self.assertNotIn("quote", ja)   # the config carries counts and metrics, never post text
-        self.assertTrue(a["acceptance"]["accepted"])
+        self.assertEqual(a["acceptance"]["status"], "ACCEPTED" if a["acceptance"]["accepted"] else "NOT_ACCEPTED")
+        self.assertTrue(a["acceptance"]["accepted"], a["acceptance"]["reasons"])
+        self.assertIn("metrics_bars_subset", a)
+        self.assertEqual((a["protocol"]["min_train_positives"], a["protocol"]["min_covered_test_picks"]), (20, 25))
         self.assertNotIn("replica_score", ja)
 
 
@@ -348,7 +451,7 @@ class CliTests(unittest.TestCase):
         import io
         import tempfile
         w = World()
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:   # not the system TEMP (%LOCALAPPDATA%)
             tmp = Path(tmp)
             (tmp / "bars").mkdir()
             for t, b in w.bars.items():

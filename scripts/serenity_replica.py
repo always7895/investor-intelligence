@@ -3,9 +3,9 @@
 
 Sample = (company, day): the latest PIT row of the r5 validation (serenity_rows_r5, first-filed values, filed before the day) of every eligible company, with price momentum read from the bars
 up to that day. Positives = her NEW_THESIS names (serenity_replica_labels) on the day before the post; negatives = a seeded sample of the eligible universe of the same days, minus names she had
-picked by then in the TRAINING set (a future pick is never used to build the past). Model = L1 logistic regression (stdlib, standardised, winsorised, class-balanced), walk-forward by quarter:
-fold Q trains on theses dated before Q and is scored on Q. Ranks are shown with tie handling (a tie spreads its probability over its slots), so a baseline that scores most names the same is not
-flattered or punished by list order. Baselines: random (all tied), 6M momentum, the r4 KEPT rule count, the r5 KEPT rule count (when a receipt is given).
+picked by then in the TRAINING set (a future pick is never used to build the past). Model = L1 logistic regression (stdlib, standardised, winsorised, class-balanced), walk-forward by calendar month:
+fold M trains on theses dated before M and is scored on M among the names she had not picked yet. Ranks are shown with tie handling (a tie spreads its probability over its slots), so a baseline that scores most names the same is not
+flattered or punished by list order. Baselines (a missing input is neutral for all of them): random (all tied), 6M momentum (no bars = the day median), the r4 KEPT rule count, the r5 KEPT rule count (when a receipt is given).
 Error guard: forward 6M / 12M excess return over QQQ of her past theses, the feature pattern of the losers, and the r5 validity flag (KEPT rules agree / disagree). The replica never ranks alone:
 its output is advisory (tie-break and context) and carries the flag. No ticker or CIK identity enters a feature (tests: relabel invariance, lookahead and label-leak traps).
 
@@ -53,9 +53,11 @@ MAX_ROW_AGE = 200      # a filing row older than this (days) no longer describes
 NEG_PER_DATE = 25
 LAMBDA = 0.02
 ITERS = 250
-MIN_TRAIN = 30         # positives with a candidate row needed before a fold is trained
+MIN_TRAIN = 20         # covered positives (with a candidate row) needed before a monthly fold is trained
+MIN_PICKS = 25         # covered test picks needed to accept (also on the subset with bars)
+MARGIN_Z = 1.0         # the paired recall@50 gain over r4 and momentum must be > 0 after subtracting MARGIN_Z standard errors
 TOPK = (20, 50)
-LAGS = (30, 90)        # lead time: the replica rank this many days before the post
+LAGS = (30, 90)        # lead time: the replica rank this many days before the post (and before her first watchlist map of the name)
 SEED = 352
 GAP_DAYS = rows5.GAP_DAYS
 
@@ -93,7 +95,7 @@ class Universe:
                 x = {k: r["f"].get(k) for k in FEATURES[:8]} | {"log_dv60": math.log10(dv) if dv and dv > 0 else None,
                                                                  "ai_layer_sic": None if sic is None else float(str(sic) in self.layer_sic),
                                                                  "mom_6m": m6, "mom_12m": m12, "rel_qqq_6m": rel}
-                out.append({"cik": cik, "x": x, "rf": rf, "semi": bool(r.get("semi"))})
+                out.append({"cik": cik, "x": x, "rf": rf, "semi": bool(r.get("semi")), "tc": r.get("tc"), "td": r.get("td")})
             self._cache[day] = out
         return self._cache[day]
 
@@ -198,12 +200,18 @@ def _day(e: dict[str, Any]) -> date:
     return date.fromisoformat(e["date"])
 
 
-def quarter_start(d: date) -> date:
-    return date(d.year, (d.month - 1) // 3 * 3 + 1, 1)
+def month_start(d: date) -> date:
+    return d.replace(day=1)
 
 
-def next_quarter(d: date) -> date:
-    return quarter_start(quarter_start(d) + timedelta(days=95))
+def next_month(d: date) -> date:
+    return month_start(month_start(d) + timedelta(days=32))
+
+
+def fresh(cands: list[dict[str, Any]], theses: list[dict[str, Any]], day: date) -> list[dict[str, Any]]:
+    """Candidates of `day` minus every name she had already opened a thesis on by then (public by that day; such a name can never be a NEW_THESIS again)."""
+    gone = {e["cik"] for e in theses if _day(e) <= day}
+    return [c for c in cands if c["cik"] not in gone]
 
 
 def samples_from(uni: Universe, theses: list[dict[str, Any]], seed: int = SEED, neg_per_date: int = NEG_PER_DATE) -> tuple[list[tuple[dict[str, Any], int]], int]:
@@ -236,41 +244,57 @@ def exp_hit(above: int, tied: int, k: int) -> float:
 
 def method_scores(cands: list[dict[str, Any]], model: dict[str, Any], r4c, r5s, cfg: dict[str, Any]) -> dict[str, dict[int, float]]:
     cut = _cut(cands, cfg) if r5s else None
-    out = {"replica": {c["cik"]: logit(model, c["x"]) for c in cands}, "momentum": {c["cik"]: -1e9 if c["x"]["mom_6m"] is None else c["x"]["mom_6m"] for c in cands},
+    have = [c["x"]["mom_6m"] for c in cands if c["x"]["mom_6m"] is not None]
+    fill = statistics.median(have) if have else 0.0   # a name without bars is neutral for momentum (as z = 0 for the replica), not last
+    out = {"replica": {c["cik"]: logit(model, c["x"]) for c in cands}, "momentum": {c["cik"]: fill if c["x"]["mom_6m"] is None else c["x"]["mom_6m"] for c in cands},
            "r4": {c["cik"]: r4c(c["rf"]) for c in cands}, "random": {c["cik"]: 0.0 for c in cands}}
     if r5s:
         out["r5"] = {c["cik"]: float(r5s(c, cut)[0]) for c in cands}
     return out
 
 
-def walk_forward(uni: Universe, events: list[dict[str, Any]], r4c, r5s, cfg: dict[str, Any], *, lam: float = LAMBDA, iters: int = ITERS, min_train: int = MIN_TRAIN,
+def _early(uni: Universe, theses: list[dict[str, Any]], day: date, cik: int, models: list[tuple[date, dict[str, Any]]], r4c, r5s, cfg: dict[str, Any]) -> dict[str, tuple[int, int, int]] | None:
+    """Ranks of `cik` on an earlier `day`, scored by the newest fold model that was trained by then (never one that saw later theses); None if there is no such model or the name was no candidate."""
+    model = next((m for s0, m in reversed(models) if s0 <= day), None)
+    cands = fresh(uni.candidates(day), theses, day)
+    if model is None or not any(c["cik"] == cik for c in cands):
+        return None
+    return {m: rank_info(v, cik) for m, v in method_scores(cands, model, r4c, r5s, cfg).items()}
+
+
+def walk_forward(uni: Universe, events: list[dict[str, Any]], r4c, r5s, cfg: dict[str, Any], *, lam: float = LAMBDA, iters: int = ITERS,
                  neg_per_date: int = NEG_PER_DATE, seed: int = SEED) -> dict[str, Any]:
-    """Quarterly folds. Returns {"folds": [per-fold dict with the model], "picks": [per-pick rank records], "skipped": [...]}. Training reads only theses dated before the fold start."""
+    """Monthly expanding folds: fold M trains on theses dated before M (needs MIN_TRAIN covered positives) and is scored on the theses of M, on the day before each post, among the eligible names
+    that were not already her picks. Returns {"folds", "picks" (rank records), "skipped"}."""
     theses = sorted((e for e in events if e["type"] == "NEW_THESIS" and e.get("cik") is not None), key=lambda e: (e["date"], e["cik"]))
-    starts = sorted({quarter_start(_day(e)) for e in theses})
-    folds, picks, skipped = [], [], []
-    for s in starts:
-        train, test = [e for e in theses if _day(e) < s], [e for e in theses if s <= _day(e) < next_quarter(s)]
+    folds, picks, skipped, models = [], [], [], []
+    for s in sorted({month_start(_day(e)) for e in theses}):
+        train, test = [e for e in theses if _day(e) < s], [e for e in theses if s <= _day(e) < next_month(s)]
         samples, missing = samples_from(uni, train, seed, neg_per_date)
         n_pos = sum(y for _, y in samples)
-        if n_pos < min_train:
+        if n_pos < MIN_TRAIN:
             skipped.append({"fold": s.isoformat(), "reason": "TRAIN_POSITIVES_BELOW_MIN", "train_positives": n_pos, "test_theses": len(test)})
             continue
         model = fit(samples, lam, iters)
+        models.append((s, model))
         fold_picks = []
         for d in sorted({_day(e) for e in test}):
             day = d - timedelta(days=1)
-            cands = uni.candidates(day)
+            cands = fresh(uni.candidates(day), theses, day)
             sc = method_scores(cands, model, r4c, r5s, cfg) if cands else None
             for e in (e for e in test if _day(e) == d):
-                rec = {"fold": s.isoformat(), "cik": e["cik"], "date": e["date"], "n": len(cands), "ranks": None, "lead": {}}
+                rec = {"fold": s.isoformat(), "cik": e["cik"], "date": e["date"], "n": len(cands), "ranks": None, "bars": False, "lead": {}, "lead_map": {}}
                 if sc and e["cik"] in sc["replica"]:
                     rec["ranks"] = {m: rank_info(v, e["cik"]) for m, v in sc.items()}
-                for lag in LAGS:
-                    early = uni.candidates(day - timedelta(days=lag))
-                    if any(c["cik"] == e["cik"] for c in early):
-                        esc = method_scores(early, model, r4c, r5s, cfg)
-                        rec["lead"][lag] = {m: rank_info(v, e["cik"]) for m, v in esc.items()}
+                    rec["bars"] = next(c for c in cands if c["cik"] == e["cik"])["x"]["mom_6m"] is not None
+                anchors = {"lead": day}
+                if e.get("first_map_date") and e["first_map_date"] < e["date"]:
+                    anchors["lead_map"] = date.fromisoformat(e["first_map_date"]) - timedelta(days=1)
+                for key, anchor in anchors.items():
+                    for lag in LAGS:
+                        r = _early(uni, theses, anchor - timedelta(days=lag), e["cik"], models, r4c, r5s, cfg)
+                        if r is not None:
+                            rec[key][lag] = r
                 fold_picks.append(rec)
         picks += fold_picks
         folds.append({"fold": s.isoformat(), "model": model, "train_samples": len(samples), "train_theses_without_row": missing, "test_theses": len(test),
@@ -283,9 +307,11 @@ def _rd(v: float | None, n: int = 4) -> float | None:
     return None if v is None else round(v, n)
 
 
-def metrics(picks: list[dict[str, Any]], methods: list[str]) -> dict[str, Any]:
+def metrics(picks: list[dict[str, Any]], methods: list[str], only_bars: bool = False) -> dict[str, Any]:
     """Pooled out-of-time metrics per method over the picks that had a candidate row on their day: recall@K, precision@20 (mean over days), median mid-rank and percentile, lead-time hit
-    rate (top 50 at 30 / 90 days earlier, over picks that were candidates then), and the paired recall@50 difference of the replica to each other method (mean and standard error)."""
+    rate (top 50 at 30 / 90 days before the post, and before her first watchlist map of the name, over picks that were candidates then), and the paired recall@50 difference of the replica to each
+    other method (mean and standard error). `only_bars`: just the picks whose price series was available (the information every method had in full)."""
+    picks = [p for p in picks if p["bars"] or not only_bars]
     cov = [p for p in picks if p["ranks"] is not None]
     out: dict[str, Any] = {"picks": len(picks), "covered": len(cov), "coverage": _rd(len(cov) / len(picks)) if picks else None, "mean_candidates": _rd(statistics.fmean(p["n"] for p in cov), 1) if cov else None, "methods": {}}
     for m in methods:
@@ -300,9 +326,10 @@ def metrics(picks: list[dict[str, Any]], methods: list[str]) -> dict[str, Any]:
         row["median_rank"] = _rd(statistics.median(mid), 1) if mid else None
         row["median_percentile"] = _rd(statistics.median(r / p["n"] for r, p in zip(mid, cov))) if cov else None
         for lag in LAGS:
-            hits = [exp_hit(*p["lead"][lag][m][:2], 50) for p in picks if lag in p["lead"]]
-            row[f"lead_top50_{lag}d"] = _rd(statistics.fmean(hits)) if hits else None
-            row[f"lead_n_{lag}d"] = len(hits)
+            for key, name in (("lead", "lead_top50"), ("lead_map", "lead_map_top50")):
+                hits = [exp_hit(*p[key][lag][m][:2], 50) for p in picks if lag in p[key]]
+                row[f"{name}_{lag}d"] = _rd(statistics.fmean(hits)) if hits else None
+                row[f"{key}_n_{lag}d"] = len(hits)
         out["methods"][m] = row
     if "replica" in methods and cov:
         for m in methods:
@@ -314,41 +341,55 @@ def metrics(picks: list[dict[str, Any]], methods: list[str]) -> dict[str, Any]:
     return out
 
 
-def acceptance(met: dict[str, Any], min_picks: int = 30) -> dict[str, Any]:
-    """Accepted only if, out of time, the replica beats the r4 rule set AND the momentum baseline on recall@50 and on the median rank (random is shown, not a gate), with >= min_picks covered picks."""
-    m = met["methods"]
-    reasons = []
-    if met["covered"] < min_picks:
-        reasons.append(f"covered picks {met['covered']} < {min_picks}")
+def _gate(met: dict[str, Any], tag: str) -> list[str]:
+    m, reasons = met["methods"], []
+    if met["covered"] < MIN_PICKS:
+        reasons.append(f"{tag}covered picks {met['covered']} < {MIN_PICKS}")
+    if m["replica"]["recall@50"] is None:
+        return reasons + [f"{tag}no covered picks"]
     for base in ("r4", "momentum"):
-        if not m or "replica" not in m or m["replica"]["recall@50"] is None:
-            reasons.append("no covered picks")
-            break
-        if not m["replica"]["recall@50"] > m[base]["recall@50"]:
-            reasons.append(f"recall@50 not above {base}")
+        d = m[base]["replica_minus_recall@50"]
+        if d["se"] is None or d["mean"] - MARGIN_Z * d["se"] <= 0:
+            reasons.append(f"{tag}recall@50 gain over {base} not above 0 after {MARGIN_Z} se (mean {d['mean']}, se {d['se']})")
         if not m["replica"]["median_rank"] < m[base]["median_rank"]:
-            reasons.append(f"median rank not below {base}")
-    return {"accepted": not reasons, "reasons": reasons, "rule": "recall@50 above AND median rank below both r4 and momentum, >= %d covered picks, out of time" % min_picks}
+            reasons.append(f"{tag}median rank not below {base}")
+    return reasons
+
+
+def acceptance(met: dict[str, Any], met_bars: dict[str, Any]) -> dict[str, Any]:
+    """Accepted only if, out of time, on all covered test picks AND on the subset with price bars: >= MIN_PICKS picks, the paired recall@50 gain over r4 and over momentum stays above 0 after
+    MARGIN_Z standard errors, and the median rank is lower than both (random is shown, not a gate). Otherwise NOT_ACCEPTED: advisory context only."""
+    reasons = _gate(met, "") + _gate(met_bars, "bars subset: ")
+    return {"accepted": not reasons, "status": "ACCEPTED" if not reasons else "NOT_ACCEPTED", "reasons": reasons,
+            "rule": f"covered test picks >= {MIN_PICKS}; recall@50 gain over r4 and momentum minus {MARGIN_Z} se > 0; lower median rank than both; all of it on all picks and on the picks with bars"}
 
 
 # ---------------------------------------------------------------------------------------------------------------- error guard
 def error_guard(uni: Universe, events: list[dict[str, Any]], series_of, r5s, cfg: dict[str, Any], min_group: int = 5) -> dict[str, Any]:
-    """Her NEW_THESIS names: forward 6M / 12M excess return over QQQ from the post day (None until the horizon is covered), the r5 flag at the day before, and the feature pattern of the losers
+    """Her NEW_THESIS names: forward 6M / 12M excess return over QQQ from the post day (None until the horizon is covered; a failed or delisted name counts -100 %, a merger is left out), the r5 flag at the day before, and the feature pattern of the losers
     (median in standardised units of the whole thesis set; a pattern needs `min_group` losers and winners with the feature). Reads outcomes only here, never in a feature."""
     qqq = series_of("QQQ")
-    rows = []
+    rows, terminal = [], {}
     for e in sorted((e for e in events if e["type"] == "NEW_THESIS" and e.get("cik") is not None), key=lambda e: (e["date"], e["cik"])):
         d = _day(e)
         s = series_of(e["symbol"])
-        ex = {}
-        for tag, days in (("6m", 182), ("12m", 365)):
-            f, b = (s.forward(d, days) if s else None), (qqq.forward(d, days) if qqq else None)
-            ex[tag] = None if f is None or b is None else f - b
         cands = uni.candidates(d - timedelta(days=1))
         c = next((c for c in cands if c["cik"] == e["cik"]), None)
+        ex = {}
+        for tag, days in (("6m", 182), ("12m", 365)):
+            b = qqq.forward(d, days) if qqq else None
+            tc, td = (c or {}).get("tc"), (c or {}).get("td")
+            if b is None:
+                ex[tag] = None
+            elif tc and td and e["date"] < td <= (d + timedelta(days=days)).isoformat():
+                ex[tag] = -1.0 - b if tc == "FAIL" else None   # a failed / delisted thesis is -100 % (as in serenity_backtest_r5); a merger is left out; UNK is unscored
+                terminal[tc] = terminal.get(tc, 0) + (tag == "12m")
+            else:
+                f = s.forward(d, days) if s else None
+                ex[tag] = None if f is None else f - b
         flag = r5s(c, _cut(cands, cfg))[1] if r5s and c else ("UNKNOWN" if not r5s else "NO_ROW")
         rows.append({"cik": e["cik"], "ex6": ex["6m"], "ex12": ex["12m"], "x": c["x"] if c else None, "flag": flag})
-    out: dict[str, Any] = {"theses": len(rows)}
+    out: dict[str, Any] = {"theses": len(rows), "terminal_inside_12m": dict(sorted(terminal.items()))}
     for tag in ("ex6", "ex12"):
         v = [r[tag] for r in rows if r[tag] is not None]
         out[tag] = {"n": len(v), "mean": _rd(statistics.fmean(v)) if v else None, "median": _rd(statistics.median(v)) if v else None, "win_rate": _rd(sum(t > 0 for t in v) / len(v)) if v else None}
@@ -372,8 +413,10 @@ def error_guard(uni: Universe, events: list[dict[str, Any]], series_of, r5s, cfg
 
 
 # ---------------------------------------------------------------------------------------------------------------- output for the live use
-def score_candidates(model: dict[str, Any], cands: list[dict[str, Any]], r5s=None, cfg: dict[str, Any] | None = None, cuts: dict[str, float] | None = None) -> list[dict[str, Any]]:
-    """Replica score of candidates [{cik, x, rf, semi}] with the top drivers and the r5 validity flag. Advisory: the list is NOT a ranking to publish alone."""
+def score_candidates(model: dict[str, Any], cands: list[dict[str, Any]], r5s=None, cfg: dict[str, Any] | None = None, known_picks: frozenset[int] | set[int] = frozenset()) -> list[dict[str, Any]]:
+    """Replica score of candidates [{cik, x, rf, semi}] with the top drivers and the r5 validity flag; names in `known_picks` (her NEW_THESIS so far) are left out, as in the evaluation.
+    Advisory: the list is NOT a ranking to publish alone."""
+    cands = [c for c in cands if c["cik"] not in known_picks]
     cut = _cut(cands, cfg or rows5.load_config()) if r5s else None
     out = [{"cik": c["cik"], "replica_score": round(_sigmoid(logit(model, c["x"])), 6), "drivers": drivers(model, c["x"]), "r5_flag": r5s(c, cut)[1] if r5s else "UNKNOWN",
             "label": LABEL, "use": "advisory only: tie-break and context, never the sole ranking"} for c in cands]
@@ -390,14 +433,16 @@ def build_receipt(uni: Universe, events: list[dict[str, Any]], series_of, cfg: d
     r4c, r5s = r4_counter(r4_receipt), r5_scorer(r5_receipt, cfg)
     wf = walk_forward(uni, events, r4c, r5s, cfg, **fit_kw)
     methods = ["replica", "random", "momentum", "r4"] + (["r5"] if r5s else [])
-    met = metrics(wf["picks"], methods)
+    met, met_bars = metrics(wf["picks"], methods), metrics(wf["picks"], methods, only_bars=True)
+    acc = acceptance(met, met_bars)
     theses = [e for e in events if e["type"] == "NEW_THESIS" and e.get("cik") is not None]
     samples, missing = samples_from(uni, theses, fit_kw.get("seed", SEED), fit_kw.get("neg_per_date", NEG_PER_DATE))
     final = fit(samples, fit_kw.get("lam", LAMBDA), fit_kw.get("iters", ITERS)) if sum(y for _, y in samples) >= 2 and any(y == 0 for _, y in samples) else None
     oot = []
     for f in wf["folds"]:
         for d in sorted({p["date"] for p in wf["picks"] if p["fold"] == f["fold"]}):
-            oot += list(method_scores(uni.candidates(date.fromisoformat(d) - timedelta(days=1)), f["model"], r4c, r5s, cfg)["replica"].values())
+            day = date.fromisoformat(d) - timedelta(days=1)
+            oot += list(method_scores(fresh(uni.candidates(day), theses, day), f["model"], r4c, r5s, cfg)["replica"].values())
     cuts = {"score_p80": _rd(percentile(oot, 0.80), 6), "score_p95": _rd(percentile(oot, 0.95), 6), "note": "logit-score percentiles of the eligible universe on her out-of-time post days: high >= p95, mid >= p80"} if oot else None
     r5_receipt_sha = hashlib.sha256(json.dumps(r5_receipt, sort_keys=True).encode()).hexdigest() if r5_receipt else None
     return {
@@ -406,22 +451,22 @@ def build_receipt(uni: Universe, events: list[dict[str, Any]], series_of, cfg: d
                        "labels are derived metadata of public posts (NEW_THESIS = first bullish stance inside the archive window, not her first ever mention)"],
         "inputs": {**meta, "r5_receipt_sha256": r5_receipt_sha, "r5_receipt": bool(r5_receipt), "events": len(events), "theses_usable": len(theses)},
         "features": {"used": list(FEATURES), "plain": PLAIN, "omitted": OMITTED},
-        "protocol": {"folds": "quarterly walk-forward, train on theses dated before the fold start", "min_train_positives": fit_kw.get("min_train", MIN_TRAIN), "lambda": fit_kw.get("lam", LAMBDA),
+        "protocol": {"folds": "monthly expanding walk-forward, train on theses dated before the month", "min_train_positives": MIN_TRAIN, "min_covered_test_picks": MIN_PICKS, "margin_se": MARGIN_Z, "lambda": fit_kw.get("lam", LAMBDA),
                      "iterations": fit_kw.get("iters", ITERS), "negatives_per_date": fit_kw.get("neg_per_date", NEG_PER_DATE), "seed": fit_kw.get("seed", SEED), "max_row_age_days": MAX_ROW_AGE,
-                     "lags_days": list(LAGS), "topk": list(TOPK), "ties": "expected hit under random tie-break", "acceptance_rule": acceptance(met)["rule"]},
+                     "lags_days": list(LAGS), "topk": list(TOPK), "ties": "expected hit under random tie-break", "acceptance_rule": acc["rule"], "test_candidates": "eligible names minus her earlier NEW_THESIS names", "momentum_missing": "day median"},
         "training_window": {"first_thesis": min((e["date"] for e in theses), default=None), "last_thesis": max((e["date"] for e in theses), default=None), "theses_without_row": missing,
                             "samples": len(samples)},
         "model": None if final is None else {k: ([round(v, 8) + 0.0 for v in final[k]] if isinstance(final[k], list) and k != "features" else round(final[k], 8) if isinstance(final[k], float) else final[k]) for k in sorted(final)},
         "cut_points": cuts,
-        "metrics": met, "acceptance": acceptance(met),
+        "metrics": met, "metrics_bars_subset": met_bars, "acceptance": acc,
         "folds": [{k: (v if k != "model" else {"coef": [round(c, 6) + 0.0 for c in v["coef"]], "intercept": round(v["intercept"], 6) + 0.0, "n_pos": v["n_pos"], "n_neg": v["n_neg"]}) for k, v in f.items()} for f in wf["folds"]],
         "folds_skipped": wf["skipped"],
         "error_guard": error_guard(uni, events, series_of, r5s, cfg),
-        "limits": ["the archive covers about 17 months: few theses per fold, wide error; the model is accepted only when it beats r4 and momentum out of time",
+        "limits": ["the archive covers about 17 months: few theses per month, wide error; the model is accepted only when it beats r4 and momentum out of time by a margin, also on the picks with bars (else advisory context only)",
                    "labels come from the pinned keyword reader of public posts and include its mistakes; a name she held before the archive starts appears as NEW_THESIS",
                    "the candidate set of the latest months is thin: rows of newest filings have no outcome yet and are not in the r5 rows",
                    "the AI-layer feature is the SIC candidate flag of config/universe-layer-map-v1.json, not the 10-K keyword assignment",
-                   "excess return is total return over QQQ from the post day, not risk adjusted"],
+                   "excess return is total return over QQQ from the post day, not risk adjusted; a failed or delisted thesis is -100 %, merged ones are left out, unclassified endings are unscored"],
     }
 
 

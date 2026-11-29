@@ -30,6 +30,7 @@ ROOT = SCRIPT_DIR.parent
 LAYER_MAP = ROOT / "config" / "universe-layer-map-v1.json"
 TYPES = ("NEW_THESIS", "REAFFIRM", "WATCHLIST", "VICTORY_LAP", "REVERSAL")
 QUOTE_MAX = 200
+BURN_IN_DAYS = 30   # names first seen this soon after the archive starts are probably older holdings, not new theses
 DISCLAIMER_RE = re.compile(r"\b(?:didn't|didnt|never|not)\s+(?:really\s+)?(?:call|tell)\b", re.I)
 
 
@@ -50,8 +51,9 @@ def quote_of(body: str, key: str, mapping: dict[str, Any], us: set[str]) -> str:
 
 
 def build_events(archive: dict[str, Any], mapping: dict[str, Any], us: set[str], now: datetime, ticker_cik: dict[str, int] | None = None,
-                 layers: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """(events sorted by time, post id and symbol; stats). A multi-ticker post gives one event per counted listing."""
+                 layers: dict[str, Any] | None = None, burn_in_days: int = BURN_IN_DAYS) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """(events sorted by time, post id and symbol; stats). A multi-ticker post gives one event per counted listing. Deltas to the pinned post_type_timeline (replica only): a gain claim on a
+    name not held yet in the window is no thesis (claim_on_unheld), and a name first bullish inside the first `burn_in_days` of the archive is marked held but never a NEW_THESIS (burn_in)."""
     ticker_cik, layers = ticker_cik or {}, layers or {}
     posts, stats = sig._prepared_posts(archive, now, set())
     stats = Counter(stats)
@@ -69,6 +71,7 @@ def build_events(archive: dict[str, Any], mapping: dict[str, Any], us: set[str],
             cands.append((post["createdAtISO"], post["_source_key"], key, post, body, reading, key in third - personal,
                           len(counted) >= 3 and not reading["stance"] and not third, bool(sig.SATIRE.search(body))))
     cands.sort(key=lambda c: (c[0], c[1], c[2]))
+    burn_end = (datetime.fromisoformat(posts[0]["createdAtISO"].replace("Z", "+00:00")) + timedelta(days=burn_in_days)).strftime("%Y-%m-%dT%H:%M:%SZ") if posts else ""
     held: set[str] = set()
     events = []
     for created, post_id, key, post, body, reading, third_only, map_post, satire in cands:
@@ -79,9 +82,16 @@ def build_events(archive: dict[str, Any], mapping: dict[str, Any], us: set[str],
             kind = "WATCHLIST"
         elif key in held and sig.VICTORY_CLAIM.search(body) and stance not in {"BEARISH", "TRIM"} and not DISCLAIMER_RE.search(body):
             kind = "VICTORY_LAP"
-        elif stance == "BULLISH":
-            kind = "REAFFIRM" if key in held else "NEW_THESIS"
+        elif stance == "BULLISH" and key not in held and sig.VICTORY_CLAIM.search(body):
+            kind = None   # "up 40% since I bought": a boast about an older holding, not the opening of a thesis
             held.add(key)
+            stats["claim_on_unheld"] += 1
+        elif stance == "BULLISH":
+            kind = "REAFFIRM" if key in held else ("BURN_IN" if created < burn_end else "NEW_THESIS")
+            held.add(key)
+            if kind == "BURN_IN":
+                kind = None
+                stats["burn_in"] += 1
         elif stance in {"BEARISH", "TRIM"}:
             kind = "REVERSAL"
         else:
@@ -95,6 +105,12 @@ def build_events(archive: dict[str, Any], mapping: dict[str, Any], us: set[str],
                        "post_id": post_id, "url": url, "layers": layer_words(body, layers), "topic": key in reading["thesis"],
                        "exit_kind": ("TRIM" if stance == "TRIM" else "EXIT") if kind == "REVERSAL" else None, "after_thesis": key in held if kind == "REVERSAL" else None,
                        "quote": quote_of(body, key, mapping, us)})
+    first_map: dict[str, str] = {}
+    for e in events:
+        if e["type"] == "WATCHLIST":
+            first_map.setdefault(e["symbol"], e["date"])
+    for e in events:   # her first watchlist map of the name: a thesis date can lag her first public mention of it (lead time is also measured to this day)
+        e["first_map_date"] = first_map.get(e["symbol"])
     return events, dict(stats)
 
 
