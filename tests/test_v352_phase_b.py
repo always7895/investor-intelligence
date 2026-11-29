@@ -110,6 +110,13 @@ class EightKItems(unittest.TestCase):
         self.assertEqual(len(t12.k8_events(same_day, 5, TODAY)), 1)   # the amendment of the same day reports the same item once
         self.assertEqual(t12.k8_events(recent([("8-K/A", "2026-11-20", "0000000001-26-000022", "oa.htm", "4.02")]), 5, TODAY)[0][1], "4.02")
 
+    def test_within_a_tag_the_newest_filing_wins_and_one_item_takes_one_slot(self):   # R44 C-1 / C-2
+        neutral = recent([("8-K", "2026-11-02", "0000000001-26-000031", "a.htm", "1.01"), ("8-K", "2026-11-03", "0000000001-26-000032", "b.htm", "1.02"),
+                          ("8-K", "2026-11-04", "0000000001-26-000033", "c.htm", "2.02"), ("8-K", "2026-11-25", "0000000001-26-000034", "d.htm", "5.02")])
+        self.assertEqual([r[1] for r in t12.k8_events(neutral, 5, TODAY)], ["5.02", "2.02", "1.02"])   # the newest event is kept, the 4-week-old 1.01 is not
+        amended = recent([("8-K", "2026-11-10", "0000000001-26-000041", "o.htm", "4.02"), ("8-K/A", "2026-11-18", "0000000001-26-000042", "oa.htm", "4.02")])
+        self.assertEqual(t12.k8_events(amended, 5, TODAY), [["2026-11-18", "4.02", "5/000000000126000042/oa.htm"]])   # amendment and original: one slot, the newest row
+
     def test_the_record_carries_k8_and_the_seal_block_passes_it_on_unchanged(self):
         rec = t12.company_record(recent([("8-K", "2026-11-20", "0000000001-26-000060", "k.htm", "2.02")]), 5, TODAY, None)
         self.assertEqual(rec["k8"], [["2026-11-20", "2.02", "5/000000000126000060/k.htm"]])
@@ -216,6 +223,12 @@ class SealedShapes(unittest.TestCase):
         body = vm.build_view_model_lazy(report, report_body=json.dumps(report), extras={"r5": {"oos": [12.3, 36]}})
         self.assertEqual(set(body), {vm.VM_TOP20_KEY, vm.VM_COMPANY_KEY})   # the same keys as before: no new PUT
         self.assertEqual(json.loads(body[vm.VM_TOP20_KEY])["r5"], {"oos": [12.3, 36]})
+
+
+class ShippedFlagDefault(unittest.TestCase):
+    def test_no_shipped_config_switches_the_flag_on(self):   # the owner switches V352_UX on later, by hand
+        for f in [*(ROOT / "cloud").glob("wrangler*.toml"), *(ROOT / "config").glob("*.json"), ROOT / "install-v342-runtime.ps1", *(ROOT / "tools" / "golive").glob("*.ps1")]:
+            self.assertNotIn("V352_UX", f.read_text(encoding="utf-8"), f.name)
 
 
 if __name__ == "__main__":

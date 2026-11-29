@@ -61,32 +61,20 @@ def eight_k_items() -> dict[str, Any]:
 
 
 def k8_events(recent: Any, cik: int, today: date) -> list[list[str]]:
-    """[[filed, item, path]] of the 8-K and 8-K/A rows that carry a classified item (config table) in the window, at most max_per_name, newest first: the newest row of every item
-    comes first (the bad-news items before the others), then the rest by date; [] when there is none.
+    """[[filed, item, path]] of the 8-K and 8-K/A rows that carry a classified item (config table) in the window, at most max_per_name, newest first. One item takes one slot
+    (its newest row, so an amendment and its original count once); under the cap the bad-news items come first, each group by date, newest first; [] when there is none.
     The item code comes from the submissions `items` column of the filing itself: the text of the filing is never read or paraphrased."""
     cfg = eight_k_items()
     known = cfg["items"]
-    rows: list[list[str]] = []
-    seen: set[tuple[str, str]] = set()
+    newest: dict[str, list[str]] = {}
     for form, filed, accession, primary, items in sorted(_rows(recent), key=lambda r: (r[1], r[2]), reverse=True):
         age = _age(filed, today)
         if form not in ("8-K", "8-K/A") or age is None or not 0 <= age <= int(cfg["window_days"]) or not (path := rel_path(cik, accession, primary)):
             continue
-        for item in sorted({i.strip() for i in items.split(",")} & known.keys()):
-            if (item, filed) not in seen:   # an amendment filed on the day of its original reports the same item once
-                seen.add((item, filed))
-                rows.append([filed, item, path])
-    cap = int(cfg["max_per_name"])
-    order = sorted(known, key=lambda i: (known[i]["tag"] != "利空", i))   # bad news first, so a cap never crowds it out
-    chosen: list[list[str]] = []
-    for item in order:   # the newest row of every item first ...
-        first = next((r for r in rows if r[1] == item), None)
-        if first is not None and len(chosen) < cap:
-            chosen.append(first)
-    for r in rows:   # ... then the rest by date
-        if len(chosen) < cap and r not in chosen:
-            chosen.append(r)
-    return sorted(chosen, key=lambda r: (r[0], r[1]), reverse=True)
+        for item in {i.strip() for i in items.split(",")} & known.keys():
+            newest.setdefault(item, [filed, item, path])   # rows run newest first
+    by_date = sorted(newest.values(), key=lambda r: (r[0], r[1]), reverse=True)
+    return sorted(sorted(by_date, key=lambda r: known[r[1]]["tag"] != "利空")[: int(cfg["max_per_name"])], key=lambda r: (r[0], r[1]), reverse=True)   # bad news first, so a cap never crowds it out
 
 
 def _age(filed: str, today: date) -> int | None:

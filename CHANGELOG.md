@@ -2,6 +2,12 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v3.5.2 (v3.5.1 + UX, news radar, macro and options, replica) — flag V352_UX, default OFF (candidate, not released)
+
+- `/health` reports `product_version: "3.5.2"`; package and installer names move to `3.5.2`. `V352_UX` is set in no shipped config: with it unset every card and text is the v3.5.1 one, byte for byte; the owner switches it on later.
+- Real data behind the flag: Top20 12M growth as the additive `rg` key (a v3.5.1 reader still renders every estimate line), gross margin, 8-K items (only 4.02, 3.01, 2.06 are 利空) and radar heat in the deep block, r5 receipt display, Serenity public-data replica, news radar collector.
+- 8-K items (R44 C-1/C-2): one item takes one slot (its newest row, an 8-K/A counts with its original); the bad-news items first, each group newest first.
+
 ## v3.5.1 (v3.5.0.3 + P1 metrics and design system) — owner metrics on Top20 and company cards, split company blob (candidate, not released)
 
 - `/health` reports `product_version: "3.5.1"`; package and installer names move to `3.5.1`.
