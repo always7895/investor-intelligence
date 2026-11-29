@@ -798,14 +798,16 @@ def collect_sec_companyfacts(
     stale_day = (now - timedelta(days=pit_store.REFRESH_DAYS)).date().isoformat()
     empty: dict[str, str] = {k: v for k, v in ((prev or {}).get("payload", {}).get("empty") or {}).items() if v >= stale_day}
 
-    def pit_write(doc: dict[str, Any], cik: int, file: Path) -> None:
+    def pit_write(doc: dict[str, Any], cik: int, file: Path) -> bool:
         nonlocal pit_written, pit_failed
         try:
             pit_store.write(pit_dir, pit_store.record(doc, cik, now.date(), file.stat().st_mtime_ns))
             have[cik] = now.timestamp()
             pit_written += 1
+            return True
         except Exception:  # noqa: BLE001 - the bulk file is cached anyway; the record is a side product and must never fail the fetch
             pit_failed += 1   # the bulk file is cached anyway; the next run or the universe job's catch-up writes the record
+            return False
 
     not_found = 0   # 404 answers are requests too: they count toward the batch
     while (queue or processed < total) and fetched + not_found < batch_size and (deadline is None or clock_fn() < deadline):
@@ -837,7 +839,7 @@ def collect_sec_companyfacts(
                 if not isinstance(parsed, dict) or int(parsed.get("cik", -1)) != cik:
                     raise ValueError("SEC_COMPANYFACTS_CIK_MISMATCH")
                 atomic_write_bytes(cik_file, raw)
-                pit_write(parsed, cik, cik_file)
+                recorded = pit_write(parsed, cik, cik_file)
                 if item["tickers"]:
                     prev_entries[cik_key] = {
                         "cik": cik,
@@ -846,8 +848,10 @@ def collect_sec_companyfacts(
                         "sha256": _sha256_bytes(raw),
                         "bytes": len(raw),
                     }
-                else:   # historical CIK: the record is all T2 needs, the multi-MB file would only compete with the current names in the 4 GiB cache
+                elif recorded:   # historical CIK: the record is all T2 needs, the multi-MB file would only compete with the current names in the 4 GiB cache
                     cik_file.unlink(missing_ok=True)
+                else:   # no record yet: keep the file (the next run builds the record from it, no request) and do not ask again for a week
+                    empty[cik_key] = now.date().isoformat()
                 fetched += 1
             except sec_lock.SecLockBusy:
                 busy = True

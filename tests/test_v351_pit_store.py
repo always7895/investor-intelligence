@@ -133,6 +133,23 @@ class FetchTimeTests(unittest.TestCase):
             for f in (self.cache / "ciks").glob("CIK*.json"):
                 f.unlink()
 
+    def test_r24_05_a_historical_cik_whose_record_failed_keeps_its_file_and_is_not_refetched(self):
+        from unittest import mock
+        fullindex = offslot.cache_path(self.root, "universe_prices").parent / "fullindex"
+        fullindex.mkdir(parents=True)
+        (fullindex / "2026Q4.json").write_text(json.dumps({"fetched": "2026-11-28T00:00:00Z", "filers": {"4242": ["2026-02-20", "10-K", "Gone Corp"]}}), encoding="utf-8")
+        bulk = self.cache / "ciks" / "CIK0000004242.json"
+        with mock.patch.object(pit_store, "record", side_effect=RuntimeError("boom")):
+            res = self.run_job(batch_size=7)
+        self.assertEqual(res["pit_failed"], 7)
+        self.assertTrue(bulk.is_file())                                                       # the only copy of the data is not deleted
+        self.assertIn("0000004242", offslot.load_fresh_cache(self.root, "sec_companyfacts", NOW)["payload"]["empty"])
+        self.seen.clear()
+        res = self.run_job(now=NOW + timedelta(hours=1), batch_size=7)
+        self.assertEqual(4242 - 1000 in self.seen, False)                                     # not refetched for a week ...
+        self.assertIsNotNone(pit_store.read(self.store, 4242))                                # ... the record is built from the kept file, no request
+        self.assertTrue(bulk.is_file())
+
     def test_second_run_fetches_nothing_new_a_week_old_record_is_refreshed_oldest_first_and_resident_files_cost_no_request(self):
         self.run_job(batch_size=6)
         self.seen.clear()
