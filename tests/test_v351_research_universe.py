@@ -125,6 +125,24 @@ class ResearchUniverseTests(unittest.TestCase):
         self.run_it()
         self.assertEqual(len([u for u in self.sec_log[n:] if "submissions" in u or "companyfacts" in u]), 0)
 
+    def test_r29_p3_h_a_look_entry_of_an_older_schema_is_asked_again(self):
+        self.run_it()
+        rdir = up.research_dir(self.root)
+        state = json.loads((rdir / "universe.json").read_text(encoding="utf-8"))
+        for key in ("0000009001", "0000009005"):                                                    # the v3.5.1-r schema before the 3.01 / 1.03 days: a boolean flag, no day keys
+            state["look"][key] = {k: v for k, v in state["look"][key].items() if k not in ("x301d", "x103d")} | {"x301": False}
+        (rdir / "universe.json").write_text(json.dumps(state), encoding="utf-8")
+        n = len([u for u in self.sec_log if "submissions" in u])
+        res = self.run_it()
+        self.assertEqual(len([u for u in self.sec_log if "submissions" in u]) - n, 2)               # both are asked again, once
+        self.assertEqual(res["status"], "OK")
+        look = json.loads((rdir / "universe.json").read_text(encoding="utf-8"))["look"]
+        self.assertTrue(all("x301d" in look[k] and "x103d" in look[k] and look[k]["done"] for k in ("0000009001", "0000009005")))
+        self.assertTrue(look["0000009001"]["x103d"] == "2022-03-01")                                 # the bankruptcy 8-K day of the fixture, now stored
+        n = len([u for u in self.sec_log if "submissions" in u])
+        self.run_it()
+        self.assertEqual(len([u for u in self.sec_log if "submissions" in u]), n)                    # and not again
+
     def test_structural_names_are_screened_by_the_sic_the_lookup_finds(self):
         self.filers[9006] = ("Quiet Holdings Inc", "2022-07-01", "10-K")
         orig = self.sec

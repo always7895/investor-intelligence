@@ -406,18 +406,23 @@ def run_research_universe(root: Path, now: datetime, years: int, *, sec_fetch: C
     no_feature = listing_lineage.request_start(today, NO_FEATURE_YEARS).isoformat()
     new = research_new_members(sec_full_index.load_cached(rdir / "fullindex", today, n), collector_start.isoformat() if collector_start else None, floor_filed, existing, sic)
     started, asked, busy = clock_fn(), 0, False
+    def settled(e: dict[str, Any]) -> bool:
+        """Looked up with the current schema: the 8-K 3.01 / 1.03 days (x301d) are in the entry. An entry of an older schema (x301 flag only, or none) is asked again (R29 P3-H)."""
+        return bool(e.get("done")) and ("x301d" in e or bool(e.get("skipped")))
+
     for m in new:   # no request for a member that cannot have a row; it is settled at once (and counted)
-        if m["lf"] < no_feature and not look.get(f"{m['cik']:010d}", {}).get("done"):
+        if m["lf"] < no_feature and not settled(look.get(f"{m['cik']:010d}", {})):
             look[f"{m['cik']:010d}"] = {"done": True, "skipped": "NO_FEATURE_WINDOW"}
     for m in new:
         key = f"{m['cik']:010d}"
-        if look.get(key, {}).get("done"):
+        if settled(look.get(key, {})):
             continue
         if (max_names is not None and asked >= max_names) or (max_seconds is not None and clock_fn() - started >= max_seconds):
             break
         entry = look.setdefault(key, {})
         try:
-            if "term" not in entry:
+            if "term" not in entry or "x301d" not in entry:
+                entry.pop("done", None)
                 sub = json.loads(locked(offslot.SEC_SUBMISSIONS_URL.format(cik=m["cik"])).decode("utf-8"))
                 recent = (sub.get("filings") or {}).get("recent") or {}
                 sic_now = str(sub.get("sic") or "") or None
@@ -444,8 +449,8 @@ def run_research_universe(root: Path, now: datetime, years: int, *, sec_fetch: C
         if e.get("sic") in pit.SPAC_SIC or e.get("sic") in pit.FUND_SIC | pit.TRUST_SIC:
             continue   # structural by the SIC the lookup found
         members.append({**m, "lines": e.get("tk") or [], **({"xd": e.get("xd") or e["x301d"]} if e.get("xd") or e.get("x301d") else {})})   # xd = the day the exchange listing ended (Form 25), else the first delisting notice (8-K 3.01): without it the row builder takes no row of a backtest member
-    done = sum(bool(look.get(f"{m['cik']:010d}", {}).get("done")) for m in new)
-    failing = sum(bool(look.get(f"{m['cik']:010d}", {}).get("f")) and not look[f"{m['cik']:010d}"].get("done") for m in new)
+    done = sum(settled(look.get(f"{m['cik']:010d}", {})) for m in new)
+    failing = sum(bool(look.get(f"{m['cik']:010d}", {}).get("f")) and not settled(look[f"{m['cik']:010d}"]) for m in new)
     doc_out = {"asof": today.isoformat(), "years": years, "quarters": n, "coverage_start": coverage.isoformat(), "collector_coverage_start": collector_start.isoformat() if collector_start else None,
                "floor_filed": floor_filed, "members": members, "look": look,
                "progress": {"new_members": len(new), "looked_up": done, "remaining": len(new) - done, "failing": failing, "complete": done == len(new),
@@ -521,8 +526,8 @@ def needs_terminal(m: dict[str, Any], names: dict[str, dict[str, Any]], today: d
         entry = (terms or {}).get(f"{m['cik']:010d}")
         if m.get("own") and (m["lines"] and not got or any(s.get("s") == "FETCH_FAILED" for s in got)):
             return False   # its own price series decides what a reason would mean: wait for the fetch
-        if entry and "xd" not in entry:
-            return True   # an answer stored before the listing evidence existed (R23-era `terms`): ask once more, it is cheap and one-off
+        if entry and "x301d" not in entry:
+            return True   # an answer stored before the listing evidence / the 3.01 and 1.03 days existed (older `terms`): ask once more, it is cheap and one-off
         if entry and entry.get("term") == LIVE_OTC:
             return not any(is_live(s) for s in got)   # ask again only when the series has ended since
         return not term_known(entry, today)

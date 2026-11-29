@@ -236,13 +236,14 @@ class SettleTests(unittest.TestCase):
         self.assertFalse(up.needs_terminal(own, {}, TODAY))                                          # no price state yet
         self.assertFalse(up.needs_terminal(own, {"FAIL": {"s": "FETCH_FAILED"}}, TODAY))
         self.assertTrue(up.needs_terminal(own, {"FAIL": self.s()}, TODAY))                           # priced: the lookup (it also dates the listing)
-        live = {"0000000002": {"term": up.LIVE_OTC, "xd": "2026-03-02", "tu": "2025-01-01"}}
+        live = {"0000000002": {"term": up.LIVE_OTC, "xd": "2026-03-02", "x301d": None, "x103d": None, "tu": "2025-01-01"}}
         self.assertFalse(up.needs_terminal(own, {"FAIL": self.s()}, TODAY, live))                    # live: never re-asked, however old the answer
         self.assertTrue(up.needs_terminal(own, {"FAIL": self.s(last="2026-06-01")}, TODAY, live))    # the series ended since
         self.assertTrue(up.needs_terminal({**own, "own": False}, {}, TODAY))                         # a reused-ticker member (not own) is still always asked
         old = {"0000000002": {"term": "DELISTED", "tu": "2026-11-20"}}                                 # stored before the listing evidence existed: asked once more
         self.assertTrue(up.needs_terminal(own, {"FAIL": self.s(last="2026-06-01")}, TODAY, old))
-        self.assertFalse(up.needs_terminal(own, {"FAIL": self.s(last="2026-06-01")}, TODAY, {"0000000002": {**old["0000000002"], "xd": "2026-03-02"}}))
+        self.assertTrue(up.needs_terminal(own, {"FAIL": self.s(last="2026-06-01")}, TODAY, {"0000000002": {**old["0000000002"], "xd": "2026-03-02"}}))      # xd alone (the R24 schema) has no 3.01 / 1.03 days: asked again (R29 P3-H)
+        self.assertFalse(up.needs_terminal(own, {"FAIL": self.s(last="2026-06-01")}, TODAY, {"0000000002": {**old["0000000002"], "xd": "2026-03-02", "x301d": None, "x103d": None}}))
 
     def test_a_stale_series_is_ended_not_floored(self):
         members = [{"cik": 1, "filer": "DOMESTIC", "lines": ["OLD"]}]
