@@ -1,7 +1,7 @@
 // v3.5.0.3 <-> v3.5.1 payload contract at render level (git ref a573c04 = the live v3.5.0.3 Worker).
 // Both ways: the new Worker reads and renders a v3.5.0.3 seal (single company blob with inline dc, no mx) and a v3.5.1 seal (core + deep keys, mx);
 // the old Worker parses and renders the new core and Top20 blobs. KNOWN BREAK (documented, fail closed): a v3.5.0.3 Worker refuses a seal that
-// LISTS the deep key, so V351_SPLIT_COMPANY=0 is set before a Worker rollback (the old single-blob shape is still sealable).
+// LISTS the deep key, so a Worker rollback is only done after RUNBOOK 7.2 put the pointer back on the pre-install seal (never the Worker alone).
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
@@ -109,7 +109,7 @@ describe("v3.5.0.3 <-> v3.5.1 company blob split", () => {
     const withDeep = await sealedEnvWithViewModels({ deep: { [t]: DC_ALL as any }, extra: { split: true } });
     expect((await pinCur(withDeep)).integrity).toBe("sealed");
     expect((await pinRef(withDeep)).integrity).not.toBe("sealed");
-    const flagOff = await sealedEnvWithViewModels({ deep: { [t]: DC_ALL as any } });                 // V351_SPLIT_COMPANY=0: the old single blob
+    const flagOff = await sealedEnvWithViewModels({ deep: { [t]: DC_ALL as any } });                 // a seal in the old single-blob shape (a local V351_SPLIT_COMPANY=0 run)
     expect((await pinCur(flagOff)).integrity).toBe("sealed");
     expect((await pinRef(flagOff)).integrity).toBe("sealed");
     expect(VM_COMPANY_DEEP_KEY).toBe("v213:vm:company-deep:v1");

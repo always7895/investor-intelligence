@@ -96,7 +96,7 @@ describe("v3.4.6 <-> v3.4.7 sealed payload contract", () => {
     const now347 = execFileSync("git", ["show", `${V346_REF}:cloud/src/v213/snapshot-seal.ts`], { cwd: resolve(__dirname, "../..") }).toString();
     const cur = execFileSync("git", ["show", "HEAD:cloud/src/v213/snapshot-seal.ts"], { cwd: resolve(__dirname, "../..") }).toString();
     const re = /export const SNAPSHOT_LAZY_KEY_RE = (\/.+\/);/;
-    // v3.5.1 added exactly one lazy key (the company-deep blob); a v3.5.0.x Worker refuses a seal that lists it, so V351_SPLIT_COMPANY=0 comes before a Worker rollback
+    // v3.5.1 added exactly one lazy key (the company-deep blob); a v3.5.0.x Worker refuses a seal that lists it, so a Worker rollback needs RUNBOOK 7.2 first
     expect(cur.match(re)![1]!.replace("|company-deep:v1", "")).toBe(now347.match(re)![1]);
     expect(cur.match(re)![1]!).toContain("|company-deep:v1");
   });

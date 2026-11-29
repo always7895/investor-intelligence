@@ -265,7 +265,7 @@ def main():
     deep=blocks349.deep_cards(SCRATCH,utc,[str(row["ticker"]) for row in report["universe"]],caps,opt_lazy) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.4.9 T12: sourced deep-card block per company (additive, same blob, dropped first)
     badges={t:b for t,dc in (deep or {}).items() if (b:=blocks349.badges(dc))}   # v3.4.9 (13): 13F / ATM / MA / ORD markers of the Top20 rows (same blob, small)
     metrics=metric_blocks(report,utc,prices)   # v3.5.1 M1: ROIC / debt ratio / FCF / 2Y per name, inside the existing core blob and Top20 rows (no new blob)
-    split=cadence.v346_flag("V351_SPLIT_COMPANY")   # v3.5.1 M2: the deep blocks as the own company-deep blob; =0 seals the old single blob (set it before a Worker rollback)
+    split=cadence.v346_flag("V351_SPLIT_COMPANY")   # v3.5.1 M2: the deep blocks as the own company-deep blob; =0 (local runs, L1) seals the old single blob; production keeps it on
     vm_lazy=view_model_lazy(report,opt_lazy,ladder_blocks(report,utc,prices),extras,quotes,lookup,deep,badges,metrics,split)
     price_blobs=price_lazy(utc,doc=prices) if cadence.v346_flag("V346_SEAL_PRICES") else {}
     lazy={**opt_lazy,**vm_lazy,**price_blobs}

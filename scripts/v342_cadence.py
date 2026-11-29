@@ -25,7 +25,7 @@ POINTER_KEYS=1
 RETRY_ATTEMPTS=3
 OPTION_BLOBS=4                             # up to three options shards plus the coverage object (options partition)
 VIEW_MODEL_BLOBS=3                         # v3.4.5 seal-time pre-joined Top20 + company card view models, v3.5.1 + the company-deep blob (estimate_blobs partition)
-V351_SEAL_FLAGS=("V351_SPLIT_COMPANY","V351_SEAL_METRICS")   # v3.5.1: ON by default; V351_SPLIT_COMPANY=0 seals the old single company blob (a v3.5.0.x Worker refuses a seal that lists the deep key), set it before a Worker rollback
+V351_SEAL_FLAGS=("V351_SPLIT_COMPANY","V351_SEAL_METRICS")   # v3.5.1: ON by default; =0 only for local runs and L1 (the task environment is not managed); rollback is RUNBOOK 7.2 then 7.3, never the Worker alone
 V346_SEAL_FLAGS=("V346_SEAL_LADDERS","V346_SEAL_PRICES")   # v3.4.6: ON by default; env =0 disables (both must be 0 before a Worker rollback to v3.4.5)
 def v346_flag(name):return os.environ.get(name,"1")!="0"
 PRICE_MARKETS=("US","TAIWAN","SWEDEN","EUROPE","JAPAN","KOREA","UK","HK","CANADA")   # T05 lazy price shards (one blob per market); the one source

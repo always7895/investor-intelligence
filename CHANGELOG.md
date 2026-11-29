@@ -6,7 +6,7 @@ Changes here describe source history, not installed, downloadable or Production 
 
 - `/health` reports `product_version: "3.5.1"`; package and installer names move to `3.5.1`.
 - M1 `scripts/v351_metrics.py`: ROIC, ROE, debt ratio, net debt/EBITDA, FCF TTM and margin, 2Y revenue CAGR, 2Y annualised price return, prepayment coverage; each `[value, period end, filed]` or a named reason; sealed as `mx` inside the existing core cards and Top20 rows (`V351_SEAL_METRICS=0` turns it off).
-- M2 the company blob is split: core `v213:vm:company:v1[:s1-4]` and deep `v213:vm:company-deep:v1` (own schema, own `as_of` day, no cross-key lock, SHA-deduped within a day). A v3.5.0.x Worker refuses a seal that lists the deep key (fail closed): set `V351_SPLIT_COMPANY=0` before a Worker rollback. Per cycle 16 blobs / 96 PUTs (was 15 / 93); worst projected day 516 PUTs (< 550).
+- M2 the company blob is split: core `v213:vm:company:v1[:s1-4]` and deep `v213:vm:company-deep:v1` (own schema, own `as_of` day, no cross-key lock, SHA-deduped within a day). A v3.5.0.x Worker refuses a seal that lists the deep key (fail closed), so a rollback is the whole RUNBOOK section 7 order (7.1, 7.2 KV restore, 7.3 Worker, 7.4 runtime), never the Worker alone; the split stays on. Per cycle 16 blobs / 96 PUTs (was 15 / 93); worst projected day 516 PUTs (< 550).
 - M3-M6 design system (section titles with separators, grey pills, bold KPIs, grey footnotes, token colours) on Top20, company, macro and options cards; Top20 rows in two lines (22 bubbles, 5 messages); company card metrics block; zero-move grey and amber alerts kept. Previews in `docs/v351-card-previews/`.
 
 ## v3.5.0.3 (v3.5.0.2 + T2 research code) — Serenity r5 research code and R24 fixes (candidate, not released)
