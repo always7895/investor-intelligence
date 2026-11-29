@@ -25,15 +25,15 @@ $SourceRoot=[IO.Path]::GetFullPath($SourceRoot)
 if(!$RuntimeRoot){$RuntimeRoot=Join-Path $env:LOCALAPPDATA 'InvestorIntelligence\V213Runtime'}
 $RuntimeRoot=[IO.Path]::GetFullPath($RuntimeRoot)
 if(!$ManifestPath){
-  $manifestCandidate=Join-Path (Split-Path -Parent $SourceRoot) 'investor-intelligence-3.5.0.manifest.json'
+  $manifestCandidate=Join-Path (Split-Path -Parent $SourceRoot) 'investor-intelligence-3.5.0.1.manifest.json'
   if(!(Test-Path -LiteralPath $manifestCandidate -PathType Leaf)){
-    $manifestCandidate=Join-Path $SourceRoot 'investor-intelligence-3.5.0.manifest.json'
+    $manifestCandidate=Join-Path $SourceRoot 'investor-intelligence-3.5.0.1.manifest.json'
   }
   $ManifestPath=$manifestCandidate
 }
 $ManifestPath=[IO.Path]::GetFullPath($ManifestPath)
 if(!$ArchivePath){
-  $ArchivePath=Join-Path (Split-Path -Parent $ManifestPath) 'investor-intelligence-3.5.0.zip'
+  $ArchivePath=Join-Path (Split-Path -Parent $ManifestPath) 'investor-intelligence-3.5.0.1.zip'
 }
 $ArchivePath=[IO.Path]::GetFullPath($ArchivePath)
 
@@ -71,7 +71,7 @@ function Verify-Package {
   $raw=Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8
   $m=$raw | ConvertFrom-Json
   if($m.schema -cne 'B37_V342_WIRED_PACKAGE_V1' -or
-     $m.product_version -cne '3.5.0' -or
+     $m.product_version -cne '3.5.0.1' -or
      $m.production_deploy_authorized -ne $false -or
      $null -eq $m.files -or @($m.files).Count -lt 4300 -or @($m.files).Count -gt 5000){
        throw 'V342_MANIFEST_NOT_ACCEPTED_FORMAT'

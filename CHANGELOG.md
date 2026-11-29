@@ -2,6 +2,13 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v3.5.0.1 (v3.5.0b) — P0 fixes: method labels, non-US options route, design tokens (candidate, not released)
+
+- `/health` reports `product_version: "3.5.0.1"`; package and installer names move to `3.5.0.1`.
+- B1: estimate method labels show the Chinese name only (no internal code, no 資料暫不可用 on a row with a value); band reasons are translated.
+- B2: a Nasdaq Stockholm chain read failure answers with the rights-matrix reason (SIVE and SIVE.ST, weekly and monthly); US unchanged.
+- B3: `cloud/src/v213/design-tokens.ts` names the colours (Taiwan convention: up red, down green); the core/deep blob contract is documented where the company blob is written.
+
 ## v3.5.0 — estimate scorecard, heartbeat cron prep, minimal docs (candidate, not released)
 
 - `/health` reports `product_version: "3.5.0"`; package and installer names move to `3.5.0`.
