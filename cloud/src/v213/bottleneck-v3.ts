@@ -20,7 +20,7 @@ import { PRICE_SOURCE_LABEL } from "./market-observations";
 import { buildCompanyDataReportFlex, buildCompanyDataReportMessages, validateCompanyDataReport } from "./deep-analysis";
 import {
   LINE_THEME as T, accentHeading, accentKpiTile, altSummary, barRow, chip, detailsButton, disclosureLine, footerStyle, footnote, headerStyle, kpiTile, kvRow, menuAction, meter, packCarousels,
-  productHeader, rankBadge, signColor, statTile, noticeBanner, noticeText, uiBox, uiText,
+  isZeroMove, productHeader, rankBadge, signColor, statTile, noticeBanner, noticeText, uiBox, uiText,
 } from "./line-theme";
 
 export const BOTTLENECK_V3_KEY = "v213:bottleneck-top20:v3";
@@ -1156,7 +1156,7 @@ const scoreIndicator = (score: number, prefix = "") => uiBox([
   score <= 0 ? uiBox([], { backgroundColor: T.border, height: "6px", cornerRadius: "3px" }) : meter(score, 100, T.accent),
 ], { width: prefix ? "150px" : "70px", spacing: "xs", flex: 0 });
 const signedHero = (label: string, value: string, context?: string, compactLabel = false) => {
-  const glyph = /^[-−]\d/.test(value) ? "▼ " : /^\+\d/.test(value) ? "▲ " : "";
+  const glyph = isZeroMove(value) ? "" : /^[-−]\d/.test(value) ? "▼ " : /^\+\d/.test(value) ? "▲ " : "";
   return uiBox([
     context ? chip(`${label}${compactLabel ? "· " : " · "}${context}`, T.accentTint, T.muted) : uiText(label, "xs", T.subtle),
     { type: "text", size: value.length > 10 ? "xl" : "3xl", weight: "bold", wrap: true, contents: [

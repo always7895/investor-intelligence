@@ -61,9 +61,13 @@ export const headerStyle = Object.freeze({ backgroundColor: T.headerBackground, 
 /** Footer shared by product cards: white ground so the grey buttons read as buttons. */
 export const footerStyle = Object.freeze({ backgroundColor: T.paper, paddingAll: "md", spacing: "sm" });
 
+/** A signed zero ("+0.0%", "-0.0%", "+0"): no move, so neutral grey and no arrow (紅漲綠跌 colours only a real change). */
+export const isZeroMove = (value: string) => /^[-−+]0(?:\.0+)?(?![\d.])/.test(value.trim());
+
 /** Value colour, Taiwan convention: a signed rise red, a signed fall green, an unsigned figure ink; the sign stays in the text. */
 export function signColor(value: string): string {
   const trimmed = value.trim();
+  if (isZeroMove(trimmed)) return T.flat;
   if (/^[-−]\d/.test(trimmed)) return T.down;
   if (/^\+\d/.test(trimmed)) return T.up;
   return /^\d/.test(trimmed) ? T.ink : T.subtle;
@@ -97,7 +101,7 @@ export const kpiTile = (label: string, value: string, color: string = signColor(
 
 /** Two-column cards use a cool slate tint; numeric contrast remains on the ink scale. */
 export const accentKpiTile = (label: string, value: string) => {
-  const color = /^≥[-−]\d/.test(value) ? T.down : /^≥\+\d/.test(value) ? T.up : /^(?:≥\d|(?:US)?[$€£]\d)/.test(value) ? T.ink : signColor(value);
+  const color = isZeroMove(value.replace(/^≥/, "")) ? T.flat : /^≥[-−]\d/.test(value) ? T.down : /^≥\+\d/.test(value) ? T.up : /^(?:≥\d|(?:US)?[$€£]\d)/.test(value) ? T.ink : signColor(value);
   const missing = ["未揭露", "需新訂單"].includes(value);
   return uiBox(missing ? [
     uiText(label, "xs", T.subtle),
@@ -196,7 +200,7 @@ export function richText(text: string, size = "xs", color: string = T.ink, extra
   const parts = text.split(FIGURE).filter(part => part.length > 0);
   if (parts.length < 2 || parts.length > 60) return uiText(text, size, color, extra);
   const spans = parts.map(part => new RegExp(`^${FIGURE.source}$`).test(part)
-    ? { type: "span", text: part, weight: "bold", color: /^[-−]\d/.test(part) ? T.down : /^\+\d/.test(part) ? T.up : T.ink }
+    ? { type: "span", text: part, weight: "bold", color: isZeroMove(part) ? T.flat : /^[-−]\d/.test(part) ? T.down : /^\+\d/.test(part) ? T.up : T.ink }
     : { type: "span", text: part, color });
   return { type: "text", size, color, wrap: true, contents: spans, ...extra };
 }

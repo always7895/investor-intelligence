@@ -1,7 +1,7 @@
 // v3.5.0b B3: the design tokens (Taiwan convention: up red, down green) drive every sign colour, and stay AA on the card grounds.
 import { describe, expect, it } from "vitest";
 import { TOKENS } from "../src/v213/design-tokens";
-import { LINE_THEME as T, signColor } from "../src/v213/line-theme";
+import { LINE_THEME as T, accentKpiTile, isZeroMove, richText, signColor } from "../src/v213/line-theme";
 
 const lum = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -16,6 +16,15 @@ describe("design tokens", () => {
     expect(signColor("−3.2%")).toBe(TOKENS.down);
     expect(signColor("75.0%")).toBe(T.ink);
     expect(signColor("未揭露")).toBe(TOKENS.note);
+  });
+  it("zero change (+0.0%, -0.0%, +0, −0.00%) is neutral grey in every colouring path; +0.05% is still a rise", () => {
+    for (const z of ["+0.0%", "-0.0%", "−0.00%", "+0", "+0.0 pp"]) { expect(isZeroMove(z), z).toBe(true); expect(signColor(z), z).toBe(TOKENS.neutral); }
+    expect(isZeroMove("+0.05%")).toBe(false); expect(signColor("+0.05%")).toBe(TOKENS.up); expect(signColor("-0.1%")).toBe(TOKENS.down);
+    expect(JSON.stringify(accentKpiTile("x", "≥+0.0%"))).toContain(TOKENS.neutral);
+    expect(JSON.stringify(accentKpiTile("x", "≥+0.0%"))).not.toContain(TOKENS.up);
+    const spans = (richText("a +0.0% b +2.0% c -1.0% d", "xs") as { contents: { text: string; color: string }[] }).contents;
+    expect(spans.find(s => s.text === "+0.0%")!.color).toBe(TOKENS.neutral);
+    expect(spans.find(s => s.text === "+2.0%")!.color).toBe(TOKENS.up);
   });
   it("LINE_THEME takes the header, card, note and up/down colours from the tokens", () => {
     expect([T.headerBackground, T.paper, T.subtle, T.up, T.down]).toEqual([TOKENS.headerDark, TOKENS.card, TOKENS.note, TOKENS.up, TOKENS.down]);
