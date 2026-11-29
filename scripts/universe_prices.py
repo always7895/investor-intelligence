@@ -347,10 +347,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-seconds", type=float, default=None, help="wall-clock cap of the universe rebuild (default 900 s; resumable) and of the price fetch (default none)")
     parser.add_argument("--cache-dir", type=Path, default=None, help="companyfacts cache dir (read only here); default <runtime parent>/Cache/sec_companyfacts")
     parser.add_argument("--lines-dir", type=Path, default=None, help="where company_tickers_exchange.json is read and refreshed; default: the cache dir")
+    parser.add_argument("--pit-dir", type=Path, default=None, help="the PIT store (written by the catch-up); default <cache dir>/../sec_pit")
     args = parser.parse_args(argv)
     import v345_collect as offslot
     res = offslot.collect_universe_prices(args.root.resolve(), datetime.now(timezone.utc), max_names=args.limit if args.limit is not None else 10 ** 6, min_interval=args.min_interval,
-                                          max_seconds=args.max_seconds, rebuild_seconds=args.max_seconds, universe_only=args.universe_only, cache_dir=args.cache_dir, lines_dir=args.lines_dir)
+                                          max_seconds=args.max_seconds, rebuild_seconds=args.max_seconds, universe_only=args.universe_only, cache_dir=args.cache_dir, lines_dir=args.lines_dir, pit_dir=args.pit_dir)
     print(json.dumps(res, sort_keys=True, separators=(",", ":")))
     return 0 if res.get("status") in ("OK", "PARTIAL", "SKIPPED_FRESH", "UNIVERSE_OK") else 1
 

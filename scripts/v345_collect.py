@@ -1068,6 +1068,7 @@ def collect_universe_prices(
     universe_only: bool = False,
     cache_dir: Path | None = None,
     lines_dir: Path | None = None,
+    pit_dir: Path | None = None,
     lock_wait_seconds: float = SEC_LOCK_WAIT_SECONDS,
     deadline: float | None = None,
     clock_fn: Callable[[], float] = time.monotonic,
@@ -1077,7 +1078,7 @@ def collect_universe_prices(
     ticker list and the terminal reason of ended series. Manifest data/cache/universe_prices/latest.json, bars data/cache/universe_prices/bars/<TICKER>.json,
     PIT store <companyfacts cache dir>/../sec_pit (scripts/pit_store.py: compact first-filed facts per CIK, survives the companyfacts eviction). `universe_only` rebuilds the universe and stops (no price fetch,
     no rights gate); the rebuild stops at `rebuild_seconds` (resumable, the previous universe stays in use meanwhile). `lines_dir` = where the SEC ticker file is
-    read and refreshed (default: the companyfacts cache dir). Daily Yahoo requests: candidate lines every day, every other line once a week on its own weekday
+    read and refreshed (default: the companyfacts cache dir); `pit_dir` = the PIT store (default: next to it, <cache dir>/../sec_pit). Daily Yahoo requests: candidate lines every day, every other line once a week on its own weekday
     (universe_prices.plan); first fetch 3y, later only the days since the last bar."""
     import build_t05_prices_fx as t05
     import universe_prices as up
@@ -1143,7 +1144,7 @@ def collect_universe_prices(
         cap_seconds = rebuild_seconds if rebuild_seconds is not None else up.REBUILD_MAX_SECONDS
         if deadline is not None:
             cap_seconds = min(cap_seconds, max(0.0, deadline - clock_fn()))
-        built = up.rebuild(lines_file.read_bytes(), base_dir / "ciks", base_dir.parent / "sec_pit", today, historical=sec_full_index.load_cached(fi_dir, today),
+        built = up.rebuild(lines_file.read_bytes(), base_dir / "ciks", (Path(pit_dir).resolve() if pit_dir is not None else base_dir.parent / "sec_pit"), today, historical=sec_full_index.load_cached(fi_dir, today),
                            sic={int(k): r.get("s") for k, r in records.items()}, last_tickers=last_tickers, names={int(k): r.get("n", "") for k, r in records.items()},
                            cohort_tickers=cohort, top_ciks=[r["c"] for r in t11.ranked(records)[:up.TOP_N]], cap=candidate_cap, max_seconds=cap_seconds, clock_fn=clock_fn)
         if built["complete"]:
