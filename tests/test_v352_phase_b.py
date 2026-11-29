@@ -1,0 +1,164 @@
+"""v3.5.2 phase B: real data behind V352_UX. B1 g12 in the Top20 row estimate, B2 gross margin, B3 the 8-K item classifier and the radar heat in the deep block,
+B4 the r5 receipt display block (both states). Everything is additive in the existing sealed blobs: no new key, no new PUT."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+import sec_filings_t12 as t12  # noqa: E402
+import v345_collect as oc  # noqa: E402
+import v345_view_models as vm  # noqa: E402
+import v349_seal_blocks as blocks  # noqa: E402
+import v351_metrics as m  # noqa: E402
+import v352_r5_display as r5  # noqa: E402
+from test_v351_metrics import STOCKS, TODAY as M_TODAY, facts, flows  # noqa: E402
+
+NOW = datetime(2026, 11, 28, 3, 20, tzinfo=timezone.utc)
+TODAY = NOW.date()
+CFG = json.loads((ROOT / "config" / "v352-8k-items-v1.json").read_text(encoding="utf-8"))
+
+
+def recent(rows):
+    return {"form": [r[0] for r in rows], "filingDate": [r[1] for r in rows], "accessionNumber": [r[2] for r in rows],
+            "primaryDocument": [r[3] for r in rows], "items": [r[4] for r in rows]}
+
+
+class RowEstimateGrowth(unittest.TestCase):
+    def test_the_row_carries_the_ladders_own_g12_and_nothing_else_changes(self):
+        block = {"rev": {"lv": 3, "ccy": "USD", "m12": 1.2e9, "g12": 12.345}, "ord": {"lv": 2, "ccy": "USD", "m12": 5e8}, "px": {"v": "QUOTED", "h12": [-1, 18, 30]}}
+        self.assertEqual(vm.compact_estimate(block), {"rev": [3, "USD", 1.2e9, 12.3], "ord": [2, "USD", 5e8], "px": ["QUOTED", 18]})
+        for g in (None, float("nan"), True, "12"):   # a ladder without a usable growth keeps the old three-element form
+            self.assertEqual(vm.compact_estimate({**block, "rev": {**block["rev"], "g12": g}})["rev"], [3, "USD", 1.2e9], g)
+        self.assertEqual(vm.compact_estimate({**block, "rev": {"lv": 3, "ccy": "USD", "m12": 1.0}})["rev"], [3, "USD", 1.0])
+        self.assertIsNone(vm.compact_estimate({**block, "rev": {"lv": None}})["rev"])
+
+
+class GrossMargin(unittest.TestCase):
+    GP = "GrossProfit"
+    FY25, YTD26, YTD25 = ("2025-01-01", "2025-12-31"), ("2026-01-01", "2026-09-30"), ("2025-01-01", "2025-09-30")
+
+    def test_gross_profit_over_revenue_on_the_same_ttm_rules_as_the_other_metrics(self):
+        # revenue TTM 1440 + 1200 - 1000 = 1640; gross profit 600 + 520 - 400 = 720
+        got = m.compute(facts(flows(**{self.GP: {self.FY25: 600.0, self.YTD26: 520.0, self.YTD25: 400.0}}), STOCKS), None, M_TODAY)
+        self.assertEqual(got["gm"], [round(720 / 1640 * 100, 1), "2026-09-30", "2026-10-30"])
+        self.assertEqual(list(got)[-1], "gm")
+
+    def test_every_missing_input_is_a_named_reason_never_a_blank(self):
+        self.assertEqual(m.compute(facts(flows(), STOCKS), None, M_TODAY)["gm"], "NO_GROSS_PROFIT_TTM")   # most filers do not tag it
+        self.assertEqual(m.compute(None, None, M_TODAY)["gm"], "NO_FACTS_FILE")
+        self.assertEqual(m.compute({"facts": {"ifrs-full": {}}}, None, M_TODAY)["gm"], "NO_US_GAAP_FACTS")
+        gp_only = flows(**{self.GP: {self.FY25: 600.0, self.YTD26: 520.0, self.YTD25: 400.0}})
+        gp_only["RevenueFromContractWithCustomerExcludingAssessedTax"] = {("2023-01-01", "2023-12-31"): 0.0, self.FY25: 0.0, self.YTD26: 0.0, self.YTD25: 0.0}
+        self.assertEqual(m.compute(facts(gp_only, STOCKS), None, M_TODAY)["gm"], "NO_REVENUE_TTM")
+        stale_gp = flows(**{self.GP: {("2022-01-01", "2022-12-31"): 500.0}})
+        self.assertEqual(m.compute(facts(stale_gp, STOCKS), None, M_TODAY)["gm"], "NO_GROSS_PROFIT_TTM")   # an old tag never feeds a current figure
+        mismatch = flows(**{self.GP: {("2025-04-01", "2026-03-31"): 700.0}})
+        self.assertEqual(m.compute(facts(mismatch, STOCKS), None, M_TODAY)["gm"], "NO_GROSS_PROFIT_TTM")
+
+    def test_the_sealed_row_form_does_not_carry_it(self):
+        self.assertNotIn("gm", vm.ROW_METRICS)
+
+
+class EightKItems(unittest.TestCase):
+    def test_the_table_is_the_plan_list_and_only_bad_news_items_are_tagged_bad(self):
+        self.assertEqual(set(CFG["items"]), {"1.01", "1.02", "2.02", "2.05", "2.06", "3.01", "4.02", "5.02"})
+        self.assertEqual({k for k, v in CFG["items"].items() if v["tag"] == "利空"}, {"1.02", "2.05", "2.06", "3.01", "4.02"})
+        self.assertEqual({v["tag"] for v in CFG["items"].values()} - {"利空", "中性"}, set())   # no 利多 is inferred from an item code
+        self.assertTrue(all(v["zh"] for v in CFG["items"].values()))
+
+    def test_classified_items_in_the_window_newest_first_with_the_filing_path_and_nothing_from_the_text(self):
+        rows = recent([("8-K", "2026-11-20", "0000000001-26-000060", "k.htm", "2.02,9.01"), ("8-K", "2026-11-25", "0000000001-26-000061", "r.htm", "4.02"),
+                       ("8-K", "2026-11-10", "0000000001-26-000062", "o.htm", "5.02,9.01"), ("8-K", "2026-11-12", "0000000001-26-000063", "x.htm", "7.01,9.01"),
+                       ("10-Q", "2026-11-26", "0000000001-26-000064", "q.htm", "2.02"), ("8-K", "2026-09-01", "0000000001-26-000065", "old.htm", "2.06")])
+        got = t12.k8_events(rows, 5, TODAY)
+        self.assertEqual(got, [["2026-11-25", "4.02", "5/000000000126000061/r.htm"], ["2026-11-20", "2.02", "5/000000000126000060/k.htm"], ["2026-11-10", "5.02", "5/000000000126000062/o.htm"]])
+        self.assertEqual(t12.k8_events(recent([("8-K", "2026-11-20", "0000000001-26-000060", "k.htm", "7.01,9.01")]), 5, TODAY), [])   # no classified item: nothing
+        self.assertEqual(t12.k8_events(recent([("8-K", "2026-11-20", "123", "k.htm", "2.02")]), 5, TODAY), [])   # a bad accession is skipped
+        self.assertEqual(t12.k8_events(recent([("8-K", "2026-11-20", "0000000001-26-000060", "k.htm", "")]), 5, TODAY), [])
+        self.assertEqual(t12.k8_events({}, 5, TODAY), [])
+        self.assertEqual(len(t12.k8_events(recent([("8-K", "2026-11-2%d" % d, "0000000001-26-00007%d" % d, "k.htm", "1.01,1.02,2.02") for d in range(1, 6)]), 5, TODAY)), 3)   # the per-name cap
+
+    def test_the_record_carries_k8_and_the_seal_block_passes_it_on_unchanged(self):
+        rec = t12.company_record(recent([("8-K", "2026-11-20", "0000000001-26-000060", "k.htm", "2.02")]), 5, TODAY, None)
+        self.assertEqual(rec["k8"], [["2026-11-20", "2.02", "5/000000000126000060/k.htm"]])
+        self.assertIn("k8", dict(blocks._filing_sources()))
+
+
+class RadarHeat(unittest.TestCase):
+    def runtime(self, heat, now=NOW):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        base = oc.companyfacts_cache_dir(root)
+        base.mkdir(parents=True, exist_ok=True)
+        (base / "company_tickers.json").write_text(json.dumps({"0": {"cik_str": 5, "ticker": "MU", "title": "Micron"}, "1": {"cik_str": 6, "ticker": "AAOI", "title": "Applied Opto"}}), encoding="utf-8")
+        oc.write_stamped_cache(root, "news_radar", {"heat": heat}, now=now, max_age_hours=24)
+        return root
+
+    def test_only_gated_fresh_rows_with_a_known_ticker_become_counts_and_a_date(self):
+        heat = [{"cik": 5, "mentions": 6, "sources": ["a", "b", "c"], "n_sources": 3, "eight_k": False, "gate_ok": True, "first_seen": "2026-11-20T01:00:00Z", "last_seen": "2026-11-27T20:00:00Z"},
+                {"cik": 6, "mentions": 9, "sources": ["a"], "n_sources": 1, "eight_k": False, "gate_ok": False, "first_seen": "2026-11-20T01:00:00Z", "last_seen": "2026-11-27T20:00:00Z"},
+                {"cik": 99, "mentions": 4, "sources": ["a", "b"], "n_sources": 2, "eight_k": False, "gate_ok": True, "first_seen": "2026-11-20T01:00:00Z", "last_seen": "2026-11-27T20:00:00Z"}]
+        self.assertEqual(blocks.radar_heat(self.runtime(heat), NOW), {"MU": ["2026-11-27", 6, 3, 0]})   # the ungated AAOI and the unknown CIK are out; nothing else is sealed
+        old = [{**heat[0], "last_seen": "2026-11-01T20:00:00Z"}]
+        self.assertEqual(blocks.radar_heat(self.runtime(old), NOW), {})   # a week-old heat is not shown
+
+    def test_no_text_can_reach_the_seal_and_no_cache_gives_nothing(self):
+        heat = [{"cik": 5, "mentions": 2, "sources": ["sec_8k"], "n_sources": 1, "eight_k": True, "gate_ok": True, "last_seen": "2026-11-27T20:00:00Z", "headline": "SECRET HEADLINE"}]
+        got = blocks.radar_heat(self.runtime(heat), NOW)
+        self.assertEqual(got, {"MU": ["2026-11-27", 2, 1, 1]})
+        self.assertNotIn("SECRET", json.dumps(got))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(blocks.radar_heat(Path(tmp), NOW), {})   # no fresh cache: no key at all
+            self.assertEqual(blocks.deep_cards(Path(tmp), NOW, ["MU"]), {})
+
+
+class R5Display(unittest.TestCase):
+    OK = {"schema": "serenity-r5-receipt-v1", "top20_display": {"oos": {"annualised_excess_pct": 12.34, "periods": 36}, "potential": {"MU": ["高", "加速"], "zz": ["中", "持平"], "BAD": ["極高", "加速"]}}}
+
+    def test_state_one_there_is_no_receipt_so_nothing_is_sealed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(r5.display(Path(tmp)))
+        self.assertIsNone(r5.display(ROOT))   # the repository holds no r5 receipt yet
+        for bad in ({}, {"schema": "serenity-r5-receipt-v1"}, {"schema": "other", "top20_display": {"oos": {"annualised_excess_pct": 1, "periods": 3}}}, {"schema": "serenity-r5-receipt-v1", "top20_display": "x"}):
+            self.assertIsNone(r5.display(ROOT, receipt=bad), bad)
+
+    def test_state_two_the_receipt_gives_the_cover_figure_and_the_pills_and_every_half_is_checked(self):
+        got = r5.display(ROOT, receipt=self.OK)
+        self.assertEqual(got, {"oos": [12.3, 36], "pot": {"MU": ["高", "加速"], "ZZ": ["中", "持平"]}})   # the invalid level is dropped, the key is upper-cased
+        self.assertEqual(r5.display(ROOT, receipt=self.OK, tickers={"MU"}), {"oos": [12.3, 36], "pot": {"MU": ["高", "加速"]}})
+        half = {"schema": "serenity-r5-receipt-v1", "top20_display": {"oos": {"annualised_excess_pct": float("nan"), "periods": 36}, "potential": {"MU": ["低", "減速"]}}}
+        self.assertEqual(r5.display(ROOT, receipt=half), {"pot": {"MU": ["低", "減速"]}})
+        for periods in (0, True, 1.5, 10_001):
+            self.assertIsNone(r5.display(ROOT, receipt={"schema": "serenity-r5-receipt-v1", "top20_display": {"oos": {"annualised_excess_pct": 5, "periods": periods}}}), periods)
+
+    def test_it_reads_the_file_from_the_runtime_config_and_never_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "config").mkdir()
+            (root / r5.RECEIPT).write_text(json.dumps(self.OK), encoding="utf-8")
+            self.assertEqual(r5.display(root)["oos"], [12.3, 36])
+            (root / r5.RECEIPT).write_text("{not json", encoding="utf-8")
+            self.assertIsNone(r5.display(root))
+
+
+class SealedShapes(unittest.TestCase):
+    def test_no_new_blob_key_and_the_extras_block_rides_in_the_top20_view_model(self):
+        self.assertEqual(vm.VM_TOP20_KEY, "v213:vm:top20:v1")
+        report = json.loads((ROOT / "tests/golive/fixtures/kv-prior/k013.bin").read_text(encoding="utf-8"))
+        report["generated_at"] = "2026-11-27T01:00:00Z"
+        body = vm.build_view_model_lazy(report, report_body=json.dumps(report), extras={"r5": {"oos": [12.3, 36], "pot": {"MU": ["高", "加速"]}}})
+        self.assertEqual(set(body), {vm.VM_TOP20_KEY, vm.VM_COMPANY_KEY})   # the same keys as before: no new PUT
+        self.assertEqual(json.loads(body[vm.VM_TOP20_KEY])["r5"], {"oos": [12.3, 36], "pot": {"MU": ["高", "加速"]}})
+
+
+if __name__ == "__main__":
+    unittest.main()

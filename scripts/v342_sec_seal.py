@@ -261,7 +261,9 @@ def main():
         sc,sc_reason=estimate_scorecard.summary(SCRATCH,utc),"OK"   # v3.5.0 T16: one Top20 line of the estimate scorecard (None until a scored.json exists)
     except Exception as error:   # v3.5.0-r1 F7: a scorecard defect never fails the seal
         sc,sc_reason=None,"SC_"+type(error).__name__
-    extras={**({} if l13f is None else {"l13f":l13f}),**({} if rot is None else {"rot":rot}),**({} if sc is None else {"sc":sc})}
+    import v352_r5_display as r5display
+    r5=r5display.display(SCRATCH,tickers={str(row["ticker"]).upper() for row in report["ranks"]}) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.5.2 B4: the r5 receipt's cover figure and potential pills (None until the receipt exists: nothing is sealed, nothing is shown)
+    extras={**({} if l13f is None else {"l13f":l13f}),**({} if rot is None else {"rot":rot}),**({} if sc is None else {"sc":sc}),**({} if r5 is None else {"r5":r5})}
     quotes=vm_builder.quote_map(prices,[str(row["ticker"]) for row in report["universe"]],utc) if cadence.v346_flag("V346_SEAL_PRICES") else None   # v3.4.8: sealed T05 quote per Top20 row and company card (additive; a v3.4.7 Worker ignores it and shows NO_QUOTE)
     lookup=nonus_lookup(report) if cadence.v346_flag("V347_SEAL_EXTRAS") else None   # v3.4.8 T13: reviewed non-US identity rows inside the company blob (no new blob)
     caps={t:v["q"]["mc"] for t,v in (quotes or {}).items() if "mc" in v.get("q",{})}
@@ -281,5 +283,5 @@ def main():
     OUT.mkdir(parents=True,exist_ok=True)
     (OUT/"v342-seal-latest.json").write_text(jd(latest)+chr(10),encoding="utf-8")
     print(json.dumps({"status":"SEALED_OFFLINE_HOLD","eager":len(pub.OBJECT_KEYS)+1,
-                      "local_objects":count,"option_keys":len(opt_lazy),"view_model_keys":len(vm_lazy),"l13f":l13f_reason,"rot":rot_reason,"sc":sc_reason,"metrics":0 if metrics is None else len(metrics),"split":split,"real_puts":0}))
+                      "local_objects":count,"option_keys":len(opt_lazy),"view_model_keys":len(vm_lazy),"l13f":l13f_reason,"rot":rot_reason,"sc":sc_reason,"r5":r5 is not None,"metrics":0 if metrics is None else len(metrics),"split":split,"real_puts":0}))
 if __name__=="__main__":main()

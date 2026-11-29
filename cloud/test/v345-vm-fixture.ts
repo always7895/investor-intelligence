@@ -22,7 +22,7 @@ function freshReport(): Doc {
 }
 
 /** v3.5.1: `mx` = per-ticker card metrics; `split` seals the deep blocks as the company-deep blob instead of inline `dc` (the body is returned as `deepBody`). */
-export interface VmExtra { mx?: Record<string, Doc>; rowMx?: Record<string, Doc>; split?: boolean; est?: Record<string, unknown> }
+export interface VmExtra { mx?: Record<string, Doc>; rowMx?: Record<string, Doc>; split?: boolean; est?: Record<string, unknown>; top20?: Record<string, unknown> }
 function buildVmBodies(report: Doc, reportSha: string, quotes: Record<string, Doc> = {}, rot?: unknown, lk?: unknown, deep: Record<string, Doc> = {}, bd: Record<string, string[]> = {}, extra: VmExtra = {}) {
   const top20 = {
     schema: VM_TOP20_SCHEMA,
@@ -60,6 +60,7 @@ function buildVmBodies(report: Doc, reportSha: string, quotes: Record<string, Do
       ...(extra.est?.[row.ticker] ? { est: extra.est[row.ticker] } : {}),
     })),
     ...(rot ? { rot } : {}),
+    ...(extra.top20 ?? {}),   // additive top-level blocks of the Top20 view model (r5, ...)
   };
   const rankMap = new Map<string, Doc>(report.ranks.map((r: Doc) => [r.ticker, r]));
   const cards: Record<string, any> = {};

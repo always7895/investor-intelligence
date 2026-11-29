@@ -89,11 +89,12 @@ def _clean_zh(entry: Any) -> list[str] | None:
 
 
 def compact_estimate(block: dict[str, Any]) -> dict[str, Any]:
-    """The one-line Top20 form of an estimate_ladders block: [level, ccy, 12M] for revenue and orders, [variant, base 12M %] for price (None = no estimate)."""
+    """The one-line Top20 form of an estimate_ladders block: [level, ccy, 12M, 12M growth %] for revenue (the growth is the ladder's own g12, the same figure the company card
+    shows; absent when the ladder has none), [level, ccy, 12M] for orders, [variant, base 12M %] for price (None = no estimate)."""
     rev, order, px = block.get("rev") or {}, block.get("ord") or {}, block.get("px") or {}
     try:
         return {
-            "rev": [rev["lv"], rev["ccy"], rev["m12"]] if rev.get("lv") else None,
+            "rev": [rev["lv"], rev["ccy"], rev["m12"], *([round(rev["g12"], 1)] if isinstance(rev.get("g12"), (int, float)) and not isinstance(rev.get("g12"), bool) and rev["g12"] == rev["g12"] else [])] if rev.get("lv") else None,
             "ord": [order["lv"], order["ccy"], order["m12"]] if order.get("lv") else None,
             "px": [px["v"], px["h12"][1]] if px.get("v") else None,
         }

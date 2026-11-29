@@ -12,6 +12,9 @@ import re
 from datetime import date
 from typing import Any
 
+import json
+from pathlib import Path
+
 import corporate_actions as ca
 
 EDGAR = "https://www.sec.gov/Archives/edgar/data/"
@@ -47,6 +50,29 @@ def _rows(recent: Any) -> list[tuple[str, ...]]:
     items = recent.get("items")
     items = items if isinstance(items, list) and len(items) == len(cols[0]) else [""] * len(cols[0])
     return [(f, d, a, p, str(i)) for f, d, a, p, i in zip(*cols, items) if all(isinstance(x, str) for x in (f, d, a, p))]
+
+
+_8K_CONFIG = Path(__file__).resolve().parent.parent / "config" / "v352-8k-items-v1.json"
+
+
+def eight_k_items() -> dict[str, Any]:
+    """config/v352-8k-items-v1.json: the item table, its window and its per-name cap (read from disk each call: a few hundred bytes, once per company per run)."""
+    return json.loads(_8K_CONFIG.read_text(encoding="utf-8"))
+
+
+def k8_events(recent: Any, cik: int, today: date) -> list[list[str]]:
+    """[[filed, item, path]] of the newest 8-Ks that carry a classified item (config table) in the window, newest first, one row per (filing, item); [] when there is none.
+    The item code comes from the submissions `items` column of the filing itself: the text of the filing is never read or paraphrased."""
+    cfg = eight_k_items()
+    known = cfg["items"]
+    out: list[list[str]] = []
+    for form, filed, accession, primary, items in sorted(_rows(recent), key=lambda r: (r[1], r[2]), reverse=True):
+        age = _age(filed, today)
+        if form != "8-K" or age is None or not 0 <= age <= int(cfg["window_days"]) or not (path := rel_path(cik, accession, primary)):
+            continue
+        for item in sorted({i.strip() for i in items.split(",")} & known.keys()):
+            out.append([filed, item, path])
+    return out[: int(cfg["max_per_name"])]
 
 
 def _age(filed: str, today: date) -> int | None:
@@ -284,6 +310,9 @@ def company_record(recent: Any, cik: int, today: date, get: Any, facts: Any = No
     ma = ma_filings(recent, cik, today)
     if ma:
         rec["ma"] = ma
+    k8 = k8_events(recent, cik, today)
+    if k8:
+        rec["k8"] = k8
     atm = shelf_and_prospectus(recent, cik, today, get, prev)
     if atm.get("p", [0, 0, 0])[2] or atm.get("sh") or tagged_atm_sales(facts, recent, cik, today):   # an ATM prospectus, a shelf or a tagged ATM concept: the 10-Q is worth reading
         q = quarterly_atm_sales(recent, cik, today, facts, get, prev)

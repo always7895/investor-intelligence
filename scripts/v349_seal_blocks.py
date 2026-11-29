@@ -6,7 +6,8 @@ missing or stale gives no key, never a guess. The v3.4.8 Worker ignores unknown 
 ways), and every function returns {} instead of raising: the SEC core seal never depends on this block.
 
 dc keys: ly [layer id, name_zh] | f13 [period, action, shares change fraction | None, value USD] | ev [[date, headline, path|None, reviewed 0/1]] (max 2)
-| ca [kind, status, expected close|None, counterpart, path|None] | ma [[form, filed, path]] | atm {sh, p, q, ab} | on [[filed, sentence, amount|None, customer|None, path]].
+| ca [kind, status, expected close|None, counterpart, path|None] | ma [[form, filed, path]] | atm {sh, p, q, ab} | on [[filed, sentence, amount|None, customer|None, path]]
+| k8 [[filed, 8-K item code of config/v352-8k-items-v1.json, path]] (v3.5.2, max 3) | hm [last seen day, mentions, source groups, 8-K 0/1] (v3.5.2: the news radar's gated heat, counts and dates only, never a headline).
 """
 from __future__ import annotations
 
@@ -184,8 +185,33 @@ def _from_records(key: str):
     return lambda root, now: {sym: r[key] for sym, r in filing_records(root, now).items() if r.get(key)}
 
 
+HEAT_MAX_AGE = timedelta(days=7)
+
+
+def radar_heat(root: Path, now: datetime) -> dict[str, list[Any]]:
+    """{SYMBOL: [last seen day, mentions, source groups, 8-K 0/1]} of the fresh news_radar cache rows that pass the gate (>= 2 independent source groups or an 8-K).
+    Counts and dates only: the radar never keeps a headline, and nothing but these four numbers is sealed. {} without a fresh cache."""
+    import v345_collect as offslot
+    doc = offslot.load_fresh_cache(root, "news_radar", now)
+    heat = ((doc or {}).get("payload") or {}).get("heat") or []
+    if not heat:
+        return {}
+    base = offslot.companyfacts_cache_dir(root)
+    sym_of: dict[int, str] = {}
+    for e in offslot.parse_sec_universe((base / "company_tickers.json").read_bytes()):
+        if e.get("tickers"):
+            sym_of.setdefault(int(e["cik"]), str(e["tickers"][0]).upper())
+    out: dict[str, list[Any]] = {}
+    for r in heat:
+        sym = sym_of.get(int(r.get("cik", -1)))
+        seen = str(r.get("last_seen") or "")[:10]
+        if sym and r.get("gate_ok") is True and re.fullmatch(r"\d{4}-\d{2}-\d{2}", seen) and 0 <= (now.date() - date.fromisoformat(seen)).days <= HEAT_MAX_AGE.days:
+            out[sym] = [seen, int(r["mentions"]), int(r["n_sources"]), 1 if r.get("eight_k") else 0]
+    return out
+
+
 def _filing_sources() -> list[tuple[str, Any]]:
-    return [("ma", _from_records("ma")), ("atm", _from_records("atm")), ("on", _from_records("on"))]
+    return [("ma", _from_records("ma")), ("atm", _from_records("atm")), ("on", _from_records("on")), ("k8", _from_records("k8")), ("hm", radar_heat)]
 
 
 def badges(dc: dict[str, Any] | None) -> list[str]:

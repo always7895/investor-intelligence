@@ -67,8 +67,9 @@ export async function uxWorld(): Promise<{ top20: V345Top20ViewModel; ux: UxCont
     Object.assign(card, { name_zh: [zh, MOCK], exchange: "NASDAQ", mx: Object.fromEntries(Object.entries(mxRow).map(([k, v]) => [k, k === "r2" ? (typeof v === "number" ? [v, DAY, DAY] : v) : cellOf(v)])),
       estimate_ladders: ladders(row.ticker, i, base), ...(q ? { q } : {}), ...(DC[row.ticker] ? { dc: DC[row.ticker] } : {}) });
     if (!reasonRow) Object.assign((card as any).mx, { roe: [61.4, "2026-09-03", "2026-10-09"], nde: "EBITDA_NONPOSITIVE", fcf: [5.9e10, "2026-09-03", "2026-10-09"], rc: [130.3, "2026-09-03", "2026-10-09"] });
+    if (!reasonRow && row.ticker !== "MTSI") (card as any).mx.gm = [72 - i * 2.1, "2026-09-03", "2026-10-09"];   // preview data: a sealed 毛利率 cell
     cards[row.ticker] = card;
   }
   const potential = Object.fromEntries(top20.rows.map((r, i) => [r.ticker, { level: i < 6 ? "高" : i < 14 ? "中" : "低", trend: (["加速", "持平", "減速"] as const)[i % 3] }])) as UxContext["potential"];
-  return { top20, env, ux: { cards, news: NEWS, d1, potential, oos: { pct: 18.4, n: 64, mock: true }, gross: Object.fromEntries(top20.rows.filter(r => r.ticker !== "MTSI").map((r, i) => [r.ticker, 72 - i * 2.1])) }, shardOf: async t => (await loadSealedCompanyViewModelFor(view, t, NOW))! };
+  return { top20, env, ux: { cards, news: NEWS, d1, potential, oos: { pct: 18.4, n: 64 } }, shardOf: async t => (await loadSealedCompanyViewModelFor(view, t, NOW))! };
 }

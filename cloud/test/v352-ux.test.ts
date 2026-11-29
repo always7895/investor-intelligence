@@ -104,12 +104,12 @@ describe("flag ON: Top20 (phase A2: cover, five big cards, one list bubble)", ()
     const t = texts(head);
     expect(t).toContain("規則組樣本外回測年化（64 期）");
     expect(t).toContain("+18.4%");
-    expect(t).toContain("MOCK");
+    expect(t).not.toContain("MOCK");   // the code has no MOCK pill: previews are marked by their banner
     expect(t.some(x => x.startsWith("研究範圍：原 B8.2") && x.includes("候選") && x.includes("最新年度申報"))).toBe(true);
     expect(rest.flatMap(c => texts(c)).filter(x => x.includes("樣本外"))).toEqual([]);
     const none = bubblesOf(buildTop20FlexFromViewModel(top20, { ux: { ...ux, oos: undefined } }))[0]!;
-    expect(texts(none)).toContain("—");
-    expect(texts(none).some(x => x.startsWith("尚未提供"))).toBe(true);
+    expect(texts(none)).toContain("規則組回測進行中");   // B4: one grey line, no number, no MOCK
+    expect(texts(none).join("|")).not.toMatch(/MOCK|—|尚未提供/);
   });
 
   it("a big card: header with the merged potential pill, then 模型試算報酬, 營收成長預估, 2Y 年化; no 1Y row; an event row only when an event exists", async () => {
@@ -172,7 +172,7 @@ describe("flag ON: Top20 (phase A2: cover, five big cards, one list bubble)", ()
     const thin = bubblesOf(buildTop20FlexFromViewModel(top20, { ux: { news: ux.news, potential: ux.potential, oos: ux.oos } })).slice(1, 6);
     expect(texts(thin[0]!.body).join("|")).toMatch(/無預估；改列年度營收 YoY \+\d+%（非預估）/);
     const noPot = bubblesOf(buildTop20FlexFromViewModel(top20, { ux: { ...ux, potential: undefined } }))[1]!;
-    expect(texts(noPot.header)).toContain("成長潛力 尚未提供");
+    expect(texts(noPot.header).some(x => x.startsWith("成長潛力"))).toBe(false);   // B4: no receipt, no pill
   });
 
   it("the one chip is the most important event: dilution and bad news before deals, orders and good news; the newest of equals", () => {
@@ -337,7 +337,7 @@ describe("R34 fix round 1", () => {
     const top = (await v342SecLineAnswer(on, { normalized: "Top20", raw: "Top20" } as any)) as any[];
     expect(top.length).toBeLessThanOrEqual(5);
     expect(JSON.stringify(top)).not.toMatch(SCORE);
-    expect(texts(top).join("\n")).toContain("規則組樣本外回測年化");
+    expect(texts(top).join("\n")).toContain("規則組回測進行中");   // no r5 receipt sealed in this world
     expect(top.length).toBeLessThanOrEqual(3);
     expect(texts(top).join("\n")).not.toContain("MOCK");   // nothing synthetic reaches the Worker
     const co = (await v342SecLineAnswer(on, { normalized: "Top20 公司 MU", raw: "Top20 公司 MU" } as any)) as any[];
@@ -383,18 +383,23 @@ describe("R39 fix round 2", () => {
     shard.cards.MU = ux.cards!.MU;
     expect(texts(buildCompanyCardFromViewModel(shard, "MU", { ux })!)).toContain("+12.0%");
   });
-  it("G2: a known 毛利率 has no 「資料源未提供」 under it; a missing one has; G3: an empty potential slot in the list shows 「—」", async () => {
+  it("G2: a known 毛利率 has no reason under it, a missing one names it; B4: no r5 receipt, no potential column", async () => {
     const { top20, ux, shardOf } = await uxWorld();
     const { shard } = await shardOf("MU");
     shard.cards.MU = ux.cards!.MU;
     const t = texts(buildCompanyCardFromViewModel(shard, "MU", { ux })!);
     expect(t).toContain("毛利率");
-    expect(t).not.toContain("資料源未提供");
-    shard.cards.NVDA = ux.cards!.NVDA;
-    expect(texts(buildCompanyCardFromViewModel(shard, "NVDA", { ux: { ...ux, gross: {} } })!)).toContain("資料源未提供");
+    expect(t).toContain("72.0%");
+    expect(t).not.toContain("本輪封存未含");
+    shard.cards.NVDA = structuredClone(ux.cards!.NVDA!);
+    delete (shard.cards.NVDA as any).mx.gm;
+    expect(texts(buildCompanyCardFromViewModel(shard, "NVDA", { ux })!)).toContain("本輪封存未含");   // a seal without the cell
+    (shard.cards.NVDA as any).mx.gm = "NO_GROSS_PROFIT_TTM";
+    expect(texts(buildCompanyCardFromViewModel(shard, "NVDA", { ux })!)).toContain("缺毛利科目");   // the sealed reason in Chinese
+    // B4: without the r5 receipt there is no pill and no potential column in the list
     const list = nodes(buildTop20FlexFromViewModel(top20, { ux: { ...ux, potential: undefined } }), n => n.type === "bubble")[6]!;
-    const slots = nodes(list.body, n => n.type === "box" && n.action?.type === "message").map(r => texts(r).at(-1));
-    expect(slots).toEqual(Array(15).fill("—"));
+    expect(texts(list.body)).not.toContain("潛力");
+    expect(nodes(list.body, n => n.type === "box" && n.action?.type === "message").every(r => !texts(r).includes("—") || texts(r).length <= 6)).toBe(true);
   });
 });
 
@@ -429,6 +434,142 @@ describe("R41 H1: the deep card carries the sealed 12M estimates of its Top20 ro
     expect(withRow).toContain("12M 預估金額｜增速未提供｜趨勢");
     const without = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!);
     expect(without.join("|")).toContain("營收成長預估|—|無預估");
+  });
+});
+
+describe("phase B: real data behind the flag", () => {
+  const PATH = "1633978/000119312526442758/d163169dex991.htm";
+  const sealedWorld = async (extra: Record<string, unknown>) => {
+    const { sealedEnvWithViewModels } = await import("./v345-vm-fixture");
+    const { world351 } = await import("./v352-world");
+    const base = (await world351()).top20;
+    const est: Record<string, unknown> = {}, rowMx: Record<string, unknown> = {};
+    base.rows.forEach((r, i) => { est[r.ticker] = { rev: [3, "USD", 1.2e9, 20 + i], ord: null, px: ["QUOTED", 10] }; rowMx[r.ticker] = { r2: 40 + i }; });
+    return sealedEnvWithViewModels({ extra: { est, rowMx, split: true, ...extra } as any });
+  };
+  const ask = async (env: any, q: string) => { const { v342SecLineAnswer } = await import("../src/v213/v342-sec-growth"); return v342SecLineAnswer({ ...env, V352_UX: "1" } as any, { normalized: q, raw: q } as any) as Promise<any[]>; };
+
+  it("B1: the row's growth is sealed with the estimate; the big card shows the percentage and the amount; a row without it shows the amount only", async () => {
+    const { parseV345Top20ViewModel, sha256Hex } = await import("../src/v213/v345-view-models");
+    const { pinPublicSnapshot } = await import("../src/v213/public-snapshot");
+    const env = await sealedWorld({});
+    const top = await ask(env, "Top20");
+    const t1 = texts(nodes(top, n => n.type === "bubble")[1]!.body);
+    expect(t1).toContain("+20.0%");
+    expect(t1.join("|")).toContain("US$ 1.2B｜趨勢");
+    expect(t1.join("|")).not.toContain("增速未提供");
+    const view = (await pinPublicSnapshot(env)) as any;
+    const raw = JSON.parse(await view.text(["v213:vm:top20:v1"]));
+    raw.rows[0].est.rev = [3, "USD", 1.2e9];   // an older seal: no growth
+    raw.rows[1].est.rev = [3, "USD", 1.2e9, "x"];   // a bad growth: the whole row estimate is dropped, never fatal
+    const vm = parseV345Top20ViewModel(raw, await sha256Hex(await view.text(["v213:top20-report:latest"])), Date.parse("2026-11-27T01:05:00Z"))!;
+    expect(vm.rows[0]!.est!.rev).toEqual([3, "USD", 1.2e9]);
+    expect(vm.rows[1]!.est).toBeUndefined();
+    const same = nodes(await ask(env, "Top20 公司 MU"), n => n.type === "bubble");
+    expect(texts(same[0]!).join("|")).toContain("+20.0%");   // the deep card shows the same growth through the same row
+  });
+
+  it("B3: sealed 8-K items, radar heat and SEC events become tagged events with a date, a source and a link; unknown items and bad rows are dropped", async () => {
+    const { cleanDeep } = await import("../src/v213/v349-deep");
+    const holder: any = { dc: { k8: [["2026-11-20", "4.02", PATH], ["2026-11-18", "2.02", PATH]], hm: ["2026-11-26", 6, 3, 0] } };
+    cleanDeep(holder);
+    expect(Object.keys(holder.dc)).toEqual(["k8", "hm"]);
+    for (const bad of [{ k8: [["2026-11-10", "9.99", PATH]] }, { k8: [["2026-11-20", "constructor", PATH]] }, { hm: ["2026-11-26", 6, 1, 0] }, { hm: ["2026-11-26", 0, 3, 0] }, { hm: ["x", 6, 3, 0] }]) {
+      const h: any = { dc: structuredClone(bad) };
+      cleanDeep(h);
+      expect(h.dc, JSON.stringify(bad)).toBeUndefined();
+    }
+    const h8: any = { dc: { hm: ["2026-11-26", 2, 1, 1] } };   // one source group is enough with an 8-K
+    cleanDeep(h8);
+    expect(h8.dc.hm).toEqual(["2026-11-26", 2, 1, 1]);
+  });
+
+  it("B3: the deep card shows the 8-K item events (利空 for a restatement, 中性 for results), the radar heat as counts only, each with date, source and SEC link; no sentiment is invented", async () => {
+    const { ux, shardOf } = await uxWorld();
+    const { shard } = await shardOf("MU");
+    const card = structuredClone(ux.cards!.MU!) as any;
+    card.dc = { k8: [["2026-11-20", "4.02", PATH], ["2026-11-18", "2.02", PATH], ["2026-11-12", "5.02", PATH]], hm: ["2026-11-26", 6, 3, 1] };
+    shard.cards.MU = card;
+    const msgs = buildCompanyCardFromViewModel(shard, "MU", { ux: { ...ux, news: {} } })!;
+    const rows = nodes(msgs, n => n.type === "box" && n.layout === "horizontal" && n.cornerRadius === "md" && n.backgroundColor !== undefined && n.backgroundColor !== T.soft);
+    expect(rows.length).toBe(4);   // 4.02, 2.02, 5.02 and the heat (the cap is 5)
+    const t = texts(rows).join("\n");
+    for (const s of ["8-K 項目 4.02｜過往財報不可再依賴（重編）", "8-K 項目 2.02｜財報發布", "8-K 項目 5.02｜董事或高管異動", "新聞熱度：6 則、3 個來源（含 8-K）", "新聞雷達（只計數，不含標題）", "SEC 8-K 2026-11-20"]) expect(t, s).toContain(s);
+    const tag = (item: string) => texts(rows.find(r => texts(r).join("").includes(`項目 ${item}`))!)[0];
+    expect(tag("4.02")).toBe("利空");
+    expect(tag("2.02")).toBe("中性");
+    expect(nodes(rows, n => n.action?.type === "uri").every(n => n.action.uri.startsWith("https://www.sec.gov/Archives/edgar/data/"))).toBe(true);
+    expect(nodes(rows, n => n.action?.type === "uri").length).toBe(3);   // every 8-K row links its filing; the heat has no link (a count, not a document)
+    expect(t).not.toMatch(/MOCK|利多/);
+  });
+
+  it("B3: the Top20 card shows one event only when one exists: a sealed restatement beats results; no event, no row", async () => {
+    const { top20 } = await uxWorld();
+    const cards: Record<string, any> = {};
+    const { ux } = await uxWorld();
+    for (const [k, v] of Object.entries(ux.cards!)) cards[k] = structuredClone(v);
+    cards.MU.dc = { k8: [["2026-11-20", "4.02", PATH], ["2026-11-25", "2.02", PATH]] };
+    for (const k of ["SNDK"]) delete cards[k].dc;
+    const big = nodes(buildTop20FlexFromViewModel(top20, { ux: { cards, potential: ux.potential, oos: ux.oos } }), n => n.type === "bubble").slice(1, 6);
+    const mu = texts(big[0]!.body).join("|");
+    expect(mu).toContain("利空");
+    expect(mu).toContain("8-K 項目 4.02");
+    expect(mu).not.toContain("8-K 項目 2.02");
+    expect(nodes(big[1]!.body, n => n.type === "box" && n.layout === "horizontal" && n.cornerRadius === "sm").length).toBe(0);
+  });
+
+  it("B4 both states: a sealed r5 block gives the cover line and the pills (header, list column); without it a grey 「規則組回測進行中」 and no pill, no MOCK", async () => {
+    const withR5 = await sealedWorld({ top20: { r5: { oos: [12.3, 36], pot: { MU: ["高", "加速"], SNDK: ["中", "持平"], AAOI: ["低", "減速"] } } } });
+    const top = await ask(withR5, "Top20");
+    const bubbles = nodes(top, n => n.type === "bubble");
+    const cover = texts(bubbles[0]!);
+    expect(cover).toContain("規則組樣本外回測年化（36 期）");
+    expect(cover).toContain("+12.3%");
+    expect(cover).not.toContain("MOCK");
+    expect(texts(bubbles[1]!.header)).toContain("成長潛力 高・加速");
+    expect(texts(bubbles[2]!.header)).toContain("成長潛力 中・持平");
+    expect(texts(bubbles[3]!.header).some(x => x.startsWith("成長潛力"))).toBe(false);   // a name without a pill: none, not a placeholder
+    const list = texts(bubbles[6]!.body);
+    expect(list).toContain("潛力");
+    expect(list).toContain("低・減速");   // AAOI is rank 6
+    const co = nodes(await ask(withR5, "Top20 公司 MU"), n => n.type === "bubble")[0]!;
+    expect(texts(co.body).join("|")).toContain("高｜加速");   // the deep card reads the same sealed block
+    const without = await sealedWorld({});
+    const t2 = nodes(await ask(without, "Top20"), n => n.type === "bubble");
+    expect(texts(t2[0]!)).toContain("規則組回測進行中");
+    expect(texts(t2[0]!).join("|")).not.toMatch(/規則組樣本外回測年化|MOCK/);
+    expect(t2.flatMap(b => texts(b)).some(x => x.startsWith("成長潛力") || x === "潛力")).toBe(false);
+  });
+
+  it("B4: an invalid r5 block is dropped half by half, never fatal; an out-of-range figure or an unknown level shows nothing", async () => {
+    const { parseV345Top20ViewModel, sha256Hex } = await import("../src/v213/v345-view-models");
+    const { pinPublicSnapshot } = await import("../src/v213/public-snapshot");
+    const env = await sealedWorld({});
+    const view = (await pinPublicSnapshot(env)) as any;
+    const sha = await sha256Hex(await view.text(["v213:top20-report:latest"]));
+    const base = JSON.parse(await view.text(["v213:vm:top20:v1"]));
+    const run = (r5: unknown) => parseV345Top20ViewModel({ ...structuredClone(base), r5 }, sha, Date.parse("2026-11-27T01:05:00Z"))!.r5;
+    expect(run({ oos: [1e9, 36], pot: { MU: ["高", "加速"] } })).toEqual({ pot: { MU: ["高", "加速"] } });
+    expect(run({ oos: [5, 0], pot: { MU: ["極高", "加速"], mu: ["高", "加速"] } })).toBeUndefined();
+    expect(run({ oos: [5.5, 12], extra: 1 })).toEqual({ oos: [5.5, 12] });
+    expect(run("x")).toBeUndefined();
+  });
+});
+
+describe("real-data preview (read-only)", () => {
+  // V352_REAL_SEAL = a local sealed snapshot directory (v213_vm_top20_v1.json, v213_vm_company_v1.json, deep.json), V352_REAL_PREVIEWS = the output directory. Read only, offline.
+  it.runIf(!!process.env.V352_REAL_SEAL && !!process.env.V352_REAL_PREVIEWS)("renders the Top20 and two deep cards from a real sealed snapshot the way the Worker does (no joined cards, no overrides)", async () => {
+    const dir = resolve(process.env.V352_REAL_SEAL!), out = resolve(process.env.V352_REAL_PREVIEWS!);
+    const rd = (f: string) => JSON.parse(readFileSync(resolve(dir, f), "utf-8"));
+    const vm = rd("v213_vm_top20_v1.json"), company = rd("v213_vm_company_v1.json"), deep = rd("deep.json");
+    mkdirSync(out, { recursive: true });
+    const { uxFromVm } = await import("../src/v213/v352-ux");
+    const put = (name: string, msgs: unknown) => writeFileSync(resolve(out, `${name}.json`), JSON.stringify(msgs) + "\n", "utf-8");
+    put("top20", buildTop20FlexFromViewModel(vm, { ux: {} }));   // the Worker passes ux = {}
+    for (const t of [vm.rows[0].ticker, vm.rows[1].ticker]) {
+      company.cards[t].dc = company.cards[t].dc ?? deep[t];
+      put(`company-${t}`, buildCompanyCardFromViewModel(company, t, { ux: uxFromVm(vm), row: vm.rows.find((r: any) => r.ticker === t) }));
+    }
   });
 });
 

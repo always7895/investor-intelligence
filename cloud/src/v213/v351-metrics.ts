@@ -6,24 +6,27 @@
 import { LINE_THEME as T, labelValue, pillRows, sectionHead, signColor, statLine, uiText } from "./line-theme";
 
 export const MX_KEYS = ["roic", "roe", "dr", "nde", "fcf", "fm", "rc", "r2", "pc"] as const;
+/** v3.5.2: sealed and validated like the others, but only the flag-ON deep card prints it (the v3.5.1 card lists MX_KEYS only). */
+export const MX_EXTRA = ["gm"] as const;
+export type MxExtraKey = typeof MX_EXTRA[number];
 export type MxKey = typeof MX_KEYS[number];
 export type MxCardCell = [number, string, string] | string;
 export type MxRowCell = number | string;
-export type V351CardMetrics = Partial<Record<MxKey, MxCardCell>>;
+export type V351CardMetrics = Partial<Record<MxKey | MxExtraKey, MxCardCell>>;
 export type V351RowMetrics = Partial<Record<MxKey, MxRowCell>>;
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const REASON = /^[A-Z][A-Z0-9_]{2,39}$/;
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const isDay = (v: unknown): v is string => typeof v === "string" && DAY.test(v) && new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
-const LIMIT: Record<MxKey, number> = { roic: 1e6, roe: 1e6, dr: 1e6, nde: 1e4, fcf: 1e14, fm: 1e6, rc: 1e6, r2: 1e6, pc: 1e6 };
-const okNum = (key: MxKey, v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < LIMIT[key];
+const LIMIT: Record<MxKey | MxExtraKey, number> = { roic: 1e6, roe: 1e6, dr: 1e6, nde: 1e4, fcf: 1e14, fm: 1e6, rc: 1e6, r2: 1e6, pc: 1e6, gm: 1e3 };
+const okNum = (key: MxKey | MxExtraKey, v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < LIMIT[key];
 const okReason = (v: unknown): v is string => typeof v === "string" && REASON.test(v);
 
-function clean(holder: { mx?: unknown }, cell: (key: MxKey, v: unknown) => boolean): void {
+function clean(holder: { mx?: unknown }, cell: (key: MxKey | MxExtraKey, v: unknown) => boolean): void {
   if (holder.mx === undefined) return;
   if (!isObj(holder.mx)) { delete holder.mx; return; }
-  for (const key of Object.keys(holder.mx)) if (!(MX_KEYS as readonly string[]).includes(key) || !cell(key as MxKey, holder.mx[key])) delete holder.mx[key];
+  for (const key of Object.keys(holder.mx)) if (!([...MX_KEYS, ...MX_EXTRA] as readonly string[]).includes(key) || !cell(key as MxKey, holder.mx[key])) delete holder.mx[key];
   if (Object.keys(holder.mx).length === 0) delete holder.mx;
 }
 export const cleanCardMx = (card: { mx?: unknown }) => clean(card, (k, v) => okReason(v) || (Array.isArray(v) && v.length === 3 && okNum(k, v[0]) && isDay(v[1]) && isDay(v[2])));
@@ -34,7 +37,7 @@ const REASON_ZH: Record<string, string> = {
   NO_EQUITY: "缺股東權益", INVESTED_CAPITAL_NONPOSITIVE: "投入資本不為正", EQUITY_NONPOSITIVE: "股東權益不為正", NO_NET_INCOME_TTM: "缺近四季淨利",
   NO_LIABILITIES: "缺負債科目", ASSETS_NONPOSITIVE: "資產不為正", NO_DA_TTM: "缺折舊攤銷", EBITDA_NONPOSITIVE: "EBITDA 不為正", NO_CFO_TTM: "缺營業現金流",
   NO_CAPEX_TAG: "缺資本支出科目", TTM_PERIOD_MISMATCH: "各組成項目的期間不同期", NO_REVENUE_TTM: "缺近四季營收", REVENUE_HISTORY_UNDER_2Y: "營收歷史不足兩年", REVENUE_FY_STALE: "最近一個完整會計年度已過舊", REVENUE_NONPOSITIVE: "營收不為正",
-  NO_PRICE_ROW: "無股價資料", NO_QUOTE: "無報價", PRICE_HISTORY_UNDER_2Y: "股價歷史不足兩年",
+  NO_PRICE_ROW: "無股價資料", NO_GROSS_PROFIT_TTM: "缺毛利科目", NO_QUOTE: "無報價", PRICE_HISTORY_UNDER_2Y: "股價歷史不足兩年",
   DISTRIBUTION_IN_WINDOW: "兩年內有配發，年化報酬未還原", TWO_YEAR_RETURN_BELOW_MINUS_100: "兩年跌幅達 100%", NO_PREPAYMENTS: "無預收款科目", METRIC_ERROR: "計算失敗",
 };
 /** The reason as Chinese text; an unknown code prints a generic phrase, never the code. */

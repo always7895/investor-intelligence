@@ -7,6 +7,7 @@ silently blank. Formulas (all TTM = latest fiscal year + current YTD - prior-yea
   roe  = net income / equity            dr  = Liabilities / Assets (else Assets - equity)        nde = (debt - cash) / EBITDA, EBITDA = operating income + D&A
   fcf  = CFO - CapEx                    fm  = fcf / revenue                                      rc  = 2-year revenue CAGR (fiscal years)
   r2   = 2-year annualised price return (T05 cagr_2y)                                            pc  = prepayments (contract liability + deposits) / revenue
+  gm   = gross profit / revenue (both TTM, ending on the same period within a week)
 shortcut: a filer without any debt or cash tag is treated as debt-free / cash-free (a custom-tag debt is not seen); upgrade when a case shows up.
 """
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Any
 FORMS = frozenset({"10-K", "10-K/A", "10-Q", "10-Q/A", "20-F", "20-F/A", "40-F", "40-F/A"})
 TAGS = {
     "rev": ("RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax", "Revenues", "SalesRevenueNet", "SalesRevenueGoodsNet"),
-    "oi": ("OperatingIncomeLoss",),
+    "oi": ("OperatingIncomeLoss",), "gp": ("GrossProfit",),
     "pre": ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
             "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"),
     "tax": ("IncomeTaxExpenseBenefit",), "ni": ("NetIncomeLoss", "ProfitLoss"),
@@ -31,7 +32,7 @@ TAGS = {
     "cash": ("CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"),
     "debt_cur": ("DebtCurrent", "LongTermDebtCurrent"), "debt_lt": ("LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations"), "debt_tot": ("LongTermDebt", "DebtInstrumentCarryingAmount", "DebtAndCapitalLeaseObligations"),
 }
-KEYS = ("roic", "roe", "dr", "nde", "fcf", "fm", "rc", "r2", "pc")
+KEYS = ("roic", "roe", "dr", "nde", "fcf", "fm", "rc", "r2", "pc", "gm")   # gm (v3.5.2): gross margin, GrossProfit / Revenues TTM
 TAX_CAP, TAX_DEFAULT, STALE_DAYS = 0.40, 0.21, 400
 TTM_SAME_PERIOD_DAYS = 7   # ends of the TTMs combined in one metric may differ by this much (R31 G3)
 TTM_ALIGN_DAYS = 100   # a TTM must end within this many days of the balance date it is divided by (R30 F4)
@@ -135,7 +136,7 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
     day, filed = top["end"], str(top.get("filed"))
     if (today - _day(day)).days > STALE_DAYS:
         return _all("FACTS_STALE", out["r2"])
-    ttm = {k: _ttm_of(facts, k, day) for k in ("rev", "oi", "pre", "tax", "ni", "da", "cfo", "capex")}
+    ttm = {k: _ttm_of(facts, k, day) for k in ("rev", "oi", "gp", "pre", "tax", "ni", "da", "cfo", "capex")}
     val = lambda k: None if ttm[k] is None else ttm[k][0]  # noqa: E731
     eq, cash = _at(facts, "eq", day), _at(facts, "cash", day) or 0.0
     lt = _at(facts, "debt_lt", day)
@@ -175,6 +176,8 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
     out["rc"] = ("REVENUE_FY_STALE" if pairs else "REVENUE_HISTORY_UNDER_2Y") if pair is None else "REVENUE_NONPOSITIVE" if pair[0]["val"] <= 0 or pair[1]["val"] <= 0 \
         else [round(((pair[0]["val"] / pair[1]["val"]) ** 0.5 - 1) * 100, 1), pair[0]["end"], str(pair[0].get("filed"))]
     out["pc"] = "NO_PREPAYMENTS" if not prepay else "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if not _same(prepay["as_of"], ttm["rev"][1]) else [round(prepay["amount"] / rev * 100, 1), prepay["as_of"], filed]
+    out["gm"] = ("NO_GROSS_PROFIT_TTM" if val("gp") is None else "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if not _same(ttm["gp"][1], ttm["rev"][1])
+                 else ref(round(val("gp") / rev * 100, 1), ttm["gp"][1], ttm["gp"][2]))
     return {k: out[k] for k in KEYS}
 
 

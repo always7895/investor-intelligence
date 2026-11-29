@@ -1,0 +1,40 @@
+{
+ "schema": "v352-8k-items-v1",
+ "note": "8-K item -> tag and Chinese label. A tag is the structural meaning of the item (a termination, impairment, listing notice or restatement is bad news; a results release, an agreement and an officer change are neutral until a figure says more); nothing is inferred from the text.",
+ "window_days": 45,
+ "max_per_name": 3,
+ "items": {
+  "1.01": {
+   "tag": "中性",
+   "zh": "簽訂重大協議"
+  },
+  "1.02": {
+   "tag": "利空",
+   "zh": "重大協議終止"
+  },
+  "2.02": {
+   "tag": "中性",
+   "zh": "財報發布"
+  },
+  "2.05": {
+   "tag": "利空",
+   "zh": "重組或離職成本"
+  },
+  "2.06": {
+   "tag": "利空",
+   "zh": "重大減損"
+  },
+  "3.01": {
+   "tag": "利空",
+   "zh": "未達上市標準通知"
+  },
+  "4.02": {
+   "tag": "利空",
+   "zh": "過往財報不可再依賴（重編）"
+  },
+  "5.02": {
+   "tag": "中性",
+   "zh": "董事或高管異動"
+  }
+ }
+}

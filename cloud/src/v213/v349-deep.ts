@@ -3,6 +3,7 @@
  * Every line states its own date and, for SEC documents, links the filing; a key that fails validation is dropped on its own (never fatal), and
  * a card without a key says nothing about it. A v3.4.8 Worker ignores `dc`; this reader ignores any key it does not know.
  */
+import K8_CONFIG from "../../../config/v352-8k-items-v1.json";
 import { BASIS_ZH } from "./covered-call";
 import { LINE_THEME as T, footnote, labelValue, sectionHead, uiText } from "./line-theme";
 
@@ -27,7 +28,13 @@ export interface V349Deep {
   /** [filed, the company's own sentence, amount USD | null, customer | null, EDGAR path]: 8-K Item 1.01 / 7.01 / 8.01 and Ex.99 excerpts about an order, supply agreement, backlog or award. */
   on?: Array<[string, string, number | null, string | null, string]>;
   op?: V349Options;
+  /** v3.5.2: [filed, 8-K item code of config/v352-8k-items-v1.json, EDGAR path] (max 3), newest first. */
+  k8?: Array<[string, string, string]>;
+  /** v3.5.2: the news radar's gated heat [last seen day, mentions, source groups, 8-K 0/1]: counts and a date only, never a headline. */
+  hm?: [string, number, number, 0 | 1];
 }
+/** The 8-K item table (item -> tag and Chinese label), shared with the sealer. */
+export const K8_ITEMS: Readonly<Record<string, { tag: "利多" | "利空" | "中性"; zh: string }>> = K8_CONFIG.items as never;
 /** Option summary: a US name has w (weekly) and m (monthly) as ["ok", expiry, dte, IV | null, delta | null, delta basis | null] or ["no", reason]; a non-US name has
  * r = [jurisdiction, provider id | null, rights status, sealed read failure | null] from the options rights matrix. */
 export type V349Cycle = ["ok", string, number, number | null, number | null, string | null] | ["no", string];
@@ -68,6 +75,9 @@ const valid: Record<string, (v: unknown) => boolean> = {
   on: v => arr(v, 1, 2) && v.every(e => arr(e, 5, 5) && isDay(e[0]) && txt(e[1], 260) && posOrNull(e[2]) && (e[3] === null || txt(e[3], 60))
     && (e[2] !== null || e[3] !== null) && typeof e[4] === "string" && SEC_PATH.test(e[4])),
   ma: v => arr(v, 1, 2) && v.every(e => arr(e, 3, 3) && typeof e[0] === "string" && MA_FORMS.has(e[0]) && isDay(e[1]) && typeof e[2] === "string" && SEC_PATH.test(e[2])),
+  k8: v => arr(v, 1, 3) && v.every(e => arr(e, 3, 3) && isDay(e[0]) && typeof e[1] === "string" && Object.hasOwn(K8_ITEMS, e[1]) && typeof e[2] === "string" && SEC_PATH.test(e[2])),
+  hm: v => arr(v, 4, 4) && isDay(v[0]) && Number.isSafeInteger(v[1]) && (v[1] as number) >= 1 && (v[1] as number) <= 1e6 && Number.isSafeInteger(v[2]) && (v[2] as number) >= 1
+    && (v[2] as number) <= 20 && (v[3] === 0 || v[3] === 1) && (v[3] === 1 || (v[2] as number) >= 2),   // the radar gate: an 8-K or at least two independent source groups
   ca: v => arr(v, 5, 5) && txt(v[0], 20) && txt(v[1], 20) && (v[2] === null || txt(v[2], 40)) && txt(v[3], 15) && path(v[4]),
 };
 

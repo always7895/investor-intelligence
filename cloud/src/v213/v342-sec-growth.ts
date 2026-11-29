@@ -11,7 +11,7 @@ import { buildV342CompanyMessages } from "./v342-company-card";
 import { v342OptionCardFor, v342OptionNotCoveredMessage, v342OriginalOptionsSourceStatus } from "./v342-options-legacy";
 import { V342_COMPANY_USAGE_TEXT, V342_HELP_TEXT, V342_RICH_MENU_ACTIONS, buildV342MenuMessages, buildV342SystemStatusMessages } from "./v342-menu";
 import { buildV342Top20FlexMessages } from "./v342-top20-card";
-import { V352_COMPANY_USAGE_TEXT } from "./v352-ux";
+import { uxFromVm, V352_COMPANY_USAGE_TEXT } from "./v352-ux";
 import { loadV342MacroSnapshot, v342MacroLineAnswer } from "./v342-macro";
 import {
   buildCompanyCardFromViewModel, buildTop20FlexFromViewModel,
@@ -278,9 +278,9 @@ const uxOn=(env:Env)=>env.V352_UX==="1";
 const uxOf=(env:Env)=>uxOn(env)?{}:undefined;
 /** V352_UX only: the sealed Top20 row of a ticker, so its company card shows the same 12M estimates as its Top20 card (flag OFF reads nothing extra). */
 async function uxRowFor(env:Env,view:PublicSnapshotView,ticker:string){
- if(!uxOn(env))return undefined;
+ if(!uxOn(env))return {ux:undefined,row:undefined};
  const vm=await loadSealedTop20ViewModel(view,Date.now()).catch(()=>null);
- return vm?.rows.find(r=>r.ticker===ticker);
+ return {ux:vm?uxFromVm(vm):{},row:vm?.rows.find(r=>r.ticker===ticker)};   // the same sealed Top20 gives the row's estimates and the r5 cover / potential (B4)
 }
 /** v3.4.8 T13: a typed symbol, cashtag or company word of the reviewed non-US lookup: the sealed card when the name is covered, else its identity text. */
 async function v342LookupAnswer(view:PublicSnapshotView,token:string,now:number):Promise<LineOutboundMessage[]|null>{
@@ -300,7 +300,7 @@ async function v342BareTickerAnswer(env:Env,ticker:string,typed:string):Promise<
  let options:LineOutboundMessage[]|null=null;
  try{options=await v342OptionCardFor(env,ticker);}catch{options=null;}
  if(vmHit){
-  const company=buildCompanyCardFromViewModel(vmHit.shard,ticker,{hasOptionCard:options!=null,ux:uxOf(env),row:await uxRowFor(env,view,ticker)});
+  const company=buildCompanyCardFromViewModel(vmHit.shard,ticker,{hasOptionCard:options!=null,...await uxRowFor(env,view,ticker)});
   let notCovered:LineOutboundMessage|null=null;
   if(!options){try{notCovered=await v342OptionNotCoveredMessage(env,ticker);}catch{notCovered=null;}}
   const messages=[...(company??[]),...(options??[]),...(notCovered?[notCovered]:[])];
@@ -367,7 +367,7 @@ export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineO
   const vmHit=await loadSealedCompanyViewModelFor(view,action.ticker!,Date.now()).catch(()=>null);
   if(vmHit){
    const options=await v342OptionCardFor(env,action.ticker!).catch(()=>null);
-   const built=buildCompanyCardFromViewModel(vmHit.shard,action.ticker!,{hasOptionCard:options!=null,ux:uxOf(env),row:await uxRowFor(env,view,action.ticker!)});
+   const built=buildCompanyCardFromViewModel(vmHit.shard,action.ticker!,{hasOptionCard:options!=null,...await uxRowFor(env,view,action.ticker!)});
    if(built)return built;
   }
   const looked=await v342LookupAnswer(view,action.ticker!,Date.now());

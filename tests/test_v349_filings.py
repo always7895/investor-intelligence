@@ -338,7 +338,7 @@ class OrderNews(unittest.TestCase):
         docs = self.docs()
         rec = t12.company_record(self.rows(), 5, TODAY, lambda url: docs[url].encode(), None, None, "Micron Technology Inc")
         self.assertEqual((len(rec["on"]), rec["nx"]), (2, ["000000000126000050", "000000000126000052"]))
-        quiet = t12.company_record(recent([("8-K", "2026-11-20", "0000000001-26-000060", "k.htm", "2.02")]), 5, TODAY, None)
+        quiet = t12.company_record(recent([("8-K", "2026-11-20", "0000000001-26-000060", "k.htm", "9.01")]), 5, TODAY, None)   # 9.01 (exhibits) is no classified item
         self.assertEqual(quiet, {})
 
 
