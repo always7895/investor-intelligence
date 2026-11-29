@@ -126,6 +126,25 @@ class Formulas(unittest.TestCase):
         # the current tag still wins and a TTM two weeks off the balance date is accepted
         self.assertEqual(m.compute(facts(flows(), STOCKS), None, TODAY)["fm"][0], round(280 / 1640 * 100, 1))
 
+    def test_metrics_that_combine_ttms_need_the_same_period_end(self):
+        # R31 G3: after a tag switch CapEx stops at Q2 while CFO runs to Q3; both are inside 100 days of the balance date, but they are not one period
+        q2 = {("2025-01-01", "2025-12-31"): 150.0, ("2026-01-01", "2026-06-30"): 80.0, ("2025-01-01", "2025-06-30"): 60.0}
+        got = m.compute(facts(flows(PaymentsToAcquirePropertyPlantAndEquipment=q2), STOCKS), None, TODAY)
+        self.assertEqual((got["fcf"], got["fm"]), ("TTM_PERIOD_MISMATCH", "TTM_PERIOD_MISMATCH"))
+        # revenue to Q2 against CFO / CapEx to Q3: FCF stands, the margin does not
+        rev_q2 = {("2023-01-01", "2023-12-31"): 1000.0, ("2025-01-01", "2025-12-31"): 1440.0, ("2026-01-01", "2026-06-30"): 700.0, ("2025-01-01", "2025-06-30"): 600.0}
+        got = m.compute(facts(flows(**{REV: rev_q2}), STOCKS), None, TODAY, {"amount": 164.0, "as_of": "2026-09-30", "deposits": 0})
+        self.assertEqual((got["fcf"][0], got["fm"], got["pc"]), (280, "TTM_PERIOD_MISMATCH", "TTM_PERIOD_MISMATCH"))
+        # operating income to Q2 against the balance sheet of Q3: NOPAT and capital are not one period; D&A to Q3 against it neither
+        oi_q2 = {("2025-01-01", "2025-12-31"): 300.0, ("2026-01-01", "2026-06-30"): 150.0, ("2025-01-01", "2025-06-30"): 100.0}
+        got = m.compute(facts(flows(OperatingIncomeLoss=oi_q2), STOCKS), None, TODAY)
+        self.assertEqual((got["roic"], got["nde"]), ("TTM_PERIOD_MISMATCH", "TTM_PERIOD_MISMATCH"))
+        ni_q2 = {("2025-01-01", "2025-12-31"): 224.0, ("2026-01-01", "2026-06-30"): 100.0, ("2025-01-01", "2025-06-30"): 80.0}
+        self.assertEqual(m.compute(facts(flows(NetIncomeLoss=ni_q2), STOCKS), None, TODAY)["roe"], "TTM_PERIOD_MISMATCH")
+        # the same end within a week is one period (a 52/53-week year end next to a calendar balance date)
+        near = {("2025-01-01", "2025-12-31"): 150.0, ("2026-01-01", "2026-09-27"): 120.0, ("2025-01-01", "2025-09-27"): 100.0}
+        self.assertEqual(m.compute(facts(flows(PaymentsToAcquirePropertyPlantAndEquipment=near), STOCKS), None, TODAY)["fcf"][0], 280)
+
     def test_two_year_price_return_comes_from_the_price_cache(self):
         row = {"price_state": "QUOTED", "cagr_2y": 0.5736, "asof": "2026-11-27", "long_term_basis": "TWO_YEAR"}
         self.assertEqual(m.compute(None, row, TODAY)["r2"], [57.4, "2026-11-27", "2026-11-27"])

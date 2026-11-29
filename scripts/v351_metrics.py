@@ -33,6 +33,7 @@ TAGS = {
 }
 KEYS = ("roic", "roe", "dr", "nde", "fcf", "fm", "rc", "r2", "pc")
 TAX_CAP, TAX_DEFAULT, STALE_DAYS = 0.40, 0.21, 400
+TTM_SAME_PERIOD_DAYS = 7   # ends of the TTMs combined in one metric may differ by this much (R31 G3)
 TTM_ALIGN_DAYS = 100   # a TTM must end within this many days of the balance date it is divided by (R30 F4)
 
 
@@ -107,6 +108,11 @@ def _r2_reason(px: dict[str, Any]) -> str:
     return "TWO_YEAR_RETURN_BELOW_MINUS_100" if isinstance(ret, (int, float)) and ret <= -1.0 else "PRICE_HISTORY_UNDER_2Y"
 
 
+def _same(*ends: str) -> bool:
+    days = [_day(e) for e in ends]
+    return (max(days) - min(days)).days <= TTM_SAME_PERIOD_DAYS
+
+
 def _all(reason: str, r2: Any) -> dict[str, Any]:
     return {k: r2 if k == "r2" else reason for k in KEYS}
 
@@ -137,16 +143,19 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
     ref = lambda v, d=day, f=filed: [v, d, f]  # noqa: E731
 
     oi, rev = val("oi"), val("rev")
+    mismatch = "TTM_PERIOD_MISMATCH"   # R31 G3: every TTM combined in one metric ends on the same period (within a week), else a named reason
     if oi is None:
         out["roic"] = out["nde"] = "NO_OPERATING_INCOME_TTM"
     else:
         pre, tax = val("pre"), val("tax")
-        rate = min(max(tax / pre, 0.0), TAX_CAP) if pre and pre > 0 and tax is not None else TAX_DEFAULT
+        rate_ok = pre and pre > 0 and tax is not None and _same(ttm["oi"][1], ttm["pre"][1], ttm["tax"][1])
+        rate = min(max(tax / pre, 0.0), TAX_CAP) if rate_ok else TAX_DEFAULT
         ic = None if eq is None else debt + eq - cash
-        out["roic"] = "NO_EQUITY" if ic is None else "INVESTED_CAPITAL_NONPOSITIVE" if ic <= 0 else ref(round(oi * (1 - rate) / ic * 100, 1))
+        out["roic"] = "NO_EQUITY" if ic is None else mismatch if not _same(ttm["oi"][1], day) else "INVESTED_CAPITAL_NONPOSITIVE" if ic <= 0 else ref(round(oi * (1 - rate) / ic * 100, 1))
         ebitda = None if val("da") is None else oi + val("da")
-        out["nde"] = "NO_DA_TTM" if ebitda is None else "EBITDA_NONPOSITIVE" if ebitda <= 0 else ref(round((debt - cash) / ebitda, 2))
-    out["roe"] = "NO_NET_INCOME_TTM" if val("ni") is None else "NO_EQUITY" if eq is None else "EQUITY_NONPOSITIVE" if eq <= 0 else ref(round(val("ni") / eq * 100, 1))
+        out["nde"] = "NO_DA_TTM" if ebitda is None else mismatch if not _same(ttm["oi"][1], ttm["da"][1], day) else "EBITDA_NONPOSITIVE" if ebitda <= 0 else ref(round((debt - cash) / ebitda, 2))
+    out["roe"] = ("NO_NET_INCOME_TTM" if val("ni") is None else "NO_EQUITY" if eq is None else mismatch if not _same(ttm["ni"][1], day)
+                  else "EQUITY_NONPOSITIVE" if eq <= 0 else ref(round(val("ni") / eq * 100, 1)))
     liab = _at(facts, "liab", day)
     equity_all = _at(facts, "eq_nci", day)   # R30 F6: the fallback must not count the noncontrolling interest as a liability
     liab = liab if liab is not None else (None if eq is None else top["val"] - (equity_all if equity_all is not None else eq))
@@ -155,15 +164,17 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
         out["fcf"] = out["fm"] = "NO_CFO_TTM"
     elif val("capex") is None:
         out["fcf"] = out["fm"] = "NO_CAPEX_TAG"   # missing CapEx is never read as zero: the FCF would be overstated
+    elif not _same(ttm["cfo"][1], ttm["capex"][1]):
+        out["fcf"] = out["fm"] = mismatch
     else:
         f = val("cfo") - val("capex")
         out["fcf"] = ref(round(f), ttm["cfo"][1], ttm["cfo"][2])
-        out["fm"] = "NO_REVENUE_TTM" if not rev or rev <= 0 else ref(round(f / rev * 100, 1), ttm["cfo"][1], ttm["cfo"][2])
+        out["fm"] = "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if not _same(ttm["cfo"][1], ttm["rev"][1]) else ref(round(f / rev * 100, 1), ttm["cfo"][1], ttm["cfo"][2])
     pairs = [p for rows in _cands(facts, "rev", True) if (p := _fy_pair(rows)) is not None]
     pair = next((p for p in pairs if (today - _day(p[0]["end"])).days <= STALE_DAYS), None)
     out["rc"] = ("REVENUE_FY_STALE" if pairs else "REVENUE_HISTORY_UNDER_2Y") if pair is None else "REVENUE_NONPOSITIVE" if pair[0]["val"] <= 0 or pair[1]["val"] <= 0 \
         else [round(((pair[0]["val"] / pair[1]["val"]) ** 0.5 - 1) * 100, 1), pair[0]["end"], str(pair[0].get("filed"))]
-    out["pc"] = "NO_PREPAYMENTS" if not prepay else "NO_REVENUE_TTM" if not rev or rev <= 0 else [round(prepay["amount"] / rev * 100, 1), prepay["as_of"], filed]
+    out["pc"] = "NO_PREPAYMENTS" if not prepay else "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if not _same(prepay["as_of"], ttm["rev"][1]) else [round(prepay["amount"] / rev * 100, 1), prepay["as_of"], filed]
     return {k: out[k] for k in KEYS}
 
 
