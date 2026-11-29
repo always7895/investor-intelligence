@@ -19,5 +19,53 @@
  "FreeText": {
   "bytes": 121,
   "sha256": "af2c6156c88e87fb6d66d7484b18a679799d741d38c3e5e35efcf037e480ea34"
+ },
+ "TextTop20": {
+  "bytes": 2341,
+  "sha256": "7ecff48d7c1564e8c6d3a10b9bb5eb0ef3de454a94390a205c4eacaa94ae5d42"
+ },
+ "TextCompany": {
+  "bytes": 734,
+  "sha256": "b00a3db6db07ce14846c2560f33320d4dcede22a81f3006348ee001f74d1540f"
+ },
+ "TextCompanyUnknown": {
+  "bytes": 113,
+  "sha256": "2df768619b444f12084c73b9096fd5247da21974d5d3c0c72b2f716790d8b8f5"
+ },
+ "CompanyUsage": {
+  "bytes": 212,
+  "sha256": "dac76b65cc4d695c2c8d4336bb818029225385165d068abd45080c99c1a1092a"
+ },
+ "WorkerTop20": {
+  "bytes": 145211,
+  "sha256": "312c107980104b39fbb14a75fd28977d40dc1e79ff713158767899c00a213124"
+ },
+ "WorkerTop20_0": {
+  "bytes": 145211,
+  "sha256": "312c107980104b39fbb14a75fd28977d40dc1e79ff713158767899c00a213124"
+ },
+ "WorkerTop20Text": {
+  "bytes": 2341,
+  "sha256": "7ecff48d7c1564e8c6d3a10b9bb5eb0ef3de454a94390a205c4eacaa94ae5d42"
+ },
+ "WorkerTop20Text_0": {
+  "bytes": 2341,
+  "sha256": "7ecff48d7c1564e8c6d3a10b9bb5eb0ef3de454a94390a205c4eacaa94ae5d42"
+ },
+ "WorkerCompany": {
+  "bytes": 9274,
+  "sha256": "becea2af2cb7323cb61e2facc278d6b3a8cdc7ec6c65810b4064dca40431a4a5"
+ },
+ "WorkerCompany_0": {
+  "bytes": 9274,
+  "sha256": "becea2af2cb7323cb61e2facc278d6b3a8cdc7ec6c65810b4064dca40431a4a5"
+ },
+ "WorkerBare": {
+  "bytes": 9274,
+  "sha256": "becea2af2cb7323cb61e2facc278d6b3a8cdc7ec6c65810b4064dca40431a4a5"
+ },
+ "WorkerBare_0": {
+  "bytes": 9274,
+  "sha256": "becea2af2cb7323cb61e2facc278d6b3a8cdc7ec6c65810b4064dca40431a4a5"
  }
 }

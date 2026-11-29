@@ -70,6 +70,11 @@ def px(v, table=GAP_PX):
     return v if isinstance(v, str) and (v.endswith("px") or v.endswith("%")) else None
 
 
+def style_attr(css: list[str]) -> str:
+    """The style attribute value: every interpolated colour or size is escaped, so a crafted value cannot leave the attribute."""
+    return html.escape(";".join(css), quote=True)
+
+
 class Ctx:
     def __init__(self):
         self.warnings: list[str] = []
@@ -151,7 +156,7 @@ def render_box(n: dict, parent_layout: str, gap: str | None, first: bool, ctx: C
     kids = n.get("contents") or []
     body = "".join(render(k, layout, inner_gap, i == 0, ctx) for i, k in enumerate(kids))
     cls = {"vertical": "v", "horizontal": "h", "baseline": "b"}.get(layout, "v")
-    return f'<div class="fx {cls}" style="{";".join(css)}">{body}</div>'
+    return f'<div class="fx {cls}" style="{style_attr(css)}">{body}</div>'
 
 
 def font_px(size) -> str | None:
@@ -170,7 +175,7 @@ def span_html(s: dict) -> str:
         css.append(f"text-decoration:{s['decoration']}")
     if s.get("style") == "italic":
         css.append("font-style:italic")
-    return f'<span style="{";".join(css)}">{esc(s.get("text", ""))}</span>'
+    return f'<span style="{style_attr(css)}">{esc(s.get("text", ""))}</span>'
 
 
 def render_text(n: dict, parent_layout: str, gap: str | None, first: bool, ctx: Ctx) -> str:
@@ -196,7 +201,7 @@ def render_text(n: dict, parent_layout: str, gap: str | None, first: bool, ctx: 
         inner = "".join(span_html(x) for x in n["contents"] if x.get("type") == "span")   # LINE ignores `text` when spans exist
     else:
         inner = esc(n.get("text", ""))
-    return f'<div class="{cls}" style="{";".join(css)}">{inner}</div>'
+    return f'<div class="{cls}" style="{style_attr(css)}">{inner}</div>'
 
 
 def render_button(n: dict, parent_layout: str, gap: str | None, first: bool, ctx: Ctx) -> str:
@@ -212,7 +217,7 @@ def render_button(n: dict, parent_layout: str, gap: str | None, first: bool, ctx
     else:
         css += ["background:transparent", f"color:{color or '#42659A'}"]
     label = (n.get("action") or {}).get("label", "")
-    return f'<div class="btn" style="{";".join(css)}" title="{esc(json.dumps(n.get("action", {}), ensure_ascii=False))}">{esc(label)}</div>'
+    return f'<div class="btn" style="{style_attr(css)}" title="{esc(json.dumps(n.get("action", {}), ensure_ascii=False))}">{esc(label)}</div>'
 
 
 def render(n, parent_layout: str, gap: str | None, first: bool, ctx: Ctx) -> str:
@@ -227,9 +232,9 @@ def render(n, parent_layout: str, gap: str | None, first: bool, ctx: Ctx) -> str
         css.append("flex:0 0 auto")
         css.append(f"background:{n.get('color', '#B7B7B7')}")
         css.append("width:1px;align-self:stretch" if parent_layout in ("horizontal", "baseline") else "height:1px;align-self:stretch")
-        return f'<div class="sep" style="{";".join(css)}"></div>'
+        return f'<div class="sep" style="{style_attr(css)}"></div>'
     if t == "filler":
-        return f'<div style="{";".join(box_style(n, parent_layout, gap, first))}"></div>'
+        return f'<div style="{style_attr(box_style(n, parent_layout, gap, first))}"></div>'
     if t == "button":
         return render_button(n, parent_layout, gap, first, ctx)
     if t in ("image", "icon", "video"):
@@ -239,7 +244,7 @@ def render(n, parent_layout: str, gap: str | None, first: bool, ctx: Ctx) -> str
             css += ["width:100%", f"aspect-ratio:{ratio[0]}/{ratio[-1]}"]
         else:
             css += [f"width:{SIZE_PX.get(n.get('size', 'md'), 16)}px", f"height:{SIZE_PX.get(n.get('size', 'md'), 16)}px", "border-radius:50%"]
-        return f'<div class="ph" style="{";".join(css)}">{t}</div>'
+        return f'<div class="ph" style="{style_attr(css)}">{t}</div>'
     ctx.warn(f"unsupported component type {t!r}")
     return f'<div class="bad">unsupported: {esc(t)}</div>'
 
@@ -259,11 +264,11 @@ def render_bubble(b: dict, ctx: Ctx, size_hint: str | None = None) -> str:
         wrapper_css = [f"background:{st['backgroundColor']}"] if st.get("backgroundColor") else []
         sep = ""
         if parts and (styles.get(part) or {}).get("separator"):
-            sep = f'<div style="height:1px;background:{(styles.get(part) or {}).get("separatorColor", "#B7B7B7")}"></div>'
+            sep = f'<div style="height:1px;background:{esc((styles.get(part) or {}).get("separatorColor", "#B7B7B7"))}"></div>'
         if part == "hero":
             parts.append(f'<div class="sec">{render(node, "vertical", None, True, ctx)}</div>')
         else:
-            parts.append(f'{sep}<div class="sec" style="{";".join(wrapper_css)}">{render(node, "vertical", None, True, ctx)}</div>')
+            parts.append(f'{sep}<div class="sec" style="{style_attr(wrapper_css)}">{render(node, "vertical", None, True, ctx)}</div>')
     return f'<div class="bubble" style="width:{BUBBLE_W[size]}px">{"".join(parts)}</div>'
 
 

@@ -160,6 +160,18 @@ class Layout(unittest.TestCase):
             self.assertIn("bubble", fp.render_page(data)[0])
         self.assertEqual(fp.render_page({"type": "carousel", "contents": [b, b]})[0].count('class="bubble"'), 2)
 
+    def test_a_crafted_style_value_cannot_leave_the_attribute(self):
+        evil = 'red" onmouseover="alert(1)'
+        doc, _ = self.render({"type": "box", "layout": "vertical", "backgroundColor": evil, "borderWidth": "light", "borderColor": evil,
+                              "background": {"type": "linearGradient", "startColor": evil, "endColor": "#000000"},
+                              "contents": [{"type": "text", "text": "x", "color": evil}, {"type": "separator", "color": evil}]},
+                             styles={"body": {"backgroundColor": evil}})
+        self.assertNotIn('" onmouseover=', doc)
+        self.assertIn("&quot; onmouseover=&quot;", doc)
+        parser = Balanced()
+        parser.feed(doc)
+        self.assertEqual((parser.stack, parser.errors), ([], []))
+
     def test_banner_and_byte_size_are_shown(self):
         doc, _ = fp.render_page([flex(bubble({"type": "box", "layout": "vertical", "contents": []}))], banner="MOCK data")
         self.assertIn("MOCK data", doc)

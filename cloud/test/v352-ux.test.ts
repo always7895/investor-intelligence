@@ -12,7 +12,7 @@ import { V342_NO_FREE_FORM_REPLY } from "../src/v213/v342-sec-growth";
 import { topEvent, V352_FREE_FORM_REPLY, type UxEvent } from "../src/v213/v352-ux";
 import { resetAdmissionToReal } from "./synthetic-option-admission";
 import { fakeNow, hexOf, offPayloads } from "./v352-world";
-import { uxWorld } from "./v352-ux-world";
+import { MOCK, uxWorld } from "./v352-ux-world";
 
 vi.mock("../src/v213/public-options-admission", async importOriginal => {
   const real = await importOriginal<typeof import("../src/v213/public-options-admission")>();
@@ -183,7 +183,7 @@ describe("flag ON: Top20 (minimal)", () => {
 });
 
 describe("flag ON: company deep card", () => {
-  it("returns, fundamentals, estimates with 成長潛力, six dated events with sources, and the 10-K block in one line; no score", async () => {
+  it("returns, fundamentals, estimates with 成長潛力, dated events with sources, and the 10-K block in one line; no score", async () => {
     const { ux, shardOf } = await uxWorld();
     const { shard } = await shardOf("MU");
     shard.cards.MU = ux.cards!.MU;
@@ -193,7 +193,7 @@ describe("flag ON: company deep card", () => {
     for (const s of ["報酬", "基本面", "預估（12M）", "事件", "6M", "1Y", "2Y 年化", "營收 YoY", "淨利率", "ROIC", "負債比", "FCF 率", "預收款覆蓋", "營收成長預估", "估值空間（模型）", "成長潛力", "訂單估"]) expect(t, s).toContain(s);
     expect(t.filter(x => x.startsWith("10-K 申報"))).toHaveLength(1);
     const rows = nodes(msgs, n => n.type === "box" && n.layout === "horizontal" && n.cornerRadius === "md" && n.backgroundColor !== undefined && n.backgroundColor !== T.soft);
-    expect(rows.length).toBe(6);
+    expect(rows.length).toBe(7);   // 4 news + order + 424B5 + 13F, all kept (the cap is 8)
     expect(t.join("\n")).toContain("Serenity");
     for (const kept of ["其他資料", "市值 US$ 172", "ROE 61.4%", "淨負債／EBITDA —", "自由現金流 US$ 59B", "營收 2Y 年複合 +130.3%", "原篩選層 memory", "瓶頸層", "公司行動", "ATM 規模", "每週期權", "SEC 8-K 2026-11-02｜US$ 2.4B", "財務比率：期末 2026-09-03｜申報 2026-10-09", "覆蓋 營收 40/61、訂單 22/61、股價 36/61", "，回測帶 ±14%"]) expect(t.join("\n"), kept).toContain(kept);
     expect(t.join("\n")).not.toMatch(SCORE);
@@ -224,6 +224,117 @@ describe("flag ON: free text", () => {
     expect(V352_FREE_FORM_REPLY).not.toMatch(RAW_CODE);
     for (const s of ["Top20", "選單", "宏觀產業分析"]) expect(V352_FREE_FORM_REPLY).toContain(s);
     expect(V342_NO_FREE_FORM_REPLY).toContain("NO_QUOTE");
+  });
+});
+
+describe("R34 fix round 1", () => {
+  const cardOf = async (ux: any, ticker: string, patch: (c: Json) => void) => {
+    const { shardOf } = await uxWorld();
+    const { shard } = await shardOf(ticker);
+    shard.cards[ticker] = structuredClone(ux.cards[ticker]);
+    patch(shard.cards[ticker]);
+    return texts(buildCompanyCardFromViewModel(shard, ticker, { ux })!).join("\n");
+  };
+  const PATH = "1633978/000119312526442758/d163169dex991.htm";
+
+  it("F1: with no joined card (the Worker path) a sealed marker shows as a chip, never 「近期無已確認事件」", async () => {
+    const { top20 } = await uxWorld();
+    top20.rows[0]!.bd = ["13F", "ATM"];
+    top20.rows[1]!.bd = ["ORD"];
+    delete (top20.rows[2] as any).bd;
+    const cards = nodes(buildTop20FlexFromViewModel(top20, { ux: {} }), n => n.type === "bubble").slice(1);
+    const t0 = texts(cards[0]!.body), t1 = texts(cards[1]!.body), t2 = texts(cards[2]!.body);
+    expect(t0).toContain("ATM");   // the most important marker is the chip
+    expect(t0).toContain("有已封存的申報或揭露，詳見完整報告");
+    expect(t0).not.toContain("近期無已確認事件");
+    expect(t1).toContain("訂單");
+    expect(t2).toContain("近期無已確認事件");   // no marker, no event: the honest empty state
+  });
+
+  it("F2: the deep card keeps the 10-Q ATM sold amount and basis, the shelf cap, the 13F change and value, and the 8-K buyer label", async () => {
+    const { ux } = await uxWorld();
+    const t = await cardOf(ux, "MU", c => {
+      c.dc.atm = { sh: ["S-3", "2026-10-28", PATH, 5e8], q: ["2026-11-06", "sold shares", 1.2e8, "tag", PATH], p: ["2026-10-15", PATH, 1, 1.5e9] };
+      c.dc.on = [["2026-11-02", "The Company received an order from Acme for chips.", 2.4e9, "Acme", PATH]];
+    });
+    for (const s of ["已售 US$ 120M（XBRL 標記）", "封面上限 US$ 500M", "SEC 13F-HR 2026-09-30｜變動 +12.0%｜US$ 310M（非即時，含買權名目價值）", "持倉加碼（季末）", "客戶 Acme"]) expect(t, s).toContain(s);
+    const t2 = await cardOf(ux, "MU", c => { c.dc.atm = { sh: ["S-3ASR", "2026-10-28", PATH, null] }; });
+    expect(t2).toContain("自動貨架，未載明金額上限");
+  });
+
+  it("F3: the newest event of every type is kept before news fills the rows, in the deep card and for the Top20 chip", async () => {
+    const { top20, ux } = await uxWorld();
+    const many: UxEvent[] = Array.from({ length: 12 }, (_, i) => ({ date: `2026-11-${String(26 - i).padStart(2, "0")}`, tag: i % 2 ? "利空" : "利多", text: `${MOCK}｜新聞 ${i}`, src: `${MOCK} 新聞分類器` }));
+    const heavy = { ...ux, news: { MU: many } };
+    const t = await cardOf(heavy, "MU", c => { c.dc.ma = [["425", "2026-09-01", PATH]]; c.dc.atm.sh = ["S-3", "2026-08-01", PATH, 5e8]; });
+    for (const tag of ["ATM", "併購", "訂單", "13F"]) expect(t, tag).toContain(tag);   // all older than the 12 news rows
+    const { shardOf } = await uxWorld();
+    const { shard } = await shardOf("MU");
+    shard.cards.MU = structuredClone(ux.cards!.MU);
+    (shard.cards.MU as any).dc.ma = [["425", "2026-09-01", PATH]];
+    const msgs = buildCompanyCardFromViewModel(shard, "MU", { ux: heavy })!;
+    expect(nodes(msgs, n => n.type === "box" && n.layout === "horizontal" && n.cornerRadius === "md" && n.backgroundColor !== undefined && n.backgroundColor !== T.soft).length).toBe(8);
+    expect(bytes(msgs)).toBeLessThan(20_000);
+    const top = nodes(buildTop20FlexFromViewModel(top20, { ux: heavy }), n => n.type === "bubble").slice(1)[0]!;
+    expect(texts(top.body)).toContain("ATM");   // an old ATM filing still wins the chip over 12 newer news rows
+  });
+
+  it("F4: with the flag ON the text path shows no score and no machine code", async () => {
+    const { world351 } = await import("./v352-world");
+    const { buildV342Top20Messages, formatV342Company, readV342Sealed, v342SecLineAnswer } = await import("../src/v213/v342-sec-growth");
+    const { env } = await world351();
+    const on = { ...env, V352_UX: "1" } as any;
+    const doc = (await readV342Sealed(env))!;
+    const all = [JSON.stringify(buildV342Top20Messages(doc, true)), formatV342Company(doc, "MU", true), formatV342Company(doc, "NVDA", true)].join("\n");
+    expect(all).not.toMatch(SCORE);
+    expect(all).not.toMatch(/NO_QUOTE/);
+    expect(all).toContain("年度營收 YoY");
+    for (const q of ["Top20 文字", "公司"]) {
+      const out = await v342SecLineAnswer(on, { normalized: q, raw: q } as any);
+      const flat = typeof out === "string" ? out : JSON.stringify(out);
+      expect(flat, q).not.toMatch(SCORE);
+      expect(flat, q).not.toMatch(/NO_QUOTE/);
+    }
+    // the flag OFF texts still carry them (the baseline hashes above prove it byte for byte)
+    expect(JSON.stringify(buildV342Top20Messages(doc))).toContain("NO_QUOTE");
+  });
+
+  it("F9: the Worker layer with V352_UX unset or \"0\" equals the 3a6ded9 baseline; with \"1\" it answers with the new cards", async () => {
+    const { world351 } = await import("./v352-world");
+    const { buildV342Top20Messages, formatV342Company, readV342Sealed, v342SecLineAnswer } = await import("../src/v213/v342-sec-growth");
+    const { V342_COMPANY_USAGE_TEXT } = await import("../src/v213/v342-menu");
+    const { env } = await world351();
+    const doc = (await readV342Sealed(env))!;
+    for (const [k, v] of [["TextTop20", buildV342Top20Messages(doc)], ["TextCompany", formatV342Company(doc, "MU")], ["TextCompanyUnknown", formatV342Company(doc, "ZZZZ")], ["CompanyUsage", V342_COMPANY_USAGE_TEXT]] as const)
+      expect(await hexOf(v), k).toBe(baseline[k].sha256);
+    for (const [k, q] of [["WorkerTop20", "Top20"], ["WorkerTop20Text", "Top20 文字"], ["WorkerCompany", "Top20 公司 MU"], ["WorkerBare", "MU"]] as const)
+      for (const flag of [undefined, "0"]) {
+        const out = await v342SecLineAnswer({ ...env, ...(flag ? { V352_UX: flag } : {}) } as any, { normalized: q, raw: q } as any);
+        expect(await hexOf(out), `${k} ${flag}`).toBe(baseline[`${k}${flag === undefined ? "" : "_0"}`].sha256);
+      }
+    const on = { ...env, V352_UX: "1" } as any;
+    const top = (await v342SecLineAnswer(on, { normalized: "Top20", raw: "Top20" } as any)) as any[];
+    expect(top.length).toBeLessThanOrEqual(5);
+    expect(JSON.stringify(top)).not.toMatch(SCORE);
+    expect(texts(top).join("\n")).toContain("規則組 OOS 年化");
+    expect(texts(top).join("\n")).not.toContain("MOCK");   // nothing synthetic reaches the Worker
+    const co = (await v342SecLineAnswer(on, { normalized: "Top20 公司 MU", raw: "Top20 公司 MU" } as any)) as any[];
+    expect(texts(co)).toContain("基本面");
+    expect(await v342SecLineAnswer(on, { normalized: "公司", raw: "公司" } as any)).not.toContain("NO_QUOTE");
+  });
+
+  it("F5: a negative figure keeps its sign and a rounded-up unit does not read 1000B", async () => {
+    const { ux } = await uxWorld();
+    const t = await cardOf(ux, "MU", c => { c.mx.fcf = [-5.9e10, "2026-09-03", "2026-10-09"]; c.q.mc = 999.6e9; });
+    expect(t).toContain("自由現金流 -US$ 59B");
+    expect(t).toContain("市值 US$ 1T");
+    expect(t).not.toContain("1000B");
+  });
+
+  it("F6: the footer labels the valuation as model-based, not every figure", async () => {
+    const { top20, ux } = await uxWorld();
+    const all = texts(buildTop20FlexFromViewModel(top20, { ux })).join("\n");
+    expect(all).toContain("估值為模型估、非共識");
   });
 });
 

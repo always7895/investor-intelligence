@@ -154,7 +154,7 @@ function atmLines(a: V349Atm): unknown[] {
 }
 
 /** 客戶 only when the sentence makes the name the buyer of the registrant's goods (order / award wording after from / by); every other with / for / to name is 相對方. */
-const customerLabel = (sentence: string, name: string): string =>
+export const customerLabel = (sentence: string, name: string): string =>
   /\b(?:orders?|awarded|awards?)\b/i.test(sentence) && new RegExp(`\\b(?:from|by)\\s+${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(sentence) ? "客戶" : "相對方";
 
 const BADGE_TEXT: Record<string, string> = { "13F": "13F", ATM: "ATM", MA: "併購", ORD: "訂單消息" };

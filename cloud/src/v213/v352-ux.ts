@@ -13,7 +13,7 @@ import { LINE_THEME as T, chip, clampText, detailsButton, disclosureLine, header
 import { dataTimeText } from "./report-age";
 import { humanizeStatusText } from "./status-labels";
 import type { V345CompanyCardViewModel, V345Quote, V345Top20ViewModel, V345Top20ViewModelRow } from "./v345-view-models";
-import { deepLines, type V349Deep } from "./v349-deep";
+import { customerLabel, deepLines, type V349Deep } from "./v349-deep";
 import { reasonZh, type MxKey } from "./v351-metrics";
 
 export type UxTag = "利多" | "利空" | "中性" | "ATM" | "併購" | "訂單" | "13F" | "Serenity";
@@ -28,12 +28,18 @@ export interface UxContext {
 }
 
 const DASH = "—";
-const DEEP_EVENTS = 6;
+const DEEP_EVENTS = 8;
 /** Lean nodes (no default spacing or wrap): twenty cards must pack into the five messages of one LINE reply. */
 const uiText = (text: string, size: string, color: string, extra: Record<string, unknown> = {}) => ({ type: "text", text: humanizeStatusText(text), size, color, ...extra });
 const uiBox = (contents: unknown[], extra: Record<string, unknown> = {}) => ({ type: "box", layout: "vertical", contents, ...extra });
 const SHORT = [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]] as const;
-const amt = (v: number, ccy: string) => { const [div, unit] = SHORT.find(([d]) => v >= d) ?? [1, ""]; return `${ccy === "USD" ? "US$ " : `${ccy} `}${Number((v / div).toPrecision(3))}${unit}`; };
+const amt = (v: number, ccy: string) => {
+  const a = Math.abs(v);
+  let i = SHORT.findIndex(([d]) => a >= d);
+  let n = i < 0 ? Math.round(a) : Number((a / SHORT[i]![0]).toPrecision(3));
+  if (i > 0 && n >= 1000) { i -= 1; n = Number((a / SHORT[i]![0]).toPrecision(3)); }   // 999.6B reads 0.9996T, never 1000B
+  return `${v < 0 ? "-" : ""}${ccy === "USD" ? "US$ " : `${ccy} `}${n}${i < 0 ? "" : SHORT[i]![1]}`;
+};
 const sgn = (v: number, digits = 1) => `${v >= 0 ? "+" : "-"}${Math.abs(v).toFixed(digits)}%`;
 const sgnAuto = (v: number) => sgn(v, Math.abs(v) >= 100 ? 0 : 1);   // a 3-digit percentage prints without decimals so it fits a tile
 const plain = (v: number) => `${v.toFixed(1)}%`;
@@ -49,16 +55,40 @@ const tagPill = (tag: UxTag) => uiBox([uiText(tag, "xxs", T.onInk, { weight: "bo
 /** The events the sealed deep block already holds (SEC filings, each with its date and form); the news classifier and the Serenity archive add more on top (phase B). */
 export function eventsFromDeep(dc: V349Deep | undefined): UxEvent[] {
   const out: UxEvent[] = [];
-  for (const [filed, sentence, amount, customer, p] of dc?.on ?? []) out.push({ date: filed, tag: "訂單", text: sentence, url: EDGAR + p, src: `SEC 8-K ${filed}${amount === null ? "" : `｜${amt(amount, "USD")}`}${customer === null ? "" : `｜對象 ${customer}`}` });
+  for (const [filed, sentence, amount, customer, p] of dc?.on ?? []) out.push({ date: filed, tag: "訂單", text: sentence, url: EDGAR + p,
+    src: `SEC 8-K ${filed}${amount === null ? "" : `｜${amt(amount, "USD")}`}${customer === null ? "" : `｜${customerLabel(sentence, customer)} ${customer}`}` });
   for (const [form, filed, p] of dc?.ma ?? []) out.push({ date: filed, tag: "併購", text: `${form} 申報（申報不等於交易成立）`, url: EDGAR + p, src: `SEC ${form} ${filed}` });
-  if (dc?.atm?.p) { const [filed, p, atm, cap] = dc.atm.p; out.push({ date: filed, tag: "ATM", url: EDGAR + p, text: atm ? `424B5 含 ATM 增資計畫${cap === null ? "" : `，規模 ${amt(cap, "USD")}`}` : "424B5 增發（非 ATM）", src: `SEC 424B5 ${filed}` }); }
-  if (dc?.atm?.q) { const [filed, sentence, , , p] = dc.atm.q; out.push({ date: filed, tag: "ATM", text: sentence ?? "10-Q 揭露 ATM 銷售", ...(p ? { url: EDGAR + p } : {}), src: `SEC 10-Q ${filed}` }); }
-  if (dc?.atm?.sh) { const [form, filed, p] = dc.atm.sh; out.push({ date: filed, tag: "ATM", text: `${form} 貨架註冊（註冊上限不是已售金額）`, url: EDGAR + p, src: `SEC ${form} ${filed}` }); }
+  if (dc?.atm?.p) { const [filed, p, atm, cap] = dc.atm.p; out.push({ date: filed, tag: "ATM", url: EDGAR + p, text: atm ? `424B5 含 ATM 增資計畫${cap === null ? "（規模未載明）" : `，規模 ${amt(cap, "USD")}`}` : "424B5 增發（非 ATM）", src: `SEC 424B5 ${filed}` }); }
+  if (dc?.atm?.q) {
+    const [filed, sentence, amount, via, p] = dc.atm.q;
+    out.push({ date: filed, tag: "ATM", text: sentence ?? "10-Q 揭露 ATM 銷售", ...(p ? { url: EDGAR + p } : {}),
+      src: `SEC 10-Q ${filed}｜已售${amount === null ? "金額未載明" : ` ${amt(amount, "USD")}`}（${via === "tag" ? "XBRL 標記" : "公司文件摘錄"}）` });
+  }
+  if (dc?.atm?.sh) {
+    const [form, filed, p, cap] = dc.atm.sh;
+    out.push({ date: filed, tag: "ATM", text: `${form} 貨架註冊（註冊上限不是已售金額）`, url: EDGAR + p,
+      src: `SEC ${form} ${filed}｜${form === "S-3ASR" ? "自動貨架，未載明金額上限" : cap === null ? "封面未載明金額上限" : `封面上限 ${amt(cap, "USD")}`}` });
+  }
   for (const [date, headline, p, reviewed] of dc?.ev ?? []) out.push({ date, tag: "中性", text: headline, ...(p ? { url: EDGAR + p } : {}), src: reviewed ? "公告（已審核）" : "公告（內容待查）" });
-  if (dc?.f13) out.push({ date: dc.f13[0], tag: "13F", text: `Situational Awareness LP 持倉${{ NEW: "新進", ADD: "加碼", TRIM: "減碼", EXIT: "清倉", UNCHANGED: "持平" }[dc.f13[1]] ?? ""}（季末，非即時）`, src: `SEC 13F-HR ${dc.f13[0]}` });
+  if (dc?.f13) {
+    const [period, action, pct, value] = dc.f13;
+    out.push({ date: period, tag: "13F", text: `Situational Awareness LP 持倉${{ NEW: "新進", ADD: "加碼", TRIM: "減碼", EXIT: "清倉", UNCHANGED: "持平" }[action] ?? ""}（季末）`,
+      src: `SEC 13F-HR ${period}｜${pct === null ? "變動未提供" : `變動 ${sgn(pct * 100)}`}｜${amt(value, "USD")}（非即時，含買權名目價值）` });
+  }
   return out;
 }
-const newest = (events: UxEvent[], max: number) => [...events].sort((a, b) => b.date.localeCompare(a.date)).slice(0, max);
+/** A row whose sealed marker says a filing exists but whose card is not joined: a tag-only chip, so the card never claims there is nothing (the date is unknown here). */
+const BD_TAG: Record<string, UxTag> = { "13F": "13F", ATM: "ATM", MA: "併購", ORD: "訂單" };
+export const eventsFromMarkers = (bd: readonly string[] | undefined, have: readonly UxEvent[]): UxEvent[] =>
+  (bd ?? []).filter(b => BD_TAG[b] && !have.some(e => e.tag === BD_TAG[b])).map(b => ({ date: "", tag: BD_TAG[b]!, text: "有已封存的申報或揭露，詳見完整報告", src: "SEC 申報標記" }));
+/** The newest event of every type first (an older ATM or M&A filing is never pushed out by newer news), then the rest by date up to `max`; shown newest first. */
+export function pickEvents(events: readonly UxEvent[], max: number): UxEvent[] {
+  const byDate = [...events].sort((a, b) => b.date.localeCompare(a.date));
+  const chosen = new Set<UxEvent>();
+  for (const e of byDate) if (chosen.size < max && ![...chosen].some(c => c.tag === e.tag)) chosen.add(e);
+  for (const e of byDate) if (chosen.size < max) chosen.add(e);
+  return byDate.filter(e => chosen.has(e));
+}
 /** The one chip of a Top20 card: dilution and bad news first, then deals and orders, then good news, then the rest; the newest of equals. */
 const PRIORITY: UxTag[] = ["ATM", "利空", "併購", "訂單", "利多", "Serenity", "中性", "13F"];
 export const topEvent = (events: readonly UxEvent[]): UxEvent | undefined =>
@@ -92,13 +122,15 @@ function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel 
   const rev = rp ? { amt: amt(rp.m12!, rp.ccy!), g12: rp.g12 ?? null, method: rp.label ?? REV_NOTE[rp.lv!] ?? "" }
     : est?.rev ? { amt: amt(est.rev[2], est.rev[1]), g12: null, method: REV_NOTE[est.rev[0]] ?? "" } : null;
   const ord = op ? { amt: amt(op.m12!, op.ccy!), note: ORD_NOTE[op.lv!] ?? "" } : est?.ord ? { amt: amt(est.ord[2], est.ord[1]), note: ORD_NOTE[est.ord[0]] ?? "" } : null;
+  const deepEvents = [...(ux.news?.[ticker] ?? []), ...eventsFromDeep(card?.dc)];
+  const allEvents = [...deepEvents, ...(card?.dc ? [] : eventsFromMarkers(row?.bd, deepEvents))];
   const bound = card ? card.state === "SEC_10K_TWO_YEAR_BOUND" : true;
   const rev$ = card?.annual_revenue_usd ?? row?.annual_revenue_usd ?? null, prior$ = card?.prior_annual_revenue_usd ?? row?.prior_annual_revenue_usd ?? null;
   const filed = card?.filed ?? row?.filed, end = card?.period_end ?? row?.period_end;
   return {
     ticker, rank: row?.rank ?? card?.rank ?? null, zh: (row?.name_zh ?? card?.name_zh)?.[0] ?? null, exchange: card?.exchange, q, d1: ux.d1?.[ticker],
     yoy: bound ? (card?.revenue_yoy ?? row?.revenue_yoy ?? null) : null, nim: bound ? (card?.net_income_margin ?? row?.net_income_margin ?? null) : null, mx, unbound: !bound,
-    potential: ux.potential?.[ticker], px, rev, ord, ev: newest([...(ux.news?.[ticker] ?? []), ...eventsFromDeep(card?.dc)], events), hasOpt: card?.has_option_card ?? row?.has_option_card ?? false, asOf,
+    potential: ux.potential?.[ticker], px, rev, ord, ev: pickEvents(allEvents, events), hasOpt: card?.has_option_card ?? row?.has_option_card ?? false, asOf,
     more: [`市值 ${q?.mc === undefined ? DASH : amt(q.mc, "USD")}`, `ROE ${fig(mx.roe, plain) ?? DASH}`, `淨負債／EBITDA ${fig(mx.nde, v => `${v.toFixed(2)} 倍`) ?? DASH}`,
       `自由現金流 ${fig(mx.fcf, v => amt(v, "USD")) ?? DASH}`, `營收 2Y 年複合 ${fig(mx.rc, v => sgn(v)) ?? DASH}`, `原篩選層 ${card?.original_layer ?? row?.original_layer ?? DASH}`].join("｜"),
     mxAsOf: (() => { const c = Object.entries(card?.mx ?? {}).find(([k, v]) => k !== "r2" && Array.isArray(v)); return c ? `財務比率：期末 ${(c[1] as string[])[1]}｜申報 ${(c[1] as string[])[2]}（SEC XBRL，近四季合計）` : null; })(),
@@ -151,10 +183,10 @@ function topBubble(c: Co): unknown {
       metric("成長潛力", p ? "r5 規則組分位＋營收趨勢" : "尚未提供", p ? [uiText(p.level, "xl", T.ink, { weight: "bold", align: "end" }), uiText(p.trend, "sm", TREND_COLOR[p.trend], { weight: "bold", align: "end" })] : [big(null, T.subtle)]),
       { type: "separator", color: T.border },
       row3([tile("1Y 報酬", r1, colorOf(r1), "xl", c.q ? undefined : "無報價"), tile("2Y 年化報酬", r2, colorOf(r2), "xl", reasonOf(c.mx.r2))]),
-      ev ? uiBox([tagPill(ev.tag), uiBox([uiText(clampText(ev.text, 30), "xs", T.ink, { maxLines: 2, wrap: true }), uiText(`${ev.date}｜${ev.src}`, "xxs", T.subtle, { wrap: true })], { flex: 1, spacing: "xs" })],
+      ev ? uiBox([tagPill(ev.tag), uiBox([uiText(clampText(ev.text, 30), "xs", T.ink, { maxLines: 2, wrap: true }), uiText(ev.date ? `${ev.date}｜${ev.src}` : ev.src, "xxs", T.subtle, { wrap: true })], { flex: 1, spacing: "xs" })],
         { layout: "horizontal", spacing: "md", backgroundColor: TAG[ev.tag][1], cornerRadius: "sm", paddingAll: "sm" }) : uiText("近期無已確認事件", "xs", T.subtle),
     ], { paddingAll: "lg", spacing: "lg", backgroundColor: T.paper }),
-    footer: uiBox([detailsButton("完整報告", `Top20 公司 ${c.ticker}`), uiText(`${MODEL}｜報酬為日收盤｜非投資建議`, "xxs", T.subtle, { align: "center" })], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
+    footer: uiBox([detailsButton("完整報告", `Top20 公司 ${c.ticker}`), uiText("估值為模型估、非共識｜報酬為日收盤｜非投資建議", "xxs", T.subtle, { align: "center" })], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
   };
 }
 
@@ -178,7 +210,7 @@ function headBubble(vm: V345Top20ViewModel, ux: UxContext): unknown {
       uiText("每家公司只列：營收成長預估、估值空間（模型）、成長潛力、1Y 與 2Y 年化報酬，以及一則最重要事件。", "xs", T.ink, { wrap: true }),
       uiText("其他（6M 報酬、基本面、訂單、ATM、併購、新聞、13F、Serenity 公開提及）在每張卡的「完整報告」。向右滑看 20 家。", "xs", T.subtle, { wrap: true }),
     ], { paddingAll: "lg", spacing: "lg", backgroundColor: T.paper }),
-    footer: uiBox([detailsButton("文字版", "Top20 文字"), detailsButton("宏觀產業", "宏觀產業分析"), menuAction("回選單", "選單"), disclosureLine([`${MODEL}`, "報酬為日收盤，非即時", "非投資建議"])],
+    footer: uiBox([detailsButton("文字版", "Top20 文字"), detailsButton("宏觀產業", "宏觀產業分析"), menuAction("回選單", "選單"), disclosureLine(["估值為模型估、非共識", "報酬為日收盤，非即時", "非投資建議"])],
       { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
   };
 }
@@ -225,7 +257,7 @@ function deepBubble(c: Co): unknown {
     uiText(c.more, "xxs", T.subtle, { wrap: true }),
     ...(c.rest ? deepLines(c.rest).slice(2) : []),
     ...title("事件", `最新 ${DEEP_EVENTS} 筆，附日期與來源`),
-    ...(c.ev.length ? c.ev.map(v => uiBox([tagPill(v.tag), uiBox([uiText(clampText(v.text, 36), "xs", T.ink, { maxLines: 2, wrap: true }), uiText(`${v.date}｜${v.src}${v.url ? "｜點開看原文" : ""}`, "xxs", T.subtle, { wrap: true, ...(v.url ? { action: { type: "uri", label: "SEC原文", uri: v.url } } : {}) })], { flex: 1, spacing: "xs" })],
+    ...(c.ev.length ? c.ev.map(v => uiBox([tagPill(v.tag), uiBox([uiText(clampText(v.text, 36), "xs", T.ink, { maxLines: 2, wrap: true }), uiText(`${v.date ? `${v.date}｜` : ""}${v.src}${v.url ? "｜點開看原文" : ""}`, "xxs", T.subtle, { wrap: true, ...(v.url ? { action: { type: "uri", label: "SEC原文", uri: v.url } } : {}) })], { flex: 1, spacing: "xs" })],
       { layout: "horizontal", spacing: "md", backgroundColor: TAG[v.tag][1], cornerRadius: "md", paddingAll: "sm" }))
       : [uiText("近期無已確認事件（來源：SEC 申報，非即時新聞）", "xs", T.subtle, { wrap: true })]),
   ];
@@ -253,5 +285,7 @@ export function buildCompanyUxMessages(card: V345CompanyCardViewModel, generated
   return packCarousels([deepBubble(co)], () => `SEC 公司分析 ${card.ticker}｜日收盤｜非投資建議`, generatedAt);
 }
 
+/** The usage text of 「公司」: plain Chinese (the flag-OFF text prints a machine code). */
+export const V352_COMPANY_USAGE_TEXT = "公司 SEC 分析：輸入「Top20 公司 AAOI」，或直接輸入股票代碼（例如 AAOI）。本輪原始 13 層 SEC 研究候選之外的代碼不會被補造財務；報價為日收盤，非即時；非投資建議。";
 /** The reply to a free-text question: plain Chinese, no machine code. */
 export const V352_FREE_FORM_REPLY = "目前不提供自由問答。你可以輸入「Top20」看成長榜，「Top20 公司 AAOI」或直接輸入股票代碼（例如 AAOI）看公司分析，「宏觀產業分析」看產業，或輸入「選單」看全部功能。報價為日收盤，非即時；非投資建議。";
