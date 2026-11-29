@@ -378,14 +378,24 @@ def main(argv: list[str] | None = None) -> int:
         sec = offslot.load_fresh_cache(args.root, "sec_universe", now, ignore_age=True)
         sic = {int(k): r.get("s") for k, r in (((sec or {}).get("payload") or {}).get("records") or {}).items()}
     events = json.loads(args.events_json.read_text(encoding="utf-8")) if args.events_json else None
+    research_dir = up.research_bars_dir(args.root)   # the long history of `universe_prices.py --research-years N`, when it was run: it replaces the 3-year collector bars line by line
+    use_research = research_dir.is_dir()
     cache: dict[str, rows5.Series | None] = {}
+    source: dict[str, str] = {}
 
     def get_series(ticker: str) -> rows5.Series | None:
         if ticker not in cache:
-            try:
-                bars = up.load_bars(bars_dir, ticker)
-            except ValueError:
-                bars = []
+            bars = []
+            for label, d in (("research", research_dir if use_research else None), ("collector", bars_dir)):
+                if d is None:
+                    continue
+                try:
+                    bars = up.load_bars(d, ticker)
+                except ValueError:
+                    bars = []
+                if bars:
+                    source[ticker] = label
+                    break
             cache[ticker] = rows5.Series(bars) if bars else None
         return cache[ticker]
 
@@ -396,9 +406,10 @@ def main(argv: list[str] | None = None) -> int:
         with args.rows_out.open("wb") as out, gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as gz:
             gz.write(json.dumps(rows, separators=(",", ":"), sort_keys=True).encode("utf-8"))
     meta = {"members": len(members), "universe_asof": payload["universe"]["asof"], "universe_receipt": payload["universe"]["receipt"], "build_counts": counts, "events_file": bool(events),
-            "benchmarks_present": {t: get_series(t) is not None for t in ("QQQ", "SOXX")},
+            "benchmarks_present": {t: get_series(t) is not None for t in ("QQQ", "SOXX")}, "bars_source": {"research_dir_present": use_research, **{k: sum(v == k for v in source.values()) for k in ("research", "collector")}},
             "settle": {**{k: payload.get("settle", {}).get(k) for k in ("members", "buckets", "with_2y_or_reason_pct")}, "complete": bool(payload.get("settle", {}).get("complete"))}}   # a missing flag = incomplete
-    last_price = max((s.days[-1] for s in cache.values() if s is not None), default=0)   # the last price date of the run: no horizon beyond it is read
+    research_ends = [s.days[-1] for t, s in cache.items() if s is not None and source.get(t) == "research"]
+    last_price = max(research_ends or [s.days[-1] for s in cache.values() if s is not None], default=0)   # with research bars: their snapshot date, not a later collector bar   # the last price date of the run: no horizon beyond it is read
     if not last_price:
         print(json.dumps({"status": "NO_PRICES"}))
         return 1

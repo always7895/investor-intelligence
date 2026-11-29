@@ -6,6 +6,9 @@ The resumable job `collect_universe_prices` lives in scripts/v345_collect.py bes
 never KV. Bars are [yyyymmdd, close, adj_close, volume]; Yahoo's `close` is split-adjusted, so close * volume is consistent across a split.
 
 CLI (the full backfill, run by the operator or the hourly collector): python scripts/universe_prices.py --root <runtime root> [--limit N] [--min-interval S]
+Research mode (T2 r5 validation only, never the collector, which keeps 3 years): python scripts/universe_prices.py --root <runtime root> --research-years 10 [--max-seconds S]
+fetches the longest daily history Yahoo has for every line of the PIT universe (plus QQQ and SOXX) once, with the same provider, rights gate and rate limit, into the separate local
+cache data/cache/universe_prices_research/bars (state.json beside it; resumable; re-run after a delete to refresh). scripts/serenity_backtest_r5.py reads it when present.
 """
 from __future__ import annotations
 
@@ -48,6 +51,9 @@ DEREG_FORMS = frozenset(("15-12G", "15-15D"))
 EXCHANGE_DELIST_FORMS = frozenset(("25", "25-NSE", "15-12B", "15F-12B"))   # evidence that the CIK had an exchange listing (a deregistration form alone says nothing about an exchange)
 LIVE_OTC = "LIVE_OTC"                # own (OTC) backtest member whose price still trades: no terminal event, T2 reads the price series (not in TERMINAL_TREATMENT)
 MAX_FAILURES = 3
+RESEARCH_SUBDIR = "universe_prices_research"
+RESEARCH_MIN_YEARS, RESEARCH_MAX_YEARS = 4, 15   # parse_bars bounds one response at 4096 bars (about 16 years)
+RESEARCH_BENCHMARKS = ("QQQ", "SOXX")            # R06 / R08 need their history too
 REBUILD_MAX_SECONDS = 900.0
 TOP_N = 200
 _TICKER_OK = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
@@ -275,6 +281,75 @@ def rebuild(lines_raw: bytes, ciks_dir: Path, store_dir: Path, today: date, *, h
             "seconds": round(clock_fn() - started, 1)}
 
 
+def research_bars_dir(runtime: Path) -> Path:
+    """The research-only bar cache, a sibling of data/cache/universe_prices: the collector never reads or writes it."""
+    return Path(runtime) / "data" / "cache" / RESEARCH_SUBDIR / "bars"
+
+
+def research_backfill(runtime: Path, today: date, years: int, tickers: Iterable[str], *, fetch_fn: t05.FetchFn, limiter: t05.RateLimiter, sleep_fn: Callable[[float], None],
+                      max_names: int | None = None, max_seconds: float | None = None, clock_fn: Callable[[], float] = time.monotonic) -> dict[str, Any]:
+    """One request per line for the longest daily history up to `years` back (Yahoo returns what it has), written whole to the research cache. Lines already answered (OK or no data) are not asked
+    again; a transient failure is retried on the next run up to MAX_FAILURES. Resumable at `max_names` / `max_seconds`; the state file is saved every 50 lines and at the end."""
+    if not RESEARCH_MIN_YEARS <= years <= RESEARCH_MAX_YEARS:
+        raise ValueError("RESEARCH_YEARS_RANGE")
+    bars_dir = research_bars_dir(runtime)
+    state_path = bars_dir.parent / "state.json"
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    if state.get("years") != years:
+        state = {"years": years, "names": {}}   # another depth: ask again (the files are overwritten whole)
+    names = state["names"]
+    wanted = sorted(set(tickers))
+    todo = [t for t in wanted if names.get(t, {}).get("s") not in ("OK", "NO_YAHOO_DATA")]
+    start, started, done = listing_lineage.request_start(today, years), clock_fn(), 0
+
+    def save() -> None:
+        t05.write_cache_atomic(state_path, {**state, "asof": today.isoformat()})
+
+    for t in todo:
+        if (max_names is not None and done >= max_names) or (max_seconds is not None and clock_fn() - started >= max_seconds):
+            break
+        entry = dict(names.get(t, {}))
+        try:
+            bars = fetch_bars(t, fetch_fn, limiter, start, today, sleep_fn)
+            t05.write_cache_atomic(bars_file(bars_dir, t), bars)
+            entry.update(s="OK", first=int_day(bars[0][0]).isoformat(), last=int_day(bars[-1][0]).isoformat(), n=len(bars), f=0)
+        except urllib.error.HTTPError as err:
+            entry.update(f=MAX_FAILURES if err.code in (400, 404, 410) else entry.get("f", 0) + 1)
+        except (ValueError, OSError, urllib.error.URLError, TimeoutError) as err:
+            final = isinstance(err, ValueError) and str(err) in ("YAHOO_CHART_EMPTY", "UNIVERSE_TICKER_INVALID")
+            entry.update(f=MAX_FAILURES if final else entry.get("f", 0) + 1)
+        if entry.get("s") != "OK":
+            entry["s"] = "NO_YAHOO_DATA" if entry.get("f", 0) >= MAX_FAILURES else "FETCH_FAILED"
+        entry["u"] = today.isoformat()
+        names[t] = entry
+        done += 1
+        if done % 50 == 0:
+            save()
+    save()
+    remaining = sum(names.get(t, {}).get("s") not in ("OK", "NO_YAHOO_DATA") for t in wanted)
+    return {"status": "OK" if not remaining else "PARTIAL", "years": years, "lines": len(wanted), "requested": done, "remaining": remaining,
+            "ok": sum(names.get(t, {}).get("s") == "OK" for t in wanted), "no_data": sum(names.get(t, {}).get("s") == "NO_YAHOO_DATA" for t in wanted)}
+
+
+def run_research(root: Path, now: datetime, years: int, *, fetch_fn: t05.FetchFn | None = None, min_interval: float = 0.6, max_names: int | None = None, max_seconds: float | None = None,
+                 sleep_fn: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+    """The research backfill for the lines of the current universe_prices state (every member line, backtest-only ones included, plus the benchmarks), behind the same price rights gate."""
+    import v345_collect as offslot
+    runtime = Path(root).resolve()
+    if not t05.price_gate.price_provider_admitted(t05.PROVIDER_ID, runtime, today=now.date()):
+        return {"status": "SKIPPED_RIGHTS_GATE", "providers": [t05.PROVIDER_ID]}
+    doc = offslot.load_fresh_cache(runtime, "universe_prices", now, ignore_age=True)
+    members = (((doc or {}).get("payload") or {}).get("universe") or {}).get("members")
+    if not members:
+        return {"status": "NO_UNIVERSE_STATE"}
+    tickers = [t for m in members for t in m["lines"]] + list(RESEARCH_BENCHMARKS)
+    return research_backfill(runtime, now.date(), years, tickers, fetch_fn=fetch_fn or t05.default_http_fetch, limiter=t05.RateLimiter(min_interval, sleep_fn=sleep_fn), sleep_fn=sleep_fn,
+                             max_names=max_names, max_seconds=max_seconds)
+
+
 def week_slot(ticker: str) -> int:
     """The weekday (0 = Monday) a non-candidate line is refreshed on: a stable hash, so the rest of the universe spreads evenly over the 7 days."""
     return int(hashlib.sha256(ticker.encode("utf-8")).hexdigest(), 16) % 7
@@ -397,7 +472,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache-dir", type=Path, default=None, help="companyfacts cache dir (read only here); default <runtime parent>/Cache/sec_companyfacts")
     parser.add_argument("--lines-dir", type=Path, default=None, help="where company_tickers_exchange.json is read and refreshed; default: the cache dir")
     parser.add_argument("--pit-dir", type=Path, default=None, help="the PIT store (written by the catch-up); default <cache dir>/../sec_pit")
+    parser.add_argument("--research-years", type=int, default=None, help="research mode: fetch up to this many years (4-15) of daily history per line into data/cache/universe_prices_research (never read by the collector); --limit / --max-seconds bound a run")
     args = parser.parse_args(argv)
+    if args.research_years is not None:
+        res = run_research(args.root, datetime.now(timezone.utc), args.research_years, min_interval=args.min_interval, max_names=args.limit, max_seconds=args.max_seconds)
+        print(json.dumps(res, sort_keys=True, separators=(",", ":")))
+        return 0 if res.get("status") in ("OK", "PARTIAL") else 1
     import v345_collect as offslot
     res = offslot.collect_universe_prices(args.root.resolve(), datetime.now(timezone.utc), max_names=args.limit if args.limit is not None else 10 ** 6, min_interval=args.min_interval,
                                           max_seconds=args.max_seconds, rebuild_seconds=args.max_seconds, universe_only=args.universe_only, cache_dir=args.cache_dir, lines_dir=args.lines_dir, pit_dir=args.pit_dir)
