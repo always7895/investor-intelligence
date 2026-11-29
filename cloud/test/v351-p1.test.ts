@@ -12,7 +12,7 @@ import { TOKENS } from "../src/v213/design-tokens";
 import { buildMacroTop5OverviewFlex } from "../src/v213/macro-industry-product";
 import type { MacroIndustryCard } from "../src/v213/market-product-schema";
 import {
-  buildCompanyCardFromViewModel, buildTop20Bubbles, buildTop20FlexFromViewModel, loadSealedCompanyViewModelFor, loadSealedTop20ViewModel,
+  buildCompanyCardFromViewModel, buildTop20Bubbles, buildTop20FlexFromViewModel, loadSealedCompanyViewModelFor, loadSealedTop20ViewModel, TOP20_SUMMARY_BUDGET,
   parseV345CompanyViewModel, parseV345Top20ViewModel, sha256Hex,
 } from "../src/v213/v345-view-models";
 import { admitSyntheticTickers, resetAdmissionToReal } from "./synthetic-option-admission";
@@ -90,13 +90,42 @@ describe("M4 Top20 two-line rows", () => {
     expect(oldAll.filter(t => t === "—").length).toBeGreaterThanOrEqual(40);   // 股價成長估 and 2Y 年化 of every row
   });
 
-  it("four markers on every row still fit five messages (the markers then share one pill) and none is lost", async () => {
+  it("four markers on every row still fit five messages and no marker is lost (the rank bubbles keep them)", async () => {
     const { top20 } = await world({ markers: 4 });
     const msgs = buildTop20FlexFromViewModel(top20);
     assertLineMessages(msgs);
     expect(msgs.length).toBeLessThanOrEqual(5);
     const all = texts(msgs).join("\n");
     for (const marker of ["13F", "ATM", "併購", "訂單消息"]) expect(all).toContain(marker);
+  });
+
+  // R30 F3: Chinese names, 3-digit percents, 3 or 4 markers on every row, large order amounts: the first message used to overflow and the Worker silently served the legacy Top20.
+  it.each([3, 4])("the R30 worst case (%i markers per row, names, 3-digit values) renders without any fallback: 5 messages, every summary bubble inside its byte budget, all line-1 values present", async markers => {
+    const probe = await sealedEnvWithViewModels({});
+    const base = (await loadSealedTop20ViewModel((await pinPublicSnapshot(probe)) as any, NOW))!;
+    const rowMx: Record<string, any> = {}, est: Record<string, any> = {}, bd: Record<string, string[]> = {};
+    base.rows.forEach(r => {
+      rowMx[r.ticker] = { roic: -123.4, dr: 101.2, fm: -112.5, r2: 157.4, pc: 108.1 };
+      est[r.ticker] = { rev: [3, "USD", 1.2e9], ord: [2, "USD", 12.3e9], px: ["QUOTED", -18.5] };
+      bd[r.ticker] = ["13F", "ATM", "MA", "ORD"].slice(0, markers);
+    });
+    const env = await sealedEnvWithViewModels({ bd, extra: { rowMx, est, split: true } });
+    const vm = (await loadSealedTop20ViewModel((await pinPublicSnapshot(env)) as any, NOW))!;
+    vm.rows.forEach(r => { r.name_zh = ["應用光電科技股份有限公司", "ZHWIKI"]; });
+    const bubbles = buildTop20Bubbles(vm);
+    expect(bytes(bubbles[0])).toBeLessThanOrEqual(TOP20_SUMMARY_BUDGET[0]);
+    expect(bytes(bubbles[1])).toBeLessThanOrEqual(TOP20_SUMMARY_BUDGET[1]);
+    const msgs = buildTop20FlexFromViewModel(vm);
+    assertLineMessages(msgs);
+    expect(msgs.length).toBe(5);
+    for (const m of msgs) expect(bytes(m)).toBeLessThanOrEqual(46_000);
+    const all = texts(msgs);
+    for (const label of ["SEC 成長分 ", "營收 YoY ", "股價成長估 12M ", "2Y 年化 "]) expect(all.filter(t => t.replace("｜", "") === label).length, label).toBe(20);
+    expect(all.filter(t => t === "-123.4%" || t === "+157.4%").length, "ROIC pill and 2Y value present").toBeGreaterThan(0);
+    expect(all.filter(t => /^ROIC /.test(t)).length, "the ROIC pill survives the trimming on every row").toBe(20);
+    expect(all.filter(t => /^訂單估 12M /.test(t)).length).toBe(20);
+    expect(all.filter(t => /^(13F|ATM|併購|訂單消息)$/.test(t)).length, "the marker pills went first, from the right").toBeLessThan(20 * markers);
+    expect(JSON.stringify(buildTop20Bubbles(vm))).toBe(JSON.stringify(bubbles));   // deterministic
   });
 
   it("figures follow 紅漲綠跌 and a zero move is neutral grey with no red", async () => {

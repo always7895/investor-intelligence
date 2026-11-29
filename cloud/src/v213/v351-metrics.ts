@@ -53,22 +53,26 @@ const DASH = "—";
 export const rowCell = (mx: V351RowMetrics | undefined, key: MxKey): string => { const v = mx?.[key]; return typeof v === "number" ? FORMAT[key](v) : DASH; };
 
 /** The Top20 row's first line (one wrapped line of labelled bold figures) and its grey pills, each labelled with what it is; missing = 「—」. */
-export function top20RowLines(x: {
-  rank: number; ticker: string; score: number; yoy: string; px12: string | null; orders: string | null; mx?: V351RowMetrics; markers: readonly string[]; lean?: boolean;
-}): unknown[] {
+export interface Top20RowInput {
+  rank: number; ticker: string; name: string | null; score: number; yoy: string; px12: string | null; orders: string | null; mx?: V351RowMetrics; markers: readonly string[];
+}
+/** The pills of line 2 in their fixed order (the byte trimming drops them from the right): order estimate, ROIC, debt ratio, FCF margin, prepayment coverage, markers. */
+export const top20Pills = (x: Top20RowInput): string[] => [
+  `訂單估 12M ${x.orders ?? DASH}`, `ROIC ${rowCell(x.mx, "roic")}`, `負債比 ${rowCell(x.mx, "dr")}`, `FCF 率 ${rowCell(x.mx, "fm")}`, `預收款覆蓋 ${rowCell(x.mx, "pc")}`, ...x.markers,
+];
+/** `pills` keeps that many pills from the left, `nameMax` that many code points of the Chinese name (R30 F3 byte budget); line 1 is never trimmed. */
+export function top20RowLines(x: Top20RowInput, trim: { pills: number; nameMax: number } = { pills: Infinity, nameMax: Infinity }): unknown[] {
   const px = x.px12 ?? DASH;
+  const name = x.name && trim.nameMax > 0 ? Array.from(x.name).slice(0, trim.nameMax).join("") : "";
   return [
-    uiText(`${x.rank}. ${x.ticker}`, "xs", T.ink, { weight: "bold" }),
+    uiText(`${x.rank}. ${x.ticker}${name ? ` ${name}` : ""}`, "xs", T.ink, { weight: "bold" }),
     statLine([
       { label: "SEC 成長分", value: x.score.toFixed(2), color: T.ink },
       { label: "營收 YoY", value: x.yoy },
       { label: "股價成長估 12M", value: px, ...(px === DASH ? { color: T.subtle } : {}) },
       { label: "2Y 年化", value: rowCell(x.mx, "r2"), ...(rowCell(x.mx, "r2") === DASH ? { color: T.subtle } : {}) },
     ]),
-    ...pillRows([
-      `訂單估 12M ${x.orders ?? DASH}`, `ROIC ${rowCell(x.mx, "roic")}`, `負債比 ${rowCell(x.mx, "dr")}`, `FCF 率 ${rowCell(x.mx, "fm")}`, `預收款覆蓋 ${rowCell(x.mx, "pc")}`,
-      ...(x.lean && x.markers.length > 1 ? [x.markers.join("｜")] : x.markers),   // lean (only when the carousels would exceed 5 messages): the markers share one pill
-    ], 3),
+    ...pillRows(top20Pills(x).slice(0, trim.pills), 3),
   ];
 }
 

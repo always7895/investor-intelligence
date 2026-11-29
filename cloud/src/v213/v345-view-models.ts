@@ -16,7 +16,7 @@ import { dataTimeText } from "./report-age";
 import type { V342UniverseState } from "./v342-sec-growth";
 import { badgeText, cleanBadges, cleanDeep, deepLines, type V349Deep } from "./v349-deep";
 import { scoreLines, top20ScoreLine, validCardScore, validTop20Score, type CardScore, type Top20Score } from "./v350-scorecard";
-import { cleanCardMx, cleanRowMx, metricLines, top20RowLines, type V351CardMetrics, type V351RowMetrics } from "./v351-metrics";
+import { cleanCardMx, cleanRowMx, metricLines, top20Pills, top20RowLines, type Top20RowInput, type V351CardMetrics, type V351RowMetrics } from "./v351-metrics";
 
 export const VM_TOP20_KEY = "v213:vm:top20:v1";
 export const VM_COMPANY_KEY = "v213:vm:company:v1";
@@ -467,17 +467,54 @@ const pctPlain = (v: number) => (v * 100).toFixed(1) + "%";
 const usd = (v: number) => "US$" + Math.round(v).toLocaleString("en-US");
 
 /** One Top20 summary row (v3.5.1 M4): line 1 = SEC growth score, revenue YoY, base 12M price growth, 2Y annualised; line 2 = grey pills; missing = 「—」. */
-const summaryRow = (lean: boolean) => (x: V345Top20ViewModelRow) => [uiBox(top20RowLines({lean,
-  rank: x.rank, ticker: x.name_zh ? `${x.ticker} ${x.name_zh[0]}` : x.ticker, score: x.score, yoy: pctSigned(x.revenue_yoy),
+const rowInput = (x: V345Top20ViewModelRow): Top20RowInput => ({
+  rank: x.rank, ticker: x.ticker, name: x.name_zh ? x.name_zh[0] : null, score: x.score, yoy: pctSigned(x.revenue_yoy),
   px12: x.est?.px ? pctS(x.est.px[1]) : null, orders: x.est?.ord ? amt(x.est.ord[2], x.est.ord[1]) : null, mx: x.mx,
   markers: badgeText(x.bd) ? badgeText(x.bd).split("｜") : [],
-}), { spacing: "xs" })];
+});
+interface RowTrim { pills: number; nameMax: number }
+const summaryRow = (x: V345Top20ViewModelRow, trim: RowTrim) => [uiBox(top20RowLines(rowInput(x), trim), { spacing: "xs" })];
+
+/** R30 F3: the two summary bubbles share the first message, so each has a fixed byte budget (together under the 46,000 B carousel limit with its frame). */
+export const TOP20_SUMMARY_BUDGET = [23_400, 22_500] as const;
+const TOP20_PILL_FLOOR = 2;
+const jsonBytes = (v: unknown) => ENCODER.encode(JSON.stringify(v)).length;
+
+/** Deterministic trimming of one summary bubble until it fits `budget`: pills go from the right (the row with the most pills first, the lower rank on a tie) down to
+ * the floor of two, then Chinese names shrink to four characters and then vanish, then the last pills go. Line 1 of every row (four labelled figures) is never cut.
+ * Throws TOP20_SUMMARY_OVER_BUDGET when nothing is left to trim (the caller then logs and serves the legacy report). */
+function fitSummary(rows: readonly V345Top20ViewModelRow[], build: (trims: RowTrim[]) => unknown, budget: number): RowTrim[] {
+  const trims: RowTrim[] = rows.map(() => ({ pills: Infinity, nameMax: Infinity }));
+  const total = rows.map(x => top20Pills(rowInput(x)).length);
+  const shown = (i: number) => Math.min(trims[i]!.pills, total[i]!);
+  const dropPill = (floor: number) => {
+    let best = -1;
+    for (let i = 0; i < rows.length; i++) if (shown(i) > floor && (best < 0 || shown(i) >= shown(best))) best = i;
+    if (best < 0) return false;
+    trims[best]!.pills = shown(best) - 1;
+    return true;
+  };
+  const shortenName = () => {
+    let best = -1, bestLen = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const len = Math.min(trims[i]!.nameMax, rows[i]!.name_zh ? Array.from(rows[i]!.name_zh![0]).length : 0);
+      if (len > 0 && len >= bestLen) { best = i; bestLen = len; }
+    }
+    if (best < 0) return false;
+    trims[best]!.nameMax = bestLen > 4 ? 4 : 0;
+    return true;
+  };
+  while (jsonBytes(build(trims)) > budget) {
+    if (!(dropPill(TOP20_PILL_FLOOR) || shortenName() || dropPill(0))) throw new Error("TOP20_SUMMARY_OVER_BUDGET");
+  }
+  return trims;
+}
 
 /** The 22 Top20 bubbles in order (two summary bubbles, then one per rank); exported so the tests can size each one. */
-export function buildTop20Bubbles(vm: V345Top20ViewModel, lean = false): unknown[] {
+export function buildTop20Bubbles(vm: V345Top20ViewModel): unknown[] {
   const c = vm.coverage;
   const anyQuote = vm.rows.some(r => r.q !== undefined);
-  const summary = {
+  const summaryOf = (trims: RowTrim[]) => ({
     type: "bubble", size: "mega",
     header: uiBox([
       uiBox([chip("總覽"), uiText("SEC 財報成長｜已封存公開研究", "xs", T.headerMuted, { gravity: "center", flex: 1 })],
@@ -498,7 +535,7 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel, lean = false): unknown
       footnote(`研究範圍：原 B8.2 ${c.frozen_industry_layer_count} 產業層，${c.screened_symbol_count} 候選；不代表整個美國股市。`),
       divider(),
       railTitle("榜單一覽 1–10", "SEC 成長分｜營收 YoY｜12M 股價成長估｜2Y 年化；灰標＝訂單估、ROIC、負債比、FCF 率、預收款覆蓋、13F／ATM／併購／訂單消息；「—」＝無資料"),
-      ...vm.rows.slice(0, 10).flatMap(summaryRow(lean)),
+      ...vm.rows.slice(0, 10).flatMap((x, i) => summaryRow(x, trims[i]!)),
       ...(vm.sc ? [footnote(top20ScoreLine(vm.sc))] : []),
     ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
     footer: uiBox([
@@ -507,9 +544,9 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel, lean = false): unknown
       menuAction("回功能選單", "選單"),
       disclosureLine([anyQuote ? "SEC 申報日不是行情日；報價為各列日收盤" : "SEC 申報日不是行情日；方法：SEC-only NO_QUOTE", ...withQuoteDisclosure(DISCLOSURE, anyQuote)]),
     ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
-  };
+  });
 
-  const summaryTail = {
+  const summaryTailOf = (trims: RowTrim[]) => ({
     type: "bubble", size: "mega",
     header: uiBox([
       uiBox([chip("總覽"), uiText("SEC 財報成長 Top20｜11–20", "xs", T.headerMuted, { gravity: "center", flex: 1 })], { layout: "horizontal", spacing: "md" }),
@@ -517,9 +554,13 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel, lean = false): unknown
     ], { ...headerStyle, spacing: "sm" }),
     body: uiBox([
       railTitle("榜單一覽 11–20", "欄位同上一張；非投資建議"),
-      ...vm.rows.slice(10).flatMap(summaryRow(lean)),
+      ...vm.rows.slice(10).flatMap((x, i) => summaryRow(x, trims[i]!)),
     ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
-  };
+  });
+
+  const head = vm.rows.slice(0, 10), tail = vm.rows.slice(10);
+  const summary = summaryOf(fitSummary(head, trims => summaryOf(trims), TOP20_SUMMARY_BUDGET[0]));
+  const summaryTail = summaryTailOf(fitSummary(tail, trims => summaryTailOf(trims), TOP20_SUMMARY_BUDGET[1]));
 
   const rowBubbles = vm.rows.map((x) => {
     const title = x.name_zh ? `${x.ticker} ${x.name_zh[0]}` : x.ticker;
@@ -564,11 +605,9 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel, lean = false): unknown
 
 export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboundMessage[] {
   const priceTag = vm.rows.some(r => r.q !== undefined) ? "日收盤" : "NO_QUOTE";
-  const pack = (lean: boolean) => packCarousels(buildTop20Bubbles(vm, lean), (index) => index === 0
+  const messages = packCarousels(buildTop20Bubbles(vm), (index) => index === 0
     ? `SEC 財報成長 Top20 總覽｜${priceTag}｜非投資建議`
     : `SEC 財報成長 Top20 接續 ${index}｜${priceTag}｜非投資建議`, vm.generated_at);
-  let messages: LineOutboundMessage[];
-  try { messages = pack(false); } catch { messages = pack(true); }   // 22 bubbles must fit 5 messages: a row with many markers gets one shared pill
   assertLineMessages(messages);
   return messages;
 }

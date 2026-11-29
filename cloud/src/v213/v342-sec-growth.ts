@@ -344,7 +344,7 @@ export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineO
   if(!action.text&&env.V213_LINE_PRESENTATION!=="text"){
    const view=await pinPublicSnapshot(env);
    const vm=await loadSealedTop20ViewModel(view,Date.now()).catch(()=>null);
-   if(vm){try{return buildTop20FlexFromViewModel(vm);}catch{/* fall back to report */}}
+   if(vm){try{return buildTop20FlexFromViewModel(vm);}catch(error){console.error("TOP20_VM_RENDER_FAILED_LEGACY_FALLBACK",error instanceof Error?error.message:String(error));/* last resort: the legacy report */}}
   }
   const doc=await readFreshV342Report(env);
   if(!doc)return MISSING_TEXT;
