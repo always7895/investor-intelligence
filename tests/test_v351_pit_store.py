@@ -107,6 +107,7 @@ class FetchTimeTests(unittest.TestCase):
         self.assertEqual(self.seen, [5, 2, 3, 4, 0, 1])                                       # cohort, then Nasdaq lines by CIK, then the OTC lines
         self.assertEqual((res["fetched"], res["pit_written"], res["pit_failed"]), (6, 6, 0))
         self.assertEqual(sorted(pit_store.listing(self.store)), [1000 + i for i in range(6)])
+        self.assertEqual(offslot.load_fresh_cache(self.root, "sec_companyfacts", NOW)["payload"]["pit"], {"written": 6, "failed": 0, "records": 6})   # R23-08: not 12
 
     def test_the_universe_keeps_a_cik_after_its_bulk_file_is_evicted(self):
         self.run_job(batch_size=6, cache_max_bytes=1)                                         # every bulk file is over the cap

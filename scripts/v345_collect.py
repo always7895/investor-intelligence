@@ -876,7 +876,7 @@ def collect_sec_companyfacts(
         "universe_count": total,
         "cached_count": len(prev_entries),
         "cache_pruned": pruned,
-        "pit": {"written": pit_written, "failed": pit_failed, "records": len(have) + pit_written},
+        "pit": {"written": pit_written, "failed": pit_failed, "records": len(have)},
         "empty": empty,
         "cursor": cursor,
         "max_rps": rate.max_rps,
