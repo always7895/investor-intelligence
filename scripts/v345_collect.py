@@ -766,6 +766,31 @@ def collect_sec_companyfacts(
     queue = [n for n, entry in enumerate(universe) if cohort.intersection(entry["tickers"])]
     # F02: the real root cause of the flip-flop is the 4 GiB size eviction (about 2/3 of the universe), so the cohort is exempt from it.
     keep = frozenset(f"{universe[n]['cik']:010d}" for n in queue)
+    # F5: every CIK gets a compact PIT record (scripts/pit_store.py) when its file is fetched, so eviction of the bulk file no longer shrinks the universe. Order after the cohort:
+    # current-ticker CIKs without a record (US-listed first), then records older than a week, oldest first. The rotating cursor below only runs when this queue is empty.
+    import pit_store
+    import universe_pit as upit
+    pit_dir = base_dir.parent / "sec_pit"
+    have = pit_store.listing(pit_dir)
+    try:
+        listed = {x["cik"] for x in upit.parse_exchange_lines((base_dir / "company_tickers_exchange.json").read_bytes()) if x["exchange"].lower() in upit.US_EXCHANGES}
+    except (OSError, ValueError):
+        listed = None
+    queued = set(queue)
+    stale_ts = now.timestamp() - pit_store.REFRESH_DAYS * 86400.0
+    queue += sorted((n for n in range(total) if universe[n]["cik"] not in have and n not in queued),
+                    key=lambda n: (listed is not None and universe[n]["cik"] not in listed, universe[n]["cik"]))
+    queue += sorted((n for n in range(total) if have.get(universe[n]["cik"], stale_ts) < stale_ts and n not in queued), key=lambda n: have[universe[n]["cik"]])
+    pit_written = pit_failed = 0
+
+    def pit_write(doc: dict[str, Any], cik: int, file: Path) -> None:
+        nonlocal pit_written, pit_failed
+        try:
+            pit_store.write(pit_dir, pit_store.record(doc, cik, now.date(), file.stat().st_mtime_ns))
+            have[cik] = now.timestamp()
+            pit_written += 1
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError):
+            pit_failed += 1   # the bulk file is cached anyway; the next run or the universe job's catch-up writes the record
 
     while (queue or processed < total) and fetched < batch_size and (deadline is None or clock_fn() < deadline):
         index, rotating = (queue.pop(0), False) if queue else (cursor, True)
@@ -781,6 +806,11 @@ def collect_sec_companyfacts(
                 fresh = True
         if fresh:
             skipped_fresh += 1
+            if cik not in have:   # resident and fresh, but no record yet: build it from the file, no request
+                try:
+                    pit_write(json.loads(cik_file.read_bytes().decode("utf-8")), cik, cik_file)
+                except (OSError, ValueError, UnicodeError):
+                    pit_failed += 1
         else:
             url = SEC_COMPANYFACTS_URL.format(cik=cik)
             try:
@@ -789,6 +819,7 @@ def collect_sec_companyfacts(
                 if not isinstance(parsed, dict) or int(parsed.get("cik", -1)) != cik:
                     raise ValueError("SEC_COMPANYFACTS_CIK_MISMATCH")
                 atomic_write_bytes(cik_file, raw)
+                pit_write(parsed, cik, cik_file)
                 prev_entries[cik_key] = {
                     "cik": cik,
                     "tickers": item["tickers"],
@@ -813,6 +844,7 @@ def collect_sec_companyfacts(
         "universe_count": total,
         "cached_count": len(prev_entries),
         "cache_pruned": pruned,
+        "pit": {"written": pit_written, "failed": pit_failed, "records": len(have) + pit_written},
         "cursor": cursor,
         "max_rps": rate.max_rps,
         "batch_size": batch_size,
@@ -840,6 +872,8 @@ def collect_sec_companyfacts(
         "fetched": fetched,
         "skipped_fresh": skipped_fresh,
         "failed": failed,
+        "pit_written": pit_written,
+        "pit_failed": pit_failed,
         "max_rps": rate.max_rps,
     }
 
@@ -1021,7 +1055,7 @@ def collect_universe_prices(
 ) -> dict[str, Any]:
     """T1 U2/U4: resumable 3y daily close+volume backfill of the PIT universe (scripts/universe_pit.py), Yahoo only for prices, SEC only for the
     ticker list and the terminal reason of ended series. Manifest data/cache/universe_prices/latest.json, bars data/cache/universe_prices/bars/<TICKER>.json,
-    scan data/cache/universe_prices/scan.json (companyfacts scan, survives the companyfacts eviction). `universe_only` rebuilds the universe and stops (no price fetch,
+    PIT store <companyfacts cache dir>/../sec_pit (scripts/pit_store.py: compact first-filed facts per CIK, survives the companyfacts eviction). `universe_only` rebuilds the universe and stops (no price fetch,
     no rights gate); the rebuild stops at `rebuild_seconds` (resumable, the previous universe stays in use meanwhile). `lines_dir` = where the SEC ticker file is
     read and refreshed (default: the companyfacts cache dir). Daily Yahoo requests: candidate lines every day, every other line once a week on its own weekday
     (universe_prices.plan); first fetch 3y, later only the days since the last bar."""
@@ -1082,7 +1116,7 @@ def collect_universe_prices(
         cap_seconds = rebuild_seconds if rebuild_seconds is not None else up.REBUILD_MAX_SECONDS
         if deadline is not None:
             cap_seconds = min(cap_seconds, max(0.0, deadline - clock_fn()))
-        built = up.rebuild(lines_file.read_bytes(), base_dir / "ciks", cache_path(runtime, "universe_prices").parent / "scan.json", today,
+        built = up.rebuild(lines_file.read_bytes(), base_dir / "ciks", base_dir.parent / "sec_pit", today, historical={},
                            sic={int(k): r.get("s") for k, r in records.items()}, last_tickers=last_tickers, names={int(k): r.get("n", "") for k, r in records.items()},
                            cohort_tickers=cohort, top_ciks=[r["c"] for r in t11.ranked(records)[:up.TOP_N]], cap=candidate_cap, max_seconds=cap_seconds, clock_fn=clock_fn)
         if built["complete"]:

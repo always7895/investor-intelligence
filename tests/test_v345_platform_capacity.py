@@ -208,9 +208,9 @@ class OffslotCollectorRunnerTests(unittest.TestCase):
             root.mkdir()
             r1 = offslot.collect_sec_companyfacts(root, now, fetch=fake_fetch, limiter=lim, batch_size=2)
             self.assertEqual((r1["status"], r1["universe_count"], r1["fetched"], r1["cached_count"]), ("OK", 3, 2, 2))
-            # Second hourly batch picks up at cursor=2 and caches the 3rd CIK, reusing company_tickers.json
+            # Second hourly batch: the 3rd CIK has no PIT record yet, so it is fetched first (F5 queue); the cursor pass then finds the other two fresh, reusing company_tickers.json
             r2 = offslot.collect_sec_companyfacts(root, now + timedelta(hours=1), fetch=fake_fetch, limiter=lim, batch_size=2)
-            self.assertEqual((r2["status"], r2["fetched"], r2["skipped_fresh"], r2["cached_count"]), ("OK", 1, 2, 3))
+            self.assertEqual((r2["status"], r2["fetched"], r2["skipped_fresh"], r2["cached_count"]), ("OK", 1, 3, 3))
             # Third run skips all 3 as fresh
             r3 = offslot.collect_sec_companyfacts(root, now + timedelta(hours=2), fetch=fake_fetch, limiter=lim, batch_size=2)
             self.assertEqual((r3["fetched"], r3["skipped_fresh"]), (0, 3))

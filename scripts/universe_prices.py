@@ -28,6 +28,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 import build_t05_prices_fx as t05  # noqa: E402
 import listing_lineage  # noqa: E402
+import pit_store  # noqa: E402
 import universe_pit as pit  # noqa: E402
 
 MIN_PRICE = 1.0                      # USD, last close
@@ -43,10 +44,8 @@ DEAL_FORMS = frozenset(("DEFM14A", "PREM14A", "DEFM14C", "S-4", "SC TO-T", "SC 1
 DEAL_ITEMS = frozenset(("2.01", "5.01"))
 DELIST_FORMS = frozenset(("25", "25-NSE", "15-12B", "15-12G", "15-15D"))
 MAX_FAILURES = 3
-SCAN_RULES = ("R01_REV_GROWTH_20", "R02_REV_ACCEL_10PP", "R04_RPO_GROWTH_20")   # the r4 KEPT fundamental rules (config/serenity-r4-receipt-v1.json)
 REBUILD_MAX_SECONDS = 900.0
 TOP_N = 200
-SCAN_SAVE_EVERY = 200
 _TICKER_OK = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
 
 
@@ -166,50 +165,28 @@ def refresh(ticker: str, state: dict[str, Any] | None, bars_dir: Path, fetch_fn:
     return state
 
 
-def scan_entry(facts: dict[str, Any], cik: int, today: date) -> dict[str, Any]:
-    """What the universe needs from one companyfacts file, so the multi-MB file is read once: its filing index (U1), the r4 KEPT rule verdicts and the capture score on the
-    latest filing (candidate set). Entries outlive the file: the companyfacts cache evicts, the scan does not."""
-    index = pit.filing_index(facts)
-    rules, capture = {}, None
-    if index:
-        try:
-            import serenity_rules_r4 as r4
-            verdict = r4.evaluate(r4.features(facts, cik, today.isoformat()))
-            rules, capture = {k: v for k, v in verdict["rules"].items() if k in SCAN_RULES}, verdict["capture_score"]
-        except (KeyError, TypeError, ValueError, ArithmeticError):
-            pass   # no revenue basis: the rules stay empty (neutral), the filing index still counts
-    return {"i": [list(x) for x in index], "r": rules, "c": capture}
-
-
-def load_scan(path: Path) -> dict[str, dict[str, Any]]:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-
-
-def scan_cache(ciks_dir: Path, scan_path: Path, today: date, *, max_seconds: float | None, clock_fn: Callable[[], float] = time.monotonic) -> dict[str, Any]:
-    """Bring scan.json up to date with the companyfacts files (a file is read only when its mtime changed), resumable: stops at the wall-clock cap and the next call
-    continues. Returns {"scan", "scanned", "remaining", "complete"}."""
-    scan = load_scan(scan_path)
+def scan_cache(ciks_dir: Path, store_dir: Path, today: date, *, max_seconds: float | None, clock_fn: Callable[[], float] = time.monotonic) -> dict[str, Any]:
+    """Make sure every resident companyfacts file has a PIT store record (a file whose record is older than the file is read again); resumable at the wall-clock cap.
+    Records are normally written at fetch time (v345_collect `sec_companyfacts`); this catches up what was fetched before the store existed. Returns {"scan", "scanned",
+    "remaining", "complete"}, `scan` = the universe's view of every record (pit_store.scan_all)."""
     started = clock_fn()
-    files = sorted((e.name, e.stat().st_mtime_ns) for e in os.scandir(ciks_dir) if e.is_file() and pit.CIK_FILE.fullmatch(e.name))
-    todo = [(name, m) for name, m in files if scan.get(name[3:13], {}).get("m") != m]
+    have = pit_store.listing(store_dir)
+    todo = []
+    for e in sorted((e for e in os.scandir(ciks_dir) if e.is_file() and pit.CIK_FILE.fullmatch(e.name)), key=lambda e: e.name):
+        cik = int(e.name[3:13])
+        if cik not in have or have[cik] < e.stat().st_mtime:
+            todo.append((cik, e))
     scanned = 0
-    for name, mtime in todo:
+    for cik, e in todo:
         if max_seconds is not None and clock_fn() - started >= max_seconds:
             break
-        key = name[3:13]
         try:
-            scan[key] = {"m": mtime, **scan_entry(json.loads((ciks_dir / name).read_bytes().decode("utf-8")), int(key), today)}
+            facts = json.loads(Path(e.path).read_bytes().decode("utf-8"))
+            pit_store.write(store_dir, pit_store.record(facts, cik, today, e.stat().st_mtime_ns))
         except (OSError, ValueError, UnicodeError, AttributeError):
-            scan[key] = {"m": mtime, "i": [], "r": {}, "c": None}   # unreadable file: counted as no companyfacts, not retried until it changes
+            pit_store.write(store_dir, {"v": pit_store.VERSION, "cik": cik, "at": today.isoformat(), "m": None, "i": [], "r": {}, "c": None, "facts": {}})   # unreadable: no companyfacts
         scanned += 1
-        if scanned % SCAN_SAVE_EVERY == 0:
-            t05.write_cache_atomic(scan_path, scan)
-    if scanned:
-        t05.write_cache_atomic(scan_path, scan)
-    return {"scan": scan, "scanned": scanned, "remaining": len(todo) - scanned, "complete": scanned == len(todo)}
+    return {"scan": pit_store.scan_all(store_dir), "scanned": scanned, "remaining": len(todo) - scanned, "complete": scanned == len(todo)}
 
 
 def pick_candidates(members: list[dict[str, Any]], scan: dict[str, dict[str, Any]], cohort_ciks: Iterable[int], top_ciks: Iterable[int], cap: int) -> tuple[list[int], dict[str, int]]:
@@ -223,7 +200,7 @@ def pick_candidates(members: list[dict[str, Any]], scan: dict[str, dict[str, Any
                 picked.setdefault(c, source)
     kept = []
     for c in sorted(current - set(picked)):
-        rules = [(scan.get(f"{c:010d}") or {}).get("r", {}).get(r) for r in SCAN_RULES]
+        rules = [(scan.get(f"{c:010d}") or {}).get("r", {}).get(r) for r in pit_store.SCAN_RULES]
         if "FAIL" not in rules and "PASS" in rules:
             kept.append((-rules.count("PASS"), -((scan.get(f"{c:010d}") or {}).get("c") or 0.0), c))
     for _, _, c in sorted(kept):
@@ -233,25 +210,26 @@ def pick_candidates(members: list[dict[str, Any]], scan: dict[str, dict[str, Any
     return chosen, {**counts, "cap": cap, "dropped_by_cap": len(picked) - len(chosen)}
 
 
-def rebuild(lines_raw: bytes, ciks_dir: Path, scan_path: Path, today: date, *, sic: dict[int, str | None], last_tickers: dict[int, str], names: dict[int, str],
+def rebuild(lines_raw: bytes, ciks_dir: Path, store_dir: Path, today: date, *, historical: dict[int, dict[str, Any]], sic: dict[int, str | None], last_tickers: dict[int, str], names: dict[int, str],
             cohort_tickers: Iterable[str], top_ciks: Iterable[int], cap: int, max_seconds: float | None, clock_fn: Callable[[], float] = time.monotonic) -> dict[str, Any]:
-    """U1 on today's data, weekly: scan the companyfacts cache (resumable, wall-clock capped), then the PIT universe with its backtest-only members and the candidate
-    set. {"complete": False, ...} when the cap stopped the scan: the caller keeps the previous universe and calls again."""
+    """U1 on today's data, weekly: catch the PIT store up with the resident companyfacts files (resumable, wall-clock capped), then the PIT universe from the store, with its
+    backtest-only members (CIKs of the 12-quarter EDGAR index `historical` = {cik: {"lf": last filed, "form", "name"}} without a current ticker) and the candidate set.
+    {"complete": False, ...} when the cap stopped the catch-up: the caller keeps the previous universe and calls again."""
     started = clock_fn()
-    res = scan_cache(ciks_dir, scan_path, today, max_seconds=max_seconds, clock_fn=clock_fn)
+    res = scan_cache(ciks_dir, store_dir, today, max_seconds=max_seconds, clock_fn=clock_fn)
     if not res["complete"]:
         return {"complete": False, "scanned": res["scanned"], "remaining": res["remaining"], "seconds": round(clock_fn() - started, 1)}
     scan = res["scan"]
     lines = pit.parse_exchange_lines(lines_raw)
     current = {x["cik"] for x in lines}
     filings = {c: [tuple(x) for x in scan[f"{c:010d}"]["i"]] if f"{c:010d}" in scan else None for c in current}
-    legacy_ciks = sorted(int(k) for k in scan if int(k) not in current)
-    filings.update({c: [tuple(x) for x in scan[f"{c:010d}"]["i"]] for c in legacy_ciks})
-    built = pit.build(today, lines, filings, sic, [{"cik": c, "ticker": last_tickers.get(c), "name": names.get(c, "")} for c in legacy_ciks])
+    legacy_ciks = sorted(({int(k) for k in scan} | set(historical)) - current)
+    filings.update({c: [tuple(x) for x in scan[f"{c:010d}"]["i"]] if f"{c:010d}" in scan else [(historical[c]["lf"], historical[c]["form"])] for c in legacy_ciks})
+    built = pit.build(today, lines, filings, sic, [{"cik": c, "ticker": last_tickers.get(c), "name": names.get(c) or (historical.get(c) or {}).get("name", "")} for c in legacy_ciks])
     by_ticker = {x["ticker"]: x["cik"] for x in lines}
     chosen, counts = pick_candidates(built["members"], scan, [by_ticker[t] for t in cohort_tickers if t in by_ticker], top_ciks, cap)
     cand = set(chosen)
-    members = [{**{k: m[k] for k in ("cik", "filer", "lines")}, **({"bt": True} if m.get("bt") else {}), **({"cand": True} if m["cik"] in cand else {})} for m in built["members"]]
+    members = [{**{k: m[k] for k in ("cik", "filer", "lines")}, **({"bt": True, "lf": (historical.get(m["cik"]) or {}).get("lf")} if m.get("bt") else {}), **({"cand": True} if m["cik"] in cand else {})} for m in built["members"]]
     return {"complete": True, "asof": built["asof"], "receipt": {**built["receipt"], "candidates": counts}, "members": members, "scanned": res["scanned"],
             "seconds": round(clock_fn() - started, 1)}
 
@@ -281,27 +259,27 @@ def is_live(s: dict[str, Any]) -> bool:
     return s.get("s") == "OK" and (date.fromisoformat(s["u"]) - date.fromisoformat(s["last"])).days <= STALE_DAYS
 
 
-def needs_terminal(m: dict[str, Any], names: dict[str, dict[str, Any]], today: date) -> bool:
-    """True when the SEC forms should be asked why this CIK's price ended: every line ended or unknown to Yahoo (a backtest-only member always, even with a live series
-    under its old ticker) and no reason yet (NO_TERMINAL_FORM is asked again after 30 days)."""
+def term_known(entry: dict[str, Any] | None, today: date) -> bool:
+    return bool(entry and entry.get("term") and (entry["term"] != "NO_TERMINAL_FORM" or entry.get("tu", "") >= (today - timedelta(days=30)).isoformat()))
+
+
+def needs_terminal(m: dict[str, Any], names: dict[str, dict[str, Any]], today: date, terms: dict[str, dict[str, Any]] | None = None) -> bool:
+    """True when the SEC forms should be asked why a CIK's price ended and nobody has yet (NO_TERMINAL_FORM is asked again after 30 days). A current member: every line
+    ended or unknown to Yahoo, reason kept on the line. A backtest-only member: always, reason kept in `terms[cik]` (it may have no line at all)."""
+    if m.get("bt"):
+        return not term_known((terms or {}).get(f"{m['cik']:010d}"), today)
     got = [names[t] for t in m["lines"] if t in names]
-    stale_before = (today - timedelta(days=30)).isoformat()
-    known = any(s.get("term") and (s["term"] != "NO_TERMINAL_FORM" or s.get("tu", "") >= stale_before) for s in got)
-    return bool(got) and not known and all(s.get("s") in ("OK", "NO_YAHOO_DATA") for s in got) and (bool(m.get("bt")) or not any(is_live(s) for s in got))
+    return bool(got) and not any(term_known(s, today) for s in got) and all(s.get("s") in ("OK", "NO_YAHOO_DATA") for s in got) and not any(is_live(s) for s in got)
 
 
-def settle_backtest_only(members: list[dict[str, Any]], names: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Backtest-only members (no current ticker): price = what the provider still has under the last known ticker, else PRICE_MISSING. A series that still trades
-    under that ticker belongs to someone else (ticker reuse), so it is rejected and counted, never used."""
+def settle_backtest_only(members: list[dict[str, Any]], names: dict[str, dict[str, Any]], terms: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Backtest-only members (no current ticker): price = what the provider still has under the last known ticker, else PRICE_MISSING (also when no ticker is known). A series
+    that still trades under that ticker belongs to someone else (ticker reuse), so it is rejected and counted, never used. Terminal reason from `terms` or the line."""
     out: Counter[str] = Counter()
     terminal: Counter[str] = Counter()
     for m in members:
         got = [names[t] for t in m["lines"] if t in names]
-        if not got:
-            out["PENDING"] += 1
-            terminal["PENDING"] += 1
-            continue
-        if any(s.get("s") == "FETCH_FAILED" for s in got):
+        if m["lines"] and not got or any(s.get("s") == "FETCH_FAILED" for s in got):
             out["PENDING"] += 1
         elif any(is_live(s) for s in got):
             out["REUSED_TICKER_REJECTED"] += 1
@@ -309,11 +287,11 @@ def settle_backtest_only(members: list[dict[str, Any]], names: dict[str, dict[st
             out["PRICED"] += 1
         else:
             out["PRICE_MISSING"] += 1
-        terminal[next((s["term"] for s in got if s.get("term")), "PENDING")] += 1
+        terminal[next((e["term"] for e in [(terms or {}).get(f"{m['cik']:010d}"), *got] if e and e.get("term")), "PENDING")] += 1
     return {"members": len(members), "outcome": dict(sorted(out.items())), "terminal": dict(sorted(terminal.items()))}
 
 
-def settle(members: Iterable[dict[str, Any]], names: dict[str, dict[str, Any]], asof: date) -> dict[str, Any]:
+def settle(members: Iterable[dict[str, Any]], names: dict[str, dict[str, Any]], asof: date, terms: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Per current CIK one outcome (liquidity-dedupe of its lines, then the floors), counted; backtest-only members are settled apart and never eligible.
     Acceptance figure: share of CIKs with >= 2y of price or a stated reason."""
     out: Counter[str] = Counter()
@@ -322,7 +300,7 @@ def settle(members: Iterable[dict[str, Any]], names: dict[str, dict[str, Any]], 
     reasons: Counter[str] = Counter()
     duplicates = 0
     members = list(members)
-    backtest = settle_backtest_only([m for m in members if m.get("bt")], names)
+    backtest = settle_backtest_only([m for m in members if m.get("bt")], names, terms)
     members = [m for m in members if not m.get("bt")]
     two_years = (asof - timedelta(days=TWO_YEARS_DAYS)).isoformat()
     for m in members:

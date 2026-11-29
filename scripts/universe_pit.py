@@ -31,7 +31,7 @@ FUND_NAME = re.compile(r"\b(etf|etn|fund)\b", re.I)
 TRUST_NAME = re.compile(r"\b(royalty|grantor|liquidating|bitcoin|ether(eum)?|gold|silver)\s+trust\b", re.I)
 DERIVATIVE_SUFFIX = re.compile(r"[-.](P[A-Z]?|WS[A-Z]?|W[A-Z]?|U|R|RT)$")
 WINDOW_DAYS = 1096                  # the 3-year price window the backtest members must have filed inside
-LEGACY_BUCKETS = ("LEGACY_NO_TICKER", "LEGACY_TICKER_REUSED", "SPAC_SHELL", "FUND", "TRUST", "OUTSIDE_WINDOW")
+LEGACY_BUCKETS = ("SPAC_SHELL", "FUND", "TRUST", "OUTSIDE_WINDOW")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 CIK_FILE = re.compile(r"CIK\d{10}\.json")
 BUCKETS = ("NOT_US_LISTED", "OTC_EXCLUDED", "NO_COMMON_LINE", "SPAC_SHELL", "FUND", "TRUST", "NO_COMPANYFACTS", "NOT_YET_FILED_AT_ASOF")
@@ -105,25 +105,28 @@ def structural_bucket(name: str, sic: str | None) -> str | None:
 
 
 def legacy_members(asof: date, legacy: Iterable[dict[str, Any]], current_tickers: set[str], filings: dict[int, list[tuple[str, str]] | None], sic: dict[int, str | None]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Backtest-only members from CIKs without a current ticker: a usable 10-K/10-Q/20-F/40-F filed inside the 3 years before `asof`, not SPAC/fund/trust, a last known
-    ticker that no current company holds. Returns (members flagged "bt", counts)."""
+    """Backtest-only members from CIKs without a current ticker: a usable 10-K/10-Q/20-F/40-F filed inside the 3 years before `asof`, not SPAC/fund/trust. Returns
+    (members flagged "bt", counts). A member keeps its last known ticker as its only line; with none known, or a ticker a current company now holds (reuse), it has no
+    line and its price is PRICE_MISSING (counted as no_ticker / ticker_reused)."""
     out: list[dict[str, Any]] = []
     buckets: Counter[str] = Counter()
+    reused = 0
     rows = sorted(legacy, key=lambda x: x["cik"])
     floor = (asof - timedelta(days=WINDOW_DAYS)).isoformat()
     for row in rows:
         cik, ticker = row["cik"], (row.get("ticker") or "").upper()
         bucket = structural_bucket(row.get("name") or "", sic.get(cik))
         usable = [(f, form) for f, form in filings.get(cik) or [] if f >= floor and usable_day(date.fromisoformat(f)) <= asof]
-        if bucket is None:
-            bucket = "OUTSIDE_WINDOW" if not usable else "LEGACY_NO_TICKER" if not ticker else "LEGACY_TICKER_REUSED" if ticker in current_tickers else None
+        if bucket is None and not usable:
+            bucket = "OUTSIDE_WINDOW"
         if bucket:
             buckets[bucket] += 1
             continue
         last_day = max(f for f, _ in usable)
         forms = {form for f, form in usable if f == last_day}
-        out.append({"cik": cik, "name": row.get("name") or "", "filer": "FPI" if forms <= FPI_FORMS else "DOMESTIC", "lines": [ticker], "bt": True})
-    counts = {"n_total": len(rows), "n_members": len(out), "buckets": {b: buckets[b] for b in LEGACY_BUCKETS}}
+        reused += ticker in current_tickers
+        out.append({"cik": cik, "name": row.get("name") or "", "filer": "FPI" if forms <= FPI_FORMS else "DOMESTIC", "lines": [ticker] if ticker and ticker not in current_tickers else [], "bt": True})
+    counts = {"n_total": len(rows), "n_members": len(out), "buckets": {b: buckets[b] for b in LEGACY_BUCKETS}, "no_ticker": sum(not m["lines"] for m in out), "ticker_reused": reused}
     assert counts["n_total"] == counts["n_members"] + sum(counts["buckets"].values())
     return out, counts
 

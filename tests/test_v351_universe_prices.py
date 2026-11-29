@@ -237,28 +237,27 @@ class ScanAndCandidateTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name) / "ciks"
         self.dir.mkdir()
-        self.scan_path = Path(self.tmp.name) / "scan.json"
+        self.store = Path(self.tmp.name) / "sec_pit"
 
     def put(self, cik, doc):
         (self.dir / f"CIK{cik:010d}.json").write_text(json.dumps(doc), encoding="utf-8")
 
-    def test_scan_reads_each_file_once_resumes_under_the_cap_and_keeps_evicted_entries(self):
+    def test_catch_up_writes_one_record_per_resident_file_once_resumes_under_the_cap_and_survives_eviction(self):
         for c, rev in ((1, [110, 120, 150, 400]), (2, [90, 90, 90, 90]), (3, [100, 100, 100, 100])):
             self.put(c, facts_doc(c, rev))
         ticks = iter(range(0, 1000, 10))
-        part = up.scan_cache(self.dir, self.scan_path, TODAY, max_seconds=15.0, clock_fn=lambda: float(next(ticks)))
+        part = up.scan_cache(self.dir, self.store, TODAY, max_seconds=15.0, clock_fn=lambda: float(next(ticks)))
         self.assertEqual((part["scanned"], part["remaining"], part["complete"]), (1, 2, False))        # the cap stopped it
-        done = up.scan_cache(self.dir, self.scan_path, TODAY, max_seconds=None)
-        self.assertEqual((done["scanned"], done["remaining"], done["complete"]), (2, 0, True))         # resumed: only the two missing files
-        self.assertEqual(up.scan_cache(self.dir, self.scan_path, TODAY, max_seconds=None)["scanned"], 0)   # unchanged files are not read again
+        done = up.scan_cache(self.dir, self.store, TODAY, max_seconds=None)
+        self.assertEqual((done["scanned"], done["remaining"], done["complete"]), (2, 0, True))         # resumed: only the two missing records
+        self.assertEqual(up.scan_cache(self.dir, self.store, TODAY, max_seconds=None)["scanned"], 0)   # records newer than their file are not rebuilt
         one = done["scan"]["0000000001"]
         self.assertEqual((one["r"]["R01_REV_GROWTH_20"], one["r"]["R02_REV_ACCEL_10PP"], len(one["i"]) > 0), ("PASS", "PASS", True))
         self.assertEqual(done["scan"]["0000000002"]["r"]["R01_REV_GROWTH_20"], "FAIL")
         (self.dir / "CIK0000000002.json").unlink()                                                      # evicted from the companyfacts cache
-        again = up.scan_cache(self.dir, self.scan_path, TODAY, max_seconds=None)
-        self.assertIn("0000000002", again["scan"])                                                      # the scan keeps what it saw
+        self.assertIn("0000000002", up.scan_cache(self.dir, self.store, TODAY, max_seconds=None)["scan"])   # the store keeps what it saw
         self.put(4, {"cik": 4, "facts": {}})
-        self.assertEqual(up.scan_cache(self.dir, self.scan_path, TODAY, max_seconds=None)["scan"]["0000000004"]["i"], [])   # no filings: counted as no companyfacts later
+        self.assertEqual(up.scan_cache(self.dir, self.store, TODAY, max_seconds=None)["scan"]["0000000004"]["i"], [])   # no filings: counted as no companyfacts later
 
     def test_candidates_are_cohort_then_top200_then_kept_rule_passes_capped_and_never_backtest_only(self):
         r = lambda r1, r2="UNKNOWN", r4="UNKNOWN", c=0.0: {"r": {"R01_REV_GROWTH_20": r1, "R02_REV_ACCEL_10PP": r2, "R04_RPO_GROWTH_20": r4}, "c": c}  # noqa: E731

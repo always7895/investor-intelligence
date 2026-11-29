@@ -39,10 +39,10 @@ class CohortFirst(unittest.TestCase):
 
             limiter = offslot.SecRateLimiter(max_rps=8.0, clock_fn=lambda: 0.0, sleep_fn=lambda s: None)
             res = offslot.collect_sec_companyfacts(root, NOW, fetch=fetch, limiter=limiter, batch_size=4)
-            self.assertEqual(sorted(seen[:2]), [7, 9])                      # cohort first (CIK order), then the cursor from 0
+            self.assertEqual(sorted(seen[:2]), [7, 9])                      # cohort first (CIK order), then the CIKs without a PIT record in CIK order
             self.assertEqual(seen[2:], [0, 1])
             self.assertEqual(res["fetched"], 4)
-            self.assertEqual(offslot.load_fresh_cache(root, "sec_companyfacts", NOW)["payload"]["cursor"], 2)   # the cohort did not advance the cursor
+            self.assertEqual(offslot.load_fresh_cache(root, "sec_companyfacts", NOW)["payload"]["cursor"], 0)   # neither the cohort nor the missing-record queue moves the rotating cursor
             seen.clear()
             offslot.collect_sec_companyfacts(root, NOW, fetch=fetch, limiter=limiter, batch_size=4)
             self.assertEqual(seen, [2, 3, 4, 5])                            # fresh cohort files cost no request

@@ -101,8 +101,10 @@ class UniverseTests(unittest.TestCase):
                    105: [("2024-01-05", "10-Q")], 106: None}
         out = pit.build(ASOF, LINES, filings, {**SIC, 105: "6770"}, legacy)
         bt = [m for m in out["members"] if m.get("bt")]
-        self.assertEqual(bt, [{"cik": 101, "name": "Gone Corp", "filer": "DOMESTIC", "lines": ["GONE"], "bt": True}])
-        self.assertEqual(out["receipt"]["legacy"], {"n_total": 6, "n_members": 1, "buckets": {"LEGACY_NO_TICKER": 1, "LEGACY_TICKER_REUSED": 1, "SPAC_SHELL": 1, "FUND": 0, "TRUST": 0, "OUTSIDE_WINDOW": 2}})
+        self.assertEqual(bt, [{"cik": 101, "name": "Gone Corp", "filer": "DOMESTIC", "lines": ["GONE"], "bt": True},
+                              {"cik": 103, "name": "No Ticker Inc", "filer": "DOMESTIC", "lines": [], "bt": True},      # a member without a price line: PRICE_MISSING later
+                              {"cik": 104, "name": "Reuse Corp", "filer": "DOMESTIC", "lines": [], "bt": True}])        # AAA belongs to CIK 1 now: never priced as this CIK
+        self.assertEqual(out["receipt"]["legacy"], {"n_total": 6, "n_members": 3, "buckets": {"SPAC_SHELL": 1, "FUND": 0, "TRUST": 0, "OUTSIDE_WINDOW": 2}, "no_ticker": 2, "ticker_reused": 1})
         self.assertEqual(out["receipt"]["n_eligible"], self.out["receipt"]["n_eligible"])   # the current-list counts are untouched
         self.assertEqual([m for m in out["members"] if not m.get("bt")], self.out["members"])
         self.assertEqual(pit.build(ASOF, LINES, filings, SIC, [{"cik": 101, "ticker": "GONE", "name": "G"}])["members"][-1]["bt"], True)
