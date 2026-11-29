@@ -322,6 +322,16 @@ class ProxyTests(unittest.TestCase):
         late = [r for r in mine if r["asof"] >= "2024-04-05"]
         self.assertTrue(late and not any(r["elig"] for r in late))                                   # stale float, and 1.03 on 2024-10-15: dropped, as the price path would drop it
 
+    def test_r28_p3_e_the_config_note_describes_the_proxy_as_built_and_states_its_residual_limits(self):
+        note = rows5.load_config()["protocol"]["eligibility_proxy"]["note"]
+        self.assertNotIn("SecurityExchangeName", note)                                              # the string tag is gone
+        self.assertNotIn("cover tags", note)
+        for needle in ("Form 25", "8-K item 3.01", "SEC ticker file", "456 days", "1.03", "WITHOUT the proxy-admitted rows", "RESIDUAL LIMITS", "going-concern", "eligibility_admission"):
+            self.assertIn(needle, note)
+        self.assertEqual(rows5.load_config()["protocol"]["eligibility_proxy"]["max_float_age_days"], 456)
+        receipt = bt5.build_receipt(synthetic_rows(survivors_only=True), VerdictTests().cfg(), {}, "2099-12-31", "x", FAR)
+        self.assertTrue(any("Eligibility without a price" in s and "going-concern" in s for s in receipt["limits"]))
+
     def test_r28_p3_d_a_backtest_member_with_only_an_8k_3_01_reaches_the_evidence_check_and_is_a_member_until_that_day(self):
         world = World()
         cik = 3400

@@ -422,7 +422,8 @@ def build_receipt(rows: list[dict[str, Any]], cfg: dict[str, Any], meta: dict[st
                    "The quarter bucket mixes the as-of days of one quarter; the equal-weight benchmark is the mean of the eligible rows of the bucket, not a per-day index.",
                    "The p-value is a Student-t tail over quarterly spreads with the error = max(Newey-West, iid): the verdict also needs 8 test quarters (6 for the revenue and 12M outcomes), the expected sign in the fit and test periods under both treatments and on the revenue outcome; a series with no variation is not testable.",
                    "SIC 3674 defines a semiconductor name for R08; R10 and H6 need the filing-events file (424B5 / S-3 / NT dates) and are UNVALIDATED without it.",
-                   "A take-private without a proxy form reads as a delisting (-100 %) in PRIMARY (universe_prices.terminal_reason shortcut)."],
+                   "A take-private without a proxy form reads as a delisting (-100 %) in PRIMARY (universe_prices.terminal_reason shortcut).",
+                   "Eligibility without a price (the proxy: listing evidence + public float, stopped by an 8-K 3.01 / 1.03, float at most 15 months old) is a stand-in: its evidence differs in kind between failures (a Form 25 / 3.01 that appeared later) and survivors (today's ticker file), a going-concern warning is not seen, and the share it admits is unmeasured offline; a KEPT must hold without the proxy-admitted rows (without_proxy), and eligibility_admission / terminal_coverage must be read first."],
     }
 
 
