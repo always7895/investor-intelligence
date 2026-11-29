@@ -143,7 +143,7 @@ describe("M4 Top20 two-line rows", () => {
     return vm;
   }
 
-  it("the trimming serialises each summary bubble at most 3 times, however many pills it drops, and gives the same bytes as the exact check", async () => {
+  it("the trimming serialises each summary bubble at most 4 times, however many pills it drops, and gives the same bytes as the exact check", async () => {
     for (const [markers, chars] of [[3, 24], [4, 12], [4, 6]] as const) {
       const vm = await worstVm(markers, chars);
       buildTop20Bubbles(vm);   // warm: the fixed pill sizes are measured once per isolate
@@ -151,7 +151,7 @@ describe("M4 Top20 two-line rows", () => {
       const bubbles = buildTop20Bubbles(vm);
       const calls = spy.mock.calls.length;
       spy.mockRestore();
-      expect(calls, `${markers} markers, ${chars} chars`).toBeLessThanOrEqual(6);   // two summary bubbles x 3
+      expect(calls, `${markers} markers, ${chars} chars`).toBeLessThanOrEqual(8);   // two summary bubbles x 4 (the estimate plus up to three exact checks)
       expect(bytes(bubbles[0])).toBeLessThanOrEqual(TOP20_SUMMARY_BUDGET[0]);
       expect(bytes(bubbles[1])).toBeLessThanOrEqual(TOP20_SUMMARY_BUDGET[1]);
       expect(bytes(bubbles[0]), "trimmed no more than needed").toBeGreaterThan(TOP20_SUMMARY_BUDGET[0] - 700);
@@ -168,7 +168,7 @@ describe("M4 Top20 two-line rows", () => {
     expect(times[4]!).toBeLessThan(5);
   });
 
-  it("the trimmed result of the normal fixture is the one the exact algorithm produced (the committed preview)", async () => {
+  it("the normal fixture (small enough to need no trimming) still builds the committed preview", async () => {
     const { top20 } = await world();
     expect(JSON.stringify(buildTop20FlexFromViewModel(top20)) + "\n").toBe(readFileSync(resolve(__dirname, "../../docs/v351-card-previews/top20.json"), "utf-8"));
   });

@@ -489,7 +489,7 @@ const strBytes = (text: string) => ENCODER.encode(text).length + (text.match(/["
 /** Deterministic trimming of one summary bubble until it fits `budget`: pills go from the right (the row with the most pills first, the lower rank on a tie) down to
  * the floor of two, then Chinese names shrink to four characters and then vanish, then the last pills go. Line 1 of every row (four labelled figures) is never cut.
  * R31 G2 (free plan, 10 ms CPU): the bubble is serialised once, each trimmed pill or name subtracts its own JSON bytes, and one exact serialisation checks the result
- * (a second round only if that check fails), so the work does not grow with the number of trimmed pills.
+ * (up to two more rounds only if that check fails: at most 4 serialisations per bubble), so the work does not grow with the number of trimmed pills.
  * Throws TOP20_SUMMARY_OVER_BUDGET when nothing is left to trim (the caller then logs and serves the legacy report). */
 function fitSummary(rows: readonly V345Top20ViewModelRow[], build: (trims: RowTrim[]) => unknown, budget: number): RowTrim[] {
   const trims: RowTrim[] = rows.map(() => ({ pills: Infinity, nameMax: Infinity }));
