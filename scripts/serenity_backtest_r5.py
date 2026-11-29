@@ -2,12 +2,12 @@
 """v3.5.1-r T2 B3/B4/B5: walk-forward validation of the r5 rules on the PIT rows (scripts/serenity_rows_r5.py) and the KEPT / DROPPED / UNVALIDATED receipt.
 
 Per rule and outcome (REV4Q, EXC6M, EXC12M) and treatment (PRIMARY: failure = -100 %, merger excluded; SENSITIVITY: every terminal name excluded): the quarterly PASS-minus-FAIL
-spread of the mean winsorised outcome (r4 used the median, which ignores a -100 % tail unless it is over half of a group), its fit and test period means, a Newey-West error for the overlapping horizons and a one-sided p-value; Benjamini-Hochberg q-values across all rules x outcomes
+spread of the mean winsorised outcome (r4 used the median, which ignores a -100 % tail unless it is over half of a group), its fit and test period means, a overlap-corrected error (max of Newey-West and iid) and a one-sided Student-t p-value; Benjamini-Hochberg q-values across all rules x outcomes
 (test period, PRIMARY). Equal weights, nothing fitted. KEPT / DROPPED / UNVALIDATED rules are in config/serenity-rules-r5-v1.json `protocol.keep_rule`.
 The receipt is deterministic: same rows + config + run_on give the same bytes.
 
-shortcut: the p-value is the normal tail of the Newey-West t, optimistic for fewer than ~8 test quarters, so a test needs `min_test_quarters` quarters and the verdict also needs the sign
-under both treatments; upgrade with a block bootstrap when the price history is longer than 3 years.
+shortcut: with a few quarters the p-value stays rough (Student t, df = quarters - 1, standard error = max(Newey-West, iid)); the verdict therefore also needs `min_test_quarters` test quarters
+(8 on the primary price outcome) and the sign under both treatments; upgrade with a block bootstrap when the price history is longer than 3 years.
 
 Real run (the master, after the compact store and the prices are complete; reads local files only):
   python scripts/serenity_backtest_r5.py --root <runtime root> --pit-dir <sec_pit dir> --run-on YYYY-MM-DD [--sic-json F] [--events-json F] [--rows-out rows.json.gz] [--receipt PATH]
@@ -109,10 +109,44 @@ def newey_west(values: list[float], lag: int) -> tuple[float, float]:
     return mean, math.sqrt(var / n) if var > 0 else 0.0
 
 
-def one_sided_p(mean: float, se: float, sign: int) -> float:
-    if se == 0.0:
-        return 0.0 if mean * sign > 0 else 1.0
-    return 0.5 * math.erfc(sign * mean / se / math.sqrt(2))
+def inference_se(values: list[float], lag: int) -> tuple[float, float]:
+    """(mean, standard error): the larger of the Newey-West error and the iid error, because a Bartlett error on a handful of quarters can fall below the iid one (R25 P2-02)."""
+    mean, nw = newey_west(values, lag)
+    iid = statistics.stdev(values) / math.sqrt(len(values)) if len(values) > 1 else 0.0
+    return mean, max(nw, iid)
+
+
+def _betacf(a: float, b: float, x: float) -> float:
+    """Continued fraction of the incomplete beta function (modified Lentz)."""
+    tiny, qab, qap, qam = 1e-30, a + b, a + 1.0, a - 1.0
+    c, d = 1.0, 1.0 - qab * x / qap
+    d = 1.0 / (d if abs(d) > tiny else tiny)
+    h = d
+    for m in range(1, 300):
+        m2 = 2 * m
+        for num in (m * (b - m) * x / ((qam + m2) * (a + m2)), -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))):
+            d = 1.0 + num * d
+            d = 1.0 / (d if abs(d) > tiny else tiny)
+            c = 1.0 + num / c
+            c = c if abs(c) > tiny else tiny
+            h *= d * c
+        if abs(d * c - 1.0) < 1e-12:
+            break
+    return h
+
+
+def t_sf(t: float, df: int) -> float:
+    """P(T > t) of Student's t with `df` degrees of freedom (regularised incomplete beta, no scipy)."""
+    x = df / (df + t * t)
+    lbeta = math.lgamma(df / 2) + math.lgamma(0.5) - math.lgamma(df / 2 + 0.5)
+    front = math.exp(df / 2 * math.log(x) + 0.5 * math.log(1 - x) - lbeta) if 0 < x < 1 else 0.0
+    tail = front * _betacf(df / 2, 0.5, x) / (df / 2) if x < (df / 2 + 1) / (df / 2 + 1.5 + 1) else 1.0 - front * _betacf(0.5, df / 2, 1 - x) / 0.5
+    return 0.5 * tail if t > 0 else 1.0 - 0.5 * tail
+
+
+def one_sided_p(mean: float, se: float, sign: int, df: int) -> float | None:
+    """One-sided Student-t p-value that the mean has the expected sign; None when the series has no variation (not testable, never p = 0)."""
+    return None if se == 0.0 else t_sf(sign * mean / se, df)
 
 
 def benjamini_hochberg(pvalues: dict[Any, float]) -> dict[Any, float]:
@@ -143,11 +177,14 @@ def period_stats(spreads: dict[str, dict[str, Any]], lo: str, hi: str, expect: s
     vals = [v["spread"] for v in chosen.values() if v["spread"] is not None]
     sign = 1 if expect == "higher" else -1
     out: dict[str, Any] = {"quarters": len(chosen), "quarters_with_spread": len(vals), "n_pass": sum(v["n_pass"] for v in chosen.values()), "mean_spread": None,
-                           "share_expected_sign": None, "nw_se": None, "p_one_sided": None}
-    if vals:
-        mean, se = newey_west(vals, lag)
-        out.update(mean_spread=round(mean, 6), share_expected_sign=round(sum(1 for v in vals if v * sign > 0) / len(vals), 4), nw_se=round(se, 6), p_one_sided=round(one_sided_p(mean, se, sign), 6))
-    out["enough"] = out["n_pass"] >= min_pass and len(vals) >= min_quarters
+                           "share_expected_sign": None, "se": None, "p_one_sided": None, "zero_variance": False}
+    if len(vals) > 1:
+        mean, se = inference_se(vals, lag)
+        p = one_sided_p(mean, se, sign, len(vals) - 1)
+        out.update(mean_spread=round(mean, 6), share_expected_sign=round(sum(1 for v in vals if v * sign > 0) / len(vals), 4), se=round(se, 6), p_one_sided=None if p is None else round(p, 6), zero_variance=p is None)
+    elif vals:
+        out.update(mean_spread=round(vals[0], 6), share_expected_sign=1.0 if vals[0] * sign > 0 else 0.0)
+    out["enough"] = out["n_pass"] >= min_pass and len(vals) >= min_quarters and not out["zero_variance"]
     return out
 
 
@@ -170,7 +207,7 @@ def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: st
         for outcome in OUTCOMES:
             w, lag = proto["windows"][outcome], proto["overlap_lags"][outcome]
             res["outcomes"][outcome] = {t: {phase: period_stats(quarterly_spreads(rows, ys[(outcome, t)], groups, proto["min_pass_names_per_group"]), w[phase][0], w[phase][1], expect, lag,
-                                                                 proto["min_pass_names_per_period"], proto["min_test_quarters"] if phase == "test" else 2)
+                                                                 proto["min_pass_names_per_period"], proto["min_test_quarters"][outcome] if phase == "test" else 2)
                                             for phase in ("fit", "test")} for t in TREATMENTS}
         results[rid] = res
     family = {(rid, o): res["outcomes"][o]["PRIMARY"]["test"]["p_one_sided"] for rid, res in results.items() for o in OUTCOMES if res["outcomes"][o]["PRIMARY"]["test"]["enough"]}
@@ -199,7 +236,7 @@ def decide(res: dict[str, Any], proto: dict[str, Any]) -> tuple[str, list[str]]:
     if res["rows_pass"] == 0 or res["rows_fail"] == 0:
         return "UNVALIDATED", ["NO_INPUT" if res["rows_pass"] + res["rows_fail"] == 0 else "ONE_SIDED_GROUPS"]
     # the revenue outcome only confirms the sign in the test period (a price rule's inputs may not exist in the longer revenue fit window); the price outcome needs fit and test under both treatments
-    short = [f"N_TOO_SMALL:{o}:{t}:{phase}" for o, ts, phases in (("REV4Q", ("PRIMARY",), ("test",)), (prim, TREATMENTS, ("fit", "test"))) for t in ts for phase in phases if not res["outcomes"][o][t][phase]["enough"]]
+    short = [f"{'ZERO_VARIANCE' if res['outcomes'][o][t][phase]['zero_variance'] else 'N_TOO_SMALL'}:{o}:{t}:{phase}" for o, ts, phases in (("REV4Q", ("PRIMARY",), ("test",)), (prim, TREATMENTS, ("fit", "test"))) for t in ts for phase in phases if not res["outcomes"][o][t][phase]["enough"]]
     if short:
         return "UNVALIDATED", short
     reasons = [f"{phase.upper()}_SIGN:{prim}:{t}" for t in TREATMENTS for phase in ("fit", "test") if not _signed(res["outcomes"][prim][t][phase], expect)]
@@ -239,7 +276,7 @@ def build_receipt(rows: list[dict[str, Any]], cfg: dict[str, Any], meta: dict[st
         "changes_vs_r4": cfg["changes_vs_r4"],
         "limits": ["The price history is 3 years of daily bars: the 6M outcome has about 10 as-of quarters, the 12M outcome about 9, and a rule that needs 2 years of prices (R07) has too few; those are UNVALIDATED with the reason named, never kept by default.",
                    "The quarter bucket mixes the as-of days of one quarter; the equal-weight benchmark is the mean of the eligible rows of the bucket, not a per-day index.",
-                   "The p-value is a normal tail of the Newey-West t over quarterly spreads (few quarters): the verdict also needs the expected sign in the fit and test periods under both treatments and on the revenue outcome.",
+                   "The p-value is a Student-t tail over quarterly spreads with the error = max(Newey-West, iid): the verdict also needs 8 test quarters (6 for the revenue and 12M outcomes), the expected sign in the fit and test periods under both treatments and on the revenue outcome; a series with no variation is not testable.",
                    "SIC 3674 defines a semiconductor name for R08; R10 and H6 need the filing-events file (424B5 / S-3 / NT dates) and are UNVALIDATED without it.",
                    "A take-private without a proxy form reads as a delisting (-100 %) in PRIMARY (universe_prices.terminal_reason shortcut)."],
     }

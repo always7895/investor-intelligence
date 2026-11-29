@@ -6,6 +6,7 @@ import copy
 import json
 import math
 import random
+import statistics
 import sys
 import tempfile
 import unittest
@@ -32,7 +33,7 @@ def cfg_small() -> dict:
     """The frozen r5 config with the sample-size floors of a 40-name fixture and fit / test windows that fit the fixture's prices."""
     cfg = copy.deepcopy(rows5.load_config())
     p = cfg["protocol"]
-    p.update(min_pass_names_per_group=3, min_pass_names_per_period=20, min_test_quarters=3)
+    p.update(min_pass_names_per_group=3, min_pass_names_per_period=20, min_test_quarters={"REV4Q": 3, "EXC6M": 3, "EXC12M": 3})
     p["windows"] = {"REV4Q": {"fit": ["2022-03-31", "2024-03-31"], "test": ["2024-06-30", "2025-03-31"]},
                     "EXC6M": {"fit": ["2024-03-31", "2024-12-31"], "test": ["2025-03-31", "2026-03-31"]},
                     "EXC12M": {"fit": ["2024-03-31", "2024-09-30"], "test": ["2024-12-31", "2025-09-30"]}}
@@ -208,8 +209,20 @@ class StatTests(unittest.TestCase):
         self.assertAlmostEqual(se0, math.sqrt(sum((v - mean) ** 2 for v in x) / 8 / 8), places=9)
         self.assertGreater(bt5.newey_west(x, 3)[1], se0)                                        # a trend is positively autocorrelated
         self.assertEqual(bt5.newey_west([2.0, 2.0, 2.0], 1), (2.0, 0.0))
-        self.assertEqual((bt5.one_sided_p(2.0, 0.0, 1), bt5.one_sided_p(-2.0, 0.0, 1), bt5.one_sided_p(2.0, 0.0, -1)), (0.0, 1.0, 1.0))
-        self.assertAlmostEqual(bt5.one_sided_p(1.645, 1.0, 1), 0.05, places=3)
+        self.assertIsNone(bt5.one_sided_p(2.0, 0.0, 1, 5))                                       # no variation: not testable, never p = 0
+        self.assertAlmostEqual(bt5.one_sided_p(1.645, 1.0, 1, 100000), 0.05, places=3)           # large df: the normal tail
+
+    def test_r25_p2_02_student_t_tail_and_the_error_never_falls_below_the_iid_error(self):
+        self.assertAlmostEqual(bt5.t_sf(2.015, 5), 0.05, places=3)
+        self.assertAlmostEqual(bt5.t_sf(1.833, 9), 0.05, places=3)
+        self.assertAlmostEqual(bt5.t_sf(0.0, 4), 0.5, places=9)
+        self.assertAlmostEqual(bt5.t_sf(-2.015, 5), 0.95, places=3)
+        mean, se = bt5.inference_se([0.1, 0.0, 0.1, 0.0], 3)                                      # R25 probe: Newey-West alone gave se .0125 and p 3e-5
+        self.assertGreaterEqual(se, statistics.stdev([0.1, 0.0, 0.1, 0.0]) / 2 - 1e-12)
+        p = bt5.one_sided_p(mean, se, 1, 3)
+        self.assertTrue(0.05 < p < 0.15)                                                         # t = 1.73, df 3: about 0.09 (the normal-tail NW p was 3e-5)
+        flat = bt5.period_stats({q: {"n_pass": 40, "n_fail": 40, "spread": 0.05} for q in ("2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31")}, "2025-01-01", "2025-12-31", "higher", 2, 20, 3)
+        self.assertEqual((flat["enough"], flat["zero_variance"], flat["p_one_sided"]), (False, True, None))
 
     def test_benjamini_hochberg_matches_the_textbook_example(self):
         p = {"a": 0.001, "b": 0.008, "c": 0.039, "d": 0.041, "e": 0.042, "f": 0.060, "g": 0.074, "h": 0.205, "i": 0.212, "j": 0.216}
@@ -242,7 +255,7 @@ def synthetic_rows(survivors_only: bool = False, failures: int = 12) -> list[dic
 class VerdictTests(unittest.TestCase):
     def cfg(self):
         cfg = cfg_small()
-        cfg["protocol"].update(min_pass_names_per_period=20, min_test_quarters=3)
+        cfg["protocol"].update(min_pass_names_per_period=20, min_test_quarters={"REV4Q": 3, "EXC6M": 3, "EXC12M": 3})
         w = {"fit": ["2024-03-31", "2024-12-31"], "test": ["2025-03-31", "2025-12-31"]}
         cfg["protocol"]["windows"] = {"REV4Q": w, "EXC6M": w, "EXC12M": w}
         return cfg
@@ -288,6 +301,13 @@ class VerdictTests(unittest.TestCase):
             bt5.write_json(p1, a)
             bt5.write_json(p2, bt5.build_receipt(rows, cfg, {"x": 1}, "2026-11-29", "sha", FAR))
             self.assertEqual(p1.read_bytes(), p2.read_bytes())
+
+    def test_r25_p2_02_too_few_test_quarters_is_unvalidated_even_with_a_perfect_spread(self):
+        cfg = self.cfg()
+        cfg["protocol"]["min_test_quarters"] = {"REV4Q": 3, "EXC6M": 5, "EXC12M": 3}              # the fixture has 4 test quarters
+        got = bt5.run_backtest(synthetic_rows(survivors_only=True), cfg, FAR)["rules"]["R01_REV_GROWTH_20"]
+        self.assertEqual(got["verdict"], "UNVALIDATED")
+        self.assertIn("N_TOO_SMALL:EXC6M:PRIMARY:test", got["reasons"])
 
     def test_fdr_is_applied_across_rules_and_outcomes(self):
         back = bt5.run_backtest(synthetic_rows(survivors_only=True), self.cfg(), FAR)

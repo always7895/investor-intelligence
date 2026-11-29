@@ -401,15 +401,19 @@
       -1.0,
       3.0
     ],
-    "min_pass_names_per_group": 5,
+    "min_pass_names_per_group": 30,
     "min_pass_names_per_period": 30,
-    "min_test_quarters": 4,
-    "overlap_lags": {
-      "REV4Q": 3,
-      "EXC6M": 1,
-      "EXC12M": 3
+    "min_test_quarters": {
+      "REV4Q": 6,
+      "EXC6M": 8,
+      "EXC12M": 6
     },
-    "inference": "quarterly spread = mean winsorised outcome of the PASS group minus that of the FAIL group (r4: median, which hides a -100 % tail below half of a group); Newey-West (Bartlett kernel) standard error of the mean of those quarterly spreads, lag = overlapping quarters of the horizon; one-sided normal p-value in the expected direction",
+    "overlap_lags": {
+      "REV4Q": 4,
+      "EXC6M": 2,
+      "EXC12M": 4
+    },
+    "inference": "quarterly spread = mean winsorised outcome of the PASS group minus that of the FAIL group (r4: median, which hides a -100 % tail below half of a group); standard error of the mean of those quarterly spreads = the larger of the Newey-West (Bartlett) error with lag = the later quarter buckets a horizon overlaps (6M: 2, 12M and REV4Q: 4) and the iid error; one-sided Student-t p-value (df = quarters - 1) in the expected direction; a series with no variation is not testable (UNVALIDATED), never p = 0; a quarter needs >= 30 names in both groups",
     "fdr": {
       "method": "Benjamini-Hochberg",
       "q": 0.1,
