@@ -125,6 +125,10 @@ class Formulas(unittest.TestCase):
         self.assertEqual(m.compute(None, row, TODAY)["r2"], [57.4, "2026-11-27", "2026-11-27"])
         self.assertEqual(m.compute(None, {**row, "cagr_2y": None}, TODAY)["r2"], "PRICE_HISTORY_UNDER_2Y")
         self.assertEqual(m.compute(None, {**row, "price_state": "NO_QUOTE"}, TODAY)["r2"], "NO_QUOTE")
+        # R30 F5: T05 names the real cause when it leaves cagr_2y empty
+        self.assertEqual(m.compute(None, {**row, "cagr_2y": None, "return_reasons": {"cagr_2y": "DISTRIBUTION_IN_WINDOW"}}, TODAY)["r2"], "DISTRIBUTION_IN_WINDOW")
+        self.assertEqual(m.compute(None, {**row, "cagr_2y": None, "ret_2y": -1.0}, TODAY)["r2"], "TWO_YEAR_RETURN_BELOW_MINUS_100")
+        self.assertEqual(m.compute(None, {**row, "cagr_2y": None, "return_reasons": {"cagr_2y": "lowercase junk"}}, TODAY)["r2"], "PRICE_HISTORY_UNDER_2Y")
 
     def test_prepayment_coverage_is_against_ttm_revenue(self):
         got = m.compute(facts(flows(), STOCKS), None, TODAY, {"amount": 164.0, "as_of": "2026-09-30", "deposits": 0})

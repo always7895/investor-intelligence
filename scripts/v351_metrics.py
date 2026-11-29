@@ -11,6 +11,7 @@ shortcut: a filer without any debt or cash tag is treated as debt-free / cash-fr
 """
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from typing import Any
 
@@ -96,6 +97,15 @@ def _fy_pair(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]
     return (new, old) if old else None
 
 
+def _r2_reason(px: dict[str, Any]) -> str:
+    """Why T05 left cagr_2y empty: its own named reason (a distribution inside the window), a two-year loss of 100 % or more, else a history under two years."""
+    named = (px.get("return_reasons") or {}).get("cagr_2y")
+    if isinstance(named, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{2,39}", named):
+        return named
+    ret = px.get("ret_2y")
+    return "TWO_YEAR_RETURN_BELOW_MINUS_100" if isinstance(ret, (int, float)) and ret <= -1.0 else "PRICE_HISTORY_UNDER_2Y"
+
+
 def _all(reason: str, r2: Any) -> dict[str, Any]:
     return {k: r2 if k == "r2" else reason for k in KEYS}
 
@@ -105,7 +115,7 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
     out: dict[str, Any] = {}
     px = price_row if isinstance(price_row, dict) else None
     cagr = None if px is None else px.get("cagr_2y")
-    out["r2"] = ("NO_PRICE_ROW" if px is None else "NO_QUOTE" if px.get("price_state") != "QUOTED" else "PRICE_HISTORY_UNDER_2Y" if not isinstance(cagr, (int, float))
+    out["r2"] = ("NO_PRICE_ROW" if px is None else "NO_QUOTE" if px.get("price_state") != "QUOTED" else _r2_reason(px) if not isinstance(cagr, (int, float))
                  else [round(cagr * 100, 1), str(px.get("asof")), str(px.get("asof"))])
     if not facts:
         return _all("NO_FACTS_FILE", out["r2"])   # no companyfacts file for this name in the local cache (a non-SEC listing, or the cache is absent)
