@@ -229,11 +229,10 @@ def _signed(period: dict[str, Any], expect: str) -> bool:
     return period["mean_spread"] is not None and period["mean_spread"] * (1 if expect == "higher" else -1) > 0
 
 
-def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str, *, settle_complete: bool = True, unplaced_endings: int = 0, run_on: str | None = None,
-                 survivor_floor: str | None = None, research_complete: bool = True) -> dict[str, Any]:
-    """{"rules": {id: verdict block}, "extra_lines": {...}, "counts", "capture", "rows"}. Deterministic."""
+def _walk(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str, run_on: str | None) -> dict[str, dict[str, Any]]:
+    """The walk-forward of one sample: per tested rule and outcome the fit / test statistics under both treatments and the Benjamini-Hochberg q of the PRIMARY test p-values (the family is this
+    sample's own). No verdict yet."""
     proto = cfg["protocol"]
-    cuts = capture_cuts(rows, cfg)
     states = [row_states(r, cfg, cut) for r, cut in zip(rows, row_cuts(rows, cfg))]
     tested = [(r["id"], r["expect"], r["status"]) for r in cfg["rules"] if r["status"] in SCORED] + [(i, cfg["extra_lines"][i]["expect"], "LINE") for i in (CAPTURE, H6)]
     ys = {(o, t): outcome_values(rows, o, t, cfg, last_price, run_on) for o in OUTCOMES for t in TREATMENTS}
@@ -249,10 +248,36 @@ def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: st
         results[rid] = res
     family = {(rid, o): res["outcomes"][o]["PRIMARY"]["test"]["p_one_sided"] for rid, res in results.items() for o in OUTCOMES if res["outcomes"][o]["PRIMARY"]["test"]["enough"]}
     qvalues = benjamini_hochberg(family)
-    coverage = terminal_coverage(rows, cfg, last_price, settle_complete=settle_complete, unplaced_endings=unplaced_endings, research_complete=research_complete, run_on=run_on)
     for rid, res in results.items():
         for o in OUTCOMES:
             res["outcomes"][o]["q"] = None if (rid, o) not in qvalues else round(qvalues[(rid, o)], 6)
+    results["__family__"] = {"size": len(family)}
+    return results
+
+
+def _without_proxy(full: dict[str, Any], alone: dict[str, Any], prim: str, removed: int, expect: str) -> dict[str, Any]:
+    """The robustness block of one rule: the primary price outcome on the sample WITHOUT the proxy-admitted rows (their number, enough data, the expected sign of the fit and test spread under
+    both treatments, the q): a KEPT must hold here too (R28 P2-F). With no proxy-admitted row the sample is the same and the block repeats the full figures."""
+    parts = [alone["outcomes"][prim][t][p] for t in TREATMENTS for p in ("fit", "test")]
+    return {"rows_removed": removed, "enough": all(p["enough"] for p in parts), "signs_ok": all(_signed(p, expect) for p in parts), "q": alone["outcomes"][prim]["q"], "q_with_proxy": full["outcomes"][prim]["q"],
+            "mean_spread": {f"{t}_{p}": alone["outcomes"][prim][t][p]["mean_spread"] for t in TREATMENTS for p in ("fit", "test")}}
+
+
+def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str, *, settle_complete: bool = True, unplaced_endings: int = 0, run_on: str | None = None,
+                 survivor_floor: str | None = None, research_complete: bool = True) -> dict[str, Any]:
+    """{"rules": {id: verdict block}, "extra_lines": {...}, "counts", "capture", "rows"}. Deterministic. The walk-forward runs on the full sample and, when proxy-admitted rows exist, again without them."""
+    proto = cfg["protocol"]
+    cuts = capture_cuts(rows, cfg)
+    results = _walk(rows, cfg, last_price, run_on)
+    family_size = results.pop("__family__")["size"]
+    plain = [r for r in rows if not r.get("pe")]
+    alone = _walk(plain, cfg, last_price, run_on) if len(plain) < len(rows) else None
+    if alone is not None:
+        alone.pop("__family__")
+    for rid, res in results.items():
+        res["without_proxy"] = _without_proxy(res, alone[rid] if alone is not None else res, proto["primary_price_outcome"], len(rows) - len(plain), res["expect"])
+    coverage = terminal_coverage(rows, cfg, last_price, settle_complete=settle_complete, unplaced_endings=unplaced_endings, research_complete=research_complete, run_on=run_on)
+    for rid, res in results.items():
         res["verdict"], res["reasons"] = decide(res, proto, coverage, survivor_floor)
     blocks = {}
     for r in cfg["rules"]:
@@ -264,7 +289,7 @@ def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: st
     counts: dict[str, int] = defaultdict(int)
     for b in {**blocks, **extra}.values():
         counts[b["verdict"]] += 1
-    return {"rules": blocks, "extra_lines": extra, "counts": dict(sorted(counts.items())), "family_size": len(family), "terminal_coverage": coverage, "rows": len(rows),
+    return {"rules": blocks, "extra_lines": extra, "counts": dict(sorted(counts.items())), "family_size": family_size, "terminal_coverage": coverage, "rows": len(rows),
             "capture": {"quantile": cfg["extra_lines"][CAPTURE]["quantile"], "names_per_quarter_basis": "every PIT row of the quarter bucket (the end-of-bucket cut, for the receipt; each row is judged by the cut of the rows filed on or before its as-of day)", "cut_by_quarter": {q: round(v, 4) for q, v in cuts.items()}}}
 
 
@@ -346,6 +371,14 @@ def decide(res: dict[str, Any], proto: dict[str, Any], coverage: dict[str, Any],
     c = res["outcomes"][conf]["PRIMARY"]["test"]
     if c["enough"] and not _signed(c, expect):
         reasons.append(f"CONFIRM_SIGN:{conf}")
+    wp = res.get("without_proxy")
+    if not reasons and wp and wp["rows_removed"]:   # the verdict must not rest on proxy-admitted rows: same signs and q on the sample without them
+        if not wp["enough"]:
+            return "UNVALIDATED", [f"WITHOUT_PROXY_N_TOO_SMALL:{prim}"]
+        if not wp["signs_ok"]:
+            reasons.append(f"WITHOUT_PROXY_SIGN:{prim}")
+        if wp["q"] is None or wp["q"] > proto["fdr"]["q"]:
+            reasons.append(f"WITHOUT_PROXY_FDR_Q:{prim}:{wp['q']}")
     return ("DROPPED", reasons) if reasons else ("KEPT", [])
 
 

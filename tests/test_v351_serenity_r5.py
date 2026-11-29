@@ -597,6 +597,24 @@ def synthetic_rows(survivors_only: bool = False, failures: int = 12) -> list[dic
     return sorted(rows, key=lambda r: (r["asof"], r["cik"]))
 
 
+def proxy_dependent_rows(seed: int, n_proxy: int) -> list[dict]:
+    """Eight quarters x 40 priced names with only a faint R01 effect, plus `n_proxy` proxy-admitted failures a quarter (no price, -100 % on the price outcome) that all sit in the R01 FAIL group."""
+    rng, rows = random.Random(seed), []
+    blank = {"revenue_acceleration": 0.0, "gross_margin_change": 0.0, "rpo_yoy": None, "shares_yoy": 0.0, "offerings_12m": None, "late_notices_12m": None, "rel_qqq_6m": None, "cagr_2y": None, "rel_soxx_6m": None, "max_drawdown_12m": None}
+    for q in ("2024-03-31", "2024-06-30", "2024-09-30", "2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31"):
+        asof = (date.fromisoformat(q) - timedelta(days=20)).isoformat()
+        for k in range(40):
+            passes = k % 2 == 0
+            ret = rng.uniform(-0.15, 0.15) + (0.03 if passes else 0.0)
+            rows.append({"cik": 5000 + k, "asof": asof, "q": q, "tk": f"S{k}", "bt": False, "elig": True, "pe": False, "ep": "price", "px": 10.0, "dv60": 2e6, "semi": False,
+                         "f": {**blank, "revenue_yoy": 0.4 if passes else 0.05, "capture_score": rng.uniform(0, 30)},
+                         "rev": round(ret * 3 + (0.2 if passes else 0), 6), "r6": round(ret, 6), "r12": round(ret * 2, 6), "tc": None, "td": None})
+        for k in range(n_proxy):
+            rows.append({"cik": 7000 + k, "asof": asof, "q": q, "tk": None, "bt": True, "elig": True, "pe": True, "ep": "proxy", "px": None, "dv60": None, "semi": False,
+                         "f": {**blank, "revenue_yoy": 0.05, "capture_score": 1.0}, "rev": None, "r6": None, "r12": None, "tc": "FAIL", "td": (date.fromisoformat(asof) + timedelta(days=60)).isoformat()})
+    return sorted(rows, key=lambda r: (r["asof"], r["cik"]))
+
+
 class VerdictTests(unittest.TestCase):
     def cfg(self):
         cfg = cfg_small()
@@ -617,6 +635,25 @@ class VerdictTests(unittest.TestCase):
         self.assertIn("TEST_SIGN:EXC6M:PRIMARY", biased_out["reasons"])
         self.assertLess(biased_out["outcomes"]["EXC6M"]["PRIMARY"]["test"]["mean_spread"], 0)
         self.assertGreater(biased_out["outcomes"]["EXC6M"]["SENSITIVITY"]["test"]["mean_spread"], 0)   # terminal names excluded: the optimistic bound
+
+    def test_r28_p2_f_a_kept_must_hold_without_the_proxy_admitted_rows_and_the_receipt_shows_both_q(self):
+        rows = proxy_dependent_rows(2, 10)
+        got = bt5.run_backtest(rows, self.cfg(), FAR)["rules"]["R01_REV_GROWTH_20"]
+        self.assertEqual(got["verdict"], "DROPPED")                                                 # with the proxy rows q is tiny, without them it is not
+        self.assertEqual(got["reasons"], [f"WITHOUT_PROXY_FDR_Q:EXC6M:{got['without_proxy']['q']}"])
+        wp = got["without_proxy"]
+        self.assertEqual(wp["rows_removed"], 80)
+        self.assertLess(wp["q_with_proxy"], 0.01)
+        self.assertGreater(wp["q"], 0.10)
+        self.assertTrue(wp["enough"] and wp["signs_ok"])
+        self.assertEqual(got["outcomes"]["EXC6M"]["q"], wp["q_with_proxy"])
+        kept = bt5.run_backtest(proxy_dependent_rows(1, 10), self.cfg(), FAR)["rules"]["R01_REV_GROWTH_20"]   # another draw where the effect also holds without them
+        self.assertEqual((kept["verdict"], kept["without_proxy"]["rows_removed"]), ("KEPT", 80))
+        self.assertLessEqual(kept["without_proxy"]["q"], 0.10)
+        none = bt5.run_backtest(proxy_dependent_rows(1, 0), self.cfg(), FAR)["rules"]["R01_REV_GROWTH_20"]["without_proxy"]
+        self.assertEqual((none["rows_removed"], none["q"], none["q_with_proxy"]), (0, none["q"], none["q"]))   # no proxy rows: the same sample, the same figure
+        receipt = bt5.build_receipt(rows, self.cfg(), {}, "2099-12-31", "x", FAR)
+        self.assertEqual(receipt["backtest"]["rules"]["R01_REV_GROWTH_20"]["without_proxy"]["rows_removed"], 80)
 
     def test_not_enough_data_or_no_input_is_unvalidated_with_the_reason_never_kept(self):
         back = bt5.run_backtest(synthetic_rows(), self.cfg(), FAR)
