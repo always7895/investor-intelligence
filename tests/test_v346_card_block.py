@@ -50,7 +50,7 @@ class CardEmbedding(unittest.TestCase):
         lazy = vm.build_view_model_lazy(self.REPORT, report_body=json.dumps(self.REPORT), ladders=ladders)
         top20 = json.loads(lazy[vm.VM_TOP20_KEY])
         row = top20["rows"][0]
-        self.assertEqual(set(row["est"]), {"rev", "ord", "px"})
+        self.assertEqual(set(row["est"]), {"rev", "ord", "px", "rg"})   # rg: the revenue growth, its own additive key
         self.assertEqual(row["est"], vm.compact_estimate(blocks["MU"]))
         self.assertLessEqual(len(lazy[vm.VM_TOP20_KEY].encode()), vm.VM_BLOB_MAX_BYTES)
         self.assertNotIn("est", json.loads(vm.build_view_model_lazy(self.REPORT, report_body="x")[vm.VM_TOP20_KEY])["rows"][0])
