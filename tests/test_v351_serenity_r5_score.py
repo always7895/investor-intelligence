@@ -55,6 +55,18 @@ class ScoreTests(unittest.TestCase):
         self.assertIn("營收年增", by["AAA"]["reason"])
         self.assertEqual(by["N10"]["reason"], "無已驗證規則命中")
 
+    def test_r25_p3_07_a_kept_inverse_rule_is_a_shown_penalty_not_dropped(self):
+        cands = [self.cand(1, "CLEAN", yoy=0.5, capture=10.0), self.cand(2, "DILUTE", yoy=0.5, capture=10.0)]
+        cands[1]["f"]["offerings_12m"] = 3                                                    # R10 (KEPT, expect lower) fires
+        out = self.score(cands)
+        self.assertEqual(out["penalty_rules"], ["R10_ATM_MATERIAL_DILUTION"])
+        by = {r["ticker"]: r for r in out["ranked"]}
+        self.assertEqual((by["CLEAN"]["score"], by["DILUTE"]["score"]), (1, 0))               # 1 hit, minus the penalty
+        self.assertEqual(by["DILUTE"]["penalties"], ["R10_ATM_MATERIAL_DILUTION"])
+        self.assertIn("R10✗", by["DILUTE"]["hits_text"])
+        self.assertIn("扣分", by["DILUTE"]["reason"])
+        self.assertEqual([r["ticker"] for r in out["ranked"]], ["CLEAN", "DILUTE"])
+
     def test_invariance_of_the_input_order_and_the_ticker_case(self):
         base = self.score(self.universe(), layers={1: "L2", 3: "L2"})
         shuffled = self.universe()
