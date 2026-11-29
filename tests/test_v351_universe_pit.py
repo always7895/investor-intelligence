@@ -27,7 +27,8 @@ LINES = [
     line(1, "AAA"),                                    # domestic common
     line(2, "BBB", "NYSE"), line(2, "BBB-WS", "NYSE"),  # warrant line dropped, common kept
     line(3, "CCC-U"), line(3, "CCC-WS"),                # units and warrants only is not a common line
-    line(4, "DDD", "OTC"),                             # not US listed
+    line(4, "DDD", "OTC"),                             # OTC only: counted on its own
+    line(14, "NNN", "Frankfurt"),                      # not US listed
     line(5, "EEE"),                                    # SPAC shell by SIC
     line(6, "FFF", name="Alpha Growth ETF"),           # fund by name
     line(7, "GGG", name="Permian Royalty Trust"),      # trust by name
@@ -59,9 +60,9 @@ class UniverseTests(unittest.TestCase):
 
     def test_every_cik_has_exactly_one_bucket_and_counts_add_up(self):
         r = self.out["receipt"]
-        self.assertEqual(r["n_total"], 13)
+        self.assertEqual(r["n_total"], 14)
         self.assertEqual(sorted(self.by_cik), [1, 2, 10, 11, 13])
-        self.assertEqual(r["buckets"], {"NOT_US_LISTED": 1, "NO_COMMON_LINE": 1, "SPAC_SHELL": 1, "FUND": 1, "TRUST": 1, "NO_COMPANYFACTS": 2, "NOT_YET_FILED_AT_ASOF": 1})
+        self.assertEqual(r["buckets"], {"NOT_US_LISTED": 1, "OTC_EXCLUDED": 1, "NO_COMMON_LINE": 1, "SPAC_SHELL": 1, "FUND": 1, "TRUST": 1, "NO_COMPANYFACTS": 2, "NOT_YET_FILED_AT_ASOF": 1})
         self.assertEqual(r["n_eligible"] + sum(r["buckets"].values()), r["n_total"])
 
     def test_derivative_lines_dropped_and_share_classes_kept_for_the_liquidity_dedupe(self):

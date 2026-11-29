@@ -6,8 +6,7 @@ usable day (next business day after the filing date) is <= D. Nothing filed afte
 data (lookahead trap tests). Each CIK lands in exactly one bucket; the receipt counts every bucket.
 
 Inputs come from the local caches written by v345_collect (company_tickers_exchange.json, companyfacts, sec_universe records for SIC).
-shortcut: SIC is today's value (submissions), not the SIC at D; US holidays are not skipped in the +1 business day, upgrade with the T2 calendar.
-shortcut: the SEC ticker list holds only current tickers, so names delisted before today are absent (survivorship, stated in the receipt).
+shortcut: US holidays are not skipped in the +1 business day (at most one day early), upgrade with the T2 trading calendar.
 """
 from __future__ import annotations
 
@@ -28,7 +27,7 @@ FUND_NAME = re.compile(r"\b(etf|etn|fund)\b", re.I)
 TRUST_NAME = re.compile(r"\b(royalty|grantor|liquidating|bitcoin|ether(eum)?|gold|silver)\s+trust\b", re.I)
 DERIVATIVE_SUFFIX = re.compile(r"[-.](P[A-Z]?|WS[A-Z]?|W[A-Z]?|U|R|RT)$")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
-BUCKETS = ("NOT_US_LISTED", "NO_COMMON_LINE", "SPAC_SHELL", "FUND", "TRUST", "NO_COMPANYFACTS", "NOT_YET_FILED_AT_ASOF")
+BUCKETS = ("NOT_US_LISTED", "OTC_EXCLUDED", "NO_COMMON_LINE", "SPAC_SHELL", "FUND", "TRUST", "NO_COMPANYFACTS", "NOT_YET_FILED_AT_ASOF")
 
 
 def base_form(form: str) -> str:
@@ -88,6 +87,7 @@ def is_derivative(ticker: str, siblings: Iterable[str]) -> bool:
 
 
 def structural_bucket(name: str, sic: str | None) -> str | None:
+    # shortcut: `sic` is today's value from the SEC submissions, not the SIC at the as-of date (a de-SPACed name shows its new SIC), upgrade when T2 needs the SIC as filed.
     if sic in SPAC_SIC:
         return "SPAC_SHELL"
     if sic in FUND_SIC or FUND_NAME.search(name):
@@ -110,7 +110,8 @@ def build(asof: date, lines: list[dict[str, Any]], filings: dict[int, list[tuple
         name = group[0]["name"]
         listed = [x for x in group if x["exchange"].lower() in US_EXCHANGES]
         if not listed:
-            buckets["NOT_US_LISTED"] += 1
+            # shortcut: OTC lines are excluded (owner decision 2026-11-29) and counted on their own, upgrade by adding "otc" to US_EXCHANGES if OTC names are wanted.
+            buckets["OTC_EXCLUDED" if any(x["exchange"].lower().startswith("otc") for x in group) else "NOT_US_LISTED"] += 1
             continue
         tickers = [x["ticker"] for x in listed]
         common = [t for t in tickers if not is_derivative(t, tickers)]
