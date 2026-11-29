@@ -465,8 +465,8 @@ function sanitizeStrategies(cycle: Record<string, unknown>, validatedObservation
   return kept as CycleStrategies;
 }
 
-const money = (value: number, currency: string) => currency === "USD" ? `$${value.toFixed(2)}` : `${value.toFixed(2)} ${currency}`;
-const pct = (value: number, digits = 1) => `${(value * 100).toFixed(digits)}%`;
+export const money = (value: number, currency: string) => currency === "USD" ? `$${value.toFixed(2)}` : `${value.toFixed(2)} ${currency}`;
+export const pct = (value: number, digits = 1) => `${(value * 100).toFixed(digits)}%`;
 function quoteMoney(value: number | null, currency: string, calculated = false): string {
   if (value === null) return "未提供";
   // Quote boundaries and executable limits must not move when displayed. Only a calculated midpoint sheds binary arithmetic noise.
@@ -527,7 +527,7 @@ const ROLE = {
 const ORDINAL_ZH = ["一", "二", "三"] as const;
 
 /** The tiers in display order: HIGH_STRIKE, the optional MIDDLE, BALANCED (strikes strictly descending). */
-function displayTiers(cycle: CoveredCallCycle): CoveredCallSuggestion[] {
+export function displayTiers(cycle: CoveredCallCycle): CoveredCallSuggestion[] {
   const [high, balanced] = cycle.suggestions;
   return high ? [high, ...(cycle.middle_suggestion ? [cycle.middle_suggestion] : []), ...(balanced ? [balanced] : [])] : [];
 }
@@ -535,7 +535,7 @@ const tierTitle = (item: CoveredCallSuggestion, index: number) => `建議${ORDIN
 
 /** Period marker: rows that carry weekly_week say which calendar week the expiry is in; rows that carry monthly_rule say when the
  * monthly is not the plain third Friday of the nearest month. */
-function weekNoteZh(cycle: CoveredCallCycle, combinedMonthly = false): string | null {
+export function weekNoteZh(cycle: CoveredCallCycle, combinedMonthly = false): string | null {
   if (cycle.weekly_week === "CURRENT") return "本週到期";
   if (cycle.weekly_week === "NEXT") return combinedMonthly
     ? "本週已無剩餘週選；下週最早到期日即標準月選 " + cycle.expiry + "，與每月期權為同一合約"
@@ -569,13 +569,13 @@ type CspData = Extract<CspBlock, { suggestions: CspItem[] }>;
 type CollarData = Extract<CollarBlock, { items: CollarItem[] }>;
 type Shown<T> = { block: T } | { none: string };
 
-function cspShown(cycle: CoveredCallCycle): Shown<CspData> {
+export function cspShown(cycle: CoveredCallCycle): Shown<CspData> {
   if (!cycle.strategies) return { none: NO_STRATEGIES_REASON };
   const block = cycle.strategies.csp;
   if (!block) return { none: NO_STRATEGIES_REASON };
   return "unavailable" in block ? { none: block.unavailable } : { block };
 }
-function collarShown(cycle: CoveredCallCycle): Shown<CollarData> {
+export function collarShown(cycle: CoveredCallCycle): Shown<CollarData> {
   if (!cycle.strategies) return { none: NO_STRATEGIES_REASON };
   const block = cycle.strategies.collar;
   if (!block) return { none: NO_STRATEGIES_REASON };

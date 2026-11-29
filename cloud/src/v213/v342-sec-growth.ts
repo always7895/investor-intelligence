@@ -64,7 +64,7 @@ export type V342GrowthReport = {
   };
   ranks:V342GrowthRow[];records:V342GrowthRow[];universe:V342UniverseRow[];
 };
-type Env=StorageEnv&{V342_OFFLINE_PREVIEW_ONLY?:string;V213_LINE_PRESENTATION?:string};
+type Env=StorageEnv&{V342_OFFLINE_PREVIEW_ONLY?:string;V213_LINE_PRESENTATION?:string;V352_UX?:string};
 const SHA=/^[0-9a-f]{64}$/;
 const TICKER=/^[A-Z0-9][A-Z0-9.-]{0,14}$/;
 const DAY=/^\d{4}-\d{2}-\d{2}$/;
@@ -273,6 +273,8 @@ export async function readV342Sealed(env:Env):Promise<V342GrowthReport|null>{
  return parseV342SecGrowth(await view.json(["v213:top20-report:latest"]));
 }
 /** v3.4.8 T13: a typed symbol, cashtag or company word of the reviewed non-US lookup: the sealed card when the name is covered, else its identity text. */
+/** V352_UX=1 selects the v3.5.2 card design (default OFF: the v3.5.1 cards, byte for byte). */
+const uxOf=(env:Env)=>env.V352_UX==="1"?{}:undefined;
 async function v342LookupAnswer(view:PublicSnapshotView,token:string,now:number):Promise<LineOutboundMessage[]|null>{
  const hit=await loadSealedLookup(view,token,now).catch(()=>null);
  if(!hit)return null;
@@ -290,7 +292,7 @@ async function v342BareTickerAnswer(env:Env,ticker:string,typed:string):Promise<
  let options:LineOutboundMessage[]|null=null;
  try{options=await v342OptionCardFor(env,ticker);}catch{options=null;}
  if(vmHit){
-  const company=buildCompanyCardFromViewModel(vmHit.shard,ticker,{hasOptionCard:options!=null});
+  const company=buildCompanyCardFromViewModel(vmHit.shard,ticker,{hasOptionCard:options!=null,ux:uxOf(env)});
   let notCovered:LineOutboundMessage|null=null;
   if(!options){try{notCovered=await v342OptionNotCoveredMessage(env,ticker);}catch{notCovered=null;}}
   const messages=[...(company??[]),...(options??[]),...(notCovered?[notCovered]:[])];
@@ -344,7 +346,7 @@ export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineO
   if(!action.text&&env.V213_LINE_PRESENTATION!=="text"){
    const view=await pinPublicSnapshot(env);
    const vm=await loadSealedTop20ViewModel(view,Date.now()).catch(()=>null);
-   if(vm){try{return buildTop20FlexFromViewModel(vm);}catch(error){console.error("TOP20_VM_RENDER_FAILED_LEGACY_FALLBACK",error instanceof Error?error.message:String(error));/* last resort: the legacy report */}}
+   if(vm){try{return buildTop20FlexFromViewModel(vm,{ux:uxOf(env)});}catch(error){console.error("TOP20_VM_RENDER_FAILED_LEGACY_FALLBACK",error instanceof Error?error.message:String(error));/* last resort: the legacy report */}}
   }
   const doc=await readFreshV342Report(env);
   if(!doc)return MISSING_TEXT;
@@ -357,7 +359,7 @@ export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineO
   const vmHit=await loadSealedCompanyViewModelFor(view,action.ticker!,Date.now()).catch(()=>null);
   if(vmHit){
    const options=await v342OptionCardFor(env,action.ticker!).catch(()=>null);
-   const built=buildCompanyCardFromViewModel(vmHit.shard,action.ticker!,{hasOptionCard:options!=null});
+   const built=buildCompanyCardFromViewModel(vmHit.shard,action.ticker!,{hasOptionCard:options!=null,ux:uxOf(env)});
    if(built)return built;
   }
   const looked=await v342LookupAnswer(view,action.ticker!,Date.now());

@@ -16,6 +16,7 @@ import { dataTimeText } from "./report-age";
 import type { V342UniverseState } from "./v342-sec-growth";
 import { badgeText, cleanBadges, cleanDeep, deepLines, type V349Deep } from "./v349-deep";
 import { scoreLines, top20ScoreLine, validCardScore, validTop20Score, type CardScore, type Top20Score } from "./v350-scorecard";
+import { buildCompanyUxMessages, buildTop20UxMessages, type UxContext } from "./v352-ux";
 import { cleanCardMx, cleanRowMx, metricLines, top20Pills, top20RowLines, type Top20RowInput, type V351CardMetrics, type V351RowMetrics } from "./v351-metrics";
 
 export const VM_TOP20_KEY = "v213:vm:top20:v1";
@@ -623,7 +624,9 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel): unknown[] {
   return [summary, summaryTail, ...rowBubbles];
 }
 
-export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboundMessage[] {
+/** `options.ux` (flag V352_UX, default OFF): the v3.5.2 card design instead of the v3.5.1 one; without it the output is unchanged. */
+export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel, options: { ux?: UxContext | false } = {}): LineOutboundMessage[] {
+  if (options.ux) return buildTop20UxMessages(vm, options.ux);
   const priceTag = vm.rows.some(r => r.q !== undefined) ? "日收盤" : "NO_QUOTE";
   const messages = packCarousels(buildTop20Bubbles(vm), (index) => index === 0
     ? `SEC 財報成長 Top20 總覽｜${priceTag}｜非投資建議`
@@ -635,11 +638,12 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel): LineOutboun
 export function buildCompanyCardFromViewModel(
   shard: V345CompanyViewModelShard,
   rawSymbol: string,
-  options: { hasOptionCard?: boolean } = {},
+  options: { hasOptionCard?: boolean; ux?: UxContext | false } = {},
 ): LineOutboundMessage[] | null {
   const symbol = rawSymbol.toUpperCase();
   const card = Object.prototype.hasOwnProperty.call(shard.cards, symbol) ? shard.cards[symbol] : undefined;
   if (!card) return null;
+  if (options.ux) return buildCompanyUxMessages(card, shard.generated_at, shard.sec_annual_retrieved_at, options.ux, options.hasOptionCard);
   const bound = card.state === "SEC_10K_TWO_YEAR_BOUND";
   const stateText = bound ? "兩年度 SEC 10-K 財報 accession 核對"
     : card.state === "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS" ? "有 SEC 掛牌身分，但缺可核對的兩期年度財報"

@@ -8,6 +8,8 @@ export const TOKENS = Object.freeze({
   headerDark: "#000000", card: "#FFFFFF", note: "#5F6670",
   // v3.5.1: grey pill badge (marker / metric chip) on the white card: text 5.6:1 on its ground
   pill: "#F1F2F4", pillText: "#4A5058",
+  // v3.5.2 (V352_UX): row tints of an up / down event tag; the tag text on its tint is 4.9:1 (up) and 4.8:1 (down)
+  upTint: "#FDECEC", downTint: "#E6F4EA",
 });
 
 /** Blob contract (core/deep company view models): each blob carries its own schema id and its own per-key as_of; the renderer checks each key's
