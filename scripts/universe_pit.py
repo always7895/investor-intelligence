@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""v3.5.1-r T1 U1: point-in-time (PIT) SEC universe. Pure functions, no network.
+
+Member at date D = a CIK with a US-listed non-derivative line, not a SPAC shell / fund / trust, and a companyfacts 10-K/10-Q/20-F/40-F whose
+usable day (next business day after the filing date) is <= D. Nothing filed after D is read, so a name's membership never depends on today's
+data (lookahead trap tests). Each CIK lands in exactly one bucket; the receipt counts every bucket.
+
+Inputs come from the local caches written by v345_collect (company_tickers_exchange.json, companyfacts, sec_universe records for SIC).
+shortcut: SIC is today's value (submissions), not the SIC at D; US holidays are not skipped in the +1 business day, upgrade with the T2 calendar.
+shortcut: the SEC ticker list holds only current tickers, so names delisted before today are absent (survivorship, stated in the receipt).
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any, Iterable
+
+ANNUAL_QUARTERLY = frozenset(("10-K", "10-K405", "10-KT", "10-Q", "20-F", "40-F"))
+FPI_FORMS = frozenset(("20-F", "40-F"))
+US_EXCHANGES = frozenset(("nasdaq", "nyse", "nyse american", "nyse arca", "cboe", "bats"))
+SPAC_SIC = frozenset(("6770",))
+FUND_SIC = frozenset(("6722", "6726", "6221"))
+TRUST_SIC = frozenset(("6792",))
+FUND_NAME = re.compile(r"\b(etf|etn|fund)\b", re.I)
+TRUST_NAME = re.compile(r"\b(royalty|grantor|liquidating|bitcoin|ether(eum)?|gold|silver)\s+trust\b", re.I)
+DERIVATIVE_SUFFIX = re.compile(r"[-.](P[A-Z]?|WS[A-Z]?|W[A-Z]?|U|R|RT)$")
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+BUCKETS = ("NOT_US_LISTED", "NO_COMMON_LINE", "SPAC_SHELL", "FUND", "TRUST", "NO_COMPANYFACTS", "NOT_YET_FILED_AT_ASOF")
+
+
+def base_form(form: str) -> str:
+    return form[:-2] if form.endswith("/A") else form
+
+
+def usable_day(filed: date) -> date:
+    """First day a filing may be used: the next business day (Mon-Fri)."""
+    day = filed + timedelta(days=1)
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    return day
+
+
+def parse_exchange_lines(raw: bytes) -> list[dict[str, Any]]:
+    """company_tickers_exchange.json -> one dict per ticker line {cik, ticker, name, exchange}, sorted."""
+    doc = json.loads(raw.decode("utf-8"))
+    fields, data = doc.get("fields"), doc.get("data")
+    if not isinstance(fields, list) or not isinstance(data, list) or not {"cik", "ticker", "name", "exchange"} <= set(fields):
+        raise ValueError("SEC_EXCHANGE_LIST_SCHEMA_INVALID")
+    ci, ti, ni, ei = (fields.index(k) for k in ("cik", "ticker", "name", "exchange"))
+    lines: dict[tuple[int, str], dict[str, Any]] = {}
+    for row in data:
+        try:
+            cik, ticker = int(row[ci]), str(row[ti] or "").strip().upper()
+        except (TypeError, ValueError, IndexError):
+            continue
+        if cik > 0 and ticker:
+            lines[(cik, ticker)] = {"cik": cik, "ticker": ticker, "name": str(row[ni] or "").strip(), "exchange": str(row[ei] or "").strip()}
+    return [lines[k] for k in sorted(lines)]
+
+
+def filing_index(facts: dict[str, Any] | None) -> list[tuple[str, str]]:
+    """Sorted unique (filed, base form) of the annual/quarterly filings that carry XBRL facts; [] when the document has none."""
+    seen: set[tuple[str, str]] = set()
+    for tags in ((facts or {}).get("facts") or {}).values():
+        for tag in tags.values():
+            for rows in (tag.get("units") or {}).values():
+                for r in rows:
+                    form, filed = base_form(str(r.get("form") or "")), r.get("filed")
+                    if form in ANNUAL_QUARTERLY and isinstance(filed, str) and _DAY.fullmatch(filed):
+                        seen.add((filed, form))
+    return sorted(seen)
+
+
+def load_filing_index(path: Path) -> list[tuple[str, str]] | None:
+    """filing_index of a cached companyfacts file; None when the file is missing or unreadable (counted NO_COMPANYFACTS, never guessed)."""
+    try:
+        return filing_index(json.loads(path.read_bytes().decode("utf-8")))
+    except (OSError, ValueError, UnicodeError, AttributeError):
+        return None
+
+
+def is_derivative(ticker: str, siblings: Iterable[str]) -> bool:
+    """Warrant, unit, right or preferred line of the same issuer."""
+    return bool(DERIVATIVE_SUFFIX.search(ticker)) or (len(ticker) == 5 and ticker[-1] in "WUR" and ticker[:-1] in set(siblings))
+
+
+def structural_bucket(name: str, sic: str | None) -> str | None:
+    if sic in SPAC_SIC:
+        return "SPAC_SHELL"
+    if sic in FUND_SIC or FUND_NAME.search(name):
+        return "FUND"
+    if sic in TRUST_SIC or TRUST_NAME.search(name):
+        return "TRUST"
+    return None
+
+
+def build(asof: date, lines: list[dict[str, Any]], filings: dict[int, list[tuple[str, str]] | None], sic: dict[int, str | None]) -> dict[str, Any]:
+    """{"asof", "members": [{cik, name, filer, lines}], "receipt": {...}}; `filings[cik]` None = no readable companyfacts. Deterministic, order-independent."""
+    by_cik: dict[int, list[dict[str, Any]]] = {}
+    for line in lines:
+        by_cik.setdefault(line["cik"], []).append(line)
+    members: list[dict[str, Any]] = []
+    buckets: Counter[str] = Counter()
+    derivative_dropped = 0
+    for cik in sorted(by_cik):
+        group = sorted(by_cik[cik], key=lambda x: x["ticker"])
+        name = group[0]["name"]
+        listed = [x for x in group if x["exchange"].lower() in US_EXCHANGES]
+        if not listed:
+            buckets["NOT_US_LISTED"] += 1
+            continue
+        tickers = [x["ticker"] for x in listed]
+        common = [t for t in tickers if not is_derivative(t, tickers)]
+        derivative_dropped += len(tickers) - len(common)
+        if not common:
+            buckets["NO_COMMON_LINE"] += 1
+            continue
+        bucket = structural_bucket(name, sic.get(cik))
+        if bucket:
+            buckets[bucket] += 1
+            continue
+        index = filings.get(cik)
+        if index is None:
+            buckets["NO_COMPANYFACTS"] += 1
+            continue
+        usable = [(f, form) for f, form in index if usable_day(date.fromisoformat(f)) <= asof]
+        if not usable:
+            buckets["NOT_YET_FILED_AT_ASOF" if index else "NO_COMPANYFACTS"] += 1
+            continue
+        latest_day = max(f for f, _ in usable)
+        forms = {form for f, form in usable if f == latest_day}
+        members.append({"cik": cik, "name": name, "filer": "FPI" if forms <= FPI_FORMS else "DOMESTIC", "lines": common})
+    receipt = {"asof": asof.isoformat(), "n_total": len(by_cik), "n_eligible": len(members), "buckets": {b: buckets[b] for b in BUCKETS},
+               "lines_eligible": sum(len(m["lines"]) for m in members), "multi_line_ciks": sum(len(m["lines"]) > 1 for m in members),
+               "derivative_lines_dropped": derivative_dropped, "survivorship": "CURRENT_TICKER_LIST_ONLY", "sic_basis": "CURRENT_SUBMISSIONS"}
+    assert receipt["n_total"] == receipt["n_eligible"] + sum(receipt["buckets"].values())
+    return {"asof": asof.isoformat(), "members": members, "receipt": receipt}
