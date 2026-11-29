@@ -2,7 +2,7 @@
 """v3.5.1-r T2 B6: the r5 Top20 score (T3 shape, NOT wired to the Worker or any live path) and its two audits.
 
 score = number of KEPT r5 rule hits minus the KEPT inverse rules that fire (equal weights, nothing fitted; a KEPT rule whose expected direction is 'lower', e.g. R10 dilution, is a penalty of 1, shown as R10✗ and in the reason). Gates only when the receipt KEPT them:
-H6 (a thesis killer removes the name) and CAPTURE top quintile (required only where an AI value-chain layer exists: a name without one is scored on the fundamental rules and labelled
+H6 (a thesis killer removes the name) and CAPTURE top quintile (required only where an AI value-chain layer exists: a name without one is scored on the FUNDAMENTAL (SEC) rules only, never the price rules R06-R09, and labelled
 「層級未定」). 13F is a tie-break only (never a rule), then the ticker. DROPPED rules are shown as risk flags, never scored. Input order and ticker case never change the output.
 
 Candidates are {cik, ticker, f (the feature dict of serenity_rows_r5), semi}; the caller builds them from the compact PIT store and the cached bars, exactly as the rows are built.
@@ -57,6 +57,7 @@ def score_universe(cands: list[dict[str, Any]], receipt: dict[str, Any], cfg: di
     rows = [{"cik": c["cik"], "q": NOW, "f": c["f"], "semi": c.get("semi", False)} for c in cands]
     cuts = bt5.capture_cuts(rows, cfg)
     kept, penalty_rules = kept_rule_ids(receipt, cfg), kept_penalty_ids(receipt, cfg)
+    fundamental = {r["id"] for r in cfg["rules"] if r["status"] == "COMPUTABLE_SEC"}
     gate_capture, gate_h6 = receipt["verdicts"].get(bt5.CAPTURE) == "KEPT", receipt["verdicts"].get(bt5.H6) == "KEPT"
     flags = receipt.get("risk_flags", {})
     scored, excluded = [], {}
@@ -69,10 +70,11 @@ def score_universe(cands: list[dict[str, Any]], receipt: dict[str, Any], cfg: di
         if gate_capture and layer and states[bt5.CAPTURE] != "PASS":
             excluded[c["cik"]] = "CAPTURE_NOT_TOP_QUINTILE" if states[bt5.CAPTURE] == "FAIL" else "CAPTURE_UNKNOWN"
             continue
-        hits = [rid for rid in kept if states[rid] == "PASS"]
-        penalties = [rid for rid in penalty_rules if states[rid] == "PASS"]
+        scope = (lambda rid: True) if layer else (lambda rid: rid in fundamental)   # no layer: SEC rules only (R26 P3-B, the contract)
+        hits = [rid for rid in kept if scope(rid) and states[rid] == "PASS"]
+        penalties = [rid for rid in penalty_rules if scope(rid) and states[rid] == "PASS"]
         capture = states[bt5.CAPTURE] == "PASS"
-        scored.append({"cik": c["cik"], "ticker": str(c["ticker"]).upper(), "score": len(hits) - len(penalties), "hits": hits, "penalties": penalties, "layer": layer, "layer_label": layer or UNDECIDED,
+        scored.append({"cik": c["cik"], "ticker": str(c["ticker"]).upper(), "score": len(hits) - len(penalties), "hits": hits, "penalties": penalties, "layer": layer, "layer_label": layer or UNDECIDED, "scored_on": "all KEPT rules" if layer else "fundamental rules only",
                        "hits_text": " ".join([f"{_tag(h)}✓" for h in hits] + [f"{_tag(p)}✗" for p in penalties] + (["捕獲Q1"] if capture else [])), "reason": _reason(hits, penalties, c["f"], cfg),
                        "risk_flags": sorted(rid for rid, state in flags.items() if states.get(rid) == state), "_tb": tiebreak.get(c["cik"], 0.0)})
     scored.sort(key=lambda r: (-r["score"], -r["_tb"], r["ticker"], r["cik"]))

@@ -67,6 +67,17 @@ class ScoreTests(unittest.TestCase):
         self.assertIn("扣分", by["DILUTE"]["reason"])
         self.assertEqual([r["ticker"] for r in out["ranked"]], ["CLEAN", "DILUTE"])
 
+    def test_r26_p3_b_a_name_without_a_layer_is_scored_on_the_fundamental_rules_only(self):
+        receipt = {**self.RECEIPT, "verdicts": {**self.RECEIPT["verdicts"], "R06_REL_MOMENTUM_6M": "KEPT"}}
+        cands = [self.cand(1, "LAYERED", yoy=0.5, capture=30.0), self.cand(2, "NOLAYER", yoy=0.5, capture=30.0)] + [self.cand(10 + i, f"F{i:02d}", capture=float(i)) for i in range(12)]   # fillers give the capture cut
+        for c in cands:
+            c["f"]["rel_qqq_6m"] = 0.2                                                           # R06 PASS for both
+        out = sc5.score_universe(cands, receipt, self.CFG, layers={1: "L2"})
+        by = {r["ticker"]: r for r in out["ranked"]}
+        self.assertEqual((by["LAYERED"]["score"], by["LAYERED"]["hits"]), (2, ["R01_REV_GROWTH_20", "R06_REL_MOMENTUM_6M"]))
+        self.assertEqual((by["NOLAYER"]["score"], by["NOLAYER"]["hits"], by["NOLAYER"]["layer_label"]), (1, ["R01_REV_GROWTH_20"], sc5.UNDECIDED))
+        self.assertEqual((by["LAYERED"]["scored_on"], by["NOLAYER"]["scored_on"]), ("all KEPT rules", "fundamental rules only"))
+
     def test_invariance_of_the_input_order_and_the_ticker_case(self):
         base = self.score(self.universe(), layers={1: "L2", 3: "L2"})
         shuffled = self.universe()
