@@ -220,18 +220,50 @@ class OutcomeTests(unittest.TestCase):
 
 
 class RevenueOutcomeTests(unittest.TestCase):
-    def test_r26_p3_a_a_failure_gets_no_revenue_value_and_the_revenue_horizon_matures_by_the_filing_calendar(self):
+    def test_r26_p3_a_a_failure_gets_no_revenue_value(self):
         cfg = rows5.load_config()
         rows = [{"cik": 1, "asof": "2025-03-03", "q": "2025-03-31", "elig": True, "rev": 0.4, "r6": 0.1, "tc": None, "td": None},
-                {"cik": 2, "asof": "2025-03-03", "q": "2025-03-31", "elig": True, "rev": None, "r6": None, "tc": "FAIL", "td": "2025-09-01"},
-                {"cik": 3, "asof": "2025-12-01", "q": "2025-12-31", "elig": True, "rev": 0.3, "r6": 0.1, "tc": None, "td": None}]
-        rev = bt5.outcome_values(rows, "REV4Q", "PRIMARY", cfg, "2026-11-27", "2026-11-27")
-        self.assertEqual(sorted(rev), [0])                                                          # the failure is left out; row 2: as-of + 365 + 100 d = 2027-03-11 is after the run
-        price = bt5.outcome_values(rows, "EXC6M", "PRIMARY", cfg, "2026-11-27")
-        self.assertIn(1, price)                                                                     # ... but its -100 % stays on the price outcome
-        self.assertEqual(sorted(bt5.outcome_values(rows, "REV4Q", "PRIMARY", cfg, "2026-11-27", "2027-03-11")), [0, 2])   # the later filing is on file: the survivor enters, symmetric
-        cov = bt5.terminal_coverage(rows, cfg, "2026-11-27")
-        self.assertEqual(cov["REV4Q"]["failure_rows_left_out"], 1)
+                {"cik": 2, "asof": "2025-03-03", "q": "2025-03-31", "elig": True, "rev": None, "r6": None, "tc": "FAIL", "td": "2025-09-01"}]
+        self.assertEqual(sorted(bt5.outcome_values(rows, "REV4Q", "PRIMARY", cfg, "2026-11-27", "2026-11-27")), [0])   # the failure is left out ...
+        self.assertIn(1, bt5.outcome_values(rows, "EXC6M", "PRIMARY", cfg, "2026-11-27"))                          # ... but its -100 % stays on the price outcome
+        self.assertEqual(bt5.terminal_coverage(rows, cfg, "2026-11-27")["REV4Q"]["failure_rows_left_out"], 1)
+
+    def test_r27_p2_e_the_revenue_outcome_is_due_by_the_fiscal_slot_plus_the_form_deadline_not_by_the_price_date(self):
+        cfg = rows5.load_config()
+        self.assertEqual(rows5.load_config()["protocol"]["revenue_filing_deadlines"], {"10-Q": 45, "10-K": 90, "10-K405": 90, "10-KT": 90, "20-F": 120, "40-F": 120})
+        self.assertEqual(bt5.rev_due({"qe": "2025-09-30", "ff": "10-Q", "asof": "2025-11-05"}, cfg), "2026-11-14")       # 2026-09-30 + 45
+        self.assertEqual(bt5.rev_due({"qe": "2025-12-31", "ff": "10-K", "asof": "2026-02-20"}, cfg), "2027-03-31")       # 2026-12-31 + 90
+        self.assertEqual(bt5.rev_due({"qe": "2025-12-31", "ff": "20-F", "asof": "2026-04-20"}, cfg), "2027-04-30")       # + 120
+        self.assertEqual(bt5.rev_due({"asof": "2025-11-10"}, cfg), "2026-11-15")                                         # no `qe`: as-of - 40 d + 365 + 45
+        pending = [{"cik": 1, "asof": "2025-11-05", "q": "2025-12-31", "elig": True, "qe": "2025-09-30", "ff": "10-Q", "rev": None, "r6": None, "tc": None, "td": None},       # due 2026-11-14, nothing filed
+                   {"cik": 2, "asof": "2025-11-05", "q": "2025-12-31", "elig": True, "qe": "2025-09-30", "ff": "10-Q", "rev": 0.2, "r6": None, "tc": None, "td": None},       # filed early: a value, entered at once
+                   {"cik": 3, "asof": "2026-02-20", "q": "2026-03-31", "elig": True, "qe": "2025-12-31", "ff": "10-K", "rev": None, "r6": None, "tc": None, "td": None}]     # 10-K slot: not due yet
+        self.assertEqual(sorted(bt5.outcome_values(pending, "REV4Q", "PRIMARY", cfg, "2026-11-20", "2026-11-30")), [1])
+        self.assertEqual(bt5.terminal_coverage(pending, cfg, "2026-11-20", run_on="2026-11-30")["REV4Q"]["due_without_forward_report"], 1)   # row 3 is not counted: due 2027-03-31
+
+    def test_r27_p2_e_a_research_run_has_enough_revenue_test_quarters_on_the_calendar_of_the_planned_run(self):
+        cfg = rows5.load_config()
+        cfg["protocol"]["windows"] = cfg["protocol"]["windows_research"]
+        rows = []
+        q = date(2023, 12, 31)
+        while q < date(2026, 12, 31):                                                              # research coverage from 10 years ago: every quarter of the window has names
+            qe = q
+            for lag in range(35, 91, 5):                                                           # the report of the quarter `qe` is filed `lag` days after its end; the same slot a year on, `lag` days after ITS end
+                asof = qe + timedelta(days=lag)
+                forward_filed = (qe + timedelta(days=365 + lag))
+                for k in range(70):
+                    rows.append({"cik": k, "asof": asof.isoformat(), "q": rows5.quarter_end(asof).isoformat(), "elig": True, "qe": qe.isoformat(), "ff": "10-Q",
+                                 "rev": (0.1 + (k % 2) * (0.01 + (qe.toordinal() % 7) * 1e-3) + lag * 1e-4) if forward_filed <= date(2026, 11, 30) else None, "tc": None, "td": None})
+            q = rows5.quarter_end(q + timedelta(days=1))
+        groups = ["PASS" if r["cik"] % 2 else "FAIL" for r in rows]
+        ys = bt5.outcome_values(rows, "REV4Q", "PRIMARY", cfg, "2026-11-28", "2026-11-30")
+        spreads = bt5.quarterly_spreads(rows, ys, groups, 30)
+        w = cfg["protocol"]["windows"]["REV4Q"]["test"]
+        ps = bt5.period_stats(spreads, w[0], w[1], "higher", 4, 30, cfg["protocol"]["min_test_quarters"]["REV4Q"])
+        self.assertGreaterEqual(ps["quarters_with_spread"], 6)                                      # 2024-09-30 .. 2025-12-31 all mature by their filings (the old as-of + 465 days gave 5)
+        self.assertTrue(ps["enough"])
+        stale = bt5.period_stats(spreads, w[0], w[1], "higher", 4, 30, cfg["protocol"]["min_test_quarters"]["REV4Q"] + 1)
+        self.assertFalse(stale["enough"])                                                           # and a window that is short stays UNVALIDATED (N_TOO_SMALL), never lowered
 
 
 class ProxyTests(unittest.TestCase):

@@ -98,10 +98,13 @@ def row_states(row: dict[str, Any], cfg: dict[str, Any], cut: float | None) -> d
 
 
 # ---------------------------------------------------------------------------------------------------------------- outcomes
+rev_due = rows5.rev_due   # the filing-calendar due day of the report four quarters on (defined beside the rows)
+
+
 def outcome_values(rows: list[dict[str, Any]], outcome: str, treatment: str, cfg: dict[str, Any], last_price: str, run_on: str | None = None) -> dict[int, float]:
     """{row index: y}. A row is in the sample only when its whole horizon has elapsed for everyone (as-of + horizon <= `last_price`, the last price date of the run): a failure inside a
-    horizon that is still open must not enter early while its survivors cannot (R25 P2-01). The revenue outcome is read from a filing, not a price: it matures `protocol.revenue_filing_lag_days` after as-of + 365 days
-    (the forward 10-Q / 10-K is on file by then; `run_on`, default `last_price`). Terminal inside the horizon: FAIL = -1.0 on the PRICE outcomes in PRIMARY only (a failed company has no revenue growth to score: REV4Q
+    horizon that is still open must not enter early while its survivors cannot (R25 P2-01). The revenue outcome is read from a filing, not a price: a row is in the sample as soon as its forward report is
+    on file (a value) or after it is due (`rev_due`: fiscal slot + 365 days + the form's filing deadline, against `run_on`, default `last_price`: no value, counted as missing); nothing waits for a price date. Terminal inside the horizon: FAIL = -1.0 on the PRICE outcomes in PRIMARY only (a failed company has no revenue growth to score: REV4Q
     leaves it out and the receipt counts it), every other terminal class (and every terminal in SENSITIVITY) = no value. Price outcomes are the
     winsorised total return minus the equal-weight mean of the eligible rows of the same quarter bucket (that mean includes the -100 % names in PRIMARY)."""
     field, days = OUTCOMES[outcome]
@@ -110,8 +113,10 @@ def outcome_values(rows: list[dict[str, Any]], outcome: str, treatment: str, cfg
     for i, row in enumerate(rows):
         if outcome != "REV4Q" and not row["elig"]:
             continue
-        lag = cfg["protocol"]["revenue_filing_lag_days"] if outcome == "REV4Q" else 0
-        if (date.fromisoformat(row["asof"]) + timedelta(days=days + lag)).isoformat() > ((run_on or last_price) if outcome == "REV4Q" else last_price):
+        if outcome == "REV4Q":
+            if row.get(field) is None:
+                continue   # no forward report on file: due or not yet, there is no value (terminal_coverage counts the due ones)
+        elif (date.fromisoformat(row["asof"]) + timedelta(days=days)).isoformat() > last_price:
             continue
         td = row.get("td")
         if row.get("tc") and td and row["asof"] < td <= (date.fromisoformat(row["asof"]) + timedelta(days=days)).isoformat():
@@ -244,7 +249,7 @@ def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: st
         results[rid] = res
     family = {(rid, o): res["outcomes"][o]["PRIMARY"]["test"]["p_one_sided"] for rid, res in results.items() for o in OUTCOMES if res["outcomes"][o]["PRIMARY"]["test"]["enough"]}
     qvalues = benjamini_hochberg(family)
-    coverage = terminal_coverage(rows, cfg, last_price, settle_complete=settle_complete, unplaced_endings=unplaced_endings, research_complete=research_complete)
+    coverage = terminal_coverage(rows, cfg, last_price, settle_complete=settle_complete, unplaced_endings=unplaced_endings, research_complete=research_complete, run_on=run_on)
     for rid, res in results.items():
         for o in OUTCOMES:
             res["outcomes"][o]["q"] = None if (rid, o) not in qvalues else round(qvalues[(rid, o)], 6)
@@ -282,7 +287,8 @@ def _gate_block(rows: list[dict[str, Any]], days: int, last_price: str, cfg: dic
             "failure_coverage": None if share is None else round(share, 4), "floor": floor, "gate_required": require, "min_failure_rows": gate["min_failure_rows"], "ok": reason is None, "reason": reason}
 
 
-def terminal_coverage(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str, *, settle_complete: bool = True, unplaced_endings: int = 0, research_complete: bool = True) -> dict[str, Any]:
+def terminal_coverage(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str, *, settle_complete: bool = True, unplaced_endings: int = 0, research_complete: bool = True,
+                      run_on: str | None = None) -> dict[str, Any]:
     """Per price outcome: the survivor arithmetic of the whole sample (information) and, decisive, of each walk-forward window separately (`windows.fit`, `windows.test`): failure rows with -100 %
     applied (a price at the as-of day, the last liquid bar of an ended series, or the PIT eligibility proxy), dropped ones, unclassified endings, `unplaced_endings`, merger-class rows excluded.
     A window with more than failure_gate.universe_names names must hold >= failure_gate.min_failure_rows failure rows and a coverage >= failure_coverage_floor, else the outcome is not ok
@@ -299,7 +305,8 @@ def terminal_coverage(rows: list[dict[str, Any]], cfg: dict[str, Any], last_pric
             windows[phase] = {"window": [lo, hi], **_gate_block(part, days, last_price, cfg, unplaced_endings, len({r["cik"] for r in part}) > gate["universe_names"])}
         bad = [(p, w) for p, w in windows.items() if not w["ok"]]
         out[outcome] = {**whole, "windows": windows, "settle_complete": settle_complete, "research_complete": research_complete, "ok": not bad, "reason": bad[0][1]["reason"] if bad else None}
-    out["REV4Q"] = {"failure_rows_left_out": sum(r.get("tc") == "FAIL" and bool(r.get("td")) and r["asof"] < r["td"] <= (date.fromisoformat(r["asof"]) + timedelta(days=365)).isoformat() for r in rows),
+    out["REV4Q"] = {"due_without_forward_report": sum(r.get("tc") is None and r.get("rev") is None and rev_due(r, cfg) <= (run_on or last_price) for r in rows),
+                    "failure_rows_left_out": sum(r.get("tc") == "FAIL" and bool(r.get("td")) and r["asof"] < r["td"] <= (date.fromisoformat(r["asof"]) + timedelta(days=365)).isoformat() for r in rows),
                     "note": "a failed company has no four-quarter revenue growth to score: left out of REV4Q (the price outcomes carry the -100 %)"}
     return out
 

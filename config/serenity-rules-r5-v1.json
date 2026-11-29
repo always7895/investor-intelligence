@@ -423,7 +423,7 @@
     "survivor_lag_note": "a periodic filer is in the full-index from its oldest quarter on, but a name alive at an as-of day last filed up to one filing cadence before it (quarterly = 120 days); annual 20-F / 40-F filers can be missed up to a year earlier (shortcut). A window that starts before quarter_end(index coverage start + 120 days) is UNVALIDATED (WINDOW_BEFORE_SURVIVOR_COVERAGE)",
     "windows_note": "walk-forward: fit, then one quarter bucket of embargo (2024-06-30, in no window), then test; a fit-period outcome still runs into the embargo and the first test buckets (a 6M horizon one bucket, 12M and REV4Q up to four), which is why nothing is fitted and the embargo is only a gap, not a purge. Every window starts at the bucket in which the 3-year backtest-member floor (universe_pit.WINDOW_DAYS) and the 3-year price history begin (backtest_member_floor_bucket): earlier buckets lack the failed names of those years (survivor-only), so no statistic is published for them, REV4Q included. A rule whose input needs more history than a window has (R07: 2 years of prices; R06/R09 lose the first fit buckets) is UNVALIDATED, stated. These collector-run windows also start before the failed names of the 12-quarter full-index are complete (survivor_lag_days), so they are UNVALIDATED too: the research run (windows_research) is what can validate. The primary price outcome needs 8 test buckets, which the 3-year history allows only to rules with a fundamental input.",
     "outcomes": {
-      "REV4Q": "(matures 100 days after as-of + 365 days: the forward report is on file; a failure inside the horizon is left out and counted, never -100 %) forward four-quarter revenue growth (TTM ending four quarters on, 344-384 days after the quarter end, over the TTM at the quarter end), first-filed values; rows of every PIT member",
+      "REV4Q": "(a row is in the sample when its forward report is on file; due = fiscal quarter end + 365 days + the form's deadline (10-Q 45, 10-K 90, 20-F / 40-F 120 days); due and still unfiled is counted; a failure inside the horizon is left out and counted, never -100 %) forward four-quarter revenue growth (TTM ending four quarters on, 344-384 days after the quarter end, over the TTM at the quarter end), first-filed values; rows of every PIT member",
       "EXC6M": "6-month total price return (adjusted close, as-of close to as-of + 182 days) minus the equal-weight mean of the same quarter bucket over the ELIGIBLE rows; eligible = last close >= 1 USD and 60-day median dollar volume >= 0.5M USD at the as-of day",
       "EXC12M": "same over 365 days"
     },
@@ -443,7 +443,14 @@
       "min_public_float_usd": 75000000,
       "note": "used ONLY for a member with no price at the as-of day (delisted names rarely have provider history): the latest 10-K / 20-F / 40-F filed by then shows an exchange listing (dei:SecurityExchangeName present, not OTC) and dei:EntityPublicFloat >= 75 million USD (constant, a stand-in for the 0.5M USD / 1 USD floors that need a price). Such a member that fails inside the horizon gets -100 % on the price outcome (counted as covered); a merger stays excluded; a proxy-eligible survivor has no price return and enters no price outcome, so the proxy can only add failures: its share is reported (applied_from_eligibility_proxy). Needs the cover tags in the compact record (pit_store.CONCEPTS); records written before that lack them until refreshed."
     },
-    "revenue_filing_lag_days": 100,
+    "revenue_filing_deadlines": {
+      "10-Q": 45,
+      "10-K": 90,
+      "10-K405": 90,
+      "10-KT": 90,
+      "20-F": 120,
+      "40-F": 120
+    },
     "failure_gate": {
       "universe_names": 500,
       "min_span_days": 730,

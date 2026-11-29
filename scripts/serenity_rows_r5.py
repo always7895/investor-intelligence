@@ -6,7 +6,7 @@ Inputs are local only: the compact PIT store (scripts/pit_store.py, first-filed 
 (serenity_rules_r4.pit_facts) and bars up to D only; the forward outcomes (revenue, 6M / 12M total return) and the terminal class are stored RAW beside it and are
 read by serenity_backtest_r5, never by a feature (lookahead trap tests in tests/test_v351_serenity_r5.py).
 
-Row = {cik, asof, q (calendar quarter end), tk (price line), bt, elig, lk (eligibility from the last liquid bar of an already ended series, failures only), pe (eligibility from the PIT cover-data proxy: no price at the as-of day), px, dv60, f (features), rev, r6, r12 (raw forward outcomes, None until the horizon is covered), tc (FAIL | EXCL), td (terminal day)}.
+Row = {cik, asof, q (calendar quarter end), qe (fiscal quarter end of the owning report), ff (form of the owning filing), tk (price line), bt, elig, lk (eligibility from the last liquid bar of an already ended series, failures only), pe (eligibility from the PIT cover-data proxy: no price at the as-of day), px, dv60, f (features), rev, r6, r12 (raw forward outcomes, None until the horizon is covered), tc (FAIL | EXCL), td (terminal day)}.
 Terminal class: BANKRUPTCY / DELISTED = FAIL (-100 % in the primary treatment), MERGER / DEREGISTERED / SPAC_SHELL = EXCL (excluded); UNK = a terminal candidate with no class (series, listing or filing stream ended, no SEC reason known): no outcome value, but counted by the survivor gate; LIVE_OTC and a live name = none.
 
 shortcut: SIC 3674 only marks a semiconductor name (R08), upgrade with a SOXX holdings list; the quarter bucket mixes as-of days of one quarter, upgrade with a per-day benchmark.
@@ -157,6 +157,13 @@ def proxy_eligible(compact: dict[str, Any], day: date, min_float: float) -> bool
     return bool(name) and not name.startswith("OTC") and name not in ("NONE", "N/A") and isinstance(public_float, (int, float)) and public_float >= min_float
 
 
+def rev_due(row: dict[str, Any], cfg: dict[str, Any]) -> str:
+    """The day the report four quarters on is due: the fiscal quarter end of the row + 365 days + the filing deadline of the form of the row's own report (10-Q 45, 10-K 90, 20-F / 40-F 120 days:
+    the same fiscal slot a year on files the same form). Without `qe` the as-of day stands in (a filing comes about 40 days after its quarter end)."""
+    base = date.fromisoformat(row["qe"]) if row.get("qe") else date.fromisoformat(row["asof"]) - timedelta(days=40)
+    return (base + timedelta(days=365 + cfg["protocol"]["revenue_filing_deadlines"].get(row.get("ff") or "10-Q", 45))).isoformat()
+
+
 def revenue_outcome(series: dict[str, Any], quarter: str) -> float | None:
     """Forward four-quarter revenue growth (TTM ending four quarters after `quarter` over TTM at `quarter`), first-filed values; None until the forward TTM exists."""
     now_t = ttm({e: v for e, v in series.items() if e <= quarter}, quarter)
@@ -193,6 +200,9 @@ def member_rows(member: dict[str, Any], rec: dict[str, Any], ctx: dict[str, Any]
         counts["terminal_candidates_unplaced"] += 1   # in the denominator of the survivor gate for every horizon
     floor = (date.fromisoformat(min(w["fit"][0] for w in ctx["cfg"]["protocol"]["windows"].values())) - timedelta(days=100)).isoformat()   # the earliest fit window needs the filing of its first quarter
     lines = [(t, s) for t in member["lines"] if (s := ctx["get_series"](t)) is not None]
+    form_on: dict[str, str] = {}
+    for f, form in rec.get("i", []):   # the form that owns a filing day (annual beats quarterly), for the filing deadline of the report four quarters on
+        form_on[f] = form if form in ("10-K", "10-K405", "10-KT", "20-F", "40-F") or f not in form_on else form_on[f]
     rows, seen = [], set()
     for filed in sorted({f for f, _ in rec.get("i", []) if f >= floor}):
         day = pit.usable_day(date.fromisoformat(filed))
@@ -214,11 +224,12 @@ def member_rows(member: dict[str, Any], rec: dict[str, Any], ctx: dict[str, Any]
         if best is None and not last_known:   # no price at the as-of day at all: the PIT eligibility proxy (cover data filed by then), used for nothing else (R27, master decision)
             proxy = proxy_eligible(rec.get("facts") or {}, day, ctx["cfg"]["protocol"]["eligibility_proxy"]["min_public_float_usd"])
         f = {k: _r(feats.get(k)) for k in FEATURE_KEYS} | {k: _r(v) for k, v in price_features(s, ctx["get_series"]("QQQ"), ctx["get_series"]("SOXX"), semi, day).items()}
-        row = {"cik": cik, "asof": day.isoformat(), "q": quarter_end(day).isoformat(), "tk": t, "bt": bool(member.get("bt")), "elig": bool(liq and liq["price_ok"] and liq["dv_ok"]) or proxy, "lk": last_known, "pe": proxy,
+        row = {"cik": cik, "asof": day.isoformat(), "q": quarter_end(day).isoformat(), "tk": t, "bt": bool(member.get("bt")), "elig": bool(liq and liq["price_ok"] and liq["dv_ok"]) or proxy, "lk": last_known, "pe": proxy, "qe": feats["quarter_end"], "ff": form_on.get(filed, "10-Q"),
                "px": liq and liq["px"], "dv60": liq and liq["dv60"], "semi": semi, "f": f, "rev": revenue_outcome(series, feats["quarter_end"]),
                "r6": _r(s.forward(day, 182)) if s else None, "r12": _r(s.forward(day, 365)) if s else None, "tc": tc, "td": td}
         if row["rev"] is None and row["r6"] is None and row["r12"] is None and not tc:
             counts["rows_without_outcome"] += 1   # the newest filings: kept out of the file, counted
+            counts["rev_due_without_forward_report"] += rev_due(row, ctx["cfg"]) <= ctx["today"].isoformat()   # the forward report is due and not on file (a late or silent filer)
             continue
         rows.append(row)
     counts["members_with_rows"] += bool(rows)
