@@ -20,8 +20,7 @@ from typing import Any, Callable
 FORMS = frozenset(("10-K", "10-K405", "10-KT", "10-Q", "20-F", "40-F"))
 QUARTERS = 12
 URL = "https://www.sec.gov/Archives/edgar/full-index/{year}/QTR{q}/form.gz"
-REFRESH_HOURS = 20.0       # the quarter that is still running (or ended less than a week ago) is fetched again after this
-SETTLE_DAYS = 7
+REFRESH_HOURS = 20.0       # a quarter not yet fetched after it closed is fetched again after this
 
 
 def quarters(today: date, n: int = QUARTERS) -> list[tuple[int, int]]:
@@ -93,10 +92,12 @@ def refresh(cache_dir: Path, today: date, now: datetime, fetch: Callable[[str], 
     fetched = failed = 0
     for year, q in quarters(today):
         target = cache_dir / f"{year}Q{q}.json"
-        if target.is_file() and (today - quarter_end(year, q)).days > SETTLE_DAYS:
-            continue
-        if target.is_file() and 0 <= (now - _fetched_at(target)).total_seconds() < REFRESH_HOURS * 3600:
-            continue
+        if target.is_file():
+            at = _fetched_at(target)
+            if at.date() > quarter_end(year, q) + timedelta(days=1):   # fetched after the quarter closed: complete, never changes. One fetched mid-quarter is fetched again.
+                continue
+            if 0 <= (now - at).total_seconds() < REFRESH_HOURS * 3600:
+                continue
         try:
             filers = parse(fetch(URL.format(year=year, q=q)))
         except (OSError, ValueError, EOFError):

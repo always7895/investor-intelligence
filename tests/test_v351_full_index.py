@@ -73,6 +73,17 @@ class RefreshTests(unittest.TestCase):
         sfi.refresh(self.dir, date(2026, 11, 29), NOW + timedelta(days=1), self.fetch)               # a day later: the running quarter again, the settled ones never
         self.assertEqual([u.split("full-index/")[1] for u in self.urls], ["2026/QTR4/form.gz", "2024/QTR2/form.gz"])
 
+    def test_a_quarter_file_fetched_before_the_quarter_closed_is_fetched_again(self):
+        sfi.refresh(self.dir, TODAY, NOW, lambda url: gzip.compress(IDX.encode()) if "2024/QTR2" not in url else b"")
+        stamp = lambda name, at: (self.dir / name).write_text(json.dumps({**json.loads((self.dir / name).read_text(encoding="utf-8")), "fetched": at}), encoding="utf-8")  # noqa: E731
+        stamp("2025Q2.json", "2025-06-20T10:00:00Z")      # fetched mid-quarter, then the job did not run for weeks
+        stamp("2025Q3.json", "2025-10-02T10:00:00Z")      # fetched on the second day after the close: complete
+        stamp("2025Q1.json", "2025-04-01T10:00:00Z")      # the day after the close is not enough (late-day filings)
+        self.urls.clear()
+        sfi.refresh(self.dir, TODAY, NOW + timedelta(hours=1), lambda url: (self.urls.append(url), gzip.compress(IDX.encode()))[1])
+        asked = sorted(u.split("full-index/")[1].split("/form")[0] for u in self.urls)
+        self.assertEqual(asked, ["2025/QTR1", "2025/QTR2"])
+
     def test_load_cached_merges_the_quarters_latest_filing_wins(self):
         sfi.refresh(self.dir, TODAY, NOW, lambda url: gzip.compress(IDX.encode()) if "2024/QTR2" not in url else b"")
         old = json.loads((self.dir / "2024Q1.json").read_text(encoding="utf-8"))
