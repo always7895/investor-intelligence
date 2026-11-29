@@ -30,7 +30,7 @@ export const cleanCardMx = (card: { mx?: unknown }) => clean(card, (k, v) => okR
 export const cleanRowMx = (row: { mx?: unknown }) => clean(row, (k, v) => okReason(v) || okNum(k, v));
 
 const REASON_ZH: Record<string, string> = {
-  NO_US_GAAP_FACTS: "非美國會計準則申報", NO_BALANCE_SHEET: "無資產負債表資料", FACTS_STALE: "財報資料過舊", NO_OPERATING_INCOME_TTM: "缺近四季營業利益",
+  NO_US_GAAP_FACTS: "非美國會計準則申報", NO_FACTS_FILE: "本機無此公司 SEC 財報檔", NO_BALANCE_SHEET: "無資產負債表資料", FACTS_STALE: "財報資料過舊", NO_OPERATING_INCOME_TTM: "缺近四季營業利益",
   NO_EQUITY: "缺股東權益", INVESTED_CAPITAL_NONPOSITIVE: "投入資本不為正", EQUITY_NONPOSITIVE: "股東權益不為正", NO_NET_INCOME_TTM: "缺近四季淨利",
   NO_LIABILITIES: "缺負債科目", ASSETS_NONPOSITIVE: "資產不為正", NO_DA_TTM: "缺折舊攤銷", EBITDA_NONPOSITIVE: "EBITDA 不為正", NO_CFO_TTM: "缺營業現金流",
   NO_CAPEX_TAG: "缺資本支出科目", NO_REVENUE_TTM: "缺近四季營收", REVENUE_HISTORY_UNDER_2Y: "營收歷史不足兩年", REVENUE_NONPOSITIVE: "營收不為正",

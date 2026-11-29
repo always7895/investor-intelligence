@@ -102,7 +102,7 @@ class Formulas(unittest.TestCase):
         self.assertEqual(m.compute(doc, None, TODAY)["roic"], "NO_OPERATING_INCOME_TTM")
 
     def test_no_us_gaap_no_balance_sheet_and_stale_facts(self):
-        for doc, why in ((None, "NO_US_GAAP_FACTS"), ({"facts": {"ifrs-full": {}}}, "NO_US_GAAP_FACTS"), ({"facts": {"us-gaap": {"Revenues": {}}}}, "NO_BALANCE_SHEET")):
+        for doc, why in ((None, "NO_FACTS_FILE"), ({"facts": {"ifrs-full": {}}}, "NO_US_GAAP_FACTS"), ({"facts": {"us-gaap": {"Revenues": {}}}}, "NO_BALANCE_SHEET")):
             self.assertEqual({v for k, v in m.compute(doc, None, TODAY).items() if k != "r2"}, {why})
         self.assertEqual(m.compute(facts(flows(), STOCKS), None, date(2028, 1, 1))["dr"], "FACTS_STALE")
 
@@ -133,7 +133,7 @@ class Formulas(unittest.TestCase):
 
         out = m.build(["aaa", "bbb", "ccc"], {"AAA": ("1", P(True)), "BBB": ("2", P(False))}, None, TODAY, load=load)
         self.assertIsInstance(out["AAA"]["dr"], list)
-        self.assertEqual((out["BBB"]["dr"], out["CCC"]["dr"]), ("NO_US_GAAP_FACTS", "NO_US_GAAP_FACTS"))
+        self.assertEqual((out["BBB"]["dr"], out["CCC"]["dr"]), ("NO_FACTS_FILE", "NO_FACTS_FILE"))
 
 
 if __name__ == "__main__":

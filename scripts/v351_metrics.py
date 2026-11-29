@@ -105,8 +105,10 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
     cagr = None if px is None else px.get("cagr_2y")
     out["r2"] = ("NO_PRICE_ROW" if px is None else "NO_QUOTE" if px.get("price_state") != "QUOTED" else "PRICE_HISTORY_UNDER_2Y" if not isinstance(cagr, (int, float))
                  else [round(cagr * 100, 1), str(px.get("asof")), str(px.get("asof"))])
-    if not facts or not (facts.get("facts") or {}).get("us-gaap"):
-        return _all("NO_US_GAAP_FACTS", out["r2"])
+    if not facts:
+        return _all("NO_FACTS_FILE", out["r2"])   # no companyfacts file for this name in the local cache (a non-SEC listing, or the cache is absent)
+    if not (facts.get("facts") or {}).get("us-gaap"):
+        return _all("NO_US_GAAP_FACTS", out["r2"])   # an IFRS filer (20-F / 40-F): the metrics are US-GAAP only
     assets = next(iter(_cands(facts, "assets", False)), None)
     if not assets:
         return _all("NO_BALANCE_SHEET", out["r2"])
