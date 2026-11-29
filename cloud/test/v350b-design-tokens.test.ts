@@ -1,7 +1,9 @@
 // v3.5.0b B3: the design tokens (Taiwan convention: up red, down green) drive every sign colour, and stay AA on the card grounds.
 import { describe, expect, it } from "vitest";
 import { TOKENS } from "../src/v213/design-tokens";
-import { LINE_THEME as T, accentKpiTile, isZeroMove, richText, signColor } from "../src/v213/line-theme";
+import { readdirSync, readFileSync as readSrc } from "node:fs";
+import { resolve as resolvePath } from "node:path";
+import { LINE_THEME as T, accentKpiTile, isZeroMove, noticeBanner, richText, signColor } from "../src/v213/line-theme";
 
 const lum = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -25,6 +27,18 @@ describe("design tokens", () => {
     const spans = (richText("a +0.0% b +2.0% c -1.0% d", "xs") as { contents: { text: string; color: string }[] }).contents;
     expect(spans.find(s => s.text === "+0.0%")!.color).toBe(TOKENS.neutral);
     expect(spans.find(s => s.text === "+2.0%")!.color).toBe(TOKENS.up);
+  });
+  it("red only means up: every alert/risk colour is the amber token, the up-red hex lives only in design-tokens.ts, and alert text stays AA", () => {
+    expect([T.negative, T.paleNegative, T.headerAlert]).toEqual([TOKENS.alert, TOKENS.alertTint, TOKENS.alertOnDark]);
+    for (const c of [T.negative, T.paleNegative, T.headerAlert, T.caution, T.paleCaution]) expect(c.toUpperCase(), c).not.toBe(TOKENS.up);
+    expect(JSON.stringify(noticeBanner("negative", "t", "b"))).not.toContain(TOKENS.up);
+    const dir = resolvePath(__dirname, "../src");
+    const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(resolvePath(d, e.name)) : e.name.endsWith(".ts") ? [resolvePath(d, e.name)] : []);
+    const hits = files(dir).filter(f => !f.endsWith("design-tokens.ts") && readSrc(f, "utf-8").toUpperCase().includes(TOKENS.up));
+    expect(hits).toEqual([]);
+    // an alert never reads through the up colour: no source line mixes the alert tokens with T.up / signColor
+    for (const f of files(dir)) for (const line of readSrc(f, "utf-8").split("\n")) if (/T\.(?:negative|paleNegative|headerAlert)/.test(line)) expect(line, f).not.toMatch(/T\.up\b|signColor/);
+    for (const [fg, bg] of [[TOKENS.alert, T.paper], [TOKENS.alert, TOKENS.alertTint], [TOKENS.alertOnDark, T.headerBackground]] as const) expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);
   });
   it("LINE_THEME takes the header, card, note and up/down colours from the tokens", () => {
     expect([T.headerBackground, T.paper, T.subtle, T.up, T.down]).toEqual([TOKENS.headerDark, TOKENS.card, TOKENS.note, TOKENS.up, TOKENS.down]);

@@ -8,6 +8,7 @@ import { assertLineMessages } from "../src/line-messages";
 import {
   buildCompanyCardFromViewModel, buildTop20FlexFromViewModel, parseV345CompanyViewModel, parseV345Top20ViewModel,
 } from "../src/v213/v345-view-models";
+import { TOKENS } from "../src/v213/design-tokens";
 import { isZeroMove } from "../src/v213/line-theme";
 import { top20ScoreLine } from "../src/v213/v350-scorecard";
 import { GENERATED } from "./v345-vm-fixture";
@@ -95,6 +96,9 @@ describe("v3.5.0 scorecard", () => {
       const t = typeof this.text === "string" ? this.text.trim() : "";
       if (k !== "color") return v;
       if (v === "#B42318" && /^(?:▼|≥?[-−]\d)/.test(t)) return "#1B7A2B";
+      if (v === "#B42318") return TOKENS.alert; // every other B42318 was an alert
+      if (v === "#FEF3F2") return TOKENS.alertTint;
+      if (v === "#FFB4AB") return TOKENS.alertOnDark;
       if (v === "#111418" && isZeroMove(t.replace(/^≥/, ""))) return "#5F6670";
       return v === "#111418" && /^(?:▲|≥?\+\d)/.test(t) ? "#C62828" : v;
     });

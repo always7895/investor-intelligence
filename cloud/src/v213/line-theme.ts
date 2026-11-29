@@ -17,14 +17,14 @@ export const LINE_THEME = Object.freeze({ ink: "#111418", muted: "#4A5058", pape
   // Operator direction 2026-09-25: black gradient band, framed sections per level;
   // green accents read as off-brand next to the monochrome line-art (warm and plain rejected).
   headerBackground: TOKENS.headerDark, headerGradientCenter: "#1E2228", headerGradientEnd: "#4A525E",
-  headerText: "#FFFFFF", headerMuted: "#E6E9ED", headerSubtle: "#C9CED6", headerAlert: "#FFB4AB",
+  headerText: "#FFFFFF", headerMuted: "#E6E9ED", headerSubtle: "#C9CED6", headerAlert: TOKENS.alertOnDark,
   strong: "#1D2127", strongEnd: "#3A414B", slateTint: "#ECEEF1", slateTitle: "#111418",
   quietTint: "#F7F8F9", quietTitle: "#4A5058",
   button: "#ECEEF1", onAccent: "#111418", onInk: "#FFFFFF",
   // Option cycle outside its DTE window: the original yellow pill (operator 2026-09-25: red read as an error).
   cycleCaution: "#FDE68A", cycleCautionText: "#78350F",
-  up: TOKENS.up, down: TOKENS.down, flat: TOKENS.neutral,   // up/down value colours; `negative` below is the alert red, not a price move
-  negative: "#B42318", paleNegative: "#FEF3F2", caution: "#9A3412", paleCaution: "#FFF7ED",
+  up: TOKENS.up, down: TOKENS.down, flat: TOKENS.neutral,   // up/down value colours; `negative` below is the amber alert, not a price move
+  negative: TOKENS.alert, paleNegative: TOKENS.alertTint, caution: "#9A3412", paleCaution: "#FFF7ED",
   accent: "#344F70", accentTint: "#EEF3F8" });
 
 export const menuText = (text: string, size = "sm", color: string = LINE_THEME.ink) => ({ type: "text", text: humanizeStatusText(text), size, color, wrap: true });

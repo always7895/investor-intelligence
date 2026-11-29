@@ -100,7 +100,7 @@ describe("card body visuals", () => {
     // V25: three report sections per bubble; the fourth section starts the next page.
     expect(nodes(bubbles[1], "text").map(t => t.text)).toEqual(expect.arrayContaining(["一", "公司業務", "三", "訂單能見度"]));
     expect(nodes(bubbles[2], "text").map(t => t.text)).toEqual(expect.arrayContaining(["四", "產能與資本支出"]));
-    expect(JSON.stringify(bubbles[2])).toContain("#FEF3F2"); // falsifiers sit on the pale warning panel
+    expect(JSON.stringify(bubbles[2])).toContain("#FFFBEB"); // falsifiers sit on the pale warning panel
     expect(JSON.stringify(bubbles[3])).toContain("https://data.sec.gov/api/xbrl/companyfacts/CIK0000000001.json");
     expect(JSON.stringify(bubbles[3].footer)).toContain("潛力榜");
   });
