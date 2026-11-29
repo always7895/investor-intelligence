@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import statistics
 import sys
 import time
@@ -41,7 +42,8 @@ HISTORY_YEARS = 3
 TWO_YEARS_DAYS = 730
 TERMINAL_TREATMENT = {"MERGER": "EXCLUDED_PRIMARY", "BANKRUPTCY": "MINUS_100", "DELISTED": "MINUS_100", "DEREGISTERED": "EXCLUDED_PRIMARY", "SPAC_SHELL": "EXCLUDED_PRIMARY"}
 DEAL_FORMS = frozenset(("DEFM14A", "PREM14A", "DEFM14C", "SC TO-T", "SC 14D9"))   # target side only: an acquirer files S-4 and 8-K 2.01 for its own deals
-DELIST_FORMS = frozenset(("25", "25-NSE", "15-12B"))
+DELIST_FORMS = frozenset(("25", "25-NSE", "15-12B", "15F-12B", "15F-12G", "15F-15D"))   # 15F-*: a foreign private issuer's exit from the Exchange Act, the counterpart of 15-12B/15-12G/15-15D
+FPI_DEAL_6K = re.compile(r"merger agreement|agreement and plan of merger|(?:scheme|plan) of arrangement|recommended (?:cash )?(?:offer|acquisition)|tender offer|to be acquired|business combination agreement", re.I)
 DEREG_FORMS = frozenset(("15-12G", "15-15D"))
 MAX_FAILURES = 3
 REBUILD_MAX_SECONDS = 900.0
@@ -138,12 +140,16 @@ def terminal_reason(recent: dict[str, Any], last_bar: date | None, today: date, 
     around the last bar. 8-K item 1.03 is a bankruptcy and wins over everything (a de-SPAC that failed is -100% even if EDGAR still shows SIC 6770). SIC 6770 is a SPAC (a liquidated
     one returned trust cash: excluded, never -100%) only while no 8-K item 2.01 (business combination completed) was ever filed: after one it is an operating company. A delisting form (25, 25-NSE, 15-12B)
     is a merger only when TARGET-side evidence precedes it within a year (DEFM14A / DEFM14C / PREM14A, SC 14D9, SC TO-T: filings about this company as the subject);
-    an acquirer's own S-4 or 8-K 2.01 never counts, so an acquirer that failed is a plain delisting. A voluntary deregistration (15-12G, 15-15D) alone is DEREGISTERED
-    (went dark, outcome unknown: excluded in the primary run). shortcut: a take-private with no proxy form reads as DELISTED (-100%), upgrade with the 8-K text when T2 needs it."""
+    an acquirer's own S-4 or 8-K 2.01 never counts, so an acquirer that failed is a plain delisting. A foreign private issuer files 6-K and no proxy: a deal 6-K (its
+    primaryDocDescription names a merger agreement, a scheme or plan of arrangement, a recommended offer or a tender offer) counts like a proxy, and a 15F-12B / 15F-12G / 15F-15D
+    is a delisting form; a plain 15F with no deal evidence is DELISTED (documented choice, -100%). A voluntary deregistration (15-12G, 15-15D) alone is DEREGISTERED
+    (went dark, outcome unknown: excluded in the primary run). shortcut: a take-private with no proxy form reads as DELISTED (-100%), upgrade with the 8-K text when T2 needs it.
+    shortcut: the deal 6-K is read from primaryDocDescription (absent in a thin submissions block = no deal evidence), upgrade with the 6-K exhibit text."""
     lo = (last_bar or listing_lineage.request_start(today, HISTORY_YEARS)) - timedelta(days=365)
     hi = (last_bar or today) + timedelta(days=120)
     rows, items, ever_items = [], set(), set()
-    for form, filed, item in zip(recent.get("form", []), recent.get("filingDate", []), recent.get("items", []) or [""] * len(recent.get("form", []))):
+    n = len(recent.get("form", []))
+    for form, filed, item, desc in zip(recent.get("form", []), recent.get("filingDate", []), recent.get("items", []) or [""] * n, recent.get("primaryDocDescription", []) or [""] * n):
         if form == "8-K":
             ever_items.update(str(item).split(","))   # any date: a business combination closed years ago still makes the 6770 code stale
         try:
@@ -151,7 +157,7 @@ def terminal_reason(recent: dict[str, Any], last_bar: date | None, today: date, 
         except (TypeError, ValueError):
             continue
         if lo <= day <= hi:
-            rows.append((form, day))
+            rows.append(("6-K DEAL" if form == "6-K" and FPI_DEAL_6K.search(str(desc or "")) else form, day))
             if form == "8-K":
                 items.update(str(item).split(","))
     if "1.03" in items:
@@ -161,7 +167,7 @@ def terminal_reason(recent: dict[str, Any], last_bar: date | None, today: date, 
     delisted = [d for f, d in rows if f in DELIST_FORMS]
     if delisted:
         first = min(delisted)
-        return "MERGER" if any(f in DEAL_FORMS and first - timedelta(days=365) <= d <= first for f, d in rows) else "DELISTED"
+        return "MERGER" if any(f in DEAL_FORMS | {"6-K DEAL"} and first - timedelta(days=365) <= d <= first for f, d in rows) else "DELISTED"
     return "DEREGISTERED" if any(f in DEREG_FORMS for f, _ in rows) else "NO_TERMINAL_FORM"
 
 

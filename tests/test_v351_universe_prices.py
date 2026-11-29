@@ -101,6 +101,19 @@ class TerminalReasonTests(unittest.TestCase):
         self.assertEqual(up.terminal_reason(recent, None, TODAY, "6770"), "SPAC_SHELL")               # ... with it, an excluded SPAC
         self.assertEqual(up.TERMINAL_TREATMENT["SPAC_SHELL"], "EXCLUDED_PRIMARY")
 
+    def test_r24_03_a_foreign_private_issuer_takeover_is_a_merger_with_a_deal_6k_or_tender_form_and_a_plain_15f_is_a_delisting(self):
+        def fpi(rows):
+            recent = {"form": [r[0] for r in rows], "filingDate": [r[1] for r in rows], "items": [""] * len(rows), "primaryDocDescription": [r[2] if len(r) > 2 else "" for r in rows]}
+            return up.terminal_reason(recent, date(2026, 4, 30), TODAY, "2834")
+        deal = ("6-K", "2026-01-10", "Scheme of arrangement implementation deed")
+        self.assertEqual(fpi([deal, ("25-NSE", "2026-05-01"), ("15F-12B", "2026-05-12")]), "MERGER")
+        self.assertEqual(fpi([deal, ("15F-15D", "2026-05-12")]), "MERGER")                                    # a 15F alone is the delisting form of an FPI
+        self.assertEqual(fpi([("SC TO-T", "2026-03-01"), ("15F-12G", "2026-05-12")]), "MERGER")
+        self.assertEqual(fpi([("6-K", "2026-01-10", "Quarterly results"), ("25-NSE", "2026-05-01"), ("15F-12B", "2026-05-12")]), "DELISTED")   # no deal: -100%, documented
+        self.assertEqual(fpi([("15F-12B", "2026-05-12")]), "DELISTED")
+        self.assertEqual(fpi([("6-K", "2024-01-10", "Merger agreement signed"), ("25-NSE", "2026-05-01")]), "DELISTED")   # deal older than a year before the delisting
+        self.assertEqual(fpi([("15-12G", "2026-05-12")]), "DEREGISTERED")                                     # the domestic form is unchanged
+
     def test_r24_01_a_de_spac_that_kept_sic_6770_and_failed_is_a_bankruptcy_or_delisting_not_a_spac_shell(self):
         def term(rows):
             recent = {"form": [r[0] for r in rows], "filingDate": [r[1] for r in rows], "items": [r[2] if len(r) > 2 else "" for r in rows]}
