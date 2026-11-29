@@ -2,6 +2,11 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v3.5.0.3 (v3.5.0.2 + T2 research code) — Serenity r5 research code and R24 fixes (candidate, not released)
+
+- `/health` reports `product_version: "3.5.0.3"`; package and installer names move to `3.5.0.3`.
+- Collector: R24-01..06 fixes (SPAC/1.03 order, FPI acquisitions, backtest-member listing evidence, OTC members, bulk-file delete after PIT write, SPAC name fallback); terms schema bump re-asks once. Offline research code (r5 rows, walk-forward backtest, score, research price/universe stages); not wired to the Worker.
+
 ## v3.5.0.2 (v3.5.0.1 + T1 collector) — full-SEC point-in-time universe collector (candidate, not released)
 
 - `/health` reports `product_version: "3.5.0.2"`; package and installer names move to `3.5.0.2`.

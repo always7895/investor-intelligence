@@ -244,7 +244,7 @@ function Get-ZipInfo {
   $zip = [IO.Path]::GetFullPath($PackageZip)
   Assert-NoReparse $zip
   if ((Sha-File $zip) -cne $ExpectedSha256) { Fail 'V342W_PACKAGE_SHA_MISMATCH' }
-  $manifest = Join-Path (Split-Path -Parent $zip) 'investor-intelligence-3.5.0.2.manifest.json'
+  $manifest = Join-Path (Split-Path -Parent $zip) 'investor-intelligence-3.5.0.3.manifest.json'
   if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { Fail 'V342W_MANIFEST_MISSING' }
   [pscustomobject]@{ Zip = $zip; Manifest = $manifest; ManifestSha = (Sha-File $manifest) }
 }
