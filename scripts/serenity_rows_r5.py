@@ -70,7 +70,10 @@ class Series:
 
     def forward(self, day: date, days: int) -> float | None:
         """Adjusted total return from `day` to day + days; None unless the series reaches the end of the horizon (outcome only, never a feature)."""
-        a, b = self.idx(day), self.idx(day + timedelta(days=days))
+        end = day + timedelta(days=days)
+        if up.day_int(end) > self.days[-1]:
+            return None   # the horizon ends after the last bar: a shorter return must not stand for it (R25 P3-05)
+        a, b = self.idx(day), self.idx(end)
         return None if a is None or b is None or self.bars[a][2] <= 0 else self.bars[b][2] / self.bars[a][2] - 1
 
     def max_drawdown(self, day: date, days: int = 365) -> float | None:

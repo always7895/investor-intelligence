@@ -193,6 +193,14 @@ class OutcomeTests(unittest.TestCase):
         self.assertAlmostEqual(rows5.revenue_outcome(ser, "2024-12-31"), (2 + 2 + 2 + 2) / (1 + 1 + 1 + 1) - 1, places=6)
 
 
+    def test_r25_p3_05_a_forward_return_must_end_inside_the_series(self):
+        s = rows5.Series([[20260529, 10, 10, 1], [20260601, 10, 10, 1], [20260801, 11, 11, 1], [20261127, 12, 12, 1]])
+        self.assertIsNone(s.forward(date(2026, 6, 6), 182))                                        # the probe: horizon end 2026-12-05 is past the last bar (2026-11-27)
+        self.assertIsNone(s.forward(date(2026, 6, 1), 200))                                        # 2026-12-18
+        self.assertAlmostEqual(s.forward(date(2026, 6, 1), 61), 0.1, places=9)                     # inside: fine
+        self.assertAlmostEqual(s.forward(date(2026, 5, 29), 182), 0.2, places=9)                   # ends 2026-11-27, the last bar itself
+
+
 class CoverageTests(unittest.TestCase):
     def fail_row(self, k, elig, lk=False):
         return {"cik": 9000 + k, "asof": "2025-01-10", "q": "2025-03-31", "elig": elig, "lk": lk, "tc": "FAIL", "td": "2025-03-01", "r6": None, "f": {}}
