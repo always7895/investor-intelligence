@@ -8,6 +8,7 @@ const STATUS_ZH: Readonly<Record<string, string>> = Object.freeze({
   // Public LINE presentation only. Raw data and audit enums are kept intact.
   SYNTHETIC_EDUCATIONAL: "教學模擬",
   HISTORY_YOY_V1: "歷史營收年增外推模型",
+  NO_ORDER_BACKTEST_HISTORY: "訂單回測歷史不足", FLOOR_NOT_A_FORECAST: "下限值，非預測",   // estimate band reasons (B1)
   OFFICIAL_FISCAL_CALENDAR: "官方財季曆",
   ISSUER_PRESENTATION: "發行人簡報",
   SEC_8K_EXHIBIT: "美國證交會 8-K 申報附件",

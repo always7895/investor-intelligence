@@ -373,12 +373,15 @@ const scopeText = (s: string | null) => s === null ? "-" : s.startsWith("proxy_"
 const bandText = (b: EstimateBand) => b.pct === null ? `±未定（${b.why ?? "回測不足"}）`
   : `±${b.pct}%（${b.h}回測 n=${b.n}，${scopeText(b.scope)}）`;
 
+/** An older seal carries the internal method code after the Chinese name ("趨勢法 TREND_YOY_V1"); the owner sees the name only. */
+const methodName = (label: string) => label.replace(/\s*[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+/g, "").trim();
+
 /** The card lines of the estimate block (all text is estimate wording; percent only for price growth). */
 export function estimateLines(e: EstimateLadders): unknown[] {
   const out: unknown[] = [divider(), uiText("預估（方法推估，非實績、非目標價）", "xs", T.muted, { weight: "bold" })];
   const part = (title: string, p: EstimatePart, cov: [number, number], growth: boolean) => {
     if (p.lv === null) { out.push(labelValue(title, `無預估：${p.reason}（覆蓋 ${cov[0]}/${cov[1]}）`)); return; }
-    out.push(labelValue(title, `L${p.lv} ${p.label}`, { weight: "bold" }));
+    out.push(labelValue(title, `L${p.lv} ${methodName(p.label!)}`, { weight: "bold" }));
     out.push(footnote(`12M ${amt(p.m12!, p.ccy!)}${growth ? `（${pctS(p.g12!)}）` : ""}｜6M ${amt(p.m6!, p.ccy!)}${p.m6_note ? `（${p.m6_note}）` : ""}`));
     out.push(footnote(`as of ${p.as_of}｜${bandText(p.band!)}｜覆蓋 ${cov[0]}/${cov[1]}`));
   };

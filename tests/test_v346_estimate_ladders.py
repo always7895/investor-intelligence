@@ -1,6 +1,7 @@
 """v3.4.6 (2b) golden tests: revenue/order ladders, band, TSM 5:1, percent-only price growth, 61-capturer coverage, card embedding."""
 from __future__ import annotations
 
+import re
 import copy
 import json
 import sys
@@ -152,6 +153,7 @@ class Orders(unittest.TestCase):
         self.assertEqual(el.ORD_LABELS[4], "預收款/合約負債(不是訂單)")
         self.assertEqual(el.ORD_LABELS[5], "營收推估需求量(非已簽約訂單)")
         self.assertTrue(all("訂單" not in v for v in el.REV_LABELS.values()))
+        self.assertFalse(any(re.search(r"[A-Z]+_[A-Z0-9_]+", v) for v in [*el.REV_LABELS.values(), *el.ORD_LABELS.values()]))   # v3.5.0b B1: no internal code in user text
         seen = set()
         for b in el.build_all(FIXTURE, AS_OF)["blocks"].values():
             o = b["ord"]

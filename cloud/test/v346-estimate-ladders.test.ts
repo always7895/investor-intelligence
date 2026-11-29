@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { assertLineMessages } from "../src/line-messages";
+import { localizeLineMessages } from "../src/v213/status-labels";
 import {
   buildCompanyCardFromViewModel, buildTop20FlexFromViewModel, estimateLines, parseEstimateLadders, parseV345CompanyViewModel,
   parseV345Top20ViewModel, top20EstimateLine, VM_COMPANY_SCHEMA, VM_TOP20_SCHEMA,
@@ -83,6 +84,19 @@ describe("estimate_ladders block", () => {
     const card = JSON.stringify(messages);
     expect(card).toContain("預估為方法推估，非實績，不提供目標價");
     expect(card).not.toContain("不提供目標價或預測");
+  });
+
+  it("v3.5.0b B1: every revenue ladder level renders its Chinese method name, never 資料暫不可用 or an internal code (new and old seals)", () => {
+    const names = ["公司財測", "分析師共識(>=3家)", "趨勢法", "歷史年增", "同層成長中位數"];
+    const oldSeal = ["公司財測", "分析師共識(>=3家)", "趨勢法 TREND_YOY_V1", "歷史年增 HISTORY_YOY_V1", "同層成長中位數"];
+    for (const labels of [names, oldSeal]) labels.forEach((label, i) => {
+      const b = clone(blocks.MU); b.rev = { ...b.rev, lv: i + 1, label };
+      expect(parseEstimateLadders(b), label).not.toBeNull();
+      const flat = JSON.stringify(localizeLineMessages([{ type: "text", text: "x", contents: estimateLines(b) }]));
+      expect(flat).toContain(`L${i + 1} ${names[i]}"`);
+      expect(flat).not.toContain("資料暫不可用");
+      expect(flat).not.toMatch(/[A-Z]+_[A-Z]+_V\d/);
+    });
   });
 
   it("shows the no-price variant and the reason of a name with no input", () => {

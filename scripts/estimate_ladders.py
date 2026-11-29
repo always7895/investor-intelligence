@@ -41,7 +41,7 @@ PX_BASE_RANGE = (-80.0, 300.0)     # base 12M implied change (percent) outside t
 PX_SPREAD_MAX = 300.0              # bull minus bear 12M (percentage points) above this is outside the model
 PX_RANGE_REASON, PX_SPREAD_REASON = "超出模型可信範圍:基準12M超出-80%至+300%", "超出模型可信範圍:熊牛價差過大"
 REV_LABELS = {
-    1: "公司財測", 2: "分析師共識(>=3家)", 3: "趨勢法 TREND_YOY_V1", 4: "歷史年增 HISTORY_YOY_V1", 5: "同層成長中位數",
+    1: "公司財測", 2: "分析師共識(>=3家)", 3: "趨勢法", 4: "歷史年增", 5: "同層成長中位數",
 }
 ORD_LABELS = {
     1: "RPO乘公司揭露認列比例", 2: "公司揭露年度新增訂單指引", 3: "RPO乘同層12個月認列比例",
