@@ -231,6 +231,16 @@ class SettleTests(unittest.TestCase):
         self.assertTrue(up.needs_terminal({**cur, "bt": True}, {"A": self.s()}, TODAY))           # a backtest-only member always gets its reason
         self.assertFalse(up.needs_terminal(cur, {}, TODAY))
 
+    def test_r24_04_an_own_member_waits_for_its_price_and_is_asked_again_only_when_a_live_series_ends(self):
+        own = {"cik": 2, "lines": ["FAIL"], "bt": True, "own": True}
+        self.assertFalse(up.needs_terminal(own, {}, TODAY))                                          # no price state yet
+        self.assertFalse(up.needs_terminal(own, {"FAIL": {"s": "FETCH_FAILED"}}, TODAY))
+        self.assertTrue(up.needs_terminal(own, {"FAIL": self.s()}, TODAY))                           # priced: the lookup (it also dates the listing)
+        live = {"0000000002": {"term": up.LIVE_OTC, "xd": "2026-03-02", "tu": "2025-01-01"}}
+        self.assertFalse(up.needs_terminal(own, {"FAIL": self.s()}, TODAY, live))                    # live: never re-asked, however old the answer
+        self.assertTrue(up.needs_terminal(own, {"FAIL": self.s(last="2026-06-01")}, TODAY, live))    # the series ended since
+        self.assertTrue(up.needs_terminal({**own, "own": False}, {}, TODAY))                         # a reused-ticker member (not own) is still always asked
+
     def test_a_stale_series_is_ended_not_floored(self):
         members = [{"cik": 1, "filer": "DOMESTIC", "lines": ["OLD"]}]
         r = up.settle(members, {"OLD": self.s(last="2026-10-01", px=0.1)}, TODAY)

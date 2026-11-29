@@ -46,6 +46,7 @@ DELIST_FORMS = frozenset(("25", "25-NSE", "15-12B", "15F-12B", "15F-12G", "15F-1
 FPI_DEAL_6K = re.compile(r"merger agreement|agreement and plan of merger|(?:scheme|plan) of arrangement|recommended (?:cash )?(?:offer|acquisition)|tender offer|to be acquired|business combination agreement", re.I)
 DEREG_FORMS = frozenset(("15-12G", "15-15D"))
 EXCHANGE_DELIST_FORMS = frozenset(("25", "25-NSE", "15-12B", "15F-12B"))   # evidence that the CIK had an exchange listing (a deregistration form alone says nothing about an exchange)
+LIVE_OTC = "LIVE_OTC"                # own (OTC) backtest member whose price still trades: no terminal event, T2 reads the price series (not in TERMINAL_TREATMENT)
 MAX_FAILURES = 3
 REBUILD_MAX_SECONDS = 900.0
 TOP_N = 200
@@ -305,10 +306,16 @@ def term_known(entry: dict[str, Any] | None, today: date) -> bool:
 
 def needs_terminal(m: dict[str, Any], names: dict[str, dict[str, Any]], today: date, terms: dict[str, dict[str, Any]] | None = None) -> bool:
     """True when the SEC forms should be asked why a CIK's price ended and nobody has yet (NO_TERMINAL_FORM is asked again after 30 days). A current member: every line
-    ended or unknown to Yahoo, reason kept on the line. A backtest-only member: always, reason kept in `terms[cik]` (it may have no line at all)."""
-    if m.get("bt"):
-        return not term_known((terms or {}).get(f"{m['cik']:010d}"), today)
+    ended or unknown to Yahoo, reason kept on the line. A backtest-only member: always, reason kept in `terms[cik]` (it may have no line at all). An own (OTC) member waits for its
+    price fetch; while its series still trades its term is LIVE_OTC (its delisting form only dates the listing, `xd`), asked again only once the series ends."""
     got = [names[t] for t in m["lines"] if t in names]
+    if m.get("bt"):
+        entry = (terms or {}).get(f"{m['cik']:010d}")
+        if m.get("own") and (m["lines"] and not got or any(s.get("s") == "FETCH_FAILED" for s in got)):
+            return False   # its own price series decides what a reason would mean: wait for the fetch
+        if entry and entry.get("term") == LIVE_OTC:
+            return not any(is_live(s) for s in got)   # ask again only when the series has ended since
+        return not term_known(entry, today)
     return bool(got) and not any(term_known(s, today) for s in got) and all(s.get("s") in ("OK", "NO_YAHOO_DATA") for s in got) and not any(is_live(s) for s in got)
 
 
