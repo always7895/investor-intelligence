@@ -32,7 +32,8 @@ const NEWS: Record<string, UxEvent[]> = {
 };
 const DC: Record<string, any> = {
   MU: { ly: ["memory", "記憶體"], on: [["2026-11-02", "Micron announced a multi-year supply agreement for HBM4 with a hyperscale customer.", 2.4e9, null, PATH]],
-    atm: { p: ["2026-10-15", PATH, 1, 1.5e9] }, f13: ["2026-09-30", "ADD", 0.12, 3.1e8] },
+    atm: { p: ["2026-10-15", PATH, 1, 1.5e9], ab: ["ATM_OVERHANG", 7.5] }, f13: ["2026-09-30", "ADD", 0.12, 3.1e8], ca: ["CASH", "PENDING", "2026-12-31", "Acme", PATH],
+    op: { w: ["ok", "2026-12-04", 5, 0.5, 0.2, "QUOTED_IV"], m: ["no", "NO_CHAIN"] } },
   AAOI: { atm: { p: ["2026-11-10", PATH, 1, 3e8], q: ["2026-11-06", "The Company sold shares under its at-the-market program.", 1.2e8, "text", PATH] } },
   BE: { atm: { sh: ["S-3", "2026-10-28", PATH, 5e8] }, ma: [["425", "2026-11-12", PATH]] },
   CRDO: { ev: [["2026-11-14", "法說會公告", PATH, 1]] },
@@ -65,6 +66,7 @@ export async function uxWorld(): Promise<{ top20: V345Top20ViewModel; ux: UxCont
     const cellOf = (v: unknown) => typeof v === "number" ? [v, "2026-09-03", "2026-10-09"] : v;
     Object.assign(card, { name_zh: [zh, MOCK], exchange: "NASDAQ", mx: Object.fromEntries(Object.entries(mxRow).map(([k, v]) => [k, k === "r2" ? (typeof v === "number" ? [v, DAY, DAY] : v) : cellOf(v)])),
       estimate_ladders: ladders(row.ticker, i, base), ...(q ? { q } : {}), ...(DC[row.ticker] ? { dc: DC[row.ticker] } : {}) });
+    if (!reasonRow) Object.assign((card as any).mx, { roe: [61.4, "2026-09-03", "2026-10-09"], nde: "EBITDA_NONPOSITIVE", fcf: [5.9e10, "2026-09-03", "2026-10-09"], rc: [130.3, "2026-09-03", "2026-10-09"] });
     cards[row.ticker] = card;
   }
   const potential = Object.fromEntries(top20.rows.map((r, i) => [r.ticker, { level: i < 6 ? "高" : i < 14 ? "中" : "低", trend: (["加速", "持平", "減速"] as const)[i % 3] }])) as UxContext["potential"];

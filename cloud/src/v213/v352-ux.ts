@@ -13,7 +13,7 @@ import { LINE_THEME as T, chip, clampText, detailsButton, disclosureLine, header
 import { dataTimeText } from "./report-age";
 import { humanizeStatusText } from "./status-labels";
 import type { V345CompanyCardViewModel, V345Quote, V345Top20ViewModel, V345Top20ViewModelRow } from "./v345-view-models";
-import type { V349Deep } from "./v349-deep";
+import { deepLines, type V349Deep } from "./v349-deep";
 import { reasonZh, type MxKey } from "./v351-metrics";
 
 export type UxTag = "利多" | "利空" | "中性" | "ATM" | "併購" | "訂單" | "13F" | "Serenity";
@@ -48,7 +48,7 @@ const tagPill = (tag: UxTag) => uiBox([uiText(tag, "xxs", T.onInk, { weight: "bo
 /** The events the sealed deep block already holds (SEC filings, each with its date and form); the news classifier and the Serenity archive add more on top (phase B). */
 export function eventsFromDeep(dc: V349Deep | undefined): UxEvent[] {
   const out: UxEvent[] = [];
-  for (const [filed, sentence] of dc?.on ?? []) out.push({ date: filed, tag: "訂單", text: sentence, src: `SEC 8-K ${filed}` });
+  for (const [filed, sentence, amount, customer] of dc?.on ?? []) out.push({ date: filed, tag: "訂單", text: sentence, src: `SEC 8-K ${filed}${amount === null ? "" : `｜${amt(amount, "USD")}`}${customer === null ? "" : `｜對象 ${customer}`}` });
   for (const [form, filed] of dc?.ma ?? []) out.push({ date: filed, tag: "併購", text: `${form} 申報（申報不等於交易成立）`, src: `SEC ${form} ${filed}` });
   if (dc?.atm?.p) { const [filed, , atm, cap] = dc.atm.p; out.push({ date: filed, tag: "ATM", text: atm ? `424B5 含 ATM 增資計畫${cap === null ? "" : `，規模 ${amt(cap, "USD")}`}` : "424B5 增發（非 ATM）", src: `SEC 424B5 ${filed}` }); }
   if (dc?.atm?.q) { const [filed, sentence] = dc.atm.q; out.push({ date: filed, tag: "ATM", text: sentence ?? "10-Q 揭露 ATM 銷售", src: `SEC 10-Q ${filed}` }); }
@@ -70,6 +70,8 @@ interface Co {
   px: { base: number; low: number | null; high: number | null; method: string } | null;
   rev: { amt: string; g12: number | null; method: string } | null; ord: { amt: string; note: string } | null;
   ev: UxEvent[]; hasOpt: boolean; asOf: string; tenK: string | null;
+  /** Fields the v3.5.1 company card shows that the sections above do not: market cap, ROE, net debt / EBITDA, FCF, 2Y revenue CAGR, original screening layer and the deep keys that are not events. */
+  more: string; rest?: V349Deep;
 }
 const cellOf = (c: unknown): number | string | undefined => Array.isArray(c) ? c[0] as number : c as number | string | undefined;
 const ORD_NOTE = ["", "RPO（剩餘履約義務）", "公司指引", "同層 RPO 推估", "非實際訂單：預收款／合約負債", "營收推估需求量，非已簽約訂單"];
@@ -78,8 +80,9 @@ const REV_NOTE = ["", "財測", "共識", "趨勢", "歷史年增", "同層中�
 /** One normalised input from a Top20 row, its joined company card (when given) and the phase B inputs. */
 function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel | undefined, ux: UxContext, asOf: string, events: number): Co {
   const ticker = (row?.ticker ?? card?.ticker)!;
+  const q = card?.q ?? row?.q;
   const mx: Mx = {};
-  for (const k of ["roic", "dr", "fm", "pc", "r2"] as const) { const v = cellOf(card?.mx?.[k]) ?? row?.mx?.[k]; if (v !== undefined) mx[k] = v; }
+  for (const k of ["roic", "roe", "dr", "nde", "fcf", "fm", "rc", "pc", "r2"] as const) { const v = cellOf(card?.mx?.[k]) ?? row?.mx?.[k]; if (v !== undefined) mx[k] = v; }
   const lad = card?.estimate_ladders, est = row?.est;
   const rp = lad?.rev.lv != null ? lad.rev : null, op = lad?.ord.lv != null ? lad.ord : null;
   const method = (v: string | null | undefined) => v === "QUOTED" ? "P/S 中位法" : "固定倍數法";
@@ -92,9 +95,13 @@ function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel 
   const rev$ = card?.annual_revenue_usd ?? row?.annual_revenue_usd ?? null, prior$ = card?.prior_annual_revenue_usd ?? row?.prior_annual_revenue_usd ?? null;
   const filed = card?.filed ?? row?.filed, end = card?.period_end ?? row?.period_end;
   return {
-    ticker, rank: row?.rank ?? card?.rank ?? null, zh: (row?.name_zh ?? card?.name_zh)?.[0] ?? null, exchange: card?.exchange, q: card?.q ?? row?.q, d1: ux.d1?.[ticker],
+    ticker, rank: row?.rank ?? card?.rank ?? null, zh: (row?.name_zh ?? card?.name_zh)?.[0] ?? null, exchange: card?.exchange, q, d1: ux.d1?.[ticker],
     yoy: bound ? (card?.revenue_yoy ?? row?.revenue_yoy ?? null) : null, nim: bound ? (card?.net_income_margin ?? row?.net_income_margin ?? null) : null, mx, unbound: !bound,
     potential: ux.potential?.[ticker], px, rev, ord, ev: newest([...(ux.news?.[ticker] ?? []), ...eventsFromDeep(card?.dc)], events), hasOpt: card?.has_option_card ?? row?.has_option_card ?? false, asOf,
+    more: [`市值 ${q?.mc === undefined ? DASH : amt(q.mc, "USD")}`, `ROE ${fig(mx.roe, plain) ?? DASH}`, `淨負債／EBITDA ${fig(mx.nde, v => `${v.toFixed(2)} 倍`) ?? DASH}`,
+      `自由現金流 ${fig(mx.fcf, v => amt(v, "USD")) ?? DASH}`, `營收 2Y 年複合 ${fig(mx.rc, v => sgn(v)) ?? DASH}`, `原篩選層 ${card?.original_layer ?? row?.original_layer ?? DASH}`].join("｜"),
+    rest: card?.dc && (card.dc.ly || card.dc.ca || card.dc.op || card.dc.atm?.ab)
+      ? { ...(card.dc.ly ? { ly: card.dc.ly } : {}), ...(card.dc.ca ? { ca: card.dc.ca } : {}), ...(card.dc.op ? { op: card.dc.op } : {}), ...(card.dc.atm?.ab ? { atm: { ab: card.dc.atm.ab } } : {}) } : undefined,
     tenK: bound && filed && end ? `10-K 申報 ${filed}｜期末 ${end}${rev$ && prior$ ? `｜營收 ${amt(rev$, "USD")}（前一年 ${amt(prior$, "USD")}）` : ""}` : null,
   };
 }
@@ -207,6 +214,9 @@ function deepBubble(c: Co): unknown {
       : e("估值空間（模型）", DASH, "無預估", T.subtle),
     c.potential ? e("成長潛力", `${c.potential.level}｜${c.potential.trend}`, "r5 規則組分位＋營收趨勢（不含股價變動）", T.ink) : e("成長潛力", DASH, "尚未提供", T.subtle),
     c.ord ? e("訂單估", c.ord.amt, c.ord.note || "方法推估") : e("訂單估", DASH, "無預估", T.subtle),
+    ...title("其他資料", "v3.5.1 卡片原有欄位，全數保留"),
+    uiText(c.more, "xxs", T.subtle, { wrap: true }),
+    ...(c.rest ? deepLines(c.rest).slice(2) : []),
     ...title("事件", `最新 ${DEEP_EVENTS} 筆，附日期與來源`),
     ...(c.ev.length ? c.ev.map(v => uiBox([tagPill(v.tag), uiBox([uiText(clampText(v.text, 36), "xs", T.ink, { maxLines: 2, wrap: true }), uiText(`${v.date}｜${v.src}`, "xxs", T.subtle, { wrap: true })], { flex: 1, spacing: "xs" })],
       { layout: "horizontal", spacing: "md", backgroundColor: TAG[v.tag][1], cornerRadius: "md", paddingAll: "sm" }))

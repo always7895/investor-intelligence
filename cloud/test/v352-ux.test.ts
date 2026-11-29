@@ -194,9 +194,10 @@ describe("flag ON: company deep card", () => {
     const rows = nodes(msgs, n => n.type === "box" && n.layout === "horizontal" && n.cornerRadius === "md" && n.backgroundColor !== undefined && n.backgroundColor !== T.soft);
     expect(rows.length).toBe(6);
     expect(t.join("\n")).toContain("Serenity");
+    for (const kept of ["其他資料", "市值 US$ 172", "ROE 61.4%", "淨負債／EBITDA —", "自由現金流 US$ 59B", "營收 2Y 年複合 +130.3%", "原篩選層 memory", "瓶頸層", "公司行動", "ATM 規模", "每週期權", "SEC 8-K 2026-11-02｜US$ 2.4B"]) expect(t.join("\n"), kept).toContain(kept);
     expect(t.join("\n")).not.toMatch(SCORE);
     expect(t.join("\n").match(RAW_CODE)).toBeNull();
-    expect(bytes(msgs)).toBeLessThan(13_000);
+    expect(bytes(msgs)).toBeLessThan(16_000);
     expect([...hexes(msgs)].filter(h => !PALETTE.has(h))).toEqual([]);
     expect(contrastFailures(msgs)).toEqual([]);
   });
