@@ -92,7 +92,7 @@ describe("data-driven potential ranking", () => {
     expect(visibleText(JSON.parse(body))).toContain("RPO 年增 +68.4%");
     const figure = JSON.stringify(JSON.parse(body)).match(/\{"type":"span","text":"\+68\.4%"[^}]*\}/)?.[0];
     expect(figure).toContain('"weight":"bold"');
-    expect(JSON.stringify(JSON.parse(body))).toMatch(/"text":"-10%","weight":"bold","color":"#B42318"/);
+    expect(JSON.stringify(JSON.parse(body))).toMatch(/"text":"-10%","weight":"bold","color":"#1B7A2B"/);
     const text = JSON.parse(await actualReply("潛力報告 SYNA 文字", await sealedEnv()));
     expect(text.every((m: any) => m.type === "text")).toBe(true);
     expect(text.map((m: any) => m.text).join(" ")).toContain("RPO 年增 +68.4%");

@@ -26,7 +26,7 @@ describe("card body visuals", () => {
   it("highlights figures in running text; dates and plain words stay plain", () => {
     const node: any = richText("營收年增 +26.1%，價格 -3.2%，US$1.20B，毛利率 75.0%，2026-06-30");
     const figures = node.contents.filter((s: any) => s.weight === "bold").map((s: any) => [s.text, s.color]);
-    expect(figures).toEqual([["+26.1%", "#111418"], ["-3.2%", "#B42318"], ["US$1.20B", "#111418"], ["75.0%", "#111418"]]);
+    expect(figures).toEqual([["+26.1%", "#C62828"], ["-3.2%", "#1B7A2B"], ["US$1.20B", "#111418"], ["75.0%", "#111418"]]);
     expect(node.contents.map((s: any) => s.text).join("")).toBe("營收年增 +26.1%，價格 -3.2%，US$1.20B，毛利率 75.0%，2026-06-30");
     expect(node.text).toBeUndefined();
     expect((richText("沒有任何數字") as any).contents).toBeUndefined();

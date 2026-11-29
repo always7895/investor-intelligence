@@ -255,6 +255,9 @@ def build_company_view_models(
     return plain
 
 
+# Blob contract (v3.5.0b, mirrors BLOB_CONTRACT in cloud/src/v213/design-tokens.ts): every company blob (core or deep) carries its own schema id
+# (VM_COMPANY_SCHEMA) and its own per-key as_of / generated_at. The Worker checks each key's schema and freshness on its own; there is NO
+# cross-key version lock, so a stale deep block never withholds a fresh core card and the reverse.
 def _company_blobs(
     report: dict[str, Any],
     *,

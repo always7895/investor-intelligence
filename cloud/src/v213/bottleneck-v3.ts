@@ -1499,7 +1499,7 @@ function companyBubble(doc: BottleneckV3, entry: BottleneckEntry, notes: ReplyDi
             const row = `${index === 0 ? "股價情境｜" : ""}${(scenarioRows[index] ?? "無法估價").replace(/訂單僅覆蓋同期營收 ([^)）]+)/u, "覆蓋$1")}`;
             const change = horizon.scenario.status === "AVAILABLE" ? horizon.scenario.change : undefined;
             return change === undefined ? chip(row, T.soft, T.subtle)
-              : uiBox([uiText(row, "xs", change < 0 ? T.negative : T.ink, { weight: "bold" }),
+              : uiBox([uiText(row, "xs", change < 0 ? T.down : change > 0 ? T.up : T.ink, { weight: "bold" }),
                 ...(change === 0 ? [] : [uiBox([meter(Math.abs(change) * 100, 150, T.accent)], { width: "30px", flex: 0 })])],
                 { layout: "horizontal", spacing: "xs", alignItems: "center" });
           }), { spacing: "xs" }),

@@ -84,8 +84,12 @@ describe("v3.5.0 scorecard", () => {
     assertLineMessages(buildTop20FlexFromViewModel(parseV345Top20ViewModel(clone(body), sha, now)!) as never);
     assertLineMessages(buildCompanyCardFromViewModel(parseV345CompanyViewModel(clone(sh), sha, now)!, "MU")! as never);
     const plainTop = top({}), plainShard = shard(clone(ladders));
-    expect(all(buildTop20FlexFromViewModel(parseV345Top20ViewModel(clone(plainTop), sha, now)!))).toBe(all(buildTop20Ref(parseTop20Ref(clone(plainTop), sha, now))));
-    expect(all(buildCompanyCardFromViewModel(parseV345CompanyViewModel(clone(plainShard), sha, now)!, "MU"))).toBe(all(buildCompanyRef(parseCompanyRef(clone(plainShard), sha, now), "MU")));
+    // v3.5.0b: the live ref (1419b45) predates the up/down tokens (B3) and the method-label / band-reason texts (B1). Structure, layout and every other
+    // text must still match; only these known deltas are normalised.
+    const tone = (s: string) => s.replace(/#(?:111418|B42318|C62828|1B7A2B)/g, "#TONE")
+      .replace("歷史年增 歷史營收年增外推模型", "歷史年增").replace("±未定（資料暫不可用）", "±未定（訂單回測歷史不足）");
+    expect(tone(all(buildTop20FlexFromViewModel(parseV345Top20ViewModel(clone(plainTop), sha, now)!)))).toBe(tone(all(buildTop20Ref(parseTop20Ref(clone(plainTop), sha, now)))));
+    expect(tone(all(buildCompanyCardFromViewModel(parseV345CompanyViewModel(clone(plainShard), sha, now)!, "MU")))).toBe(tone(all(buildCompanyRef(parseCompanyRef(clone(plainShard), sha, now), "MU"))));
     // the live Worker renders a body with sc exactly as one without it
     expect(all(buildCompanyRef(refShard, "MU"))).toBe(all(buildCompanyRef(parseCompanyRef(clone(plainShard), sha, now), "MU")));
     expect(all(buildTop20Ref(refTop))).toBe(all(buildTop20Ref(parseTop20Ref(clone(plainTop), sha, now))));
