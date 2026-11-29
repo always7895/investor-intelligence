@@ -73,6 +73,12 @@ class Universe:
         self.by_cik = {c: ([date.fromisoformat(r["asof"]).toordinal() for r in rs], rs) for c, rs in by.items()}
         self.series_of, self.sic, self.layer_sic, self._cache = series_of, sic or {}, layer_sic, {}
 
+    def terminal(self, cik: int, day: date) -> tuple[str | None, str | None]:
+        """(tc, td) of the newest row of `cik` filed on or before `day`, whatever its age or eligibility (a delisted name has no fresh row at the end)."""
+        ords, rs = self.by_cik.get(cik, ([], []))
+        i = bisect.bisect_right(ords, day.toordinal()) - 1
+        return (rs[i].get("tc"), rs[i].get("td")) if i >= 0 else (None, None)
+
     def candidates(self, day: date) -> list[dict[str, Any]]:
         if day not in self._cache:
             qqq, soxx = self.series_of("QQQ"), self.series_of("SOXX")
@@ -307,10 +313,21 @@ def _rd(v: float | None, n: int = 4) -> float | None:
     return None if v is None else round(v, n)
 
 
+def paired_gain(diff: list[float], groups: list[str]) -> dict[str, Any]:
+    """Mean of the paired per-pick differences with its cluster-robust standard error (CR1: sqrt(G / (G - 1) * sum of squared cluster residual sums) / n, one cluster per test month: the picks of a
+    month share candidates, model and market, and the expanding folds share training). The iid error is shown beside it, never used for the gate. None with fewer than two clusters."""
+    n, g = len(diff), sorted(set(groups))
+    mu = statistics.fmean(diff)
+    sums = {k: sum(d - mu for d, k2 in zip(diff, groups) if k2 == k) for k in g}
+    se = math.sqrt(len(g) / (len(g) - 1) * sum(v * v for v in sums.values())) / n if len(g) > 1 else None
+    iid = statistics.stdev(diff) / math.sqrt(n) if n > 1 else None
+    return {"mean": _rd(mu), "se": _rd(se), "se_iid": _rd(iid), "clusters": len(g), "n": n}
+
+
 def metrics(picks: list[dict[str, Any]], methods: list[str], only_bars: bool = False) -> dict[str, Any]:
     """Pooled out-of-time metrics per method over the picks that had a candidate row on their day: recall@K, precision@20 (mean over days), median mid-rank and percentile, lead-time hit
     rate (top 50 at 30 / 90 days before the post, and before her first watchlist map of the name, over picks that were candidates then), and the paired recall@50 difference of the replica to each
-    other method (mean and standard error). `only_bars`: just the picks whose price series was available (the information every method had in full)."""
+    other method (mean and cluster-robust CR1 standard error by test month, see paired_gain). `only_bars`: just the picks whose price series was available (the information every method had in full)."""
     picks = [p for p in picks if p["bars"] or not only_bars]
     cov = [p for p in picks if p["ranks"] is not None]
     out: dict[str, Any] = {"picks": len(picks), "covered": len(cov), "coverage": _rd(len(cov) / len(picks)) if picks else None, "mean_candidates": _rd(statistics.fmean(p["n"] for p in cov), 1) if cov else None, "methods": {}}
@@ -336,8 +353,7 @@ def metrics(picks: list[dict[str, Any]], methods: list[str], only_bars: bool = F
             if m == "replica":
                 continue
             diff = [exp_hit(*p["ranks"]["replica"][:2], 50) - exp_hit(*p["ranks"][m][:2], 50) for p in cov]
-            se = statistics.stdev(diff) / math.sqrt(len(diff)) if len(diff) > 1 else None
-            out["methods"][m]["replica_minus_recall@50"] = {"mean": _rd(statistics.fmean(diff)), "se": _rd(se), "n": len(diff)}
+            out["methods"][m]["replica_minus_recall@50"] = paired_gain(diff, [p["fold"] for p in cov])
     return out
 
 
@@ -369,7 +385,7 @@ def error_guard(uni: Universe, events: list[dict[str, Any]], series_of, r5s, cfg
     """Her NEW_THESIS names: forward 6M / 12M excess return over QQQ from the post day (None until the horizon is covered; a failed or delisted name counts -100 %, a merger is left out), the r5 flag at the day before, and the feature pattern of the losers
     (median in standardised units of the whole thesis set; a pattern needs `min_group` losers and winners with the feature). Reads outcomes only here, never in a feature."""
     qqq = series_of("QQQ")
-    rows, terminal = [], {}
+    rows, terminal, ended = [], {}, 0
     for e in sorted((e for e in events if e["type"] == "NEW_THESIS" and e.get("cik") is not None), key=lambda e: (e["date"], e["cik"])):
         d = _day(e)
         s = series_of(e["symbol"])
@@ -378,7 +394,7 @@ def error_guard(uni: Universe, events: list[dict[str, Any]], series_of, r5s, cfg
         ex = {}
         for tag, days in (("6m", 182), ("12m", 365)):
             b = qqq.forward(d, days) if qqq else None
-            tc, td = (c or {}).get("tc"), (c or {}).get("td")
+            tc, td = uni.terminal(e["cik"], d - timedelta(days=1))
             if b is None:
                 ex[tag] = None
             elif tc and td and e["date"] < td <= (d + timedelta(days=days)).isoformat():
@@ -387,9 +403,10 @@ def error_guard(uni: Universe, events: list[dict[str, Any]], series_of, r5s, cfg
             else:
                 f = s.forward(d, days) if s else None
                 ex[tag] = None if f is None else f - b
+                ended += tag == "12m" and s is not None and f is None   # the price series stops before QQQ's does and no terminal class is known: unscored, not a loss
         flag = r5s(c, _cut(cands, cfg))[1] if r5s and c else ("UNKNOWN" if not r5s else "NO_ROW")
         rows.append({"cik": e["cik"], "ex6": ex["6m"], "ex12": ex["12m"], "x": c["x"] if c else None, "flag": flag})
-    out: dict[str, Any] = {"theses": len(rows), "terminal_inside_12m": dict(sorted(terminal.items()))}
+    out: dict[str, Any] = {"theses": len(rows), "terminal_inside_12m": dict(sorted(terminal.items())), "series_ended_unscored_12m": ended}
     for tag in ("ex6", "ex12"):
         v = [r[tag] for r in rows if r[tag] is not None]
         out[tag] = {"n": len(v), "mean": _rd(statistics.fmean(v)) if v else None, "median": _rd(statistics.median(v)) if v else None, "win_rate": _rd(sum(t > 0 for t in v) / len(v)) if v else None}
@@ -463,7 +480,7 @@ def build_receipt(uni: Universe, events: list[dict[str, Any]], series_of, cfg: d
         "folds_skipped": wf["skipped"],
         "error_guard": error_guard(uni, events, series_of, r5s, cfg),
         "limits": ["the archive covers about 17 months: few theses per month, wide error; the model is accepted only when it beats r4 and momentum out of time by a margin, also on the picks with bars (else advisory context only)",
-                   "labels come from the pinned keyword reader of public posts and include its mistakes; a name she held before the archive starts appears as NEW_THESIS",
+                   "labels come from the pinned keyword reader of public posts and include its mistakes; after a 30-day burn-in a name she held before the archive can still appear as NEW_THESIS",
                    "the candidate set of the latest months is thin: rows of newest filings have no outcome yet and are not in the r5 rows",
                    "the AI-layer feature is the SIC candidate flag of config/universe-layer-map-v1.json, not the 10-K keyword assignment",
                    "excess return is total return over QQQ from the post day, not risk adjusted; a failed or delisted thesis is -100 %, merged ones are left out, unclassified endings are unscored"],

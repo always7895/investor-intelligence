@@ -82,7 +82,7 @@ def build_events(archive: dict[str, Any], mapping: dict[str, Any], us: set[str],
             kind = "WATCHLIST"
         elif key in held and sig.VICTORY_CLAIM.search(body) and stance not in {"BEARISH", "TRIM"} and not DISCLAIMER_RE.search(body):
             kind = "VICTORY_LAP"
-        elif stance == "BULLISH" and key not in held and sig.VICTORY_CLAIM.search(body):
+        elif stance == "BULLISH" and key not in held and sig.VICTORY_CLAIM.search(body) and not DISCLAIMER_RE.search(body):
             kind = None   # "up 40% since I bought": a boast about an older holding, not the opening of a thesis
             held.add(key)
             stats["claim_on_unheld"] += 1

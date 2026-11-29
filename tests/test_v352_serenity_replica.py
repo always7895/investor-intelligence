@@ -99,6 +99,14 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(got, pinned)
         self.assertEqual(set(got.values()), {"WATCHLIST", "NEW_THESIS"})
 
+    def test_a_disclaimed_claim_still_opens_a_thesis_but_an_undisclaimed_one_does_not(self):
+        base = [post(1, "Nothing yet.", "2025-06-01")]
+        ev, st = lab.build_events({"posts": base + [post(2, "I didn't call it, but I bought $EEEE and it is up 40%.", "2025-09-01")]}, MAPPING, US, NOW)
+        self.assertEqual([e["type"] for e in ev], ["NEW_THESIS"])
+        self.assertEqual(st.get("claim_on_unheld", 0), 0)
+        ev, st = lab.build_events({"posts": base + [post(2, "Told you, I bought $EEEE and it is up 40%.", "2025-09-01")]}, MAPPING, US, NOW)
+        self.assertEqual((ev, st["claim_on_unheld"]), ([], 1))
+
     def test_future_posts_are_ignored(self):
         ev, st = lab.build_events({"posts": posts_fixture()}, MAPPING, US, datetime(2025, 8, 15, tzinfo=timezone.utc))
         self.assertEqual({e["post_id"] for e in ev}, {"1"})
@@ -274,6 +282,23 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(acc["accepted"], acc)
         self.assertEqual(acc["status"], "ACCEPTED")
 
+    def test_the_gate_uses_a_cluster_robust_se_by_test_month_not_iid(self):
+        # three months of 10 picks: the gain sits in one month. Per pick the sample looks solid (iid), but it is one month of evidence
+        diff, months = [0.9] * 10 + [0.0] * 20, ["a"] * 10 + ["b"] * 10 + ["c"] * 10
+        g = rep.paired_gain(diff, months)
+        self.assertEqual((g["mean"], g["clusters"], g["n"]), (0.3, 3, 30))
+        self.assertGreater(g["mean"] - rep.MARGIN_Z * g["se_iid"], 0)    # iid would pass
+        self.assertLess(g["mean"] - rep.MARGIN_Z * g["se"], 0)           # clustered fails
+        self.assertGreater(g["se"], 2 * g["se_iid"])
+        self.assertAlmostEqual(g["se"], math.sqrt(3 / 2 * (36 + 9 + 9)) / 30, places=4)   # CR1 by hand
+        block = {"covered": 30, "methods": {"replica": {"recall@50": 0.6, "median_rank": 20.0},
+                                            "r4": {"recall@50": 0.3, "median_rank": 60.0, "replica_minus_recall@50": g},
+                                            "momentum": {"recall@50": 0.3, "median_rank": 60.0, "replica_minus_recall@50": g}}}
+        self.assertFalse(rep.acceptance(block, block)["accepted"])
+        self.assertIsNone(rep.paired_gain([0.1, 0.2], ["a", "a"])["se"], "one cluster has no cluster-robust error")
+        self.assertTrue(all("se_iid" in p["replica_minus_recall@50"] and p["replica_minus_recall@50"]["clusters"] >= 2
+                            for m, p in rep.metrics(self.wf["picks"], ["replica", "r4", "momentum"])["methods"].items() if m != "replica"))
+
     def test_acceptance_needs_a_margin_picks_and_the_bars_subset(self):
         def block(covered, r50, med, d_r4, se_r4, d_mo, se_mo):
             return {"covered": covered, "methods": {"replica": {"recall@50": r50, "median_rank": med},
@@ -396,6 +421,21 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(fail["terminal_inside_12m"], {"FAIL": 1})
         self.assertAlmostEqual(fail["ex12"]["mean"] * fail["ex12"]["n"] - base["ex12"]["mean"] * base["ex12"]["n"], -1.0 - qqq12, delta=1e-3)
         self.assertGreater(fail["losers"], base["losers"])
+
+    def test_a_delisted_thesis_without_a_fresh_row_is_still_a_failure_and_an_unclassified_ending_is_counted(self):
+        w = World()
+        first = next(e for e in w.events if e["type"] == "NEW_THESIS")
+        d = date.fromisoformat(first["date"])
+        s = dict(w.bars)
+        s[first["symbol"]] = [b for b in s[first["symbol"]] if b[0] <= up.day_int(d + timedelta(days=100))]
+        s = {t: rows5.Series(b) for t, b in s.items()}
+
+        def run(tc):   # no candidate row on d - 1 (not eligible): the terminal class must still come from its newest filing row
+            rows = [dict(r, elig=False, tc=tc, td=(d + timedelta(days=100)).isoformat()) if r["cik"] == first["cik"] else r for r in w.rows]
+            return rep.error_guard(w.universe(rows, s.get), w.events, s.get, None, self.cfg)
+        none, fail = run(None), run("FAIL")
+        self.assertEqual(fail["ex12"]["n"], none["ex12"]["n"] + 1)
+        self.assertEqual((none["series_ended_unscored_12m"], fail["series_ended_unscored_12m"]), (1, 0))
 
     def test_error_guard_forward_excess_flags_and_loser_patterns(self):
         w = World()
