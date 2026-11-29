@@ -8,7 +8,7 @@ import { LINE_THEME as T, chip, detailsButton, disclosureLine, divider, footnote
   uiBox, uiText } from "./line-theme";
 
 export const V342_RICH_MENU_ACTIONS = Object.freeze([
-  { label: "每日 TOP20 榜單", text: "Top20", note: "SEC 年度營收成長排名，價格 NO_QUOTE" },
+  { label: "每日 TOP20 榜單", text: "Top20", note: "SEC 年度營收成長排名，價格 無報價" },
   { label: "宏觀產業分析", text: "宏觀產業分析", note: "TOP5 產業總覽與 12–36 個月因果鏈（BLS PPI＋SEC XBRL）" },
   { label: "期權與個股快查", text: "期權", note: "期權卡片與直接輸入代號（來源與時效另行檢查）" },
   { label: "公司 SEC 分析", text: "公司查詢", note: "輸入「Top20 公司 AAOI」或直接輸入股票代碼" },
@@ -18,7 +18,7 @@ export const V342_RICH_MENU_ACTIONS = Object.freeze([
 /** The same text the Worker answers for 說明/help. It names every rich-menu action. */
 export const V342_HELP_TEXT = "功能：" + V342_RICH_MENU_ACTIONS.map((a) => a.text).join("｜") +
   "｜Top20 公司 股票代碼（例：Top20 公司 AAOI）｜直接輸入股票代碼｜選單｜系統狀態｜期權教學｜全球期權來源狀態｜通知狀態。" +
-  "SEC 年度財報價格一律 NO_QUOTE；宏觀產業來自 BLS 與 SEC 資料，本輪未收錄時會明說；期權卡片維持封存來源與時效限制；" +
+  "SEC 年度財報價格一律 無報價；宏觀產業來自 BLS 與 SEC 資料，本輪未收錄時會明說；期權卡片維持封存來源與時效限制；" +
   "沒有模型問答、預測股價或下單。";
 
 export function buildV342MenuMessages(text = false): LineOutboundMessage[] {
@@ -28,7 +28,7 @@ export function buildV342MenuMessages(text = false): LineOutboundMessage[] {
       "不連券商｜不自動下單｜非投資建議",
       ...V342_RICH_MENU_ACTIONS.map((a) => `• ${a.label}（${a.text}）：${a.note}`),
       "• 其他常用指令：當輪產業分布｜產業爆發榜｜宏觀資料說明｜期權教學｜全球期權來源狀態｜系統狀態｜瓶頸詳情 AAOI",
-      "價格／股價報酬／市值：NO_QUOTE（沒有已核准來源）；不提供目標價或預測。",
+      "價格／股價報酬／市值：無報價（沒有已核准來源）；不提供目標價或預測。",
     ];
     const messages: LineOutboundMessage[] = [{ type: "text", text: lines.join("\n") }];
     assertLineMessages(messages);
@@ -47,7 +47,7 @@ export function buildV342MenuMessages(text = false): LineOutboundMessage[] {
         uiText(a.label, "sm", T.ink, { weight: "bold" }), footnote(a.note)]),
       divider(),
       footnote("進階指令：當輪產業分布｜產業爆發榜｜期權教學｜全球期權來源狀態｜系統狀態"),
-      footnote("價格／股價報酬／市值：NO_QUOTE（沒有已核准來源）；不提供目標價或預測。"),
+      footnote("價格／股價報酬／市值：無報價（沒有已核准來源）；不提供目標價或預測。"),
     ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
     footer: uiBox([
       detailsButton("每日 TOP20 榜單", "Top20"),
@@ -124,4 +124,4 @@ export function buildV342SystemStatusMessages(info: V342SystemStatusSummary, tex
   return messages;
 }
 
-export const V342_COMPANY_USAGE_TEXT = "公司 SEC 分析：輸入「Top20 公司 AAOI」，或直接輸入股票代碼（例如 AAOI）。本輪原始 13 層 SEC 研究候選之外的代碼不會被補造財務；價格 NO_QUOTE，非投資建議。";
+export const V342_COMPANY_USAGE_TEXT = "公司 SEC 分析：輸入「Top20 公司 AAOI」，或直接輸入股票代碼（例如 AAOI）。本輪原始 13 層 SEC 研究候選之外的代碼不會被補造財務；價格 無報價，非投資建議。";

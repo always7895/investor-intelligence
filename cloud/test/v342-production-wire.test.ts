@@ -59,7 +59,7 @@ describe("B37 installable v342 two real SEC sealed versions -> owner-only local 
   expect(one?.ranks).toHaveLength(20);
   const topOne=humanText(await v342SecLineAnswer(env,parseQuery("Top20")));
   expect(topOne).toContain("SEC 財報成長 Top20");
-  expect(topOne).toContain("NO_QUOTE");
+  expect(topOne).toContain("無報價");
   const company=humanText(await v342SecLineAnswer(env,parseQuery("Top20 公司 "+one!.ranks[0]!.ticker)));
   expect(company).toContain("SEC 公司分析");
   loadPublic(publicKv,second);
@@ -68,7 +68,7 @@ describe("B37 installable v342 two real SEC sealed versions -> owner-only local 
   expect(two?.ranks).toHaveLength(20);
   expect(two?.ranks.map(x=>x.ticker)).not.toEqual(one?.ranks.map(x=>x.ticker));
   const topTwo=humanText(await v342SecLineAnswer(env,parseQuery("Top20")));
-  expect(topTwo).toContain("NO_QUOTE");
+  expect(topTwo).toContain("無報價");
   expect(topTwo).not.toEqual(topOne);
   writeFileSync(join(root,"b37-worker-production-top20-cycle1.txt"),topOne,{encoding:"utf8"});
   writeFileSync(join(root,"b37-worker-production-top20-cycle2.txt"),topTwo,{encoding:"utf8"});
@@ -97,8 +97,8 @@ describe("B37 installable v342 two real SEC sealed versions -> owner-only local 
   const two=await broadcastV342Sec(env,"evening",Date.now());
   expect(two.status).toBe("sent");
   expect(post).toHaveBeenCalledTimes(2);
-  expect(deliveries[0]).toContain("NO_QUOTE");
-  expect(deliveries[1]).toContain("NO_QUOTE");
+  expect(deliveries[0]).toContain("無報價");
+  expect(deliveries[1]).toContain("無報價");
   expect(deliveries[0]).not.toEqual(deliveries[1]);
   writeFileSync(join(root,"b37-owner-push-synthetic-summary.json"),JSON.stringify({
     schema:"B37_SYNTHETIC_LINE_PUSH_TWO_SEALS_V1",

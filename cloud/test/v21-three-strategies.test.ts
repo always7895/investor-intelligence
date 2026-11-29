@@ -188,7 +188,7 @@ describe("V21 card", () => {
     const list = bubbles(full());
     const overview = joined(list[0]);
     const detail = joined(list);
-    for (const expected of ["$94.00", "年化", "$107.00", "+$46.00", "以備妥現金計"]) expect(overview).toContain(expected);
+    for (const expected of ["$94.00", "年化", "$107.00", "+$0.46", "以備妥現金計"]) expect(overview).toContain(expected);
     for (const expected of ["$1.00", "$100.00", "$9400.00", "$9600.00", "$92.00", "$107.00",
       "Bid $0.36", "中價 $0.38", "Ask $0.40", "Bid $0.98", "中價 $1.00", "Ask $1.02",
       "Bid $0.59", "中價 $0.61", "Ask $0.63", "Bid $1.05", "中價 $1.07", "Ask $1.09",
@@ -206,7 +206,7 @@ describe("V21 card", () => {
     expect(joined(list)).toContain("各腿可使用不同波動率");
     const text = joined(render(clone("yahoo_monthly_full"), "text"));
     for (const expected of ["$94.00", "$96.00", "$9400.00", "$9600.00", "損益兩平 $93.00", "$92.00", "$107.00",
-      "每口淨權利金（收入）$46.00", "最大損失 $754.00／口", "最大獲利 $746.00／口", "保護賣權（買進）履約價 $92.00"]) {
+      "LIMIT淨權利金（收入）每股 $0.46", "每口（100 股）淨權利金 +$46.00", "最大損失 $754.00／口", "最大獲利 $746.00／口", "保護賣權（買進）履約價 $92.00"]) {
       expect(text, expected).toContain(expected);
     }
   });

@@ -33,7 +33,7 @@ export function buildV342CompanyMessages(report: V342GrowthReport, raw: string, 
     uiText(symbol, "xxl", T.headerText, { weight: "bold" }),
     ...(row.exchange ? [uiText(row.exchange, "xs", T.headerSubtle)] : []),
     uiText(dataTimeText(report.generated_at), "xs", T.headerSubtle, { wrap: true }),
-    uiText("價格 NO_QUOTE｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
+    uiText("價格 無報價｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
   ], { ...headerStyle, spacing: "md" });
   const body: unknown[] = [uiText("研究狀態：" + stateText, "xs", T.muted)];
   if (bound) {
@@ -60,7 +60,7 @@ export function buildV342CompanyMessages(report: V342GrowthReport, raw: string, 
     detailsButton("Top20 排行", "Top20"),
     disclosureLine([
       `資料基準 ${report.coverage.sec_annual_retrieved_at}（擷取時間，非行情日期）`,
-      "股價／已實現報酬：NO_QUOTE",
+      "股價／已實現報酬：無報價",
       "不提供目標價或預測",
       "公開研究，非投資建議",
     ]),
@@ -68,7 +68,7 @@ export function buildV342CompanyMessages(report: V342GrowthReport, raw: string, 
   const bubble = { type: "bubble", size: "mega", header,
     body: uiBox(body, { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }), footer };
   const messages: LineOutboundMessage[] = [{ type: "flex",
-    altText: shortAltText(`SEC 公司分析 ${symbol}｜${stateChip}｜NO_QUOTE｜非投資建議`, report.generated_at),
+    altText: shortAltText(`SEC 公司分析 ${symbol}｜${stateChip}｜無報價｜非投資建議`, report.generated_at),
     contents: { type: "carousel", contents: [bubble] } }];
   assertLineMessages(messages);
   return messages;

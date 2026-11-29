@@ -93,7 +93,7 @@ describe("company Flex card", () => {
     expect(messages).toHaveLength(1);
     expect(messages[0]!.type).toBe("flex");
     const shown = flat(w.status.localizeLineMessages(messages));
-    expect(shown).toContain("NO_QUOTE");
+    expect(shown).toContain("無報價");
     expect(shown).toContain(rank.filed);
     expect(shown).toContain(rank.period_end);
     expect(shown).toContain("非投資建議");
@@ -111,7 +111,7 @@ describe("company Flex card", () => {
     for (const t of [unbound, unverified]) {
       const shown = flat(w.card.buildV342CompanyMessages(report() as any, t)!);
       expect(shown).toContain("缺資料≠零成長");
-      expect(shown).toContain("NO_QUOTE");
+      expect(shown).toContain("無報價");
       expect(shown).not.toContain("年度營收 YoY");
     }
     expect(w.card.buildV342CompanyMessages(report() as any, "NOTINUNIVERSE")).toBeNull();
@@ -122,7 +122,7 @@ describe("company Flex card", () => {
     const out = await w.sec.v342SecLineAnswer(env, w.core.parseQuery("Top20 公司 " + secReport.ranks[1].ticker));
     expect(Array.isArray(out)).toBe(true);
     expect((out as any)[0].type).toBe("flex");
-    expect(w.sec.formatV342Company(report() as any, secReport.ranks[1].ticker)).toContain("NO_QUOTE");
+    expect(w.sec.formatV342Company(report() as any, secReport.ranks[1].ticker)).toContain("無報價");
   });
 });
 

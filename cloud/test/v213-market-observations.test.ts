@@ -145,7 +145,8 @@ describe("sealed market observations", () => {
     expect(monthly[0]!.text).toContain("62.00 SEK");
     const tiers = syntheticCalls(32.78, standardMonthlyFixture(FIXED_NOW).dte, 62, 34).suggestions;
     expect(monthly[0]!.text).toContain(`建議賣出限價 ${tiers[0]!.limit_price}`);
-    expect(monthly[0]!.text).toContain(`每口權利金 ${tiers[1]!.premium_per_contract.toFixed(2)} SEK`);
+    expect(monthly[0]!.text).toContain(`每股 ${tiers[1]!.limit_price.toFixed(2)} SEK`);
+    expect(monthly[0]!.text).toContain(`每口（100 股）權利金 ${tiers[1]!.premium_per_contract.toFixed(2)} SEK`);
     expect(monthly[0]!.text).toContain("Nasdaq Nordic");
     expect(monthly[0]!.text).not.toContain("UNAVAILABLE");
     const weekly = JSON.stringify(await v213PublicLineAnswer(env as never, parseQuery("SIVE 每週期權")));
@@ -200,7 +201,8 @@ describe("sealed market observations", () => {
     expect(monthly[0]!.text).toContain("62.00 SEK");
     const tiers = syntheticCalls(32.78, standardMonthlyFixture(FIXED_NOW).dte, 62, 34).suggestions;
     expect(monthly[0]!.text).toContain(`建議賣出限價 ${tiers[0]!.limit_price}`);
-    expect(monthly[0]!.text).toContain(`每口權利金 ${tiers[1]!.premium_per_contract.toFixed(2)} SEK`);
+    expect(monthly[0]!.text).toContain(`每股 ${tiers[1]!.limit_price.toFixed(2)} SEK`);
+    expect(monthly[0]!.text).toContain(`每口（100 股）權利金 ${tiers[1]!.premium_per_contract.toFixed(2)} SEK`);
     expect(monthly[0]!.text).toContain("Nasdaq Nordic");
     expect(monthly[0]!.text).toContain("09-28 14:30（台北）");
     expect(monthly[0]!.text).not.toContain(fixedStamp);

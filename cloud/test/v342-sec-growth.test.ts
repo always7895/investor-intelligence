@@ -61,7 +61,7 @@ describe("v3.4.2 installed B37 published=true SEC reader",()=>{
   expect(report).not.toBeNull();
   const ranking=textOf(await v342SecLineAnswer(env,parseQuery("Top20")));
   expect(ranking).toContain("SEC 財報成長 Top20");
-  expect(ranking).toContain("NO_QUOTE");
+  expect(ranking).toContain("無報價");
   const company=textOf(await v342SecLineAnswer(env,parseQuery("Top20 公司 "+report!.ranks[0]!.ticker)));
   expect(company).toContain("SEC 公司分析");
   expect(company).toContain("年度營收 YoY");

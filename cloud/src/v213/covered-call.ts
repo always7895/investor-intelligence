@@ -9,7 +9,7 @@ import { sourceZh } from "./source-labels";
 import { formatVisibleMoment } from "./line-formatters";
 import { OPTIONS_MAX_AGE_DEFAULT_MS } from "./options-max-age";
 import {
-  effectiveDays, dayMs, exchangeDate, expiryDayOpen, MONTHLY_DTE_BUCKET, monthlyRuleConsistent, shortDteNoticeZh, SHORT_DTE_NOTICE_MAX, usRegularSessionOpen, WEEKLY_DTE_BUCKET, weeklyWeekFor,
+  effectiveDays, dayMs, exchangeDate, expiryDayOpen, MONTHLY_DTE_BUCKET, monthlyRuleConsistent, usRegularSessionOpen, WEEKLY_DTE_BUCKET, weeklyWeekFor,
   DELTA_MODEL_BASES, type MonthlyRule, type WeeklyWeek,
 } from "./option-recommendation-rules";
 import { admitPublicOption, OptionRightsNotAdmittedError } from "./public-options-admission";
@@ -19,7 +19,7 @@ import {
 import { isSideCycleDeltaModel, validSideCycleDeltaModel, parseSideDeltaModel, sideModelLegConsistent,
   type SideCycleDeltaModel } from "./option-delta-side-model";
 import {
-  LINE_THEME as T, accentHeading, altSummary, chip, detailsButton, divider, footerStyle, menuAction, productHeader, uiBox, uiText,
+  LINE_THEME as T, accentHeading, altSummary, chip, detailsButton, divider, footerStyle, footnote, menuAction, productHeader, uiBox, uiText,
 } from "./line-theme";
 
 /** Legacy input shape retained for compatibility/refusal fixtures, not model admission. */
@@ -591,6 +591,7 @@ const legDeltaZh = (leg: StrategyLeg) => `Delta ${leg.delta.toFixed(2)}（約 ${
 const bidAskZh = (leg: Pick<StrategyLeg, "bid" | "ask">, currency: string) => `Bid ${quoteMoney(leg.bid, currency)}／中價 ${quoteMoney(quoteMid(leg.bid, leg.ask), currency, true)}／Ask ${quoteMoney(leg.ask, currency)}`;
 const tierNameZh = (role: string) => role === "CONSERVATIVE" ? "保守型（Delta 約 0.20 起）" : "平衡型（收較多權利金）";
 const signedMoney = (value: number, currency: string) => `${value < 0 ? "-" : "+"}${money(Math.abs(value), currency)}`;
+const signedPct = (value: number) => `${value < 0 ? "-" : "+"}${pct(Math.abs(value))}`;
 
 interface CardContext {
   cycle: CoveredCallCycle; periodLabel: string; carried: boolean; carriedLabel: string | null; operatorNotice: string | null; monthlyNotice: string | null; dteZh: string; spotLabel: string; deltaBasis: string | null;
@@ -598,12 +599,30 @@ interface CardContext {
 function cardContext(cycle: CoveredCallCycle, periodLabel: string): CardContext {
   const carried = cycle.quote_basis === PREVIOUS_SESSION_BASIS;
   return { cycle, periodLabel, carried, carriedLabel: carried ? previousSessionLabelZh(cycle.timestamp) : null,
-    deltaBasis: deltaBasisZh(cycle), monthlyNotice: periodLabel === "每月期權" ? shortDteNoticeZh(cycle.dte) : null,
+    deltaBasis: deltaBasisZh(cycle), monthlyNotice: periodLabel === "每月期權" ? shortPeriodNoticeZh(cycle.dte) : null,
     operatorNotice: null, dteZh: carried ? `擷取時 ${cycle.dte} 天` : cycle.dte === 0 ? "今日到期" : `${cycle.dte} 天`, spotLabel: carried ? "前一時段現價" : "現價" };
 }
 
 /** Collar figures per contract (x100 of the per-share values the validator recomputed). */
 const perContract = (value: number) => value * 100;
+
+/** v3.5.2 (T3 M2): premiums are shown per share (the quote's own unit; the per-contract figure is a grey note), and a yield is annualised
+ * only from this many days: a 1-day premium annualised is a number nobody can repeat (MU 677.5C, 1 DTE: $617 per contract = $6.17 per share,
+ * 0.9% for the period, not 332% a year). Below it only the period return is shown. The sealed annualized_yield stays validated, never shown. */
+export const ANNUALIZE_MIN_DTE = 7;
+const annualizes = (cycle: CoveredCallCycle) => cycle.dte >= ANNUALIZE_MIN_DTE;
+const annualOf = (period: number, cycle: CoveredCallCycle) => period * 365 / effectiveDays(cycle.dte);
+const noAnnualZh = (cycle: CoveredCallCycle) => `${cycle.dte === 0 ? "今日到期" : `剩 ${cycle.dte} 天`}，不年化`;
+/** Line / chip on a card whose expiry is under 7 days (replaces the old 1-day amplified-annualisation warning). */
+const shortPeriodNoticeZh = (dte: number) => dte >= 0 && dte < ANNUALIZE_MIN_DTE
+  ? `${dte === 0 ? "今日到期" : `距到期僅 ${dte} 天`}：只列期間報酬，不換算年化（天數太短，年化數字無法重複）。` : null;
+/** One yield: the period return, plus the labelled annualised figure from 7 days. */
+const yieldZh = (period: number, cycle: CoveredCallCycle) => annualizes(cycle)
+  ? `期間報酬 ${pct(period, 2)}｜年化 ${pct(annualOf(period, cycle))}` : `期間報酬 ${pct(period, 2)}（${noAnnualZh(cycle)}）`;
+const perContractNote = (premiums: number[], cycle: CoveredCallCycle) =>
+  `每口（100 股）權利金 ${premiums.map(p => money(p, cycle.currency)).join("／")}，僅供對照；上列為每股`;
+/** Flex grey line (a body line stays under 40 characters): the same figures, shorter. */
+const perContractShort = (premiums: number[], cycle: CoveredCallCycle) => `每口（×100）：${premiums.map(p => money(p, cycle.currency)).join("／")}`;
 
 
 function strategyHero(label: string, value: string) {
@@ -631,9 +650,9 @@ function overviewRows(ctx: CardContext) {
     uiText(value, "xs", T.ink, { flex: 2, align: "end" }),
   ], { layout: "horizontal", backgroundColor: T.soft, cornerRadius: "md", paddingAll: "sm", spacing: "sm" });
   return [
-    row("備兌買權", cc ? `履約 ${money(cc.strike, cycle.currency)}｜${annualCasesZh(cc.annualized_yield, cc.bid, cycle.spot, cycle)}` : "無資料"),
-    row("現金擔保賣權", "none" in csp ? "無資料" : `履約 ${money(csp.block.suggestions[0]!.strike, cycle.currency)}｜${annualCasesZh(csp.block.suggestions[0]!.annualized_yield, csp.block.suggestions[0]!.bid, csp.block.suggestions[0]!.strike, cycle)}`),
-    row("領口策略", "none" in collar ? "無資料" : `Call ${money(collar.block.items[0]!.call.strike, cycle.currency)}｜淨 ${signedMoney(perContract(collar.block.items[0]!.net_premium_per_share), cycle.currency)}`),
+    row("備兌買權", cc ? `履約 ${money(cc.strike, cycle.currency)}｜${yieldCasesZh(cc.limit_price, cc.bid, cycle.spot, cycle)}` : "無資料"),
+    row("現金擔保賣權", "none" in csp ? "無資料" : `履約 ${money(csp.block.suggestions[0]!.strike, cycle.currency)}｜${yieldCasesZh(csp.block.suggestions[0]!.limit_price, csp.block.suggestions[0]!.bid, csp.block.suggestions[0]!.strike, cycle)}`),
+    row("領口策略", "none" in collar ? "無資料" : `Call ${money(collar.block.items[0]!.call.strike, cycle.currency)}｜淨每股 ${signedMoney(collar.block.items[0]!.net_premium_per_share, cycle.currency)}`),
   ];
 }
 
@@ -654,13 +673,22 @@ const BUY_LIMIT_RULE = "LIMIT：報價隱含Put由中價向上取0.01起掛、�
 const MODEL_LIMIT_WARNING = "歷史波動率腿採模型起始限價，位於真實Bid至中價間；寬價差可能無法成交，成交前不計收益";
 const PENDING_LIMIT_NOTICE = "限價成交前不計入收益";
 
-function annualCasesZh(limitYield: number, bid: number, capital: number, cycle: CoveredCallCycle): string {
-  return `LIMIT年化 ${pct(limitYield)}／Bid情境年化 ${pct(bid / capital * 365 / effectiveDays(cycle.dte))}；\n${PENDING_LIMIT_NOTICE}`;
+function yieldCasesZh(limit: number, bid: number, capital: number, cycle: CoveredCallCycle): string {
+  const [a, b] = [limit / capital, bid / capital];
+  return annualizes(cycle)
+    ? `LIMIT年化 ${pct(annualOf(a, cycle))}／Bid情境年化 ${pct(annualOf(b, cycle))}；\n${PENDING_LIMIT_NOTICE}`
+    : `期間報酬 ${pct(a, 2)}／Bid ${pct(b, 2)}（不年化）；\n${PENDING_LIMIT_NOTICE}`;
 }
+/** Hero [label, value]: the annualised pair from 7 days, else the period-return pair. */
+const yieldHero = (limit: number, bid: number, capital: number, cycle: CoveredCallCycle, tail = ""): [string, string] => {
+  const [a, b] = [limit / capital, bid / capital];
+  return annualizes(cycle) ? [`首檔年化：LIMIT／Bid情境${tail}`, `${pct(annualOf(a, cycle))}／${pct(annualOf(b, cycle))}`]
+    : [`首檔期間報酬：LIMIT／Bid情境${tail}（${noAnnualZh(cycle)}）`, `${pct(a, 2)}／${pct(b, 2)}`];
+};
 
 function bidCaseZh(bid: number, capital: number, cycle: CoveredCallCycle): string {
-  const period = bid / capital;
-  return `Bid情境：每口權利金 ${money(bid * 100, cycle.currency)}｜期間收益 ${pct(period, 2)}｜年化 ${pct(period * 365 / effectiveDays(cycle.dte))}（非保證）`;
+  const head = `Bid情境：權利金 每股 ${money(bid, cycle.currency)}｜`;
+  return annualizes(cycle) ? `${head}${yieldZh(bid / capital, cycle)}（非保證）` : `${head}期間報酬 ${pct(bid / capital, 2)}（${noAnnualZh(cycle)}，非保證）`;
 }
 
 /** These exact tier details are shown in both Text and the strategy's visible Flex bubble. */
@@ -671,7 +699,7 @@ function ccTierLines(cycle: CoveredCallCycle, item: CoveredCallSuggestion, index
     `履約價 ${money(item.strike, cycle.currency)}（距現價 +${pct(item.upside_to_strike)}）｜建議賣出限價 ${quoteMoney(item.limit_price, cycle.currency)}（${bidAskZh(item, cycle.currency)}）`,
     LIMIT_SELECTION_RULE,
     ...(item.delta_basis==="HISTORICAL_VOL" ? [MODEL_LIMIT_WARNING] : []),
-    `LIMIT每口權利金 ${money(item.premium_per_contract, cycle.currency)}｜期間收益 ${pct(item.period_yield, 2)}｜年化 ${pct(item.annualized_yield)}｜Delta ${item.delta === null || item.delta === undefined ? "未提供" : `${item.delta.toFixed(2)}${basis ? `（${basis}）` : ""}`}`,
+    `LIMIT權利金 每股 ${money(item.limit_price, cycle.currency)}｜${yieldZh(item.period_yield, cycle)}｜Delta ${item.delta === null || item.delta === undefined ? "未提供" : `${item.delta.toFixed(2)}${basis ? `（${basis}）` : ""}`}`,
     `${bidCaseZh(item.bid, cycle.spot, cycle)}；${PENDING_LIMIT_NOTICE}`,
     `流動性：OI ${countZh(item.oi)}｜成交量 ${countZh(item.volume)}｜${liquidityZh(item.bid, item.ask)}`,
   ];
@@ -684,7 +712,7 @@ function cspTierLines(cycle: CoveredCallCycle, item: CspItem, index: number): st
     `履約價 ${money(item.strike, cur)}（低於現價 ${pct(item.downside_buffer)}）｜建議賣出限價 ${quoteMoney(item.limit_price, cur)}（${bidAskZh(item, cur)}）`,
     LIMIT_SELECTION_RULE, liquidityZh(item.bid, item.ask),
     ...(item.delta_basis==="HISTORICAL_VOL" ? [MODEL_LIMIT_WARNING] : []),
-    `LIMIT每口權利金 ${money(item.premium_per_contract, cur)}｜需備現金 ${money(item.cash_required, cur)}｜期間收益 ${pct(item.limit_price / item.strike, 2)}｜年化 ${pct(item.annualized_yield)}（以備妥現金計）｜損益兩平 ${money(item.breakeven, cur)}`,
+    `LIMIT權利金 每股 ${money(item.limit_price, cur)}｜需備現金 ${money(item.cash_required, cur)}｜${yieldZh(item.limit_price / item.strike, cycle)}（以備妥現金計）｜損益兩平 ${money(item.breakeven, cur)}`,
     `${bidCaseZh(item.bid, item.strike, cycle)}；${PENDING_LIMIT_NOTICE}`,
     `被指派機率參考：${legDeltaZh(item)}`,
   ];
@@ -700,16 +728,17 @@ function collarPutLines(cycle: CoveredCallCycle, put: BuyStrategyLeg): string[] 
 
 function collarTierLines(cycle: CoveredCallCycle, put: BuyStrategyLeg, item: CollarItem, index: number): string[] {
   const cur = cycle.currency;
-  const net = perContract(item.net_premium_per_share);
+  const net = item.net_premium_per_share;
   const conservative = item.call.bid - put.ask;
-  const annualize = 365 / effectiveDays(cycle.dte) / cycle.spot;
+  const netYield = (value: number) => annualizes(cycle)
+    ? `淨權利金期間報酬 ${pct(value / cycle.spot, 2)}｜年化 ${pct(annualOf(value / cycle.spot, cycle))}` : `淨權利金期間報酬 ${pct(value / cycle.spot, 2)}（${noAnnualZh(cycle)}）`;
   return [
     `建議${ORDINAL_ZH[index] ?? String(index + 1)}：${tierNameZh(item.role)}`,
-    `賣出買權履約價 ${money(item.call.strike, cur)}｜建議賣出限價 ${quoteMoney(item.call.limit_price, cur)}（${bidAskZh(item.call, cur)}）｜${legDeltaZh(item.call)}`,
+    `賣出買權履約價 ${money(item.call.strike, cur)}（距現價 ${signedPct(item.call.strike / cycle.spot - 1)}）｜建議賣出限價 ${quoteMoney(item.call.limit_price, cur)}（${bidAskZh(item.call, cur)}）｜${legDeltaZh(item.call)}`,
     LIMIT_SELECTION_RULE, liquidityZh(item.call.bid, item.call.ask),
     ...(item.call.delta_basis==="HISTORICAL_VOL" ? [MODEL_LIMIT_WARNING] : []),
-    `LIMIT每口淨權利金（${net >= 0 ? "收入" : "支出"}）${money(Math.abs(net), cur)}｜淨權利金年化 ${pct(item.net_premium_per_share * annualize)}`,
-    `Bid情境（Call Bid－Put Ask）：每口淨權利金 ${signedMoney(perContract(conservative), cur)}｜淨權利金年化 ${pct(conservative * annualize)}（非保證，非總報酬）；${PENDING_LIMIT_NOTICE}`,
+    `LIMIT淨權利金（${net >= 0 ? "收入" : "支出"}）每股 ${money(Math.abs(net), cur)}｜${netYield(net)}`,
+    `Bid情境（Call Bid－Put Ask）：淨權利金 每股 ${signedMoney(conservative, cur)}｜${netYield(conservative)}（非保證，非總報酬）；${PENDING_LIMIT_NOTICE}`,
     "以限價計：最大損失 "+money(perContract(item.max_loss_per_share),cur)+
       "／口｜最大獲利 "+money(perContract(item.max_gain_per_share),cur)+
       "／口｜損益兩平 "+money(item.break_even,cur),
@@ -749,22 +778,22 @@ function ccDetailBubble(ctx: CardContext) {
   const { cycle } = ctx;
   const tiers = displayTiers(cycle);
   const rows = tiers.map((item, index) => uiBox([
-    uiText(`${["①", "②", "③"][index] ?? ""}${money(item.strike, cycle.currency)}`, "xs", T.ink, { flex: 1, weight: "bold" }),
-    uiText(money(item.premium_per_contract, cycle.currency), "xs", T.ink, { flex: 1, align: "end", weight: "bold" }),
-    uiText(annualCasesZh(item.annualized_yield, item.bid, cycle.spot, cycle), "xs", T.ink, { flex: 2, align: "end", weight: "bold" }),
+    uiText(`${["①", "②", "③"][index] ?? ""}${money(item.strike, cycle.currency)}（${signedPct(item.upside_to_strike)}）`, "xs", T.ink, { flex: 1, weight: "bold" }),
+    uiText(money(item.limit_price, cycle.currency), "xs", T.ink, { flex: 1, align: "end", weight: "bold" }),
+    uiText(yieldCasesZh(item.limit_price, item.bid, cycle.spot, cycle), "xs", T.ink, { flex: 2, align: "end", weight: "bold" }),
   ], { layout: "horizontal", backgroundColor: index === 0 ? T.accentTint : T.soft,
     cornerRadius: "md", paddingAll: "sm", spacing: "sm" }));
   return {
     type: "bubble", size: "mega", header: headerBox(ctx, "備兌買權"),
     body: uiBox([
       uiBox([
-      ...(tiers.length ? [strategyHero("首檔年化：LIMIT／Bid情境", `${pct(tiers[0]!.annualized_yield)}／${pct(tiers[0]!.bid / cycle.spot * 365 / effectiveDays(cycle.dte))}`),
+      ...(tiers.length ? [strategyHero(...yieldHero(tiers[0]!.limit_price, tiers[0]!.bid, cycle.spot, cycle)),
         uiText(PENDING_LIMIT_NOTICE, "xs", T.subtle)] : []),
       ...(ctx.deltaBasis ? [uiText(ctx.deltaBasis, "xs", T.subtle)] : []),
-      accentHeading("履約價｜LIMIT權利金／口｜LIMIT／Bid年化"),
+      accentHeading(`履約價（距現價）｜LIMIT權利金／股｜${annualizes(cycle) ? "LIMIT／Bid年化" : "LIMIT／Bid期間報酬"}`),
       ], { spacing: "sm" }),
       uiBox(rows.length ? rows : [chip("無符合檔位")], { spacing: "xs" }),
-      ...(tiers.length ? [divider()] : []),
+      ...(tiers.length ? [footnote(perContractShort(tiers.map(item => item.premium_per_contract), cycle)), divider()] : []),
       ...tiers.map((item, index) => uiText(ccTierLines(cycle, item, index).join("\n"), "xs", T.ink)),
     ], { paddingAll: "lg", spacing: "md" }),
     footer: footerBox("正股仍有下跌風險；可能被指派、漲幅封頂", detailButtons(ctx)),
@@ -773,16 +802,17 @@ function ccDetailBubble(ctx: CardContext) {
 function cspDetailBubble(ctx: CardContext, block: CspData) {
   const { cycle } = ctx;
   const rows = block.suggestions.map((item, index) => strategyTableRow([
-    `${index === 0 ? "①" : "②"}${money(item.strike, cycle.currency)}`,
-    money(item.premium_per_contract, cycle.currency), annualCasesZh(item.annualized_yield, item.bid, item.strike, cycle),
+    `${index === 0 ? "①" : "②"}${money(item.strike, cycle.currency)}（${signedPct(-item.downside_buffer)}）`,
+    money(item.limit_price, cycle.currency), yieldCasesZh(item.limit_price, item.bid, item.strike, cycle),
   ], index === 0));
+  const first = block.suggestions[0]!;
   return {
     type: "bubble", size: "mega", header: headerBox(ctx, "現金擔保賣權"),
-    body: uiBox([uiBox([strategyHero("首檔年化：LIMIT／Bid情境（以備妥現金計）",
-      `${pct(block.suggestions[0]!.annualized_yield)}／${pct(block.suggestions[0]!.bid / block.suggestions[0]!.strike * 365 / effectiveDays(cycle.dte))}`),
+    body: uiBox([uiBox([strategyHero(...yieldHero(first.limit_price, first.bid, first.strike, cycle, "（以備妥現金計）")),
       uiText(PENDING_LIMIT_NOTICE, "xs", T.subtle),
       ...(ctx.deltaBasis ? [uiText(ctx.deltaBasis, "xs", T.subtle)] : []),
-      accentHeading("履約價｜LIMIT權利金／口｜LIMIT／Bid年化")]), uiBox(rows), divider(),
+      accentHeading(`履約價（距現價）｜LIMIT權利金／股｜${annualizes(cycle) ? "LIMIT／Bid年化" : "LIMIT／Bid期間報酬"}`)]), uiBox(rows),
+      footnote(perContractShort(block.suggestions.map(item => item.premium_per_contract), cycle)), divider(),
       ...block.suggestions.map((item, index) => uiText(cspTierLines(cycle, item, index).join("\n"), "xs", T.ink)),
     ], { paddingAll: "lg", spacing: "sm" }),
     footer: footerBox("可能被指派買股；損失可超過權利金", detailButtons(ctx)),
@@ -792,14 +822,15 @@ function collarDetailBubble(ctx: CardContext, block: CollarData) {
   const { cycle } = ctx;
   const first = block.items[0]!;
   const rows = block.items.map((item, index) => strategyTableRow([
-    `${index === 0 ? "①" : "②"}${money(item.call.strike, cycle.currency)}`,
-    signedMoney(perContract(item.net_premium_per_share), cycle.currency),
+    `${index === 0 ? "①" : "②"}${money(item.call.strike, cycle.currency)}（${signedPct(item.call.strike / cycle.spot - 1)}）`,
+    signedMoney(item.net_premium_per_share, cycle.currency),
     money(perContract(item.max_loss_per_share), cycle.currency),
   ], index === 0));
   return {
     type: "bubble", size: "mega", header: headerBox(ctx, "領口策略"),
-    body: uiBox([uiBox([strategyHero("首檔淨權利金／口（買賣相抵）", signedMoney(perContract(first.net_premium_per_share), cycle.currency)),
-      accentHeading("Call履約｜淨權利金／口｜最大損失／口")]), uiBox(rows),
+    body: uiBox([uiBox([strategyHero("首檔淨權利金／股（買賣相抵）", signedMoney(first.net_premium_per_share, cycle.currency)),
+      accentHeading("Call履約（距現價）｜淨權利金／股｜最大損失／口")]), uiBox(rows),
+      footnote(`每口（×100）：${block.items.map(item => signedMoney(perContract(item.net_premium_per_share), cycle.currency)).join("／")}`),
       ...(ctx.deltaBasis ? [uiText(ctx.deltaBasis, "xs", T.subtle)] : []), divider(),
       uiText(collarPutLines(cycle, block.put).join("\n"), "xs", T.ink),
       ...block.items.map((item, index) => uiText(collarTierLines(cycle, block.put, item, index).join("\n"), "xs", T.ink)),
@@ -826,7 +857,7 @@ function disclosureBubble(ctx: CardContext) {
     "單邊報價不參與策略建議；同一到期日買權與賣權分側驗證，各腿可使用不同波動率；沒有共同IV交集門檻",
     PENDING_LIMIT_NOTICE,
     ...(tiers.length ? [
-      "期間收益＝限價÷現價；年化收益＝期間收益×365÷DTE",
+      annualizes(cycle) ? "期間收益＝限價÷現價；年化收益＝期間收益×365÷DTE" : "期間報酬＝限價÷現價（剩餘不足 7 天，不換算年化）",
       "最高履約價為價外、Delta 不高於 0.20 且有有效雙邊報價者，不設年化收益下限；超履約可能被指派、上漲收益封頂；正股仍有下跌風險",
     ] : []),
     ...("block" in csp ? ["跌破履約價可能被指派；被指派時需以履約價買進正股（100股），損失可大於權利金"] : []),
@@ -834,8 +865,8 @@ function disclosureBubble(ctx: CardContext) {
     ...(cycle.suggestions.length === 0 ? [`【備兌買權】無資料：${ccNone(cycle)}`] : []),
     ...("none" in csp ? [`【${CSP_TITLE}】無資料：${csp.none}`] : []),
     ...("none" in collar ? [`【${COLLAR_TITLE}】無資料：${collar.none}`] : []),
-    "Bid情境是報價側保守比較，非保證成交或總報酬；領口淨權利金年化＝淨額÷現價×365÷至少1日",
-    ...(cycle.dte <= SHORT_DTE_NOTICE_MAX ? ["短期年化至少按1日換算；數字放大，僅供比較"] : []),
+    annualizes(cycle) ? "Bid情境是報價側保守比較，非保證成交或總報酬；領口淨權利金年化＝淨額÷現價×365÷DTE" : "Bid情境是報價側保守比較，非保證成交或總報酬；領口只列淨權利金期間報酬（淨額÷現價）",
+    ...(shortPeriodNoticeZh(cycle.dte) ? [shortPeriodNoticeZh(cycle.dte)!] : []),
   ];
   return {
     type: "bubble", size: "mega",
@@ -852,7 +883,7 @@ function textStrategyLines(cycle: CoveredCallCycle): string[] {
   if ("none" in csp) lines.push(`【${CSP_TITLE}】無資料：${csp.none}`);
   else {
     lines.push(`【${CSP_TITLE}】前提：賣出 1 口賣權並備足履約價 × 100 的現金；股價跌破履約價可能被指派；被指派時需以履約價買進正股（100股）。`);
-    csp.block.suggestions.forEach((item, index) => lines.push(cspTierLines(cycle, item, index).join("\n")));
+    csp.block.suggestions.forEach((item, index) => lines.push([...cspTierLines(cycle, item, index), perContractNote([item.premium_per_contract], cycle)].join("\n")));
   }
   const collar = collarShown(cycle);
   if ("none" in collar) lines.push(`【${COLLAR_TITLE}】無資料：${collar.none}`);
@@ -860,7 +891,8 @@ function textStrategyLines(cycle: CoveredCallCycle): string[] {
     const { put } = collar.block;
     lines.push(`【${COLLAR_TITLE}】前提：持有 100 股，買進 1 口賣權並賣出 1 口買權；保護賣權需付權利金，下跌損失以保護賣權為界，上漲收益封頂。`,
       collarPutLines(cycle, put).join("\n"));
-    collar.block.items.forEach((item, index) => lines.push(collarTierLines(cycle, put, item, index).join("\n")));
+    collar.block.items.forEach((item, index) => lines.push([...collarTierLines(cycle, put, item, index),
+      `每口（100 股）淨權利金 ${signedMoney(perContract(item.net_premium_per_share), cycle.currency)}，僅供對照；上列為每股`].join("\n")));
   }
   return lines;
 }
@@ -870,8 +902,10 @@ function monthlyObservationMessages(cycle:CoveredCallCycle,style:"flex"|"text",o
   const o=cycle.quote_observation!;
   const csp=cspShown(cycle), collar=collarShown(cycle);
   const hasBid=o.kind==="TWO_SIDED";
-  const shortNotice=shortDteNoticeZh(cycle.dte);
-  const rate=o.annualized_yield===null?"無可用權利金價，年化不計":pct(o.annualized_yield);
+  const shortNotice=shortPeriodNoticeZh(cycle.dte);
+  const rateLabel=annualizes(cycle)?"參考年化 ":"參考期間報酬 ";
+  const rate=o.annualized_yield===null?(annualizes(cycle)?"無可用權利金價，年化不計":"無可用權利金價，期間報酬不計"):annualizes(cycle)?pct(o.annualized_yield)
+    :pct(o.annualized_yield*effectiveDays(cycle.dte)/365,2)+"（"+noAnnualZh(cycle)+"）";
   const eligibility=hasBid ? "未符合保守策略篩選，非策略" : "無雙邊報價，非策略";
   const band=hasBid ? "Bid "+money(o.bid!,cycle.currency)+"／Ask "+money(o.ask!,cycle.currency)
     : "無雙邊報價；Last "+(o.last!==null?money(o.last,cycle.currency):"來源未提供");
@@ -879,7 +913,7 @@ function monthlyObservationMessages(cycle:CoveredCallCycle,style:"flex"|"text",o
   const txt=[
     "【每月期權｜上市買權報價觀察（非交易建議）】"+cycle.ticker,
     "到期 "+cycle.expiry+"（DTE "+cycle.dte+"）｜履約價 "+money(o.strike,cycle.currency),
-    band+"｜參考年化 "+rate+"（"+premium+"；"+eligibility+"）",
+    band+"｜"+rateLabel+rate+"（"+premium+"；"+eligibility+"）",
     "OI "+countZh(o.oi)+"｜成交量 "+countZh(o.volume),
     ...(shortNotice ? [shortNotice] : []),
     "來源 "+sourceZh(cycle.source)+"｜擷取 "+formatVisibleMoment(cycle.timestamp),
@@ -896,7 +930,7 @@ function monthlyObservationMessages(cycle:CoveredCallCycle,style:"flex"|"text",o
       uiText(cycle.ticker+"｜DTE "+cycle.dte+"｜"+cycle.currency,"xxs",T.headerMuted)]),
     body:uiBox([
       uiText("履約價 "+money(o.strike,cycle.currency),"lg",T.ink,{weight:"bold"}),
-      uiText(band,"sm",T.ink),uiText("參考年化 "+rate,"sm",T.ink,{weight:"bold"}),
+      uiText(band,"sm",T.ink),uiText(rateLabel+rate,"sm",T.ink,{weight:"bold"}),
       chip(eligibility,T.soft,T.subtle),
       uiText("期限 "+cycle.expiry+"｜"+premium,"xs",T.muted),
       ...(shortNotice ? [uiText(shortNotice,"xs",T.muted)] : []),
@@ -942,11 +976,12 @@ export function buildCoveredCallMessages(cycle: CoveredCallCycle, periodLabel: s
       `【${cycle.suggestions.length > 0 ? "備兌買權建議" : "期權策略"}｜${cycle.ticker} ${displayPeriodLabel}】到期 ${cycle.expiry}（${carried ? dteZh : `${cycle.dte} 天`}）｜${spotLabel} ${money(cycle.spot, cycle.currency)}（計價 ${cycle.currency}）`,
       ...(carriedLabel ? [carriedLabel] : []),
       ...(weekNoteZh(cycle, combinedExpiry) ? [`${weekNoteZh(cycle, combinedExpiry)}${cycle.asof_date ? `（以交易所當地日期 ${cycle.asof_date} 判斷）` : ""}`] : []),
-      ...(shortDteNoticeZh(cycle.dte) ? [shortDteNoticeZh(cycle.dte)!] : []),
+      ...(shortPeriodNoticeZh(cycle.dte) ? [shortPeriodNoticeZh(cycle.dte)!] : []),
       ...(ctx.deltaBasis ? [ctx.deltaBasis] : []),
       ...(cycle.historical_volatility ? [`歷史來源：Yahoo Finance 日線調整後收盤價；${cycle.historical_volatility.source_url}`] : []),
-      ...(cycle.suggestions.length > 0 ? [`【${CC_TITLE}】前提：持有 100 股、賣出 1 口買權；股價超過履約價時可能被指派，上漲收益封頂於履約價。`, "期間收益＝限價÷現價；年化收益＝期間收益×365÷DTE"] : []),
-      ...displayTiers(cycle).map((item, index) => ccTierLines(cycle, item, index).join("\n")),
+      ...(cycle.suggestions.length > 0 ? [`【${CC_TITLE}】前提：持有 100 股、賣出 1 口買權；股價超過履約價時可能被指派，上漲收益封頂於履約價。`,
+        annualizes(cycle) ? "期間收益＝限價÷現價；年化收益＝期間收益×365÷DTE" : "期間報酬＝限價÷現價（剩餘不足 7 天，不換算年化）"] : []),
+      ...displayTiers(cycle).map((item, index) => [...ccTierLines(cycle, item, index), perContractNote([item.premium_per_contract], cycle)].join("\n")),
       ...textStrategyLines(cycle),
       `來源：${sourceZh(cycle.source)}（延遲報價，${carried ? "前一交易時段擷取時間" : "擷取時間"} ${formatVisibleMoment(cycle.timestamp)}；${sourceObservationZh(cycle)}）${cycle.provenance}`,
       ...(operatorNotice ? [operatorNotice] : []),

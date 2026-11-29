@@ -113,7 +113,7 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW)
 afterEach(() => { vi.useRealTimers(); vi.doUnmock(CATALOG_MODULE); });
 
 describe("V3.4.4 Top20 Flex from real v342 report fixture", () => {
-  it("builds 5 valid Flex carousels (21 bubbles) with honest NO_QUOTE/未提供 and zero fabricated prices", async () => {
+  it("builds 5 valid Flex carousels (21 bubbles) with honest 無報價/未提供 and zero fabricated prices", async () => {
     const w = await world();
     const r = report({ nullFirstMargin: true });
     const messages = w.top20.buildV342Top20FlexMessages(r as any);
@@ -128,7 +128,7 @@ describe("V3.4.4 Top20 Flex from real v342 report fixture", () => {
     }
     const serialized = flat(messages);
     expect(serialized).toContain("SEC 財報成長 Top20");
-    expect(serialized).toContain("NO_QUOTE");
+    expect(serialized).toContain("無報價");
     expect(serialized).toContain("未提供");
     expect(serialized).toContain(r.ranks[0].ticker);
     expect(serialized).toContain(r.ranks[19].ticker);
@@ -150,6 +150,46 @@ describe("V3.4.4 Top20 Flex from real v342 report fixture", () => {
     expect(textOut[0].type).toBe("text");
     expect(flat(textOut)).not.toContain("瑞典報價：PAUSED");
     expect(flat(textOut)).not.toContain("原期權模組不在此版新功能範圍");
+  });
+});
+
+describe("v3.5.2 T3: no raw status code on any user text path", () => {
+  it("Top20, company, menu, help, usage, macro and free-text answers (Flex, text and altText) never show NO_QUOTE or PAUSED", async () => {
+    const w = await world();
+    const env = await envWith({ macroBody: macroBodyFor(GENERATED, "2026-10-18") });
+    const t = report().ranks[0].ticker as string;
+    const STATUS = { version: "3.5.2", secStatus: "OK", secGeneratedAt: GENERATED, macroStatus: "OK", macroAsOf: GENERATED, optionsStatus: "OK", optionsAsOf: null };
+    const seen: string[] = [w.sec.V342_HELP_TEXT, w.sec.V342_NO_FREE_FORM_REPLY, w.menu.V342_COMPANY_USAGE_TEXT,
+      String(w.sec.formatV342Company(report() as any, t)), flat(w.menu.buildV342MenuMessages(false)), flat(w.menu.buildV342MenuMessages(true)),
+      flat(w.menu.buildV342SystemStatusMessages(STATUS, false)), flat(w.menu.buildV342SystemStatusMessages(STATUS, true))];
+    const answers: string[] = [];
+    for (const cmd of ["Top20", "Top20 文字", `Top20 公司 ${t}`, "宏觀產業分析", "當輪產業分布", "當輪產業分布 文字"]) {
+      answers.push(flat(await w.sec.v342SecLineAnswer(env, w.core.parseQuery(cmd))));
+    }
+    expect(answers.map(x => x.length > 200), JSON.stringify(answers.map(x => x.slice(0, 60)))).toEqual(answers.map(() => true));   // real answers, not an empty pass
+    for (const [i, x] of [...seen, ...answers].entries()) expect(x, `path ${i}`).not.toMatch(/NO_QUOTE|PAUSED|GUIDANCE_NOT_VERIFIED/);
+  });
+});
+
+describe("v3.5.2 T3: V352_UX hides every score on the macro card", () => {
+  it("flag OFF keeps 機會分 everywhere; flag ON shows none (Flex, text, altText) but keeps rank, rotation line and reason figures", async () => {
+    const w = await world();
+    const hist = { v: 1, since: "2026-10-01", events: [{ d: "2026-10-12", in: [["networking", "網通", "最大變動：BLS PPI 年增 +3.1%→+12.3%（機會分 +9.2）"]], out: [] }] };
+    const doc = JSON.parse(macroBodyFor(GENERATED, "2026-10-18")) as Doc;
+    doc.rotation_history = hist;
+    const base = await envWith({ macroBody: JSON.stringify(doc) });
+    const ask = async (cmd: string, ux: boolean) => flat(await w.sec.v342SecLineAnswer(ux ? { ...base, V352_UX: "1" } : base, w.core.parseQuery(cmd)));
+    for (const cmd of ["宏觀產業分析", "宏觀產業分析 文字", "宏觀產業卡片 semiconductors", "宏觀產業卡片 semiconductors 文字"]) {
+      const off = await ask(cmd, false), on = await ask(cmd, true);
+      expect(off, `OFF ${cmd}`).toContain("機會分");
+      expect(on, `ON ${cmd}`).not.toMatch(/機會分|分數構成|條長＝/);
+      expect(on, `ON ${cmd}`).toMatch(/第 ?1 ?名|"1"/);
+      expect(on.length, cmd).toBeGreaterThan(300);
+    }
+    const on = await ask("宏觀產業分析", true);
+    expect(on).toContain("BLS PPI 年增 +3.1%→+12.3%");     // the figure move stays, its points do not
+    expect(on).toContain("上次重算");
+    expect(await ask("宏觀產業分析", false)).toContain("（機會分 +9.2）");
   });
 });
 
@@ -198,6 +238,33 @@ describe("V3.4.4 Macro industry product (present -> Flex; absent/stale -> honest
     const spec = (await w.sec.v342SecLineAnswer(env, w.core.parseQuery("宏觀資料說明"))) as any[];
     assertLineMessages(spec);
     expect(flat(spec)).toContain("宏觀數據要求");
+  });
+
+  it("v3.5.2 M1: the Top5 shows the last rotation with its driving figure and the last recompute time; seals without history only lack the change lines", async () => {
+    const w = await world();
+    const body = (history?: unknown) => {
+      const d = JSON.parse(macroBodyFor(GENERATED, "2026-10-18")) as Doc;
+      if (history !== undefined) d.rotation_history = history;
+      return JSON.stringify(d);
+    };
+    const event = { d: "2026-10-12", in: [["networking", "網通", "BLS PPI 年增 +3.1%→+12.3%"]], out: [["aerospace", "航太", "SEC 營收年增 +9.0%→+1.2%"]] };
+    const ask = async (macroBody: string, cmd: string) => (await w.sec.v342SecLineAnswer(await envWith({ macroBody }), w.core.parseQuery(cmd))) as any[];
+    for (const cmd of ["宏觀產業分析", "宏觀產業分析 文字"]) {
+      const out = await ask(body({ v: 1, since: "2026-10-01", events: [event] }), cmd);
+      assertLineMessages(out);
+      const s = flat(out);
+      expect(out[0].type, cmd).toBe(cmd.endsWith("文字") ? "text" : "flex");
+      for (const part of ["TOP5 輪動紀錄", "最近一次輪動：2026-10-12", "移入 網通：BLS PPI 年增 +3.1%→+12.3%", "移出 航太：SEC 營收年增 +9.0%→+1.2%", "上次重算：10-19 16:00（台北）"]) expect(s, `${cmd} ${part}`).toContain(part);
+    }
+    const mv = flat(await ask(body({ v: 1, since: "2026-10-01", events: [{ d: "2026-10-12", in: [], out: [], mv: [["networking", "網通", 3, 1]] }] }), "宏觀產業分析"));
+    expect(mv).toContain("名次變動 網通：#3→#1");
+    expect(flat(await ask(body({ v: 1, since: "2026-10-01", events: [] }), "宏觀產業分析"))).toContain("自 2026-10-01 起 TOP5 無異動");
+    for (const odd of [undefined, { v: 2 }, { v: 1, since: "2026-10-01", events: [{ d: "bad", in: [], out: [] }] }, { v: 1, since: "x", events: [event] }]) {
+      const s = flat(await ask(body(odd), "宏觀產業分析"));
+      expect(s).toContain("上次重算：10-19 16:00（台北）");
+      expect(s).not.toContain("最近一次輪動");
+      expect(s).not.toContain("無異動");
+    }
   });
 
   it("answers absent or stale macro with honest 本輪資料未收錄 Flex card (never free-form refusal)", async () => {

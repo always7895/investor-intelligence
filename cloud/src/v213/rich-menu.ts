@@ -465,7 +465,7 @@ export async function v213PublicLineAnswer(env: Env, query: ParsedQuery, answerO
       const overviewMessages = panelTextMessages("期權與個股快查", "股票代號 → 每週／每月 → 報價與風險", [
         statusText,
         "查詢例：NVDA 每週期權、AAPL 每月期權（僅格式範例，不是推薦）。個股資訊請輸入股票代號；完整深度產品仍須封存驗收。",
-        "「代號 每週期權／每月期權」只顯示已封存的延遲觀察：到期日/DTE、履約價、Bid/Ask、建議賣出限價、Delta、OI/成交量及年化收益；限價不保證成交。未註明週期時顯示每週；每週為當週最近的到期日，本週已無週選才顯示下週。",
+        "「代號 每週期權／每月期權」只顯示已封存的延遲觀察：到期日/DTE、履約價、Bid/Ask、建議賣出限價、Delta、OI/成交量及收益（距到期 7 天以上標示年化，不足 7 天只列期間報酬）；限價不保證成交。未註明週期時顯示每週；每週為當週最近的到期日，本週已無週選才顯示下週。",
         "無自動報價時可用「期權試算說明」做本次輸入的算術試算；結果標示未驗證，不存持倉、不連IBKR、不下單。",
         "以下提供 4 種標準期權教學策略卡片（教學範例，非推薦）：",
       ], navActions);
@@ -710,7 +710,7 @@ export async function v213PublicLineAnswer(env: Env, query: ParsedQuery, answerO
           if (detailed.status === "PERIOD_UNAVAILABLE") {
             const displayTicker = detailed.ticker ?? shown;
             const nordic = nordicReadFailureReason(displayTicker, detailed.unavailable);
-            if (nordic) return { handled: true, messages: optionsUnavailableReport(displayTicker, period, (note ?? "") + nordic, isText) };
+            if (nordic) return { handled: true, messages: optionsUnavailableReport(displayTicker, period, (note ?? "") + nordic, isText, true) };
             const perStrategy = detailed.strategyReasons
               ? ["備兌買權：" + detailed.strategyReasons.cc,
                  "現金擔保賣權：" + detailed.strategyReasons.csp,
@@ -768,7 +768,7 @@ export async function v213PublicLineAnswer(env: Env, query: ParsedQuery, answerO
           const viaAdr = await answer(optionTickerKeys(route.adr), route.adr, adrNote(route));
           return viaAdr.handled ? viaAdr.messages : optionsUnavailableReport(ticker, period, `${adrNote(route)}本輪封存資料沒有 ${route.adr} 的期權觀察。`, isText);
         }
-        if (record && !marketHasOptions(record.market)) return optionsUnavailableReport(ticker, period, uncoveredReason(record), isText);
+        if (record && !marketHasOptions(record.market)) return optionsUnavailableReport(ticker, period, uncoveredReason(record), isText, true);
         if (record) {  // a name resolved to a US or Stockholm listing: that listing's own key only (no fallback to another market)
           const symbol = observationSymbol(record);
           const viaSymbol = await answer([symbol], symbol, null);

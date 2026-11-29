@@ -289,13 +289,18 @@ describe("LINE card: three tiers, week marker, tiny-DTE notice", () => {
     expect(old).not.toContain("本週到期");
     expect(old).not.toContain("下週");
   });
-  it("labels DTE 0-2 as an amplified annualized figure and never at DTE 3 or more", () => {
+  it("shows only the period return under 7 days (never annualised) and annualises, labelled, from 7 days", () => {
     const zero = tierCycle({ dte: 0, expiry: "2026-10-07" });
     expect(render(zero)).toContain("今日到期");
-    expect(render(zero, "text")).toContain("年化收益以至少 1 天換算");
+    expect(render(zero, "text")).toContain("只列期間報酬，不換算年化");
     expect(render(tierCycle({ dte: 2 }), "text")).toContain("距到期僅 2 天");
-    expect(render(tierCycle({ dte: 3, expiry: "2026-10-10", week: "CURRENT" }), "text")).not.toContain("年化收益以至少 1 天換算");
-    expect(render(tierCycle({ dte: 9, expiry: "2026-10-16", week: "NEXT" }), "text")).not.toContain("年化收益以至少 1 天換算");
+    const three = render(tierCycle({ dte: 3, expiry: "2026-10-10", week: "CURRENT" }), "text");
+    expect(three).toContain("只列期間報酬，不換算年化");
+    expect(three).toContain("期間報酬");
+    expect(three).not.toMatch(/(?:LIMIT|Bid情境)年化 \d|｜年化 \d/);
+    const nine = render(tierCycle({ dte: 9, expiry: "2026-10-16", week: "NEXT" }), "text");
+    expect(nine).not.toContain("只列期間報酬，不換算年化");
+    expect(nine).toMatch(/期間報酬 [\d.]+%｜年化 [\d.]+%/);
   });
 });
 
