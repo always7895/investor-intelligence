@@ -184,6 +184,15 @@ class RowTests(unittest.TestCase):
         self.assertEqual((rows5.rows_sha256(rows), counts), (rows5.rows_sha256(self.rows), self.counts))
 
 
+class OutcomeTests(unittest.TestCase):
+    def test_r25_p3_04_the_revenue_outcome_needs_the_forward_ttm_four_quarters_on(self):
+        ends = ["2024-03-31", "2024-06-30", "2024-09-30", "2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30"]
+        ser = {e: {"val": v} for e, v in zip(ends, (1, 1, 1, 1, 2, 2, 2))}
+        self.assertIsNone(rows5.revenue_outcome(ser, "2024-12-31"))                                # the probe: only q+3 exists, it used to return 0.75
+        ser["2025-12-31"] = {"val": 2}
+        self.assertAlmostEqual(rows5.revenue_outcome(ser, "2024-12-31"), (2 + 2 + 2 + 2) / (1 + 1 + 1 + 1) - 1, places=6)
+
+
 class CoverageTests(unittest.TestCase):
     def fail_row(self, k, elig, lk=False):
         return {"cik": 9000 + k, "asof": "2025-01-10", "q": "2025-03-31", "elig": elig, "lk": lk, "tc": "FAIL", "td": "2025-03-01", "r6": None, "f": {}}

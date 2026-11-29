@@ -117,10 +117,15 @@ def terminal_of(member: dict[str, Any], names: dict[str, dict[str, Any]], terms:
 
 
 def revenue_outcome(series: dict[str, Any], quarter: str) -> float | None:
-    """Forward four-quarter revenue growth (TTM at quarter + 364 days over TTM at quarter), first-filed values; None until the forward TTM exists."""
+    """Forward four-quarter revenue growth (TTM ending four quarters after `quarter` over TTM at `quarter`), first-filed values; None until the forward TTM exists."""
     now_t = ttm({e: v for e, v in series.items() if e <= quarter}, quarter)
-    fwd_t = ttm(series, (date.fromisoformat(quarter) + timedelta(days=364)).isoformat())
-    return round(fwd_t[0] / now_t[0] - 1, 6) if now_t and fwd_t and now_t[0] > 0 and fwd_t[1] > quarter else None
+    q = date.fromisoformat(quarter)
+    # the forward TTM must end four quarters on: the newest TTM ending within q + 384 days, accepted only from q + 344 days. (q + 364 as the limit, as in r4, picked the TTM three quarters on
+    # for every calendar-quarter filer, because the quarter ends 365 days later; ttm's own 140-day tolerance also let a short series pass: R25 P3-04)
+    fwd_t = ttm(series, (q + timedelta(days=384)).isoformat())
+    if not (now_t and fwd_t and now_t[0] > 0 and q + timedelta(days=344) <= date.fromisoformat(fwd_t[1]) <= q + timedelta(days=384)):
+        return None
+    return round(fwd_t[0] / now_t[0] - 1, 6)
 
 
 def _r(v: float | None) -> float | None:

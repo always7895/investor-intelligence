@@ -387,7 +387,7 @@
     },
     "windows_note": "walk-forward: fit then test, no overlap; the price windows are set by the 3-year price history (as-of >= 2023-11 and a covered 6M / 12M horizon), the revenue windows by the 6-year compact facts; a rule whose input needs more history than a window has (R07: 2 years of prices) is UNVALIDATED, stated",
     "outcomes": {
-      "REV4Q": "forward four-quarter revenue growth (TTM at quarter end + 364 days over TTM at quarter end), first-filed values; rows of every PIT member",
+      "REV4Q": "forward four-quarter revenue growth (TTM ending four quarters on, 344-384 days after the quarter end, over the TTM at the quarter end), first-filed values; rows of every PIT member",
       "EXC6M": "6-month total price return (adjusted close, as-of close to as-of + 182 days) minus the equal-weight mean of the same quarter bucket over the ELIGIBLE rows; eligible = last close >= 1 USD and 60-day median dollar volume >= 0.5M USD at the as-of day",
       "EXC12M": "same over 365 days"
     },
