@@ -23,6 +23,8 @@ import universe_prices as up  # noqa: E402
 from serenity_build_rows_r4 import quarter_ends  # noqa: E402
 
 TODAY = date(2026, 11, 28)
+LAST = "2026-11-27"          # the last price date of the World bars
+FAR = "2099-12-31"           # synthetic rows: every horizon has elapsed
 ENDS = quarter_ends(date(2020, 12, 31), date(2026, 9, 30))
 
 
@@ -127,18 +129,28 @@ class RowTests(unittest.TestCase):
         self.assertEqual((row2["f"], row2["elig"], row2["px"], row2["dv60"]), (base["f"], base["elig"], base["px"], base["dv60"]))
         self.assertNotEqual(row2["r6"], base["r6"])
 
+    def test_r25_p2_01_a_row_whose_horizon_is_still_open_is_in_no_sample_survivor_or_failure(self):
+        cfg = bt5.rows5.load_config()
+        rows = [{"asof": "2026-06-15", "q": "2026-06-30", "elig": True, "r6": None, "tc": None, "td": None},
+                {"asof": "2026-06-15", "q": "2026-06-30", "elig": True, "r6": None, "tc": "FAIL", "td": "2026-09-01"},      # failed inside a 6M horizon that ends 2026-12-14
+                {"asof": "2026-03-02", "q": "2026-03-31", "elig": True, "r6": 0.1, "tc": None, "td": None},
+                {"asof": "2026-03-02", "q": "2026-03-31", "elig": True, "r6": None, "tc": "FAIL", "td": "2026-05-01"}]    # horizon ended 2026-08-31: complete
+        got = bt5.outcome_values(rows, "EXC6M", "PRIMARY", cfg, "2026-11-27")
+        self.assertEqual(sorted(got), [2, 3])                                                      # the open-horizon failure (row 1) does not enter early
+        self.assertEqual(sorted(bt5.outcome_values(rows, "EXC6M", "PRIMARY", cfg, "2026-12-14")), [1, 2, 3])   # it enters when its horizon has elapsed
+
     def test_planted_failures_stay_in_the_sample_as_terminal_rows_and_end_at_their_delisting_day(self):
         fails = [r for r in self.rows if r["cik"] >= 2000]
         self.assertTrue(fails and all(r["bt"] and r["tc"] == "FAIL" and r["td"] == "2025-03-05" for r in fails))
         self.assertTrue(all(r["asof"] <= "2025-03-05" for r in fails))                           # membership ends at the delisting day
         self.assertTrue(any(r["r6"] is None and r["asof"] > "2024-09-05" for r in fails))        # the raw forward return is missing, the terminal class carries it
-        y = bt5.outcome_values(self.rows, "EXC6M", "PRIMARY", cfg_small())
+        y = bt5.outcome_values(self.rows, "EXC6M", "PRIMARY", cfg_small(), LAST)
         near = [i for i, r in enumerate(self.rows) if r["cik"] >= 2000 and "2024-09-06" <= r["asof"] <= "2025-03-04" and r["elig"]]
         self.assertTrue(near)
         for i in near:
             self.assertIn(i, y)
             self.assertLess(y[i], -0.9)                                                           # -100 % minus a bucket mean near zero
-        self.assertTrue(all(i not in bt5.outcome_values(self.rows, "EXC6M", "SENSITIVITY", cfg_small()) for i in near))
+        self.assertTrue(all(i not in bt5.outcome_values(self.rows, "EXC6M", "SENSITIVITY", cfg_small(), LAST) for i in near))
 
     def test_a_backtest_member_without_listing_evidence_is_not_a_row_source(self):
         world = World()
@@ -176,8 +188,8 @@ class PipelineTests(unittest.TestCase):
 
     def test_the_planted_failures_flip_r01_and_price_rule_r06_is_validated_on_prices(self):
         world, cfg = World(), cfg_small()
-        full = bt5.build_receipt(world.rows(cfg)[0], cfg, {}, "2026-11-28", "x")
-        survivors = bt5.build_receipt(world.rows(cfg, members=[m for m in world.members if not m.get("bt")])[0], cfg, {}, "2026-11-28", "x")
+        full = bt5.build_receipt(world.rows(cfg)[0], cfg, {}, "2026-11-28", "x", LAST)
+        survivors = bt5.build_receipt(world.rows(cfg, members=[m for m in world.members if not m.get("bt")])[0], cfg, {}, "2026-11-28", "x", LAST)
         self.assertIn("R01_REV_GROWTH_20", survivors["kept"])                                    # on the survivors only the growth rule looks valid ...
         self.assertIn("R01_REV_GROWTH_20", full["dropped"])                                      # ... with the failed high-growth names it is not
         self.assertIn("REV4Q_SIGN", full["backtest"]["rules"]["R01_REV_GROWTH_20"]["reasons"])
@@ -236,7 +248,7 @@ class VerdictTests(unittest.TestCase):
         return cfg
 
     def verdict(self, rows, rid="R01_REV_GROWTH_20"):
-        return bt5.run_backtest(rows, self.cfg())["rules"][rid]
+        return bt5.run_backtest(rows, self.cfg(), FAR)["rules"][rid]
 
     def test_survivors_only_the_rule_is_kept_with_the_planted_failures_it_is_dropped(self):
         clean = self.verdict(synthetic_rows(survivors_only=True))
@@ -249,7 +261,7 @@ class VerdictTests(unittest.TestCase):
         self.assertGreater(biased_out["outcomes"]["EXC6M"]["SENSITIVITY"]["test"]["mean_spread"], 0)   # terminal names excluded: the optimistic bound
 
     def test_not_enough_data_or_no_input_is_unvalidated_with_the_reason_never_kept(self):
-        back = bt5.run_backtest(synthetic_rows(), self.cfg())
+        back = bt5.run_backtest(synthetic_rows(), self.cfg(), FAR)
         r07 = back["rules"]["R07_PRICE_2Y_POSITIVE"]
         self.assertEqual((r07["verdict"], r07["reasons"]), ("UNVALIDATED", ["NO_INPUT"]))
         self.assertEqual(back["rules"]["R10_ATM_MATERIAL_DILUTION"]["reasons"], ["NO_INPUT"])
@@ -265,20 +277,20 @@ class VerdictTests(unittest.TestCase):
         for r in rows:
             r["f"]["shares_yoy"] = 0.0 if rng.random() < 0.5 else 0.5                            # R05 PASS / FAIL independent of the outcome
         cfg = self.cfg()
-        self.assertNotEqual(bt5.run_backtest(rows, cfg)["rules"]["R05_DILUTION_BELOW_5"]["verdict"], "KEPT")
-        a = bt5.build_receipt(rows, cfg, {"x": 1}, "2026-11-29", "sha")
-        b = bt5.build_receipt(list(reversed(rows)), cfg, {"x": 1}, "2026-11-29", "sha")
+        self.assertNotEqual(bt5.run_backtest(rows, cfg, FAR)["rules"]["R05_DILUTION_BELOW_5"]["verdict"], "KEPT")
+        a = bt5.build_receipt(rows, cfg, {"x": 1}, "2026-11-29", "sha", FAR)
+        b = bt5.build_receipt(list(reversed(rows)), cfg, {"x": 1}, "2026-11-29", "sha", FAR)
         self.assertEqual(json.dumps({k: v for k, v in a.items() if k != "rows_sha256"}, sort_keys=True), json.dumps({k: v for k, v in b.items() if k != "rows_sha256"}, sort_keys=True))
         self.assertEqual(set(a["kept"]) | set(a["dropped"]) | set(a["unvalidated"]) | set(a["undefined"]), set(a["verdicts"]))
         self.assertEqual(a["schema"], "serenity-r5-receipt-v1")
         with tempfile.TemporaryDirectory() as tmp:
             p1, p2 = Path(tmp) / "a.json", Path(tmp) / "b.json"
             bt5.write_json(p1, a)
-            bt5.write_json(p2, bt5.build_receipt(rows, cfg, {"x": 1}, "2026-11-29", "sha"))
+            bt5.write_json(p2, bt5.build_receipt(rows, cfg, {"x": 1}, "2026-11-29", "sha", FAR))
             self.assertEqual(p1.read_bytes(), p2.read_bytes())
 
     def test_fdr_is_applied_across_rules_and_outcomes(self):
-        back = bt5.run_backtest(synthetic_rows(survivors_only=True), self.cfg())
+        back = bt5.run_backtest(synthetic_rows(survivors_only=True), self.cfg(), FAR)
         self.assertGreater(back["family_size"], 3)
         q = back["rules"]["R01_REV_GROWTH_20"]["outcomes"]
         self.assertTrue(all(q[o]["q"] is not None for o in ("REV4Q", "EXC6M", "EXC12M")))

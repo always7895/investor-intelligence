@@ -70,14 +70,17 @@ def row_states(row: dict[str, Any], cfg: dict[str, Any], cuts: dict[str, float])
 
 
 # ---------------------------------------------------------------------------------------------------------------- outcomes
-def outcome_values(rows: list[dict[str, Any]], outcome: str, treatment: str, cfg: dict[str, Any]) -> dict[int, float]:
-    """{row index: y}. Terminal inside the horizon: FAIL = -1.0 (PRIMARY only), every other terminal class (and every terminal in SENSITIVITY) = no value. Price outcomes are the
+def outcome_values(rows: list[dict[str, Any]], outcome: str, treatment: str, cfg: dict[str, Any], last_price: str) -> dict[int, float]:
+    """{row index: y}. A row is in the sample only when its whole horizon has elapsed for everyone (as-of + horizon <= `last_price`, the last price date of the run): a failure inside a
+    horizon that is still open must not enter early while its survivors cannot (R25 P2-01). Terminal inside the horizon: FAIL = -1.0 (PRIMARY only), every other terminal class (and every terminal in SENSITIVITY) = no value. Price outcomes are the
     winsorised total return minus the equal-weight mean of the eligible rows of the same quarter bucket (that mean includes the -100 % names in PRIMARY)."""
     field, days = OUTCOMES[outcome]
     lo, hi = cfg["protocol"]["winsor"]
     raw: dict[int, float] = {}
     for i, row in enumerate(rows):
         if outcome != "REV4Q" and not row["elig"]:
+            continue
+        if (date.fromisoformat(row["asof"]) + timedelta(days=days)).isoformat() > last_price:
             continue
         td = row.get("td")
         if row.get("tc") and td and row["asof"] < td <= (date.fromisoformat(row["asof"]) + timedelta(days=days)).isoformat():
@@ -153,13 +156,13 @@ def _signed(period: dict[str, Any], expect: str) -> bool:
     return period["mean_spread"] is not None and period["mean_spread"] * (1 if expect == "higher" else -1) > 0
 
 
-def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any]) -> dict[str, Any]:
+def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str) -> dict[str, Any]:
     """{"rules": {id: verdict block}, "extra_lines": {...}, "counts", "capture", "rows"}. Deterministic."""
     proto = cfg["protocol"]
     cuts = capture_cuts(rows, cfg)
     states = [row_states(r, cfg, cuts) for r in rows]
     tested = [(r["id"], r["expect"], r["status"]) for r in cfg["rules"] if r["status"] in SCORED] + [(i, cfg["extra_lines"][i]["expect"], "LINE") for i in (CAPTURE, H6)]
-    ys = {(o, t): outcome_values(rows, o, t, cfg) for o in OUTCOMES for t in TREATMENTS}
+    ys = {(o, t): outcome_values(rows, o, t, cfg, last_price) for o in OUTCOMES for t in TREATMENTS}
     results: dict[str, dict[str, Any]] = {}
     for rid, expect, _ in tested:
         groups = [s.get(rid) for s in states]
@@ -217,12 +220,12 @@ def risk_flags(back: dict[str, Any], cfg: dict[str, Any]) -> dict[str, str]:
     return {rid: ("FAIL" if b["expect"] == "higher" else "PASS") for rid, b in back["rules"].items() if b["verdict"] == "DROPPED"}
 
 
-def build_receipt(rows: list[dict[str, Any]], cfg: dict[str, Any], meta: dict[str, Any], run_on: str, config_sha: str) -> dict[str, Any]:
-    back = run_backtest(rows, cfg)
+def build_receipt(rows: list[dict[str, Any]], cfg: dict[str, Any], meta: dict[str, Any], run_on: str, config_sha: str, last_price: str) -> dict[str, Any]:
+    back = run_backtest(rows, cfg, last_price)
     every = {**back["rules"], **back["extra_lines"]}
     ids = lambda name: sorted(rid for rid, v in every.items() if v["verdict"] == name)  # noqa: E731
     return {
-        "schema": "serenity-r5-receipt-v1", "ruleset_version": cfg["ruleset_version"], "config_sha256": config_sha, "run_on": run_on, "rows": len(rows), "rows_sha256": rows5.rows_sha256(rows),
+        "schema": "serenity-r5-receipt-v1", "ruleset_version": cfg["ruleset_version"], "config_sha256": config_sha, "run_on": run_on, "last_price_date": last_price, "rows": len(rows), "rows_sha256": rows5.rows_sha256(rows),
         "builder": "scripts/serenity_rows_r5.py + scripts/serenity_backtest_r5.py (offline; reads the compact PIT store, the universe_prices state and the cached bars)",
         "inputs": meta,
         "survivorship": {"rows_backtest_only": sum(r["bt"] for r in rows), "rows_terminal_fail": sum(r.get("tc") == "FAIL" for r in rows), "rows_terminal_excluded_class": sum(r.get("tc") == "EXCL" for r in rows),
@@ -293,7 +296,11 @@ def main(argv: list[str] | None = None) -> int:
             gz.write(json.dumps(rows, separators=(",", ":"), sort_keys=True).encode("utf-8"))
     meta = {"members": len(members), "universe_asof": payload["universe"]["asof"], "universe_receipt": payload["universe"]["receipt"], "build_counts": counts, "events_file": bool(events),
             "benchmarks_present": {t: get_series(t) is not None for t in ("QQQ", "SOXX")}, "settle": {k: payload.get("settle", {}).get(k) for k in ("members", "buckets", "complete", "with_2y_or_reason_pct")}}
-    receipt = build_receipt(rows, cfg, meta, args.run_on, rows5.config_sha256())
+    last_price = max((s.days[-1] for s in cache.values() if s is not None), default=0)   # the last price date of the run: no horizon beyond it is read
+    if not last_price:
+        print(json.dumps({"status": "NO_PRICES"}))
+        return 1
+    receipt = build_receipt(rows, cfg, meta, args.run_on, rows5.config_sha256(), rows5.up.int_day(last_price).isoformat())
     write_json(args.receipt, receipt)
     print(json.dumps({"status": "OK", "rows": len(rows), "counts": receipt["counts"], "kept": receipt["kept"], "dropped": receipt["dropped"], "unvalidated": receipt["unvalidated"]}, sort_keys=True))
     return 0
