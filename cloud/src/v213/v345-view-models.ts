@@ -9,7 +9,7 @@
 import { assertLineMessages, type LineOutboundMessage } from "../line-messages";
 import { hasSealedManifestObject, type PublicSnapshotView } from "./public-snapshot";
 import {
-  LINE_THEME as T, chip, detailsButton, disclosureLine, divider, footnote, headerStyle,
+  LINE_THEME as T, chip, detailsButton, disclosureLine, divider, footnote, headerStyle, pill,
   kpiTile, labelValue, menuAction, noticeBanner, packCarousels, railTitle, sectionHead, shortAltText, uiBox, uiText,
 } from "./line-theme";
 import { dataTimeText } from "./report-age";
@@ -480,32 +480,52 @@ export const TOP20_SUMMARY_BUDGET = [23_400, 22_500] as const;
 const TOP20_PILL_FLOOR = 2;
 const jsonBytes = (v: unknown) => ENCODER.encode(JSON.stringify(v)).length;
 
+/** Fixed JSON sizes of a pill (without its text) and of an empty pill row, measured once per isolate. */
+let PILL_FIXED: { pill: number; group: number } | undefined;
+const pillFixed = () => PILL_FIXED ??= { pill: jsonBytes(pill("")) - 2, group: jsonBytes(uiBox([], { layout: "horizontal", spacing: "xs" })) };
+/** UTF-8 size of a string as JSON text, quotes included. */
+const strBytes = (text: string) => ENCODER.encode(text).length + (text.match(/["\\]/g)?.length ?? 0) + 2;
+
 /** Deterministic trimming of one summary bubble until it fits `budget`: pills go from the right (the row with the most pills first, the lower rank on a tie) down to
  * the floor of two, then Chinese names shrink to four characters and then vanish, then the last pills go. Line 1 of every row (four labelled figures) is never cut.
+ * R31 G2 (free plan, 10 ms CPU): the bubble is serialised once, each trimmed pill or name subtracts its own JSON bytes, and one exact serialisation checks the result
+ * (a second round only if that check fails), so the work does not grow with the number of trimmed pills.
  * Throws TOP20_SUMMARY_OVER_BUDGET when nothing is left to trim (the caller then logs and serves the legacy report). */
 function fitSummary(rows: readonly V345Top20ViewModelRow[], build: (trims: RowTrim[]) => unknown, budget: number): RowTrim[] {
   const trims: RowTrim[] = rows.map(() => ({ pills: Infinity, nameMax: Infinity }));
-  const total = rows.map(x => top20Pills(rowInput(x)).length);
-  const shown = (i: number) => Math.min(trims[i]!.pills, total[i]!);
+  const pills = rows.map(x => top20Pills(rowInput(x)));
+  const shown = (i: number) => Math.min(trims[i]!.pills, pills[i]!.length);
+  const nameLen = (i: number) => Math.min(trims[i]!.nameMax, rows[i]!.name_zh ? Array.from(rows[i]!.name_zh![0]).length : 0);
+  const title = (i: number, nameMax: number) => {
+    const name = rows[i]!.name_zh ? Array.from(rows[i]!.name_zh![0]).slice(0, nameMax).join("") : "";
+    return `${rows[i]!.rank}. ${rows[i]!.ticker}${name ? ` ${name}` : ""}`;
+  };
+  let est = jsonBytes(build(trims));
+  const fixed = est > budget ? pillFixed() : undefined;
   const dropPill = (floor: number) => {
     let best = -1;
     for (let i = 0; i < rows.length; i++) if (shown(i) > floor && (best < 0 || shown(i) >= shown(best))) best = i;
     if (best < 0) return false;
-    trims[best]!.pills = shown(best) - 1;
+    const n = shown(best), alone = (n - 1) % 3 === 0;   // pills sit in rows of three: the last one alone takes its row box with it
+    est -= fixed!.pill + strBytes(pills[best]![n - 1]!) - 2 + 1 + (alone ? fixed!.group : 0);
+    trims[best]!.pills = n - 1;
     return true;
   };
   const shortenName = () => {
     let best = -1, bestLen = 0;
-    for (let i = 0; i < rows.length; i++) {
-      const len = Math.min(trims[i]!.nameMax, rows[i]!.name_zh ? Array.from(rows[i]!.name_zh![0]).length : 0);
-      if (len > 0 && len >= bestLen) { best = i; bestLen = len; }
-    }
+    for (let i = 0; i < rows.length; i++) if (nameLen(i) > 0 && nameLen(i) >= bestLen) { best = i; bestLen = nameLen(i); }
     if (best < 0) return false;
-    trims[best]!.nameMax = bestLen > 4 ? 4 : 0;
+    const to = bestLen > 4 ? 4 : 0;
+    est -= strBytes(title(best, bestLen)) - strBytes(title(best, to));
+    trims[best]!.nameMax = to;
     return true;
   };
-  while (jsonBytes(build(trims)) > budget) {
-    if (!(dropPill(TOP20_PILL_FLOOR) || shortenName() || dropPill(0))) throw new Error("TOP20_SUMMARY_OVER_BUDGET");
+  for (let round = 0; est > budget || round > 0; round++) {
+    while (est > budget) if (!(dropPill(TOP20_PILL_FLOOR) || shortenName() || dropPill(0))) throw new Error("TOP20_SUMMARY_OVER_BUDGET");
+    const exact = jsonBytes(build(trims));
+    if (exact <= budget) break;
+    if (round >= 2) throw new Error("TOP20_SUMMARY_OVER_BUDGET");
+    est = exact;
   }
   return trims;
 }

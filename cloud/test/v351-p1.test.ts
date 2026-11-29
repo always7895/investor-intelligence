@@ -1,6 +1,6 @@
 // v3.5.1 P1 (M3-M6): the Top20 two-line rows, the company metrics block, the design system on every card type, zero-move grey and amber alerts.
 // Set V351_WRITE_PREVIEWS=<dir> to write one JSON preview per card type (docs/v351-card-previews in the repo).
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fixture from "./fixtures/v21-three-strategies.json";
@@ -126,6 +126,51 @@ describe("M4 Top20 two-line rows", () => {
     expect(all.filter(t => /^訂單估 12M /.test(t)).length).toBe(20);
     expect(all.filter(t => /^(13F|ATM|併購|訂單消息)$/.test(t)).length, "the marker pills went first, from the right").toBeLessThan(20 * markers);
     expect(JSON.stringify(buildTop20Bubbles(vm))).toBe(JSON.stringify(bubbles));   // deterministic
+  });
+
+  // R31 G2: the Worker (free plan, 10 ms CPU) must not serialise a 23 KB bubble once per trimmed pill
+  async function worstVm(markers: number, nameChars: number) {
+    const probe = await sealedEnvWithViewModels({});
+    const base = (await loadSealedTop20ViewModel((await pinPublicSnapshot(probe)) as any, NOW))!;
+    const rowMx: Record<string, any> = {}, est: Record<string, any> = {}, bd: Record<string, string[]> = {};
+    base.rows.forEach(r => {
+      rowMx[r.ticker] = { roic: -123.4, dr: 101.2, fm: -112.5, r2: 157.4, pc: 108.1 };
+      est[r.ticker] = { rev: [3, "USD", 1.2e9], ord: [2, "USD", 12.3e9], px: ["QUOTED", -18.5] };
+      bd[r.ticker] = ["13F", "ATM", "MA", "ORD"].slice(0, markers);
+    });
+    const vm = (await loadSealedTop20ViewModel((await pinPublicSnapshot(await sealedEnvWithViewModels({ bd, extra: { rowMx, est, split: true } }))) as any, NOW))!;
+    vm.rows.forEach(r => { r.name_zh = ["應".repeat(nameChars), "ZHWIKI"]; });
+    return vm;
+  }
+
+  it("the trimming serialises each summary bubble at most 3 times, however many pills it drops, and gives the same bytes as the exact check", async () => {
+    for (const [markers, chars] of [[3, 24], [4, 12], [4, 6]] as const) {
+      const vm = await worstVm(markers, chars);
+      buildTop20Bubbles(vm);   // warm: the fixed pill sizes are measured once per isolate
+      const spy = vi.spyOn(JSON, "stringify");
+      const bubbles = buildTop20Bubbles(vm);
+      const calls = spy.mock.calls.length;
+      spy.mockRestore();
+      expect(calls, `${markers} markers, ${chars} chars`).toBeLessThanOrEqual(6);   // two summary bubbles x 3
+      expect(bytes(bubbles[0])).toBeLessThanOrEqual(TOP20_SUMMARY_BUDGET[0]);
+      expect(bytes(bubbles[1])).toBeLessThanOrEqual(TOP20_SUMMARY_BUDGET[1]);
+      expect(bytes(bubbles[0]), "trimmed no more than needed").toBeGreaterThan(TOP20_SUMMARY_BUDGET[0] - 700);
+    }
+  });
+
+  it("the worst case builds in a few milliseconds (warm median under the 10 ms CPU limit; the number goes to the handback)", async () => {
+    const vm = await worstVm(4, 12);
+    buildTop20Bubbles(vm);
+    const times: number[] = [];
+    for (let i = 0; i < 9; i++) { const t0 = performance.now(); buildTop20Bubbles(vm); times.push(performance.now() - t0); }
+    times.sort((a, b) => a - b);
+    process.stderr.write(`TOP20_WORST_WARM_MS median ${times[4]!.toFixed(2)} max ${times[8]!.toFixed(2)}\n`);
+    expect(times[4]!).toBeLessThan(5);
+  });
+
+  it("the trimmed result of the normal fixture is the one the exact algorithm produced (the committed preview)", async () => {
+    const { top20 } = await world();
+    expect(JSON.stringify(buildTop20FlexFromViewModel(top20)) + "\n").toBe(readFileSync(resolve(__dirname, "../../docs/v351-card-previews/top20.json"), "utf-8"));
   });
 
   it("figures follow 紅漲綠跌 and a zero move is neutral grey with no red", async () => {
