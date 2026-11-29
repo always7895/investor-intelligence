@@ -70,5 +70,5 @@ export async function uxWorld(): Promise<{ top20: V345Top20ViewModel; ux: UxCont
     cards[row.ticker] = card;
   }
   const potential = Object.fromEntries(top20.rows.map((r, i) => [r.ticker, { level: i < 6 ? "高" : i < 14 ? "中" : "低", trend: (["加速", "持平", "減速"] as const)[i % 3] }])) as UxContext["potential"];
-  return { top20, env, ux: { cards, news: NEWS, d1, potential, oos: { pct: 18.4, n: 64, mock: true } }, shardOf: async t => (await loadSealedCompanyViewModelFor(view, t, NOW))! };
+  return { top20, env, ux: { cards, news: NEWS, d1, potential, oos: { pct: 18.4, n: 64, mock: true }, gross: Object.fromEntries(top20.rows.filter(r => r.ticker !== "MTSI").map((r, i) => [r.ticker, 72 - i * 2.1])) }, shardOf: async t => (await loadSealedCompanyViewModelFor(view, t, NOW))! };
 }
