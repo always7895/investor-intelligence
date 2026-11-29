@@ -168,6 +168,7 @@ describe("flag ON: Top20 (phase A2: cover, five big cards, one list bubble)", ()
     const sei = texts(cards[4]!.body);
     expect(sei).toContain("—");
     expect(sei).toContain("股價歷史不足兩年");
+    (top20.rows[0] as any).est = { ...(top20.rows[0] as any).est, rev: null };   // the sealed row carries no revenue estimate: the annual YoY, labelled
     const thin = bubblesOf(buildTop20FlexFromViewModel(top20, { ux: { news: ux.news, potential: ux.potential, oos: ux.oos } })).slice(1, 6);
     expect(texts(thin[0]!.body).join("|")).toMatch(/無預估；改列年度營收 YoY \+\d+%（非預估）/);
     const noPot = bubblesOf(buildTop20FlexFromViewModel(top20, { ux: { ...ux, potential: undefined } }))[1]!;
@@ -205,7 +206,7 @@ describe("flag ON: company deep card", () => {
     const msgs = buildCompanyCardFromViewModel(shard, "MU", { ux })!;
     assertLineMessages(msgs);
     const t = texts(msgs);
-    for (const s of ["報酬", "基本面", "預估（12M）", "事件", "6M", "1Y", "2Y 年化", "營收 YoY", "淨利率", "毛利率", "ROIC", "FCF 率", "預收款覆蓋", "營收成長預估", "模型試算報酬（12M）", "成長潛力", "訂單估"]) expect(t, s).toContain(s);
+    for (const s of ["報酬", "基本面", "預估（12M）", "重要事件", "6M", "1Y", "2Y 年化", "營收 YoY", "淨利率", "毛利率", "ROIC", "FCF 率", "預收款覆蓋", "營收成長預估", "模型試算報酬（12M）", "成長潛力", "訂單估"]) expect(t, s).toContain(s);
     for (const gone of ["負債比", "估值空間（模型）"]) expect(t, gone).not.toContain(gone);
     expect(t.join("\n")).not.toMatch(/ROE|年複合|營收 6M|估值 6M/);
     expect(t).toContain("熊 -32.0% ／ 牛 +30.0%｜歷史倍數試算，非目標價｜P/S 中位法");
@@ -355,6 +356,44 @@ describe("R34 fix round 1", () => {
     const { top20, ux } = await uxWorld();
     const all = texts(buildTop20FlexFromViewModel(top20, { ux })).join("\n");
     expect(all).toContain("模型試算非目標價、非共識");
+  });
+});
+
+describe("R39 fix round 2", () => {
+  it("G1: on the Worker path (ux = {}) every big card shows the sealed 12M revenue estimate, never 「無預估」", async () => {
+    const { world351 } = await import("./v352-world");
+    const { v342SecLineAnswer } = await import("../src/v213/v342-sec-growth");
+    const { env } = await world351();
+    const top = (await v342SecLineAnswer({ ...env, V352_UX: "1" } as any, { normalized: "Top20", raw: "Top20" } as any)) as any[];
+    const cards = nodes(top, n => n.type === "bubble").slice(1, 6);
+    expect(cards.length).toBe(5);
+    for (const [i, c] of cards.entries()) {
+      const t = texts(c.body);
+      expect(t, `rank ${i + 1}`).toContain("US$ 1.2B");
+      expect(t.join("|"), `rank ${i + 1}`).toContain("12M 預估金額｜增速未提供｜趨勢");
+      expect(t.join("|"), `rank ${i + 1}`).not.toContain("無預估");
+    }
+  });
+  it("G1: the deep card with ladders shows the growth and the amount", async () => {
+    const { ux, shardOf } = await uxWorld();
+    const { shard } = await shardOf("MU");
+    const card = shard.cards.MU as any;
+    expect(card.estimate_ladders).toBeUndefined();
+    shard.cards.MU = ux.cards!.MU;
+    expect(texts(buildCompanyCardFromViewModel(shard, "MU", { ux })!)).toContain("+12.0%");
+  });
+  it("G2: a known 毛利率 has no 「資料源未提供」 under it; a missing one has; G3: an empty potential slot in the list shows 「—」", async () => {
+    const { top20, ux, shardOf } = await uxWorld();
+    const { shard } = await shardOf("MU");
+    shard.cards.MU = ux.cards!.MU;
+    const t = texts(buildCompanyCardFromViewModel(shard, "MU", { ux })!);
+    expect(t).toContain("毛利率");
+    expect(t).not.toContain("資料源未提供");
+    shard.cards.NVDA = ux.cards!.NVDA;
+    expect(texts(buildCompanyCardFromViewModel(shard, "NVDA", { ux: { ...ux, gross: {} } })!)).toContain("資料源未提供");
+    const list = nodes(buildTop20FlexFromViewModel(top20, { ux: { ...ux, potential: undefined } }), n => n.type === "bubble")[6]!;
+    const slots = nodes(list.body, n => n.type === "box" && n.action?.type === "message").map(r => texts(r).at(-1));
+    expect(slots).toEqual(Array(15).fill("—"));
   });
 });
 

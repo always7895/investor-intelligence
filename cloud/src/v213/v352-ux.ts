@@ -1,11 +1,12 @@
 /**
- * v3.5.2 UX phase A (flag V352_UX=1, default OFF): the redesigned Top20 and company cards. Flag OFF = the v3.5.1 builders, byte for byte.
- * Owner 2026-11-30 (PLAN-V38-FINAL field definitions):
- *  - Top20 is minimal. Once at the top: 規則組 OOS 年化 (n). Each company card shows ONLY: 營收成長預估 12M, 估值空間（模型）12M (base and band, 模型估、非共識),
- *    成長潛力 高/中/低 with 加速/持平/減速, 1Y and 2Y annualised actual return, and ONE most important event chip. No score anywhere (the SEC growth score and the
- *    capture score still order the list but are never shown).
- *  - Everything else (6M, fundamentals, orders, ATM, M&A, news, 13F, Serenity mentions, 10-K line) is the company deep card, opened by 「完整報告」.
- * A missing figure is 「—」 plus a tiny reason. Colours come from design-tokens only. Inputs the sealed view models do not carry yet (phase B) arrive as `UxContext`.
+ * v3.5.2 UX (flag V352_UX=1, default OFF): the redesigned Top20 and company cards. Flag OFF = the v3.5.1 builders, byte for byte.
+ * Owner 2026-11-30 (PLAN-V38-FINAL field definitions, phase A2):
+ *  - Top20 = a cover (once: 規則組樣本外回測年化), five big cards (ranks 1-5) and ONE list bubble (ranks 6-20, rows tappable). A big card shows: 成長潛力 pill in the header,
+ *    模型試算報酬（12M） with its 熊／牛 band (歷史倍數試算，非目標價), 營收成長預估（12M）, 2Y 年化報酬, and an event row only when an event exists. No 1Y on the Top20.
+ *    No score anywhere (the SEC growth score and the capture score still order the list but are never shown).
+ *  - Everything else (6M and 1Y, fundamentals incl. 毛利率, orders, ATM, M&A, news, 13F, Serenity mentions, options summary, 10-K line, up to 5 events) is the company deep card, opened by 「完整報告」.
+ * A missing figure is 「—」 plus a tiny reason; a figure the row does carry is never called absent. Colours come from design-tokens only. Inputs the sealed view models
+ * do not carry yet (phase B) arrive as `UxContext`.
  */
 import type { LineOutboundMessage } from "../line-messages";
 import { TOKENS } from "./design-tokens";
@@ -178,7 +179,8 @@ const potentialText = (p: UxPotential | undefined) => p ? `${p.level}・${p.tren
 /** A big Top20 card (ranks 1-5): the header with the potential pill, 模型試算報酬 as the big number, 營收成長預估, 2Y 年化 actual, and an event row only when there is an event. */
 function topBubble(c: Co): unknown {
   const g = c.rev?.g12 ?? null, yoy = pctOf(c.yoy, v => sgnAuto(v * 100));
-  const revValue = g !== null ? sgnAuto(g) : null;
+  const revValue = g !== null ? sgnAuto(g) : c.rev ? c.rev.amt : null;   // no ladder, no growth rate: the sealed 12M amount is the figure, never 「無預估」
+  const revNote = c.rev ? (g !== null ? `${c.rev.amt}｜${c.rev.method}` : `12M 預估金額｜增速未提供｜${c.rev.method}`) : yoy !== null ? `無預估；改列年度營收 YoY ${yoy}（非預估）` : "無預估";
   const r2 = fig(c.mx.r2, sgnAuto);
   const ev = topEvent(c.ev);
   const base = c.px ? sgnAuto(c.px.base) : null;
@@ -191,7 +193,7 @@ function topBubble(c: Co): unknown {
     body: uiBox([
       uiBox([uiText("模型試算報酬（12M）", "sm", T.ink, { weight: "bold" }), uiText(base ?? DASH, "xxl", base === null ? T.subtle : signColor(base), { weight: "bold" }), uiText(bandLine(c.px), "xxs", T.subtle, { wrap: true })], { spacing: "xs" }),
       { type: "separator", color: T.border },
-      metric("營收成長預估（12M）", revValue !== null ? `${c.rev!.amt}｜${c.rev!.method}` : yoy !== null ? `無預估；改列年度營收 YoY ${yoy}（非預估）` : "無預估", [big(revValue, colorOf(revValue))]),
+      metric("營收成長預估（12M）", revNote, [big(revValue, g !== null ? colorOf(revValue) : T.ink)]),
       metric("2Y 年化報酬（日收盤）", c.mx.r2 === undefined ? "本輪未提供" : typeof c.mx.r2 === "string" ? reasonZh(c.mx.r2) : "近兩年，非預估", [big(r2, colorOf(r2))]),
       ...(ev ? [uiBox([tagPill(ev.tag), uiBox([uiText(clampText(ev.text, 30), "xs", T.ink, { maxLines: 2, wrap: true }), uiText(ev.date ? `${ev.date}｜${ev.src}` : ev.src, "xxs", T.subtle, { wrap: true })], { flex: 1, spacing: "xs" })],
         { layout: "horizontal", spacing: "md", backgroundColor: TAG[ev.tag][1], cornerRadius: "sm", paddingAll: "sm" })] : []),
@@ -207,7 +209,7 @@ function listBubble(cos: Co[], first: number): unknown {
   const SLOT = "58px";
   const pill = (p: UxPotential | undefined) => p
     ? { type: "box", layout: "vertical", width: SLOT, flex: 0, backgroundColor: TREND_FILL[p.trend], cornerRadius: "xxl", paddingAll: "xs", contents: [{ type: "text", text: potentialText(p), size: "xxs", weight: "bold", color: T.onInk, align: "center" }] }
-    : { type: "box", layout: "vertical", width: SLOT, flex: 0, contents: [] };
+    : { type: "box", layout: "vertical", width: SLOT, flex: 0, contents: [{ type: "text", text: DASH, size: "xxs", color: T.subtle, align: "center" }] };
   return {
     type: "bubble", size: "mega",
     header: uiBox([uiBox([chip(`#${first}–${first + cos.length - 1}`), uiText("其餘名單", "xs", T.headerMuted, { gravity: "center", flex: 1 })], { layout: "horizontal", spacing: "md" })], { ...headerStyle, paddingAll: "lg" }),
@@ -275,13 +277,14 @@ function deepBubble(c: Co): unknown {
     row3([tile("6M", ret(c.q?.r6), colorOf(ret(c.q?.r6)), "xl", c.q ? undefined : "無報價"), tile("1Y", ret(c.q?.r1), colorOf(ret(c.q?.r1)), "xl", c.q ? undefined : "無報價"), tile("2Y 年化", r2, colorOf(r2), "xl", reasonOf(c.mx.r2))]),
     uiText(c.q ? `收盤 ${c.q.d}（日收盤，非即時）｜2Y 為年化報酬` : "本輪無報價來源", "xxs", T.subtle, { wrap: true }),
     ...title("基本面"),
-    row3([tile("營收 YoY", yoy, colorOf(yoy), "md", miss), tile("淨利率", nim, T.ink, "md", miss ?? (c.nim === null ? "未取得相符 SEC 分子" : undefined)), tile("毛利率", pctOf(c.gm, plain), T.ink, "md", miss ?? "資料源未提供")]),
+    row3([tile("營收 YoY", yoy, colorOf(yoy), "md", miss), tile("淨利率", nim, T.ink, "md", miss ?? (c.nim === null ? "未取得相符 SEC 分子" : undefined)), tile("毛利率", pctOf(c.gm, plain), T.ink, "md", miss ?? (c.gm === null ? "資料源未提供" : undefined))]),
     row3([tile("ROIC", fig(c.mx.roic, plain), T.ink, "md", reasonOf(c.mx.roic)), tile("FCF 率", fig(c.mx.fm, v => sgn(v)), colorOf(fig(c.mx.fm, v => sgn(v))), "md", reasonOf(c.mx.fm)),
       tile("預收款覆蓋", fig(c.mx.pc, plain), T.ink, "md", reasonOf(c.mx.pc))]),
     ...(c.mxAsOf ? [uiText(c.mxAsOf, "xxs", T.subtle, { wrap: true })] : []),
     ...(c.tenK ? [uiText(c.tenK, "xxs", T.subtle, { wrap: true })] : []),
     ...title("預估（12M）", `${MODEL}，非實績，不提供目標價`),
-    c.rev?.g12 != null ? e("營收成長預估", sgnAuto(c.rev.g12), `${c.rev.amt}｜${c.rev.method}`, signColor(sgn(c.rev.g12))) : e("營收成長預估", DASH, "無預估", T.subtle),
+    c.rev?.g12 != null ? e("營收成長預估", sgnAuto(c.rev.g12), `${c.rev.amt}｜${c.rev.method}`, signColor(sgn(c.rev.g12)))
+      : c.rev ? e("營收成長預估", c.rev.amt, `12M 預估金額｜增速未提供｜${c.rev.method}`) : e("營收成長預估", DASH, "無預估", T.subtle),
     c.px ? e("模型試算報酬（12M）", sgnAuto(c.px.base), bandLine(c.px, true), signColor(sgn(c.px.base)))
       : e("模型試算報酬（12M）", DASH, bandLine(null), T.subtle),
     c.potential ? e("成長潛力", `${c.potential.level}｜${c.potential.trend}`, "r5 規則組分位＋營收趨勢（不含股價變動）", T.ink) : e("成長潛力", DASH, "尚未提供", T.subtle),
@@ -290,7 +293,7 @@ function deepBubble(c: Co): unknown {
     ...title("其他資料", "市值、淨負債、現金流、篩選層、期權與公司行動"),
     uiText(c.more, "xxs", T.subtle, { wrap: true }),
     ...(c.rest ? deepLines(c.rest).slice(2) : []),
-    ...title("事件", `最新 ${DEEP_EVENTS} 筆，附日期與來源`),
+    ...title("重要事件", `最多 ${DEEP_EVENTS} 筆，每類先取最新；附日期與來源`),
     ...(c.ev.length ? c.ev.map(v => uiBox([tagPill(v.tag), uiBox([uiText(clampText(v.text, 36), "xs", T.ink, { maxLines: 2, wrap: true }), uiText(`${v.date ? `${v.date}｜` : ""}${v.src}${v.url ? "｜點開看原文" : ""}`, "xxs", T.subtle, { wrap: true, ...(v.url ? { action: { type: "uri", label: "SEC原文", uri: v.url } } : {}) })], { flex: 1, spacing: "xs" })],
       { layout: "horizontal", spacing: "md", backgroundColor: TAG[v.tag][1], cornerRadius: "md", paddingAll: "sm" }))
       : [uiText("近期無已確認事件（來源：SEC 申報，非即時新聞）", "xs", T.subtle, { wrap: true })]),

@@ -186,7 +186,7 @@ function reportLines(report:V342GrowthReport,ux=false):string[]{
   `研究範圍：原 B8.2 ${c.frozen_industry_layer_count} 產業層／${c.screened_symbol_count} 候選，
 SEC 身分 ${c.sec_listing_identity_count}、年度雙申報可驗證 ${c.annual_two_period_sec_bound_count}、Top20 20；不代表整個美國股市。`,
   ux?"方法：Serenity 原篩選邏輯與 Leopold 13F 保留；只用 SEC 年度財報，不含股價因子。":"方法：Serenity 原篩選邏輯與 Leopold 13F 保留；SEC-only NO_QUOTE 明示方法，非含價原策略。",
-  ux?"報價為日收盤，非即時；不提供目標價或預測。":"價格／股價報酬／市值：NO_QUOTE（沒有已核准來源）；不提供目標價或預測。",
+  ux?"本文字版不含股價；不提供目標價或預測。":"價格／股價報酬／市值：NO_QUOTE（沒有已核准來源）；不提供目標價或預測。",
   ...report.ranks.map(x=>ux?`${x.rank}. ${x.ticker}｜年度營收 YoY ${pct(x.revenue_yoy)}｜申報 ${x.filed}`:`${x.rank}. ${x.ticker}｜SEC 成長分 ${x.score.toFixed(2)}｜年度營收 YoY ${pct(x.revenue_yoy)}｜申報 ${x.filed}｜NO_QUOTE`),
  ];
 }
@@ -213,7 +213,7 @@ export function formatV342Company(report:V342GrowthReport,raw:string,ux=false):s
   "無法確認本輪 SEC 美國上市身分；未補造公司財務。";
  const lines=[`【SEC 公司分析｜${symbol}】`,dataTimeText(report.generated_at),`研究狀態：${summary}`,
    `資料基準：${report.coverage.sec_annual_retrieved_at}（擷取時間，非行情日期）`,
-   ux?"報價為日收盤，非即時；不提供目標價或預測。":"股價／已實現報酬：NO_QUOTE；不提供目標價或預測。"];
+   ux?"本文字版不含股價；不提供目標價或預測。":"股價／已實現報酬：NO_QUOTE；不提供目標價或預測。"];
  if(row.state==="SEC_10K_TWO_YEAR_BOUND"){
   const rank=report.ranks.find(x=>x.ticker===symbol);
   lines.push("年度營收 YoY："+pct(row.revenue_yoy!),"10-K 申報日："+row.filed,
