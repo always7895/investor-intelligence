@@ -188,12 +188,14 @@ class ProtocolTests(unittest.TestCase):
     def test_r25_p3_08_09_windows_leave_an_embargo_bucket_and_start_at_the_backtest_member_floor(self):
         cfg = rows5.load_config()
         floor = cfg["protocol"]["backtest_member_floor_bucket"]
-        for outcome, w in cfg["protocol"]["windows"].items():
+        for outcome, w in [*cfg["protocol"]["windows"].items(), *cfg["protocol"]["windows_research"].items()]:
             fit_end, test_start = date.fromisoformat(w["fit"][1]), date.fromisoformat(w["test"][0])
             embargo = rows5.quarter_end(fit_end + timedelta(days=1))                                # the bucket right after the fit
             self.assertEqual(rows5.quarter_end(embargo + timedelta(days=1)), rows5.quarter_end(test_start), outcome)   # exactly one bucket between fit and test
-            self.assertGreaterEqual(w["fit"][0], floor, outcome)                                   # no statistic for buckets that lack the failed names
-        for outcome, w in cfg["protocol"]["windows"].items():                                      # the window can hold the required number of test buckets, and no more is promised
+            self.assertGreaterEqual(w["fit"][0], "2022-03-31", outcome)                            # nothing before the first bucket the 6-year compact facts give features for
+        for outcome, w in cfg["protocol"]["windows"].items():
+            self.assertGreaterEqual(w["fit"][0], floor, outcome)                                   # collector windows: no statistic for buckets that lack the failed names
+        for outcome, w in [*cfg["protocol"]["windows"].items(), *cfg["protocol"]["windows_research"].items()]:   # the window can hold the required number of test buckets, and no more is promised
             d, n = date.fromisoformat(w["test"][0]), 0
             while d <= date.fromisoformat(w["test"][1]):
                 n, d = n + 1, rows5.quarter_end(d + timedelta(days=1))
@@ -308,6 +310,37 @@ class SurvivorGateTests(unittest.TestCase):
         cfg["protocol"]["failure_gate"] = loose
         again = bt5.run_backtest(rows, cfg, FAR)["rules"]["R01_REV_GROWTH_20"]
         self.assertTrue(again["verdict"] == "UNVALIDATED" and again["reasons"][0].startswith("TERMINAL_PRICE_COVERAGE:EXC6M:0.0"))   # and the coverage floor catches them even without the count floor
+
+    def test_r26b_a_window_before_the_survivor_list_is_unvalidated_with_the_reason(self):
+        rows = synthetic_rows(survivors_only=True)
+        cfg = VerdictTests().cfg()                                                                 # EXC6M fit starts 2024-03-31, REV4Q test 2025-03-31
+        ok = bt5.run_backtest(rows, cfg, FAR, survivor_floor="2024-03-31")["rules"]["R01_REV_GROWTH_20"]
+        self.assertEqual(ok["verdict"], "KEPT")                                                    # the list covers the window from its first bucket on
+        early = bt5.run_backtest(rows, cfg, FAR, survivor_floor="2024-06-30")["rules"]["R01_REV_GROWTH_20"]
+        self.assertEqual((early["verdict"], early["reasons"]), ("UNVALIDATED", ["WINDOW_BEFORE_SURVIVOR_COVERAGE:EXC6M:2024-03-31<2024-06-30"]))
+        late = bt5.run_backtest(rows, cfg, FAR, survivor_floor="2025-06-30")["rules"]["R01_REV_GROWTH_20"]
+        self.assertEqual([r.split(":")[1] for r in late["reasons"]], ["EXC6M", "REV4Q"])           # the revenue test window is checked too
+        self.assertEqual(bt5.run_backtest(rows, cfg, FAR)["rules"]["R01_REV_GROWTH_20"]["verdict"], "KEPT")   # no floor given: not checked (library default)
+        r = bt5.build_receipt(rows, cfg, {}, "2099-12-31", "x", FAR, "2024-06-30")
+        self.assertEqual((r["survivor_floor_bucket"], r["verdicts"]["R01_REV_GROWTH_20"]), ("2024-06-30", "UNVALIDATED"))
+
+    def test_r26b_the_real_row_builder_makes_the_r26_probe_cases_unvalidated(self):
+        gate = {"universe_names": 30, "min_span_days": 365, "min_failure_rows": 5}
+        cfg = cfg_small()
+        cfg["protocol"]["failure_gate"] = gate
+        survivors = World()
+        a, _ = survivors.rows(cfg, members=[m for m in survivors.members if not m.get("bt")])                # probe A: nobody ever failed
+        got = bt5.build_receipt(a, cfg, {}, "2026-11-28", "x", LAST)
+        self.assertEqual(got["verdicts"]["R01_REV_GROWTH_20"], "UNVALIDATED")
+        self.assertTrue(got["backtest"]["rules"]["R01_REV_GROWTH_20"]["reasons"][0].startswith("NO_FAILURE_ROWS"))
+        unclassified = World()
+        unclassified.terms = {}                                                                     # probe B: the planted failures ended but no terminal class is known
+        b, counts = unclassified.rows(cfg)
+        self.assertTrue(any(r["tc"] == "UNK" for r in b) and not any(r["tc"] == "FAIL" for r in b))
+        got = bt5.build_receipt(b, cfg, {}, "2026-11-28", "x", LAST)
+        self.assertEqual(got["verdicts"]["R01_REV_GROWTH_20"], "UNVALIDATED")
+        self.assertGreater(got["terminal_coverage"]["EXC6M"]["unclassified_endings"], 0)
+        self.assertNotIn("R01_REV_GROWTH_20", got["kept"])
 
     def test_r26_p2_a_incomplete_terminal_lookups_cap_every_verdict(self):
         rows = synthetic_rows(survivors_only=True)

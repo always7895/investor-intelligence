@@ -1,0 +1,171 @@
+"""v3.5.1-r R26b: the research survivor list: a full-index as deep as the research price history (cached quarter files, fair-access limiter), the backtest-only members only it knows, their
+SEC lookups and PIT records, and the r5 backtest reading all of it. Fixture fetch only, no network."""
+from __future__ import annotations
+
+import gzip
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+import urllib.error
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+import pit_store  # noqa: E402
+import sec_full_index  # noqa: E402
+import serenity_backtest_r5 as bt5  # noqa: E402
+import universe_prices as up  # noqa: E402
+import v345_collect as offslot  # noqa: E402
+from test_v351_serenity_r5 import World, facts_for  # noqa: E402
+
+TODAY = date(2026, 11, 28)
+NOW = datetime(2026, 11, 28, 12, tzinfo=timezone.utc)
+
+
+def index_fetch(filers_by_cik, log):
+    """form.gz of any quarter: every (cik, name, filed) of `filers_by_cik` whose filing day falls in that quarter."""
+    def fetch(url):
+        log.append(url)
+        year, q = int(url.split("full-index/")[1][:4]), int(url.split("QTR")[1][0])
+        lines = ["Form Type   Company Name                          CIK         Date Filed  File Name", "-" * 100]
+        for cik, (name, filed, form) in filers_by_cik.items():
+            d = date.fromisoformat(filed)
+            if d.year == year and (d.month - 1) // 3 + 1 == q:
+                lines.append(f"{form:<12}{name:<38}{cik:<12}{filed}  edgar/data/{cik}/0000000000-26-000001.txt")
+        return gzip.compress("\n".join(lines).encode())
+    return fetch
+
+
+class ResearchUniverseTests(unittest.TestCase):
+    FILERS = {9001: ("Dead Corp", "2022-02-20", "10-K"), 9002: ("Ancient Corp", "2018-05-01", "10-K"), 9003: ("Mid Corp", "2025-03-01", "10-Q"), 9004: ("Blank Check Acquisition Corp", "2022-06-01", "10-Q"),
+              9005: ("Gone 20F Ltd", "2022-04-10", "20-F")}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "V213Runtime"
+        (self.root / "config").mkdir(parents=True)
+        shutil.copy(ROOT / "config" / "public-prices-provider-candidates.json", self.root / "config")
+        members = [{"cik": 1, "filer": "DOMESTIC", "lines": ["AAA"]}]
+        offslot.write_stamped_cache(self.root, "universe_prices", {"universe": {"asof": "2026-11-28", "receipt": {}, "members": members}, "names": {}}, now=NOW - timedelta(hours=1))
+        self.filers = dict(self.FILERS)
+        self.log: list[str] = []
+        self.sec_log: list[str] = []
+        # the collector's own 12-quarter index (it already decided every filer of 2024Q1 on)
+        sec_full_index.refresh(offslot.cache_path(self.root, "universe_prices").parent / "fullindex", TODAY, NOW, index_fetch(self.filers, []))
+        self.limiter_calls = 0
+
+    def sec(self, url):
+        if "full-index" in url:
+            return index_fetch(self.filers, self.sec_log)(url)
+        self.sec_log.append(url)
+        cik = int(url.rsplit("CIK", 1)[1][:10])
+        if "submissions" in url:
+            forms = {9001: [("8-K", "2022-03-01", "1.03"), ("25-NSE", "2022-04-02", "")], 9005: [("25-NSE", "2022-05-01", "")]}.get(cik, [])
+            return json.dumps({"cik": cik, "sic": "6770" if cik == 9004 else "3674", "tickers": ["DEAD"] if cik == 9001 else [],
+                               "filings": {"recent": {"form": [f for f, _, _ in forms], "filingDate": [d for _, d, _ in forms], "items": [i for _, _, i in forms]}}}).encode()
+        if cik == 9005:
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        return json.dumps(facts_for(cik, 0.3, last_end="2021-12-31")).encode()
+
+    def limiter(self):
+        outer = self
+
+        class L:
+            def acquire(self):
+                outer.limiter_calls += 1
+        return L()
+
+    def run_it(self, years=10, **kw):
+        return up.run_research_universe(self.root, NOW, years, sec_fetch=self.sec, limiter=self.limiter(), **kw)
+
+    def test_the_research_index_is_as_deep_as_the_price_history_and_the_collector_keeps_twelve_quarters(self):
+        self.run_it()
+        rdir = up.research_dir(self.root)
+        files = sorted(p.name for p in (rdir / "fullindex").glob("*.json"))
+        self.assertEqual(len(files), 40)                                                            # 10 years x 4 quarters, one request each
+        self.assertEqual(len([u for u in self.sec_log if "full-index" in u]), 40)
+        self.assertEqual(len(list((offslot.cache_path(self.root, "universe_prices").parent / "fullindex").glob("*.json"))), 12)   # the collector's index is untouched
+        self.assertEqual(sec_full_index.coverage_start(rdir / "fullindex", TODAY, 40), date(2017, 1, 1))
+        self.assertEqual(sec_full_index.coverage_start(offslot.cache_path(self.root, "universe_prices").parent / "fullindex", TODAY), date(2024, 1, 1))
+        self.assertIsNone(sec_full_index.coverage_start(rdir / "nothing", TODAY, 40))
+        self.assertEqual(self.limiter_calls, len(self.sec_log))                                      # every SEC request went through the limiter
+        before = len(self.sec_log)
+        self.run_it()
+        self.assertEqual(len([u for u in self.sec_log[before:] if "full-index" in u]), 0)           # quarter files are cached: not asked again
+
+    def test_the_research_only_members_are_the_filers_between_the_floor_and_the_collector_coverage(self):
+        res = self.run_it()
+        state = json.loads((up.research_dir(self.root) / "universe.json").read_text(encoding="utf-8"))
+        ciks = [m["cik"] for m in state["members"]]
+        self.assertEqual(ciks, [9001, 9005])                                                        # 9002 older than 5 years, 9003 is the collector's, 9004 a SPAC by name
+        self.assertEqual((res["status"], res["new_members"], res["looked_up"], res["coverage_start"]), ("OK", 2, 2, "2017-01-01"))
+        dead = state["members"][0]
+        self.assertEqual((dead["bt"], dead["lines"], dead["filer"]), (True, ["DEAD"], "DOMESTIC"))
+        self.assertEqual(state["members"][1]["filer"], "FPI")
+        self.assertEqual(state["look"]["0000009001"]["term"], "BANKRUPTCY")
+        self.assertEqual(state["look"]["0000009001"]["xd"], "2022-04-02")
+        self.assertTrue(pit_store.path(up.research_dir(self.root) / "sec_pit", 9001).is_file())
+        self.assertEqual(pit_store.read(up.research_dir(self.root) / "sec_pit", 9005)["i"], [])    # 404: an empty record, the lookup is final
+
+    def test_it_resumes_and_a_looked_up_member_is_not_asked_again(self):
+        part = self.run_it(max_names=1)
+        self.assertEqual((part["status"], part["looked_up"], part["remaining"]), ("PARTIAL", 1, 1))
+        done = self.run_it()
+        self.assertEqual((done["status"], done["looked_up"]), ("OK", 2))
+        n = len(self.sec_log)
+        self.run_it()
+        self.assertEqual(len([u for u in self.sec_log[n:] if "submissions" in u or "companyfacts" in u]), 0)
+
+    def test_structural_names_are_screened_by_the_sic_the_lookup_finds(self):
+        self.filers[9006] = ("Quiet Holdings Inc", "2022-07-01", "10-K")
+        orig = self.sec
+
+        def with_spac(url):
+            if "submissions/CIK0000009006" in url:
+                self.sec_log.append(url)
+                return json.dumps({"cik": 9006, "sic": "6770", "tickers": [], "filings": {"recent": {"form": [], "filingDate": [], "items": []}}}).encode()
+            return orig(url)
+        self.sec = with_spac
+        self.run_it()
+        state = json.loads((up.research_dir(self.root) / "universe.json").read_text(encoding="utf-8"))
+        self.assertNotIn(9006, [m["cik"] for m in state["members"]])                                # SIC 6770: out, and no companyfacts was fetched for it
+        self.assertFalse(any("companyfacts/CIK0000009006" in u for u in self.sec_log))
+
+    def test_the_backtest_uses_the_research_survivor_list_the_longer_windows_and_the_coverage_floor(self):
+        world = World()
+        root, pit_dir, out = self.root, Path(self.tmp.name) / "sec_pit", Path(self.tmp.name) / "r5.json"
+        coll = offslot.cache_path(root, "universe_prices").parent / "bars"
+        coll.mkdir(parents=True)
+        for t, b in world.bars.items():
+            (coll / f"{t}.json").write_text(json.dumps(b), encoding="utf-8")
+        for rec in world.records.values():
+            pit_store.write(pit_dir, rec)
+        payload = {"universe": {"asof": "2026-11-28", "receipt": {"n_total": 48}, "members": world.members}, "names": world.names, "terms": world.terms, "settle": {"members": 40, "complete": True}}
+        offslot.write_stamped_cache(root, "universe_prices", payload, now=datetime.now(timezone.utc) - timedelta(hours=1))
+        cmd = ["--root", str(root), "--pit-dir", str(pit_dir), "--run-on", "2026-11-28", "--receipt", str(out)]
+        self.assertEqual(bt5.main(cmd), 0)
+        plain = json.loads(out.read_text(encoding="utf-8"))
+        cov = plain["inputs"]["survivor_coverage"]
+        self.assertEqual((cov["source"], cov["windows_used"], cov["floor_bucket"]), ("collector", "collector", "2024-06-30"))   # 12 quarters: from 2024-01-01 + 120 days
+        self.assertEqual(plain["survivor_floor_bucket"], "2024-06-30")
+        self.assertTrue(all(plain["backtest"]["rules"]["R01_REV_GROWTH_20"]["reasons"][0].startswith("WINDOW_BEFORE_SURVIVOR_COVERAGE") for _ in [0]))   # the collector windows start 2023-12-31
+        self.run_it()                                                                               # the research index and members
+        rdir = up.research_dir(root)
+        (rdir / "bars").mkdir(parents=True, exist_ok=True)
+        for t in ("T0", "QQQ", "SOXX"):
+            (rdir / "bars" / f"{t}.json").write_text((coll / f"{t}.json").read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertEqual(bt5.main(cmd), 0)
+        research = json.loads(out.read_text(encoding="utf-8"))
+        cov = research["inputs"]["survivor_coverage"]
+        self.assertEqual((cov["source"], cov["windows_used"], cov["floor_bucket"], cov["research_members_added"]), ("research", "research", "2017-06-30", 2))
+        self.assertEqual(research["protocol"]["windows"]["EXC6M"]["fit"], ["2022-03-31", "2024-03-31"])
+        self.assertFalse(any(r.startswith("WINDOW_BEFORE_SURVIVOR_COVERAGE") for v in research["backtest"]["rules"].values() for r in v.get("reasons", [])))
+
+
+if __name__ == "__main__":
+    unittest.main()

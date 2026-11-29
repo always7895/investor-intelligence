@@ -73,10 +73,23 @@ def _fetched_at(path: Path) -> datetime:
         return datetime.min.replace(tzinfo=timezone.utc)
 
 
-def load_cached(cache_dir: Path, today: date) -> dict[int, dict[str, str]]:
-    """{cik: {"lf", "form", "name"}} from the quarter files on disk (no request), latest filing of each CIK over the 12 quarters."""
+def coverage_start(cache_dir: Path, today: date, n: int = QUARTERS) -> date | None:
+    """First day of the oldest quarter of the unbroken run of cached quarter files that ends at the running quarter (None when even that one is missing): from this day on, every filer of
+    a periodic report is in the index. A gap in the middle cuts the coverage there."""
+    start = None
+    for year, q in quarters(today, n):
+        try:
+            json.loads((cache_dir / f"{year}Q{q}.json").read_text(encoding="utf-8"))["filers"]
+        except (OSError, ValueError, KeyError, TypeError):
+            break
+        start = date(year, 3 * q - 2, 1)
+    return start
+
+
+def load_cached(cache_dir: Path, today: date, n: int = QUARTERS) -> dict[int, dict[str, str]]:
+    """{cik: {"lf", "form", "name"}} from the quarter files on disk (no request), latest filing of each CIK over the `n` quarters (12 for the collector, more for the research run)."""
     out: dict[int, dict[str, str]] = {}
-    for year, q in reversed(quarters(today)):   # oldest first, so a later quarter overwrites
+    for year, q in reversed(quarters(today, n)):   # oldest first, so a later quarter overwrites
         try:
             doc = json.loads((cache_dir / f"{year}Q{q}.json").read_text(encoding="utf-8"))
             filers = [(int(cik), {"lf": lf, "form": form, "name": name}) for cik, (lf, form, name) in doc["filers"].items()]
@@ -86,11 +99,11 @@ def load_cached(cache_dir: Path, today: date) -> dict[int, dict[str, str]]:
     return out
 
 
-def refresh(cache_dir: Path, today: date, now: datetime, fetch: Callable[[str], bytes]) -> dict[str, Any]:
+def refresh(cache_dir: Path, today: date, now: datetime, fetch: Callable[[str], bytes], n: int = QUARTERS) -> dict[str, Any]:
     """Fetch the quarters that are missing (and the running one once a day); a failed quarter is skipped, the others still count. Returns {"fetched", "failed", "cached"}.
     `fetch` is the caller's rate-limited, SEC-locked GET; sec_lock.SecLockBusy is not caught here."""
     fetched = failed = 0
-    for year, q in quarters(today):
+    for year, q in quarters(today, n):
         target = cache_dir / f"{year}Q{q}.json"
         if target.is_file():
             at = _fetched_at(target)
@@ -105,4 +118,4 @@ def refresh(cache_dir: Path, today: date, now: datetime, fetch: Callable[[str], 
             continue
         _atomic_json(target, {"fetched": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "filers": {str(c): v for c, v in sorted(filers.items())}})
         fetched += 1
-    return {"fetched": fetched, "failed": failed, "cached": sum((cache_dir / f"{y}Q{q}.json").is_file() for y, q in quarters(today))}
+    return {"fetched": fetched, "failed": failed, "cached": sum((cache_dir / f"{y}Q{q}.json").is_file() for y, q in quarters(today, n))}

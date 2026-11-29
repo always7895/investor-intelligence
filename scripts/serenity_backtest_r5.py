@@ -224,7 +224,8 @@ def _signed(period: dict[str, Any], expect: str) -> bool:
     return period["mean_spread"] is not None and period["mean_spread"] * (1 if expect == "higher" else -1) > 0
 
 
-def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str, *, settle_complete: bool = True, unplaced_endings: int = 0, run_on: str | None = None) -> dict[str, Any]:
+def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: str, *, settle_complete: bool = True, unplaced_endings: int = 0, run_on: str | None = None,
+                 survivor_floor: str | None = None) -> dict[str, Any]:
     """{"rules": {id: verdict block}, "extra_lines": {...}, "counts", "capture", "rows"}. Deterministic."""
     proto = cfg["protocol"]
     cuts = capture_cuts(rows, cfg)
@@ -247,7 +248,7 @@ def run_backtest(rows: list[dict[str, Any]], cfg: dict[str, Any], last_price: st
     for rid, res in results.items():
         for o in OUTCOMES:
             res["outcomes"][o]["q"] = None if (rid, o) not in qvalues else round(qvalues[(rid, o)], 6)
-        res["verdict"], res["reasons"] = decide(res, proto, coverage)
+        res["verdict"], res["reasons"] = decide(res, proto, coverage, survivor_floor)
     blocks = {}
     for r in cfg["rules"]:
         if r["id"] in results:
@@ -292,11 +293,16 @@ def terminal_coverage(rows: list[dict[str, Any]], cfg: dict[str, Any], last_pric
     return out
 
 
-def decide(res: dict[str, Any], proto: dict[str, Any], coverage: dict[str, Any]) -> tuple[str, list[str]]:
-    """UNVALIDATED (data, survivor coverage) -> DROPPED (sign, FDR, confirmation) -> KEPT, with every reason named."""
+def decide(res: dict[str, Any], proto: dict[str, Any], coverage: dict[str, Any], survivor_floor: str | None = None) -> tuple[str, list[str]]:
+    """UNVALIDATED (data, survivor list, survivor coverage) -> DROPPED (sign, FDR, confirmation) -> KEPT, with every reason named. `survivor_floor` = the first quarter bucket whose failed names
+    the full-index covers (None = not checked): a window the verdict reads (the price outcome's fit, the revenue outcome's test) that starts before it is UNVALIDATED."""
     expect, prim, conf = res["expect"], proto["primary_price_outcome"], proto["confirm_price_outcome"]
     if res["rows_pass"] == 0 or res["rows_fail"] == 0:
         return "UNVALIDATED", ["NO_INPUT" if res["rows_pass"] + res["rows_fail"] == 0 else "ONE_SIDED_GROUPS"]
+    if survivor_floor is not None:
+        early = [f"WINDOW_BEFORE_SURVIVOR_COVERAGE:{o}:{start}<{survivor_floor}" for o, start in ((prim, proto["windows"][prim]["fit"][0]), ("REV4Q", proto["windows"]["REV4Q"]["test"][0])) if start < survivor_floor]
+        if early:
+            return "UNVALIDATED", early
     if not coverage[prim]["settle_complete"]:   # terminal lookups of the universe job still pending: failures may sit unclassified
         return "UNVALIDATED", ["TERMINAL_LOOKUPS_INCOMPLETE"]
     if not coverage[prim]["ok"]:   # PRIMARY would silently equal SENSITIVITY: the survivorship guard is not measured, so no price verdict stands
@@ -325,13 +331,13 @@ def risk_flags(back: dict[str, Any], cfg: dict[str, Any]) -> dict[str, str]:
     return {rid: ("FAIL" if b["expect"] == "higher" else "PASS") for rid, b in back["rules"].items() if b["verdict"] == "DROPPED"}
 
 
-def build_receipt(rows: list[dict[str, Any]], cfg: dict[str, Any], meta: dict[str, Any], run_on: str, config_sha: str, last_price: str) -> dict[str, Any]:
+def build_receipt(rows: list[dict[str, Any]], cfg: dict[str, Any], meta: dict[str, Any], run_on: str, config_sha: str, last_price: str, survivor_floor: str | None = None) -> dict[str, Any]:
     back = run_backtest(rows, cfg, last_price, settle_complete=bool(meta.get("settle", {}).get("complete", True)),
-                        unplaced_endings=int(meta.get("build_counts", {}).get("terminal_candidates_unplaced", 0)), run_on=run_on)
+                        unplaced_endings=int(meta.get("build_counts", {}).get("terminal_candidates_unplaced", 0)), run_on=run_on, survivor_floor=survivor_floor)
     every = {**back["rules"], **back["extra_lines"]}
     ids = lambda name: sorted(rid for rid, v in every.items() if v["verdict"] == name)  # noqa: E731
     return {
-        "schema": "serenity-r5-receipt-v1", "ruleset_version": cfg["ruleset_version"], "config_sha256": config_sha, "run_on": run_on, "last_price_date": last_price, "rows": len(rows), "rows_sha256": rows5.rows_sha256(rows),
+        "schema": "serenity-r5-receipt-v1", "ruleset_version": cfg["ruleset_version"], "config_sha256": config_sha, "run_on": run_on, "last_price_date": last_price, "survivor_floor_bucket": survivor_floor, "rows": len(rows), "rows_sha256": rows5.rows_sha256(rows),
         "builder": "scripts/serenity_rows_r5.py + scripts/serenity_backtest_r5.py (offline; reads the compact PIT store, the universe_prices state and the cached bars)",
         "inputs": meta,
         "survivorship": {"rows_backtest_only": sum(r["bt"] for r in rows), "rows_terminal_fail": sum(r.get("tc") == "FAIL" for r in rows), "rows_terminal_excluded_class": sum(r.get("tc") == "EXCL" for r in rows),
@@ -366,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--receipt", type=Path, default=RECEIPT)
     args = parser.parse_args(argv)
     import pit_store
+    import sec_full_index
     import universe_prices as up
     import v345_collect as offslot
     run_on = date.fromisoformat(args.run_on)
@@ -404,21 +411,44 @@ def main(argv: list[str] | None = None) -> int:
             cache[ticker] = rows5.Series(bars) if bars else None
         return cache[ticker]
 
-    members = payload["universe"]["members"]
-    rows, counts = rows5.build_rows(members, lambda cik: pit_store.read(args.pit_dir, cik),
-                                    {"cfg": cfg, "today": run_on, "get_series": get_series, "names": payload.get("names", {}), "terms": payload.get("terms", {}), "sic": sic, "events": events})
+    members, names, terms = list(payload["universe"]["members"]), dict(payload.get("names", {})), dict(payload.get("terms", {}))
+    rdir = up.research_dir(args.root)
+    research_universe = None
+    if use_research:   # the research survivor list (full-index of --research-years x 4 quarters): more backtest members with their lookups, PIT records and price lines
+        try:
+            research_universe = json.loads((rdir / "universe.json").read_text(encoding="utf-8"))
+            members += research_universe["members"]
+            terms.update({k: {"term": e["term"], "xd": e.get("xd"), "tu": e.get("tu")} for k, e in research_universe["look"].items() if e.get("term")})
+        except (OSError, ValueError, KeyError):
+            research_universe = None
+        try:   # the research price state: last bar of the research-only lines (an ended series without a reason is a terminal candidate)
+            names.update({t: s for t, s in json.loads((rdir / "state.json").read_text(encoding="utf-8")).get("names", {}).items() if t not in names and s.get("last")})
+        except (OSError, ValueError):
+            pass
+    # the failed names of a window are only all in the sample from the first bucket the full-index covers (a periodic filer is in it from its oldest quarter on, one filing cadence later = survivor_lag_days)
+    covered = date.fromisoformat(research_universe["coverage_start"]) if research_universe else sec_full_index.coverage_start(offslot.cache_path(args.root, "universe_prices").parent / "fullindex", run_on)
+    survivor_floor = rows5.quarter_end(covered + timedelta(days=cfg["protocol"]["survivor_lag_days"])).isoformat() if covered else "9999-12-31"
+    if research_universe:   # research bars + research survivors: the longer fit windows are allowed (they start at the first bucket the compact facts give features for)
+        cfg["protocol"]["windows"] = cfg["protocol"]["windows_research"]
+
+    def read_record(cik: int) -> dict[str, Any] | None:
+        return pit_store.read(args.pit_dir, cik) or (pit_store.read(rdir / "sec_pit", cik) if research_universe else None)
+
+    rows, counts = rows5.build_rows(members, read_record, {"cfg": cfg, "today": run_on, "get_series": get_series, "names": names, "terms": terms, "sic": sic, "events": events})
     if args.rows_out:
         with args.rows_out.open("wb") as out, gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as gz:
             gz.write(json.dumps(rows, separators=(",", ":"), sort_keys=True).encode("utf-8"))
     meta = {"members": len(members), "universe_asof": payload["universe"]["asof"], "universe_receipt": payload["universe"]["receipt"], "build_counts": counts, "events_file": bool(events),
             "benchmarks_present": {t: get_series(t) is not None for t in ("QQQ", "SOXX")}, "bars_source": {"research_dir_present": use_research, **{k: sum(v == k for v in source.values()) for k in ("research", "collector")}},
+            "survivor_coverage": {"source": "research" if research_universe else "collector", "index_coverage_start": covered.isoformat() if covered else None, "lag_days": cfg["protocol"]["survivor_lag_days"], "floor_bucket": survivor_floor,
+                                  "windows_used": "research" if research_universe else "collector", "research_members_added": len(research_universe["members"]) if research_universe else 0},
             "settle": {**{k: payload.get("settle", {}).get(k) for k in ("members", "buckets", "with_2y_or_reason_pct")}, "complete": bool(payload.get("settle", {}).get("complete"))}}   # a missing flag = incomplete
     research_ends = [s.days[-1] for t, s in cache.items() if s is not None and source.get(t) == "research"]
     last_price = max(research_ends or [s.days[-1] for s in cache.values() if s is not None], default=0)   # with research bars: their snapshot date, not a later collector bar   # the last price date of the run: no horizon beyond it is read
     if not last_price:
         print(json.dumps({"status": "NO_PRICES"}))
         return 1
-    receipt = build_receipt(rows, cfg, meta, args.run_on, rows5.config_sha256(), rows5.up.int_day(last_price).isoformat())
+    receipt = build_receipt(rows, cfg, meta, args.run_on, rows5.config_sha256(), rows5.up.int_day(last_price).isoformat(), survivor_floor)
     write_json(args.receipt, receipt)
     print(json.dumps({"status": "OK", "rows": len(rows), "counts": receipt["counts"], "kept": receipt["kept"], "dropped": receipt["dropped"], "unvalidated": receipt["unvalidated"]}, sort_keys=True))
     return 0

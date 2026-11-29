@@ -334,9 +334,117 @@ def research_backfill(runtime: Path, today: date, years: int, tickers: Iterable[
             "ok": sum(names.get(t, {}).get("s") == "OK" for t in wanted), "no_data": sum(names.get(t, {}).get("s") == "NO_YAHOO_DATA" for t in wanted)}
 
 
+RESEARCH_FILED_YEARS = 5   # research-only backtest members must have filed a periodic report in the last 5 years: the compact facts (pit_store.WINDOW_YEARS = 6) give no features before that
+
+
+def research_dir(runtime: Path) -> Path:
+    return Path(runtime) / "data" / "cache" / RESEARCH_SUBDIR
+
+
+def research_new_members(historical: dict[int, dict[str, str]], covered_before: str | None, floor_filed: str, existing: set[int], sic: dict[int, str | None]) -> list[dict[str, Any]]:
+    """Backtest-only members only the research index knows: filers whose last periodic report is on or after `floor_filed` but BEFORE `covered_before` (the start of the collector's 12-quarter
+    index, which already decided everything newer), not already members, not SPAC / fund / trust by SIC or name. Price line unknown until the submissions lookup names a ticker."""
+    out = []
+    for cik, h in sorted(historical.items()):
+        if cik in existing or h["lf"] < floor_filed or (covered_before and h["lf"] >= covered_before) or pit.structural_bucket(h.get("name") or "", sic.get(cik)):
+            continue
+        out.append({"cik": cik, "filer": "FPI" if h.get("form") in pit.FPI_FORMS else "DOMESTIC", "lines": [], "bt": True, "lf": h["lf"], "name": h.get("name") or ""})
+    return out
+
+
+def run_research_universe(root: Path, now: datetime, years: int, *, sec_fetch: Callable[[str], bytes] | None = None, limiter: Any = None, max_names: int | None = None,
+                          max_seconds: float | None = None, clock_fn: Callable[[], float] = time.monotonic) -> dict[str, Any]:
+    """Research stage 1, SEC only: the full-index for `years` x 4 quarters (about 40 requests for 10 years, cached; the collector keeps 12), the research-only backtest members it adds,
+    and for each of them one submissions request (terminal reason, delisting day, ticker) and one companyfacts request (compact PIT record into <research dir>/sec_pit), through the same
+    fair-access lock and rate limiter as the collector. State: <research dir>/universe.json (resumable at max_names / max_seconds; a looked-up member is not asked again)."""
+    import pit_store
+    import sec_full_index
+    import v345_collect as offslot
+    runtime, today = Path(root).resolve(), now.date()
+    rdir = research_dir(runtime)
+    rate = limiter or offslot.SecRateLimiter()
+    sec = sec_fetch
+
+    def locked(url: str) -> bytes:
+        nonlocal sec
+        sec = sec or offslot.sec_http_fetcher()
+        rate.acquire()
+        with offslot.sec_lock.sec_fair_access(runtime, wait_seconds=offslot.SEC_LOCK_WAIT_SECONDS):
+            return sec(url)
+
+    n = 4 * years
+    doc = offslot.load_fresh_cache(runtime, "universe_prices", now, ignore_age=True)
+    payload = (doc or {}).get("payload") or {}
+    existing = {m["cik"] for m in ((payload.get("universe") or {}).get("members") or [])}
+    sec_doc = offslot.load_fresh_cache(runtime, "sec_universe", now, ignore_age=True)
+    sic = {int(k): r.get("s") for k, r in (((sec_doc or {}).get("payload") or {}).get("records") or {}).items()}
+    try:
+        index_run = sec_full_index.refresh(rdir / "fullindex", today, now, locked, n)
+    except offslot.sec_lock.SecLockBusy:
+        return {"status": "SKIPPED_SEC_BUSY", "stage": "full_index"}
+    coverage = sec_full_index.coverage_start(rdir / "fullindex", today, n)
+    collector_start = sec_full_index.coverage_start(offslot.cache_path(runtime, "universe_prices").parent / "fullindex", today)
+    if coverage is None:
+        return {"status": "NO_INDEX", "index": index_run}
+    state_path = rdir / "universe.json"
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    if state.get("years") != years:
+        state = {"years": years, "look": {}}
+    look = state["look"]
+    floor_filed = listing_lineage.request_start(today, RESEARCH_FILED_YEARS).isoformat()
+    new = research_new_members(sec_full_index.load_cached(rdir / "fullindex", today, n), collector_start.isoformat() if collector_start else None, floor_filed, existing, sic)
+    started, asked, busy = clock_fn(), 0, False
+    for m in new:
+        key = f"{m['cik']:010d}"
+        if look.get(key, {}).get("done"):
+            continue
+        if (max_names is not None and asked >= max_names) or (max_seconds is not None and clock_fn() - started >= max_seconds):
+            break
+        entry = look.setdefault(key, {})
+        try:
+            if "term" not in entry:
+                sub = json.loads(locked(offslot.SEC_SUBMISSIONS_URL.format(cik=m["cik"])).decode("utf-8"))
+                recent = (sub.get("filings") or {}).get("recent") or {}
+                sic_now = str(sub.get("sic") or "") or None
+                entry.update(term=terminal_reason(recent, date.fromisoformat(m["lf"]), today, sic_now), xd=delisting_day(recent), tu=today.isoformat(),
+                             tk=[str(t).upper() for t in (sub.get("tickers") or []) if isinstance(t, str)][:1], sic=sic_now)
+            if not pit_store.path(rdir / "sec_pit", m["cik"]).is_file() and entry.get("sic") not in pit.SPAC_SIC and entry.get("sic") not in pit.FUND_SIC | pit.TRUST_SIC:
+                try:
+                    facts = json.loads(locked(offslot.SEC_COMPANYFACTS_URL.format(cik=m["cik"])).decode("utf-8"))
+                    pit_store.write(rdir / "sec_pit", pit_store.record(facts, m["cik"], today))
+                except urllib.error.HTTPError as err:
+                    if err.code != 404:
+                        raise
+                    pit_store.write(rdir / "sec_pit", {"v": pit_store.VERSION, "cik": m["cik"], "at": today.isoformat(), "m": None, "i": [], "r": {}, "c": None, "facts": {}})   # no XBRL facts: an empty record
+            entry["done"] = True
+        except offslot.sec_lock.SecLockBusy:
+            busy = True
+            break
+        except (OSError, ValueError, TypeError, KeyError, UnicodeError, urllib.error.URLError):
+            entry["f"] = entry.get("f", 0) + 1   # transient: asked again next run
+        asked += 1
+    members = []
+    for m in new:
+        e = look.get(f"{m['cik']:010d}") or {}
+        if e.get("sic") in pit.SPAC_SIC or e.get("sic") in pit.FUND_SIC | pit.TRUST_SIC:
+            continue   # structural by the SIC the lookup found
+        members.append({**m, "lines": e.get("tk") or []})
+    doc_out = {"asof": today.isoformat(), "years": years, "quarters": n, "coverage_start": coverage.isoformat(), "collector_coverage_start": collector_start.isoformat() if collector_start else None,
+               "floor_filed": floor_filed, "members": members, "look": look}
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    t05.write_cache_atomic(state_path, doc_out)
+    done = sum(bool(look.get(f"{m['cik']:010d}", {}).get("done")) for m in new)
+    return {"status": "SKIPPED_SEC_BUSY" if busy else ("OK" if done == len(new) else "PARTIAL"), "index": index_run, "coverage_start": coverage.isoformat(), "new_members": len(new), "looked_up": done,
+            "remaining": len(new) - done, "requests_this_run": asked}
+
+
 def run_research(root: Path, now: datetime, years: int, *, fetch_fn: t05.FetchFn | None = None, min_interval: float = 0.6, max_names: int | None = None, max_seconds: float | None = None,
-                 sleep_fn: Callable[[float], None] = time.sleep) -> dict[str, Any]:
-    """The research backfill for the lines of the current universe_prices state (every member line, backtest-only ones included, plus the benchmarks), behind the same price rights gate."""
+                 sleep_fn: Callable[[float], None] = time.sleep, universe: bool = False, sec_fetch: Callable[[str], bytes] | None = None, sec_limiter: Any = None) -> dict[str, Any]:
+    """The research run: (with `universe`) stage 1 the research-only backtest members and their SEC lookups over a full-index of `years` x 4 quarters, then the price backfill for the lines of the
+    current universe_prices state (every member line, backtest-only ones included), the research-only members' tickers and the benchmarks, behind the same price rights gate."""
     import v345_collect as offslot
     runtime = Path(root).resolve()
     if not t05.price_gate.price_provider_admitted(t05.PROVIDER_ID, runtime, today=now.date()):
@@ -345,9 +453,17 @@ def run_research(root: Path, now: datetime, years: int, *, fetch_fn: t05.FetchFn
     members = (((doc or {}).get("payload") or {}).get("universe") or {}).get("members")
     if not members:
         return {"status": "NO_UNIVERSE_STATE"}
+    stage1: dict[str, Any] | None = None
+    if universe:
+        stage1 = run_research_universe(runtime, now, years, sec_fetch=sec_fetch, limiter=sec_limiter, max_names=max_names, max_seconds=max_seconds)
+        try:
+            members = members + json.loads((research_dir(runtime) / "universe.json").read_text(encoding="utf-8"))["members"]
+        except (OSError, ValueError, KeyError):
+            pass
     tickers = [t for m in members for t in m["lines"]] + list(RESEARCH_BENCHMARKS)
-    return research_backfill(runtime, now.date(), years, tickers, fetch_fn=fetch_fn or t05.default_http_fetch, limiter=t05.RateLimiter(min_interval, sleep_fn=sleep_fn), sleep_fn=sleep_fn,
-                             max_names=max_names, max_seconds=max_seconds)
+    res = research_backfill(runtime, now.date(), years, tickers, fetch_fn=fetch_fn or t05.default_http_fetch, limiter=t05.RateLimiter(min_interval, sleep_fn=sleep_fn), sleep_fn=sleep_fn,
+                            max_names=max_names, max_seconds=max_seconds)
+    return {**res, "universe_stage": stage1} if stage1 is not None else res
 
 
 def week_slot(ticker: str) -> int:
@@ -472,10 +588,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache-dir", type=Path, default=None, help="companyfacts cache dir (read only here); default <runtime parent>/Cache/sec_companyfacts")
     parser.add_argument("--lines-dir", type=Path, default=None, help="where company_tickers_exchange.json is read and refreshed; default: the cache dir")
     parser.add_argument("--pit-dir", type=Path, default=None, help="the PIT store (written by the catch-up); default <cache dir>/../sec_pit")
+    parser.add_argument("--research-skip-universe", action="store_true", help="research mode: price backfill only, without the research full-index / backtest members / SEC lookups")
     parser.add_argument("--research-years", type=int, default=None, help="research mode: fetch up to this many years (4-15) of daily history per line into data/cache/universe_prices_research (never read by the collector); --limit / --max-seconds bound a run")
     args = parser.parse_args(argv)
     if args.research_years is not None:
-        res = run_research(args.root, datetime.now(timezone.utc), args.research_years, min_interval=args.min_interval, max_names=args.limit, max_seconds=args.max_seconds)
+        res = run_research(args.root, datetime.now(timezone.utc), args.research_years, min_interval=args.min_interval, max_names=args.limit, max_seconds=args.max_seconds, universe=not args.research_skip_universe)
         print(json.dumps(res, sort_keys=True, separators=(",", ":")))
         return 0 if res.get("status") in ("OK", "PARTIAL") else 1
     import v345_collect as offslot
