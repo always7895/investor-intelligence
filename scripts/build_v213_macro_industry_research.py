@@ -399,7 +399,7 @@ def validate_overview_rows(qualified: list[dict]) -> None:
 
 def build_macro_overview_output(qualified: list[dict], disqualified: list[dict], is_synthetic=False,
                                 deep_analyses: dict | None = None, rotation: dict | None = None, *,
-                                generated_at: str | None = None) -> dict:
+                                generated_at: str | None = None, rotation_history: dict | None = None) -> dict:
     # generated_at None keeps the wall clock (this script's own CLI); the sealed publisher passes its governed
     # GENERATED_AT so a golden rerun builds identical bytes.
     stamp = generated_at if generated_at is not None else datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -452,6 +452,8 @@ def build_macro_overview_output(qualified: list[dict], disqualified: list[dict],
     knowledge = validated_phase_knowledge_withheld(rotation)
     if knowledge is not None:
         report["phase_knowledge_withheld"] = knowledge
+    if rotation_history is not None:   # v3.5.2: last TOP5 change (scripts/macro_top5_history.py); absent = byte-identical to older seals
+        report["rotation_history"] = rotation_history
 
     return report
 

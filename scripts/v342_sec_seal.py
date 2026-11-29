@@ -123,8 +123,11 @@ def macro_body(now_stamp):
         if rotation is None:return None
         scoped={k:v for k,v in rotation.items() if k!="company_ranking"}
         qualified,disqualified=builder.evaluate_candidates(candidates)
+        import macro_top5_history   # v3.5.2: the last TOP5 change rides in this blob; update() never raises
+        history=macro_top5_history.update(SCRATCH/"data/v342-macro/top5_history.json",
+            [{"id":c["industry_id"],"name":c["industry_name"]} for c in qualified[:5]],scoped.get("industries") or [],now_stamp[:10])
         for analyses in (deep,{}):
-            doc=builder.build_macro_overview_output(qualified,disqualified,deep_analyses=analyses,rotation=scoped,generated_at=now_stamp)
+            doc=builder.build_macro_overview_output(qualified,disqualified,deep_analyses=analyses,rotation=scoped,generated_at=now_stamp,rotation_history=history)
             body=jd(doc)
             if len(body.encode("utf-8"))<=MACRO_BODY_MAX_BYTES:return body
         return None

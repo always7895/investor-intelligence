@@ -14,6 +14,7 @@ import { validateMacroDeepAnalysis, validateMacroIndustryCard } from "./market-p
 import { pinPublicSnapshot } from "./public-snapshot";
 import { LINE_THEME as T, chip, detailsButton, disclosureLine, divider, footnote, footerStyle, headerStyle, menuAction, menuBox,
   menuText, railTitle, sectionHead, shortAltText, uiBox, uiText } from "./line-theme";
+import { formatVisibleMoment } from "./line-formatters";
 import { v213PublicLineAnswer } from "./rich-menu";
 import { loadSealedTop20ViewModel, rotationIndustryLines, type V345Rotation } from "./v345-view-models";
 import type { V342GrowthReport } from "./v342-sec-growth";
@@ -114,6 +115,31 @@ function appendLines(messages: LineOutboundMessage[], lines: string[], isText: b
   }
   assertLineMessages(cloned);
   return cloned;
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const nonEmpty = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
+const triples = (v: unknown): v is Array<[string, string, string]> => Array.isArray(v) && v.length <= 5
+  && v.every(e => Array.isArray(e) && e.length === 3 && nonEmpty(e[0], 60) && nonEmpty(e[1], 40) && nonEmpty(e[2], 60));
+const moves = (v: unknown): v is Array<[string, string, number, number]> => Array.isArray(v) && v.length <= 5
+  && v.every(e => Array.isArray(e) && e.length === 4 && nonEmpty(e[0], 60) && nonEmpty(e[1], 40) && Number.isSafeInteger(e[2]) && Number.isSafeInteger(e[3]));
+
+/** v3.5.2 (T3 M1): the lines under the Top5: the last TOP5 change with its driving BLS PPI / XBRL figure move, and when the seal last recomputed.
+ * `rotation_history` is read by named fields; a missing or malformed block (older seals) only drops the change lines, never the answer. */
+export function rotationHistoryLines(doc: Record<string, unknown> | null, generatedAt: string): string[] {
+  const lines = ["TOP5 輪動紀錄"];
+  const h = doc?.rotation_history as { v?: unknown; since?: unknown; events?: unknown } | null | undefined;
+  if (h && h.v === 1 && typeof h.since === "string" && DAY.test(h.since) && Array.isArray(h.events)) {
+    const e = h.events[0] as { d?: unknown; in?: unknown; out?: unknown; mv?: unknown } | undefined;
+    if (!e) lines.push(`自 ${h.since} 起 TOP5 無異動`);
+    else if (typeof e.d === "string" && DAY.test(e.d) && triples(e.in) && triples(e.out) && (e.mv === undefined || moves(e.mv))) {
+      lines.push(`最近一次輪動：${e.d}`,
+        ...e.in.map(([, name, why]) => `移入 ${name}：${why}`), ...e.out.map(([, name, why]) => `移出 ${name}：${why}`),
+        ...(e.mv ?? []).map(([, name, from, to]) => `名次變動 ${name}：#${from}→#${to}`));
+    }
+  }
+  lines.push(`上次重算：${formatVisibleMoment(generatedAt)}（每次封存重算；TOP5 沒變就不列新輪動）`);
+  return lines;
 }
 
 function buildDistributionMessages(report: V342GrowthReport, isText: boolean): LineOutboundMessage[] {
@@ -244,12 +270,12 @@ export async function v342MacroLineAnswer(
   if (state.overview.industries.length === 0) {
     return buildV342MacroUnavailableMessages("NOT_QUALIFIED", state.overview.generated_at, isText, `合格產業 ${state.overview.qualified_count}/5`);
   }
-  const overview = appendLines(appendRotationBasis(
+  const overview = appendLines(appendLines(appendRotationBasis(
     isText ? buildMacroTop5OverviewText(state.overview) : buildMacroTop5OverviewFlex(state.overview),
     basisAsOf,
     state.overview.generated_at,
     isText,
-  ), rotationIndustryLines(rot, state.overview.industries), isText);
+  ), rotationHistoryLines(doc, state.overview.generated_at), isText), rotationIndustryLines(rot, state.overview.industries), isText);
   if (kind.kind !== "explosion") return overview;
   const combined = [{ type: "text", text: EXPLOSION_NOTE } as LineOutboundMessage, ...overview];
   assertLineMessages(combined);

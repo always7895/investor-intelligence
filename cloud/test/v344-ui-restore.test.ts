@@ -200,6 +200,33 @@ describe("V3.4.4 Macro industry product (present -> Flex; absent/stale -> honest
     expect(flat(spec)).toContain("宏觀數據要求");
   });
 
+  it("v3.5.2 M1: the Top5 shows the last rotation with its driving figure and the last recompute time; seals without history only lack the change lines", async () => {
+    const w = await world();
+    const body = (history?: unknown) => {
+      const d = JSON.parse(macroBodyFor(GENERATED, "2026-10-18")) as Doc;
+      if (history !== undefined) d.rotation_history = history;
+      return JSON.stringify(d);
+    };
+    const event = { d: "2026-10-12", in: [["networking", "網通", "BLS PPI 年增 +3.1%→+12.3%"]], out: [["aerospace", "航太", "SEC 營收年增 +9.0%→+1.2%"]] };
+    const ask = async (macroBody: string, cmd: string) => (await w.sec.v342SecLineAnswer(await envWith({ macroBody }), w.core.parseQuery(cmd))) as any[];
+    for (const cmd of ["宏觀產業分析", "宏觀產業分析 文字"]) {
+      const out = await ask(body({ v: 1, since: "2026-10-01", events: [event] }), cmd);
+      assertLineMessages(out);
+      const s = flat(out);
+      expect(out[0].type, cmd).toBe(cmd.endsWith("文字") ? "text" : "flex");
+      for (const part of ["TOP5 輪動紀錄", "最近一次輪動：2026-10-12", "移入 網通：BLS PPI 年增 +3.1%→+12.3%", "移出 航太：SEC 營收年增 +9.0%→+1.2%", "上次重算：10-19 16:00（台北）"]) expect(s, `${cmd} ${part}`).toContain(part);
+    }
+    const mv = flat(await ask(body({ v: 1, since: "2026-10-01", events: [{ d: "2026-10-12", in: [], out: [], mv: [["networking", "網通", 3, 1]] }] }), "宏觀產業分析"));
+    expect(mv).toContain("名次變動 網通：#3→#1");
+    expect(flat(await ask(body({ v: 1, since: "2026-10-01", events: [] }), "宏觀產業分析"))).toContain("自 2026-10-01 起 TOP5 無異動");
+    for (const odd of [undefined, { v: 2 }, { v: 1, since: "2026-10-01", events: [{ d: "bad", in: [], out: [] }] }, { v: 1, since: "x", events: [event] }]) {
+      const s = flat(await ask(body(odd), "宏觀產業分析"));
+      expect(s).toContain("上次重算：10-19 16:00（台北）");
+      expect(s).not.toContain("最近一次輪動");
+      expect(s).not.toContain("無異動");
+    }
+  });
+
   it("answers absent or stale macro with honest 本輪資料未收錄 Flex card (never free-form refusal)", async () => {
     const w = await world();
     const absentEnv = await envWith({ macroBody: null });
