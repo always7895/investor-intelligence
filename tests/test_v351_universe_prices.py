@@ -188,5 +188,58 @@ class SettleTests(unittest.TestCase):
         self.assertEqual(r["buckets"], {"TERMINAL_PENDING": 1})
 
 
+def facts_doc(cik, revenue, filed="2026-11-05"):
+    """Eight quarters of revenue (the r4 screen needs five), the last filed on `filed`; `revenue` = the last four quarters, the four before are 100."""
+    ends = ["2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30"]
+    vals = [100] * 4 + list(revenue)
+    rows = [{"start": (date.fromisoformat(e) - timedelta(days=89)).isoformat(), "end": e, "val": v, "form": "10-Q", "filed": filed if e == ends[-1] else (date.fromisoformat(e) + timedelta(days=35)).isoformat(), "fp": "Q"}
+            for e, v in zip(ends, vals)]
+    return {"cik": cik, "facts": {"us-gaap": {"Revenues": {"units": {"USD": rows}}}}}
+
+
+class ScanAndCandidateTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name) / "ciks"
+        self.dir.mkdir()
+        self.scan_path = Path(self.tmp.name) / "scan.json"
+
+    def put(self, cik, doc):
+        (self.dir / f"CIK{cik:010d}.json").write_text(json.dumps(doc), encoding="utf-8")
+
+    def test_scan_reads_each_file_once_resumes_under_the_cap_and_keeps_evicted_entries(self):
+        for c, rev in ((1, [110, 120, 150, 400]), (2, [90, 90, 90, 90]), (3, [100, 100, 100, 100])):
+            self.put(c, facts_doc(c, rev))
+        ticks = iter(range(0, 1000, 10))
+        part = up.scan_cache(self.dir, self.scan_path, TODAY, max_seconds=15.0, clock_fn=lambda: float(next(ticks)))
+        self.assertEqual((part["scanned"], part["remaining"], part["complete"]), (1, 2, False))        # the cap stopped it
+        done = up.scan_cache(self.dir, self.scan_path, TODAY, max_seconds=None)
+        self.assertEqual((done["scanned"], done["remaining"], done["complete"]), (2, 0, True))         # resumed: only the two missing files
+        self.assertEqual(up.scan_cache(self.dir, self.scan_path, TODAY, max_seconds=None)["scanned"], 0)   # unchanged files are not read again
+        one = done["scan"]["0000000001"]
+        self.assertEqual((one["r"]["R01_REV_GROWTH_20"], one["r"]["R02_REV_ACCEL_10PP"], len(one["i"]) > 0), ("PASS", "PASS", True))
+        self.assertEqual(done["scan"]["0000000002"]["r"]["R01_REV_GROWTH_20"], "FAIL")
+        (self.dir / "CIK0000000002.json").unlink()                                                      # evicted from the companyfacts cache
+        again = up.scan_cache(self.dir, self.scan_path, TODAY, max_seconds=None)
+        self.assertIn("0000000002", again["scan"])                                                      # the scan keeps what it saw
+        self.put(4, {"cik": 4, "facts": {}})
+        self.assertEqual(up.scan_cache(self.dir, self.scan_path, TODAY, max_seconds=None)["scan"]["0000000004"]["i"], [])   # no filings: counted as no companyfacts later
+
+    def test_candidates_are_cohort_then_top200_then_kept_rule_passes_capped_and_never_backtest_only(self):
+        r = lambda r1, r2="UNKNOWN", r4="UNKNOWN", c=0.0: {"r": {"R01_REV_GROWTH_20": r1, "R02_REV_ACCEL_10PP": r2, "R04_RPO_GROWTH_20": r4}, "c": c}  # noqa: E731
+        scan = {f"{c:010d}": e for c, e in {1: r("FAIL"), 2: r("PASS", c=5.0), 3: r("PASS", "PASS", c=1.0), 4: r("PASS", "FAIL"), 5: r("UNKNOWN"), 6: r("FAIL", "PASS", "PASS"),
+                                            7: r("PASS", "PASS", "PASS", 9.0), 8: r("PASS"), 9: r("PASS", "PASS")}.items()}
+        members = [{"cik": c, "filer": "DOMESTIC", "lines": [f"T{c}"]} for c in range(1, 10)] + [{"cik": 50, "filer": "DOMESTIC", "lines": ["OLD"], "bt": True}]
+        scan["0000000050"] = r("PASS", "PASS", "PASS", 99.0)
+        chosen, counts = up.pick_candidates(members, scan, cohort_ciks=[1, 50], top_ciks=[6, 99], cap=1000)
+        self.assertEqual(chosen, [1, 6, 7, 3, 9, 2, 8])       # cohort 1, top200 6, then by passes (3, 2, 2, 1, 1) and capture score
+        self.assertEqual(counts, {"cohort": 1, "top200": 1, "kept_rules": 5, "cap": 1000, "dropped_by_cap": 0})
+        capped, capped_counts = up.pick_candidates(members, scan, cohort_ciks=[1, 50], top_ciks=[6, 99], cap=3)
+        self.assertEqual((capped, capped_counts["dropped_by_cap"]), ([1, 6, 7], 4))                     # the cohort and the top 200 come first
+        self.assertNotIn(5, chosen)                                                                     # UNKNOWN only is not a pass
+        self.assertNotIn(4, chosen)                                                                     # a FAIL is out
+
+
 if __name__ == "__main__":
     unittest.main()

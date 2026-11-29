@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -42,7 +43,7 @@ class CollectorJobTests(unittest.TestCase):
         self.yahoo.append(url)
         symbol = unquote(url.split("/chart/")[1].split("?")[0])
         start, end = (datetime.fromtimestamp(int(parse_qs(urlparse(url).query)[k][0]), timezone.utc).date() for k in ("period1", "period2"))
-        if symbol == "CCC":
+        if symbol in ("CCC", "GONE"):
             raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
         last = date(2026, 6, 1) if symbol == "DDD" else TODAY
         price, volume = (0.5, 10 ** 7) if symbol == "BBB" else (20.0, 100_000)
@@ -53,7 +54,7 @@ class CollectorJobTests(unittest.TestCase):
         if url == offslot.SEC_TICKERS_EXCHANGE_URL:
             return self.EXCHANGE
         cik = int(url.rsplit("CIK", 1)[1].split(".")[0])
-        forms = {3: [("25-NSE", "2026-05-01"), ("DEFM14A", "2026-03-01")], 4: [("15-12G", "2026-06-10")]}.get(cik, [])
+        forms = {3: [("25-NSE", "2026-05-01"), ("DEFM14A", "2026-03-01")], 4: [("15-12G", "2026-06-10")], 9: [("25-NSE", "2026-08-01")]}.get(cik, [])
         return json.dumps({"cik": cik, "filings": {"recent": {"form": [f for f, _ in forms], "filingDate": [d for _, d in forms], "items": [""] * len(forms)}}}).encode()
 
     def job(self, now=NOW, **kw):
@@ -96,13 +97,49 @@ class CollectorJobTests(unittest.TestCase):
         self.assertEqual(self.payload(tomorrow)["settle"]["buckets"]["TERMINAL_MERGER"], 1)
 
     def test_deadline_and_budget_stop_the_run_and_the_gate_blocks_it(self):
+        self.job(max_names=0)   # builds the universe first: a rebuild that does not fit the deadline is its own case (below)
         ticks = iter(range(0, 1000, 10))
         res = self.job(deadline=25.0, clock_fn=lambda: float(next(ticks)))
         self.assertLess(res["processed"], 4)
         self.assertEqual(res["status"], "PARTIAL")
         self.assertEqual(self.job(max_seconds=0.0)["processed"], 0)
+        for f in (self.cache / "ciks").iterdir():
+            os.utime(f, ns=(f.stat().st_atime_ns, f.stat().st_mtime_ns + 10 ** 9))   # the companyfacts files changed: the scan has work to do
+        ticks2 = iter(range(0, 1000, 10))
+        fresh = self.job(now=NOW + timedelta(days=8), deadline=15.0, clock_fn=lambda: float(next(ticks2)))   # weekly rebuild due, the cap stops the scan
+        self.assertEqual(fresh["status"], "PARTIAL")
+        self.assertEqual(self.payload(NOW + timedelta(days=8))["universe"]["asof"], "2026-11-28")   # the previous universe stays in use
         (self.root / "config" / "public-prices-provider-candidates.json").unlink()
         self.assertEqual(self.job()["status"], "SKIPPED_RIGHTS_GATE")
+
+    def add_legacy(self):
+        """CIK 9 filed a 10-Q inside the window but is not on the current ticker list; the companyfacts manifest still knows its ticker."""
+        rows = [{"end": "2026-06-30", "val": 1, "form": "10-Q", "filed": "2026-08-01"}]
+        (self.cache / "ciks" / "CIK0000000009.json").write_text(json.dumps({"cik": 9, "facts": {"us-gaap": {"Revenues": {"units": {"USD": rows}}}}}), encoding="utf-8")
+        offslot.write_stamped_cache(self.root, "sec_companyfacts", {"ciks": {"0000000009": {"tickers": ["GONE"]}}}, now=NOW)
+
+    def test_universe_only_needs_no_price_gate_fetches_nothing_and_leaves_the_cache_dir_alone(self):
+        (self.root / "config" / "public-prices-provider-candidates.json").unlink()
+        lines_dir = Path(self.tmp.name) / "lines"
+        res = self.job(universe_only=True, lines_dir=lines_dir)
+        self.assertEqual((res["status"], res["scanned"], self.yahoo), ("UNIVERSE_OK", 4, []))
+        self.assertGreaterEqual(res["seconds"], 0.0)
+        self.assertEqual(sorted(p.name for p in self.cache.iterdir()), ["ciks"])                      # nothing written into the (read-only) companyfacts cache dir
+        self.assertTrue((lines_dir / "company_tickers_exchange.json").is_file())
+        self.assertEqual(self.payload()["universe"]["receipt"]["n_eligible"], 4)
+        self.assertEqual(self.job(universe_only=True, lines_dir=lines_dir)["scanned"], 0)             # the scan is cumulative: nothing changed, nothing re-read
+
+    def test_backtest_only_members_get_a_last_ticker_a_price_check_and_a_terminal_reason(self):
+        self.add_legacy()
+        self.job()
+        self.job()
+        uni = self.payload()["universe"]
+        self.assertEqual(uni["receipt"]["legacy"]["n_members"], 1)
+        self.assertIn({"cik": 9, "filer": "DOMESTIC", "lines": ["GONE"], "bt": True}, [{k: m[k] for k in ("cik", "filer", "lines", "bt") if k in m} for m in uni["members"]])
+        settle = self.payload()["settle"]
+        self.assertEqual(settle["backtest_only"], {"members": 1, "outcome": {"PRICE_MISSING": 1}, "terminal": {"DELISTED": 1}})
+        self.assertEqual(settle["members"], 4)                                                        # the backtest-only name is not a current member
+        self.assertTrue(settle["complete"])
 
     def test_registered_before_the_resumable_sec_universe_job_and_dispatched(self):
         order = offslot.COLLECTOR_ORDER

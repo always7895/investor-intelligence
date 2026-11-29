@@ -33,6 +33,7 @@ DERIVATIVE_SUFFIX = re.compile(r"[-.](P[A-Z]?|WS[A-Z]?|W[A-Z]?|U|R|RT)$")
 WINDOW_DAYS = 1096                  # the 3-year price window the backtest members must have filed inside
 LEGACY_BUCKETS = ("LEGACY_NO_TICKER", "LEGACY_TICKER_REUSED", "SPAC_SHELL", "FUND", "TRUST", "OUTSIDE_WINDOW")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+CIK_FILE = re.compile(r"CIK\d{10}\.json")
 BUCKETS = ("NOT_US_LISTED", "OTC_EXCLUDED", "NO_COMMON_LINE", "SPAC_SHELL", "FUND", "TRUST", "NO_COMPANYFACTS", "NOT_YET_FILED_AT_ASOF")
 
 

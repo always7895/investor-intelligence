@@ -989,12 +989,13 @@ def collect_sec_universe(
             "max_rps": rate.max_rps}
 
 
-UNIVERSE_PRICES_MAX_NAMES = 400        # lines per hourly run at most (the time budget binds first): the first 3y fill takes about 20 runs, then each line once a day
+UNIVERSE_PRICES_MAX_NAMES = 400        # lines per hourly run at most (the time budget binds first): the first 3y fill takes about 20 runs
 UNIVERSE_PRICES_MAX_SECONDS = 900.0    # own budget inside the 40 min collector deadline; measured about 2.7 s per line, so about 330 lines per run
 UNIVERSE_PRICES_MIN_INTERVAL = 0.6     # seconds between Yahoo requests (the admitted limit is 2 req/s)
 UNIVERSE_PRICES_TERMINAL_PER_RUN = 40  # SEC submissions lookups per run for price series that ended
 UNIVERSE_PRICES_UNIVERSE_DAYS = 7      # the PIT universe is rebuilt weekly from the companyfacts cache
 UNIVERSE_PRICES_SAVE_EVERY = 100
+UNIVERSE_PRICES_CANDIDATE_CAP = 1000    # names refreshed daily; every other eligible line once a week
 
 
 def collect_universe_prices(
@@ -1008,20 +1009,25 @@ def collect_universe_prices(
     max_names: int = UNIVERSE_PRICES_MAX_NAMES,
     min_interval: float = UNIVERSE_PRICES_MIN_INTERVAL,
     max_seconds: float | None = UNIVERSE_PRICES_MAX_SECONDS,
+    rebuild_seconds: float | None = None,
+    candidate_cap: int = UNIVERSE_PRICES_CANDIDATE_CAP,
+    universe_only: bool = False,
     cache_dir: Path | None = None,
+    lines_dir: Path | None = None,
     lock_wait_seconds: float = SEC_LOCK_WAIT_SECONDS,
     deadline: float | None = None,
     clock_fn: Callable[[], float] = time.monotonic,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """T1 U2/U4: resumable 3y daily close+volume backfill of the PIT universe (scripts/universe_pit.py), Yahoo only for prices, SEC only for the
-    ticker list and the terminal reason of ended series. Manifest data/cache/universe_prices/latest.json, bars data/cache/universe_prices/bars/<TICKER>.json.
-    A line is fetched once per UTC day (first run: 3y; later: the days since its last bar), oldest first; a failure keeps the previous bars."""
+    ticker list and the terminal reason of ended series. Manifest data/cache/universe_prices/latest.json, bars data/cache/universe_prices/bars/<TICKER>.json,
+    scan data/cache/universe_prices/scan.json (companyfacts scan, survives the companyfacts eviction). `universe_only` rebuilds the universe and stops (no price fetch,
+    no rights gate); the rebuild stops at `rebuild_seconds` (resumable, the previous universe stays in use meanwhile). `lines_dir` = where the SEC ticker file is
+    read and refreshed (default: the companyfacts cache dir)."""
     import build_t05_prices_fx as t05
-    import universe_pit as pit
     import universe_prices as up
     runtime = Path(root).resolve()
-    if not t05.price_gate.price_provider_admitted(t05.PROVIDER_ID, runtime, today=now.date()):
+    if not universe_only and not t05.price_gate.price_provider_admitted(t05.PROVIDER_ID, runtime, today=now.date()):
         return {"collector": "universe_prices", "status": "SKIPPED_RIGHTS_GATE", "providers": [t05.PROVIDER_ID]}
     rate = limiter or SecRateLimiter(max_rps=max_rps)
     base_dir = Path(cache_dir).resolve() if cache_dir is not None else companyfacts_cache_dir(runtime)
@@ -1037,7 +1043,7 @@ def collect_universe_prices(
             return sec(url)
 
     today, day = now.date(), now.date().isoformat()
-    lines_file = base_dir / "company_tickers_exchange.json"
+    lines_file = (Path(lines_dir).resolve() if lines_dir is not None else base_dir) / "company_tickers_exchange.json"
     try:
         if not lines_file.is_file() or not 0 <= (now - datetime.fromtimestamp(lines_file.stat().st_mtime, timezone.utc)).total_seconds() < 24 * 3600:
             atomic_write_bytes(lines_file, locked_fetch(SEC_TICKERS_EXCHANGE_URL))
@@ -1050,39 +1056,54 @@ def collect_universe_prices(
     state: dict[str, Any] = dict(prev["payload"]) if prev and isinstance(prev.get("payload"), dict) else {}
     names: dict[str, dict[str, Any]] = state.setdefault("names", {})
     uni = state.get("universe")
-    rebuilt = not uni or (today - date.fromisoformat(uni["asof"])).days >= UNIVERSE_PRICES_UNIVERSE_DAYS
-    if rebuilt:
-        lines = pit.parse_exchange_lines(lines_file.read_bytes())
-        sic_doc = load_fresh_cache(runtime, "sec_universe", now, ignore_age=True)
-        sic = {int(k): r.get("s") for k, r in ((sic_doc or {}).get("payload", {}).get("records") or {}).items()}
-        filings = {c: pit.load_filing_index(base_dir / "ciks" / f"CIK{c:010d}.json") for c in {x["cik"] for x in lines}}
-        built = pit.build(today, lines, filings, sic)
-        uni = state["universe"] = {"asof": built["asof"], "receipt": built["receipt"], "members": [{k: m[k] for k in ("cik", "filer", "lines")} for m in built["members"]]}
-    members = uni["members"]
-    tickers = sorted(t for m in members for t in m["lines"])
-    todo = sorted((t for t in tickers if ((names.get(t) or {}).get("u") or "") < day), key=lambda t: ((names.get(t) or {}).get("u") or "", t))
-    bars_dir = cache_path(runtime, "universe_prices").parent / "bars"
+    rebuilt = universe_only or not uni or (today - date.fromisoformat(uni["asof"])).days >= UNIVERSE_PRICES_UNIVERSE_DAYS
     started = clock_fn()
 
     def out_of_time() -> bool:
         return (deadline is not None and clock_fn() >= deadline) or (max_seconds is not None and clock_fn() - started >= max_seconds)
 
     def save() -> None:
-        state["settle"] = {k: v for k, v in up.settle(members, names, today).items() if k != "eligible_rows"}
+        state["settle"] = {k: v for k, v in up.settle(state["universe"]["members"], names, today).items() if k != "eligible_rows"}
         write_stamped_cache(runtime, "universe_prices", state, now=now, max_age_hours=COLLECTOR_SPECS["universe_prices"]["max_age_hours"],
                             source_meta={"provider": t05.PROVIDER_ID, "min_interval": min_interval, "kv": False})
 
+    if rebuilt:
+        import sec_universe_t11a as t11
+        sec_doc = load_fresh_cache(runtime, "sec_universe", now, ignore_age=True)
+        records = ((sec_doc or {}).get("payload", {}).get("records") or {})
+        facts_doc = load_fresh_cache(runtime, "sec_companyfacts", now, ignore_age=True)
+        last_tickers = {int(k): v["tickers"][0] for k, v in ((facts_doc or {}).get("payload", {}).get("ciks") or {}).items() if v.get("tickers")}
+        last_tickers.update({int(k): r["t"] for k, r in records.items() if r.get("t") and int(k) not in last_tickers})
+        try:
+            cohort = t05.load_capturer_symbols(runtime / "config" / "bottleneck-layers-v3.json")
+        except (OSError, ValueError, KeyError, TypeError):
+            cohort = []
+        cap_seconds = rebuild_seconds if rebuild_seconds is not None else up.REBUILD_MAX_SECONDS
+        if deadline is not None:
+            cap_seconds = min(cap_seconds, max(0.0, deadline - clock_fn()))
+        built = up.rebuild(lines_file.read_bytes(), base_dir / "ciks", cache_path(runtime, "universe_prices").parent / "scan.json", today,
+                           sic={int(k): r.get("s") for k, r in records.items()}, last_tickers=last_tickers, names={int(k): r.get("n", "") for k, r in records.items()},
+                           cohort_tickers=cohort, top_ciks=[r["c"] for r in t11.ranked(records)[:up.TOP_N]], cap=candidate_cap, max_seconds=cap_seconds, clock_fn=clock_fn)
+        if built["complete"]:
+            uni = state["universe"] = {k: built[k] for k in ("asof", "receipt", "members")} | {"rebuild_seconds": built["seconds"]}
+        elif not uni:
+            return {"collector": "universe_prices", "status": "PARTIAL_UNIVERSE_SCAN", "scanned": built["scanned"], "remaining": built["remaining"], "seconds": built["seconds"]}
+        else:
+            rebuilt = False   # the cap stopped the scan: keep the previous universe, the next run resumes
+    if universe_only:
+        if not rebuilt:
+            return {"collector": "universe_prices", "status": "PARTIAL_UNIVERSE_SCAN", "scanned": built["scanned"], "remaining": built["remaining"], "seconds": built["seconds"]}
+        save()
+        return {"collector": "universe_prices", "status": "UNIVERSE_OK", "seconds": built["seconds"], "scanned": built["scanned"], "receipt": uni["receipt"]}
+    members = uni["members"]
+    tickers = sorted(t for m in members for t in m["lines"])
+    todo = sorted((t for t in tickers if ((names.get(t) or {}).get("u") or "") < day), key=lambda t: ((names.get(t) or {}).get("u") or "", t))
+    bars_dir = cache_path(runtime, "universe_prices").parent / "bars"
+    started = clock_fn()
+
     def ended_lookups() -> list[tuple[int, str]]:
-        """(cik, one line) of every member whose lines are all ended or unknown to Yahoo and whose terminal reason is missing (NO_TERMINAL_FORM: asked again after 30 days)."""
-        out = []
-        stale_before = (today - timedelta(days=30)).isoformat()
-        for m in members:
-            got = [names[t] for t in m["lines"] if t in names]
-            live = any(s.get("s") == "OK" and (today - date.fromisoformat(s["last"])).days <= up.STALE_DAYS for s in got)
-            known = any(s.get("term") and (s["term"] != "NO_TERMINAL_FORM" or s.get("tu", "") >= stale_before) for s in got)
-            if got and not live and not known and all(s.get("s") in ("OK", "NO_YAHOO_DATA") for s in got):
-                out.append((m["cik"], next(t for t in m["lines"] if t in names)))
-        return out
+        """(cik, one line) of every member whose price ended and whose terminal reason is missing (see universe_prices.needs_terminal)."""
+        return [(m["cik"], next(t for t in m["lines"] if t in names)) for m in members if up.needs_terminal(m, names, today)]
 
     if not todo and not ended_lookups() and not rebuilt:
         return {"collector": "universe_prices", "status": "SKIPPED_FRESH", "lines": len(tickers)}

@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import statistics
 import sys
+import time
 import urllib.error
 import urllib.parse
 from collections import Counter
@@ -25,6 +27,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 import build_t05_prices_fx as t05  # noqa: E402
 import listing_lineage  # noqa: E402
+import universe_pit as pit  # noqa: E402
 
 MIN_PRICE = 1.0                      # USD, last close
 MIN_DOLLAR_VOLUME = 500_000.0        # USD, median of close * volume over the last 60 bars (T1 floor; shown in the footnote)
@@ -39,6 +42,10 @@ DEAL_FORMS = frozenset(("DEFM14A", "PREM14A", "DEFM14C", "S-4", "SC TO-T", "SC 1
 DEAL_ITEMS = frozenset(("2.01", "5.01"))
 DELIST_FORMS = frozenset(("25", "25-NSE", "15-12B", "15-12G", "15-15D"))
 MAX_FAILURES = 3
+SCAN_RULES = ("R01_REV_GROWTH_20", "R02_REV_ACCEL_10PP", "R04_RPO_GROWTH_20")   # the r4 KEPT fundamental rules (config/serenity-r4-receipt-v1.json)
+REBUILD_MAX_SECONDS = 900.0
+TOP_N = 200
+SCAN_SAVE_EVERY = 200
 _TICKER_OK = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
 
 
@@ -158,6 +165,96 @@ def refresh(ticker: str, state: dict[str, Any] | None, bars_dir: Path, fetch_fn:
     return state
 
 
+def scan_entry(facts: dict[str, Any], cik: int, today: date) -> dict[str, Any]:
+    """What the universe needs from one companyfacts file, so the multi-MB file is read once: its filing index (U1), the r4 KEPT rule verdicts and the capture score on the
+    latest filing (candidate set). Entries outlive the file: the companyfacts cache evicts, the scan does not."""
+    index = pit.filing_index(facts)
+    rules, capture = {}, None
+    if index:
+        try:
+            import serenity_rules_r4 as r4
+            verdict = r4.evaluate(r4.features(facts, cik, today.isoformat()))
+            rules, capture = {k: v for k, v in verdict["rules"].items() if k in SCAN_RULES}, verdict["capture_score"]
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            pass   # no revenue basis: the rules stay empty (neutral), the filing index still counts
+    return {"i": [list(x) for x in index], "r": rules, "c": capture}
+
+
+def load_scan(path: Path) -> dict[str, dict[str, Any]]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def scan_cache(ciks_dir: Path, scan_path: Path, today: date, *, max_seconds: float | None, clock_fn: Callable[[], float] = time.monotonic) -> dict[str, Any]:
+    """Bring scan.json up to date with the companyfacts files (a file is read only when its mtime changed), resumable: stops at the wall-clock cap and the next call
+    continues. Returns {"scan", "scanned", "remaining", "complete"}."""
+    scan = load_scan(scan_path)
+    started = clock_fn()
+    files = sorted((e.name, e.stat().st_mtime_ns) for e in os.scandir(ciks_dir) if e.is_file() and pit.CIK_FILE.fullmatch(e.name))
+    todo = [(name, m) for name, m in files if scan.get(name[3:13], {}).get("m") != m]
+    scanned = 0
+    for name, mtime in todo:
+        if max_seconds is not None and clock_fn() - started >= max_seconds:
+            break
+        key = name[3:13]
+        try:
+            scan[key] = {"m": mtime, **scan_entry(json.loads((ciks_dir / name).read_bytes().decode("utf-8")), int(key), today)}
+        except (OSError, ValueError, UnicodeError, AttributeError):
+            scan[key] = {"m": mtime, "i": [], "r": {}, "c": None}   # unreadable file: counted as no companyfacts, not retried until it changes
+        scanned += 1
+        if scanned % SCAN_SAVE_EVERY == 0:
+            t05.write_cache_atomic(scan_path, scan)
+    if scanned:
+        t05.write_cache_atomic(scan_path, scan)
+    return {"scan": scan, "scanned": scanned, "remaining": len(todo) - scanned, "complete": scanned == len(todo)}
+
+
+def pick_candidates(members: list[dict[str, Any]], scan: dict[str, dict[str, Any]], cohort_ciks: Iterable[int], top_ciks: Iterable[int], cap: int) -> tuple[list[int], dict[str, int]]:
+    """The names that get a daily price refresh, in priority order, at most `cap`: the live cohort, the last universe top 200, then names whose r4 KEPT fundamental rules
+    (R01/R02/R04, latest filing) have no FAIL and at least one PASS (UNKNOWN is neutral), best first (passes, capture score, CIK). Backtest-only members are never candidates."""
+    current = {m["cik"] for m in members if not m.get("bt")}
+    picked: dict[int, str] = {}
+    for source, ciks in (("cohort", sorted(set(cohort_ciks))), ("top200", list(top_ciks))):
+        for c in ciks:
+            if c in current:
+                picked.setdefault(c, source)
+    kept = []
+    for c in sorted(current - set(picked)):
+        rules = [(scan.get(f"{c:010d}") or {}).get("r", {}).get(r) for r in SCAN_RULES]
+        if "FAIL" not in rules and "PASS" in rules:
+            kept.append((-rules.count("PASS"), -((scan.get(f"{c:010d}") or {}).get("c") or 0.0), c))
+    for _, _, c in sorted(kept):
+        picked[c] = "kept_rules"
+    chosen = list(picked)[:cap]
+    counts = {k: sum(1 for c in chosen if picked[c] == k) for k in ("cohort", "top200", "kept_rules")}
+    return chosen, {**counts, "cap": cap, "dropped_by_cap": len(picked) - len(chosen)}
+
+
+def rebuild(lines_raw: bytes, ciks_dir: Path, scan_path: Path, today: date, *, sic: dict[int, str | None], last_tickers: dict[int, str], names: dict[int, str],
+            cohort_tickers: Iterable[str], top_ciks: Iterable[int], cap: int, max_seconds: float | None, clock_fn: Callable[[], float] = time.monotonic) -> dict[str, Any]:
+    """U1 on today's data, weekly: scan the companyfacts cache (resumable, wall-clock capped), then the PIT universe with its backtest-only members and the candidate
+    set. {"complete": False, ...} when the cap stopped the scan: the caller keeps the previous universe and calls again."""
+    started = clock_fn()
+    res = scan_cache(ciks_dir, scan_path, today, max_seconds=max_seconds, clock_fn=clock_fn)
+    if not res["complete"]:
+        return {"complete": False, "scanned": res["scanned"], "remaining": res["remaining"], "seconds": round(clock_fn() - started, 1)}
+    scan = res["scan"]
+    lines = pit.parse_exchange_lines(lines_raw)
+    current = {x["cik"] for x in lines}
+    filings = {c: [tuple(x) for x in scan[f"{c:010d}"]["i"]] if f"{c:010d}" in scan else None for c in current}
+    legacy_ciks = sorted(int(k) for k in scan if int(k) not in current)
+    filings.update({c: [tuple(x) for x in scan[f"{c:010d}"]["i"]] for c in legacy_ciks})
+    built = pit.build(today, lines, filings, sic, [{"cik": c, "ticker": last_tickers.get(c), "name": names.get(c, "")} for c in legacy_ciks])
+    by_ticker = {x["ticker"]: x["cik"] for x in lines}
+    chosen, counts = pick_candidates(built["members"], scan, [by_ticker[t] for t in cohort_tickers if t in by_ticker], top_ciks, cap)
+    cand = set(chosen)
+    members = [{**{k: m[k] for k in ("cik", "filer", "lines")}, **({"bt": True} if m.get("bt") else {}), **({"cand": True} if m["cik"] in cand else {})} for m in built["members"]]
+    return {"complete": True, "asof": built["asof"], "receipt": {**built["receipt"], "candidates": counts}, "members": members, "scanned": res["scanned"],
+            "seconds": round(clock_fn() - started, 1)}
+
+
 def is_live(s: dict[str, Any]) -> bool:
     """A price series that still traded when it was last fetched: the last bar is within STALE_DAYS of the fetch day (so a weekly refresh is not read as ended)."""
     return s.get("s") == "OK" and (date.fromisoformat(s["u"]) - date.fromisoformat(s["last"])).days <= STALE_DAYS
@@ -247,12 +344,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, required=True, help="runtime root (data/cache/universe_prices is written under it)")
     parser.add_argument("--limit", type=int, default=None, help="names to fetch in this run (default: no limit; the whole backfill)")
     parser.add_argument("--min-interval", type=float, default=0.6, help="seconds between Yahoo requests")
+    parser.add_argument("--universe-only", action="store_true", help="rebuild the PIT universe from the companyfacts cache and stop (no price fetch, no price rights gate)")
+    parser.add_argument("--max-seconds", type=float, default=None, help="wall-clock cap of the universe rebuild (default 900 s; resumable) and of the price fetch (default none)")
+    parser.add_argument("--cache-dir", type=Path, default=None, help="companyfacts cache dir (read only here); default <runtime parent>/Cache/sec_companyfacts")
+    parser.add_argument("--lines-dir", type=Path, default=None, help="where company_tickers_exchange.json is read and refreshed; default: the cache dir")
     args = parser.parse_args(argv)
     import v345_collect as offslot
-    res = offslot.collect_universe_prices(args.root.resolve(), datetime.now(timezone.utc), max_names=args.limit if args.limit is not None else 10 ** 6,
-                                          min_interval=args.min_interval, max_seconds=None)
+    res = offslot.collect_universe_prices(args.root.resolve(), datetime.now(timezone.utc), max_names=args.limit if args.limit is not None else 10 ** 6, min_interval=args.min_interval,
+                                          max_seconds=args.max_seconds, rebuild_seconds=args.max_seconds, universe_only=args.universe_only, cache_dir=args.cache_dir, lines_dir=args.lines_dir)
     print(json.dumps(res, sort_keys=True, separators=(",", ":")))
-    return 0 if res.get("status") in ("OK", "PARTIAL", "SKIPPED_FRESH") else 1
+    return 0 if res.get("status") in ("OK", "PARTIAL", "SKIPPED_FRESH", "UNIVERSE_OK") else 1
 
 
 if __name__ == "__main__":
