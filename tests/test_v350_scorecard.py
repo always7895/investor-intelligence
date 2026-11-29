@@ -112,6 +112,23 @@ class Scorecard(unittest.TestCase):
             self.assertEqual(sc.run(root, NOW)["added"], 0)
             self.assertEqual({r["run"] for r in sc.load_ledger(root)}, {"RUN1"})
 
+    def test_a_scorecard_error_never_fails_the_seal(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT / "tests"))
+        import test_v342_macro_cycle as fixture
+        import v342_sec_seal as seal
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "data/v342-sec-core/output"
+            out.mkdir(parents=True)
+            (out / "v342-sec-growth-report.json").write_text(json.dumps(fixture.fresh_report(datetime.now(timezone.utc).replace(microsecond=0))), encoding="utf-8")
+            buf = io.StringIO()
+            with patch.object(seal, "SCRATCH", Path(d)), patch.object(seal, "OUT", out), patch.object(sc, "summary", side_effect=KeyError("rec")), contextlib.redirect_stdout(buf):
+                seal.main()
+            res = json.loads(buf.getvalue().splitlines()[-1])
+            self.assertEqual((res["status"], res["sc"]), ("SEALED_OFFLINE_HOLD", "SC_KeyError"))
+
     def test_attach_and_summary_read_only_a_fresh_scored_file(self):
         rows = sc.rows_from_block("T1", block(), "run1")
         doc = {**sc.score(rows, {"T1": later(150.0, 160.0)}, NOW.date()), "at": "2027-06-01T02:00:00Z"}
