@@ -8,6 +8,7 @@ import { assertLineMessages } from "../src/line-messages";
 import {
   buildCompanyCardFromViewModel, buildTop20FlexFromViewModel, parseV345CompanyViewModel, parseV345Top20ViewModel,
 } from "../src/v213/v345-view-models";
+import { isZeroMove } from "../src/v213/line-theme";
 import { top20ScoreLine } from "../src/v213/v350-scorecard";
 import { GENERATED } from "./v345-vm-fixture";
 
@@ -76,20 +77,31 @@ describe("v3.5.0 scorecard", () => {
   });
 
   it("v3.4.9-r1 Worker parses AND renders a body with sc; the new builders render a body without sc exactly as the live ones", () => {
-    const body = top({ sc: TOP_SC }), sh = shard({ ...clone(ladders), sc: SC });
+    // alternate rises and falls so the colour comparison below covers both signs
+    const MIXED = Array.from({ length: 20 }, (_, i) => ({ ...row(i + 1), revenue_yoy: i % 2 ? -0.05 : 0.1 }));
+    const body = top({ sc: TOP_SC, rows: MIXED }), sh = shard({ ...clone(ladders), sc: SC });
     const refTop = parseTop20Ref(clone(body), sha, now), refShard = parseCompanyRef(clone(sh), sha, now);
     expect(refTop).not.toBeNull(); expect(refShard).not.toBeNull();
     assertLineMessages(buildTop20Ref(refTop) as never);
     assertLineMessages(buildCompanyRef(refShard, "MU") as never);
     assertLineMessages(buildTop20FlexFromViewModel(parseV345Top20ViewModel(clone(body), sha, now)!) as never);
     assertLineMessages(buildCompanyCardFromViewModel(parseV345CompanyViewModel(clone(sh), sha, now)!, "MU")! as never);
-    const plainTop = top({}), plainShard = shard(clone(ladders));
+    const plainTop = top({ rows: MIXED }), plainShard = shard(clone(ladders));
     // v3.5.0b: the live ref (1419b45) predates the up/down tokens (B3) and the method-label / band-reason texts (B1). Structure, layout and every other
     // text must still match; only these known deltas are normalised.
-    const tone = (s: string) => s.replace(/#(?:111418|B42318|C62828|1B7A2B)/g, "#TONE")
+    // The live ref colours only the changed pairs: a signed fall B42318 -> down (green), a signed rise ink -> up (red), a signed zero ink -> neutral grey.
+    // Mapped by the text beside the colour, so any other colour change, ink included, still fails the exact comparison.
+    const retone = (s: string) => JSON.stringify(JSON.parse(s), function (this: { text?: unknown }, k, v) {
+      const t = typeof this.text === "string" ? this.text.trim() : "";
+      if (k !== "color") return v;
+      if (v === "#B42318" && /^(?:▼|≥?[-−]\d)/.test(t)) return "#1B7A2B";
+      if (v === "#111418" && isZeroMove(t.replace(/^≥/, ""))) return "#5F6670";
+      return v === "#111418" && /^(?:▲|≥?\+\d)/.test(t) ? "#C62828" : v;
+    });
+    const tone = (s: string) => s
       .replace("歷史年增 歷史營收年增外推模型", "歷史年增").replace("±未定（資料暫不可用）", "±未定（訂單回測歷史不足）");
-    expect(tone(all(buildTop20FlexFromViewModel(parseV345Top20ViewModel(clone(plainTop), sha, now)!)))).toBe(tone(all(buildTop20Ref(parseTop20Ref(clone(plainTop), sha, now)))));
-    expect(tone(all(buildCompanyCardFromViewModel(parseV345CompanyViewModel(clone(plainShard), sha, now)!, "MU")))).toBe(tone(all(buildCompanyRef(parseCompanyRef(clone(plainShard), sha, now), "MU"))));
+    expect(tone(all(buildTop20FlexFromViewModel(parseV345Top20ViewModel(clone(plainTop), sha, now)!)))).toBe(tone(retone(all(buildTop20Ref(parseTop20Ref(clone(plainTop), sha, now))))));
+    expect(tone(all(buildCompanyCardFromViewModel(parseV345CompanyViewModel(clone(plainShard), sha, now)!, "MU")))).toBe(tone(retone(all(buildCompanyRef(parseCompanyRef(clone(plainShard), sha, now), "MU")))));
     // the live Worker renders a body with sc exactly as one without it
     expect(all(buildCompanyRef(refShard, "MU"))).toBe(all(buildCompanyRef(parseCompanyRef(clone(plainShard), sha, now), "MU")));
     expect(all(buildTop20Ref(refTop))).toBe(all(buildTop20Ref(parseTop20Ref(clone(plainTop), sha, now))));
