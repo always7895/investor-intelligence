@@ -53,6 +53,12 @@ describe("M2 US option card: per share, period return under 7 days", () => {
   });
 });
 
+describe("v3.5.7 C4: a market without a free chain names the exchange as a fact", () => {
+  it("says the exchange has no free delayed single-stock option source", () => {
+    expect(uncoveredReason({ symbol: "6501.T", market: "JAPAN", venue: "TSE" })).toContain("TSE無免費延遲個股期權報價來源");
+  });
+});
+
 describe("M2 non-US: one reason line, no error panel", () => {
   const reason = uncoveredReason({ symbol: "2330.TW", market: "TAIWAN", venue: "TWSE" });
   it("flex: a short body and the reason once, in the footer", () => {

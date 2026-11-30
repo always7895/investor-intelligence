@@ -15,6 +15,8 @@ Collectors:
   - sec_companyfacts: full SEC-listed universe companyfacts cache (<= 8 req/s)
   - nonus_revenue   : v3.4.6 T04a 6-K quarterly revenue (FPI issuers) and the TWSE/TPEx monthly ledger -> revenue_trend_basis (daily)
   - prices_fx       : v3.4.6 T05 Yahoo daily closes + ECB FX -> data/cache/prices/latest.json (daily; the seal reads it)
+  - nonsec_fundamentals: v3.5.7 non-SEC pool names' quarterly/annual revenue, margins, cash flow, debt, equity (Yahoo fundamentals-timeseries, no key) and the
+                      TW monthly revenue YoY (TWSE/TPEx) -> data/cache/nonsec_fundamentals (local only, never KV; scripts/yahoo_timeseries.py)
   - leopold_13f     : v3.4.7 T10 Leopold 13F history, QoQ, panel and 13D/G reconciliation -> data/cache/leopold_13f_t10_latest.json (daily; the seal's l13f block reads it)
   - sec_universe    : v3.4.7 T11a every SEC-listed filer classified into a layer and scored (submissions over the network at <= 8 req/s,
                       companyfacts from the local cache, 10-K Item 1 only for layer candidates); incremental, resumable, weekly record refresh;
@@ -119,6 +121,11 @@ COLLECTOR_SPECS: dict[str, dict[str, Any]] = {
         "max_age_hours": 72.0,
         "timeout_seconds": 900,
     },
+    "nonsec_fundamentals": {
+        "refresh_hours": 20.0,
+        "max_age_hours": 96.0,
+        "timeout_seconds": 600,
+    },
     "prices_fx": {
         "refresh_hours": 20.0,
         "max_age_hours": 96.0,
@@ -158,6 +165,7 @@ COLLECTOR_ORDER = (
     "sec_companyfacts",
     "nonus_revenue",
     "prices_fx",
+    "nonsec_fundamentals",
     "leopold_13f",
     "sec_filings",
     "news_radar",        # bounded (<= 5 min, about 35 requests), before the resumable jobs that take whatever deadline is left
@@ -1499,6 +1507,69 @@ def collect_nonus_revenue(
             "bases": len(bases), "targets": len(results), "requests": state["requests"], "failed": state["failed"]}
 
 
+NONSEC_FUND_MAX_RPS = 1.0
+
+
+def collect_nonsec_fundamentals(
+    root: Path,
+    now: datetime,
+    *,
+    fetch: Callable[[str], bytes] | None = None,
+    force: bool = False,
+    deadline: float | None = None,
+    clock_fn: Callable[[], float] = time.monotonic,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    max_rps: float = NONSEC_FUND_MAX_RPS,
+) -> dict[str, Any]:
+    """v3.5.7 C3: non-SEC pool names' quarterly revenue + gross profit (Yahoo, local currency) and TW monthly revenue YoY.
+
+    Cache `data/cache/nonsec_fundamentals/latest.json`: payload.symbols {SYM: {yahooKey: [{asOfDate, currencyCode, reportedValue:{raw}}]}},
+    payload.tw {SYM: {latest_month, monthly_revenue_twd, monthly_yoy, ytd_yoy, currency, source_url}}, payload.reasons {SYM: reason}.
+    One breaker for the feed: three failed reads in a row end the Yahoo pass (the names keep their previous cache row)."""
+    spec = COLLECTOR_SPECS["nonsec_fundamentals"]
+    if not force and _is_fresh_for_refresh(root, "nonsec_fundamentals", now, spec["refresh_hours"]):
+        return {"collector": "nonsec_fundamentals", "status": "SKIPPED_FRESH"}
+    import build_t05_prices_fx as t05
+    import nonus_revenue_t04a as t04a
+    import yahoo_timeseries as yts
+
+    raw = fetch or (lambda url: t05.default_http_fetch(url)[0])
+    limiter = SecRateLimiter(max_rps=max_rps, sleep_fn=sleep_fn)
+    prev = load_fresh_cache(root, "nonsec_fundamentals", now, ignore_age=True) or {}
+    old = prev.get("payload", {}) if isinstance(prev.get("payload"), dict) else {}
+    symbols: dict[str, Any] = dict(old.get("symbols") or {})
+    tw: dict[str, Any] = dict(old.get("tw") or {})
+    reasons: dict[str, str] = {}
+    failed = streak = 0
+    p2 = int(now.timestamp())
+    p1 = p2 - 4 * 365 * 86400
+    targets = [s for s in t05.load_capturer_symbols(Path(root) / "config" / "bottleneck-layers-v3.json") if s.endswith(yts.NON_SEC_SUFFIXES)]
+    for sym in targets:
+        if streak >= 3 or (deadline is not None and clock_fn() >= deadline):
+            reasons[sym] = "FEED_BREAKER_OR_DEADLINE"
+            continue
+        limiter.acquire()
+        try:
+            symbols[sym] = yts.parse(raw(yts.url_for(sym, p1, p2)))
+            streak = 0
+        except (OSError, ValueError, KeyError, TypeError) as err:
+            failed += 1
+            streak += 1
+            reasons[sym] = type(err).__name__
+    if not rights_gate(root, "nonus_revenue", now):
+        for source_id, url, suffix in (("TWSE", t04a.TWSE_MONTHLY_URL, ".TW"), ("TPEX", t04a.TPEX_MONTHLY_URL, ".TWO")):
+            try:
+                limiter.acquire()
+                for sym, rec in t04a.parse_tw_monthly_feed(raw(url), source_id=source_id, source_url=url,
+                                                           symbols=[s for s in t04a.T04A_TW_ISSUERS if s.endswith(suffix)]).items():
+                    tw[sym] = {k: rec[k] for k in ("latest_month", "monthly_revenue_twd", "monthly_yoy", "ytd_yoy", "currency", "source_url")}
+            except (OSError, ValueError, t04a.NonUsSourceError):
+                failed += 1
+    payload = {"symbols": symbols, "tw": tw, "reasons": reasons}
+    write_stamped_cache(root, "nonsec_fundamentals", payload, now=now, max_age_hours=spec["max_age_hours"], source_meta={"max_rps": max_rps})
+    return {"collector": "nonsec_fundamentals", "status": "OK" if failed == 0 else "PARTIAL", "symbols": len(symbols), "tw": len(tw), "failed": failed}
+
+
 PRICES_FX_MIN_SECONDS = 300.0
 
 
@@ -1770,6 +1841,8 @@ def run_all(
                 res = collect_nonus_revenue(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
             elif name == "prices_fx":
                 res = collect_prices_fx_job(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
+            elif name == "nonsec_fundamentals":
+                res = collect_nonsec_fundamentals(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
             elif name == "leopold_13f":
                 res = collect_leopold_13f(root, ref_now, force=force, deadline=deadline, clock_fn=clock_fn)
             elif name == "sec_filings":

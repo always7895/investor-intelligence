@@ -72,6 +72,7 @@ import re
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
@@ -226,10 +227,37 @@ def _request_until() -> float:
     return until
 
 
+class _Body:
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+
+    def __enter__(self) -> "_Body":
+        return self
+
+    def __exit__(self, *exc: Any) -> bool:
+        return False
+
+    def read(self, size: int = -1) -> bytes:
+        data, self._data = self._data, b""
+        return data
+
+
+def _nasdaq_open(request: urllib.request.Request, timeout: float | None = None) -> _Body:
+    """api.nasdaq.com answers 403 to urllib's TLS fingerprint; curl_cffi (a yfinance dependency) passes as chrome."""
+    from curl_cffi import requests as curl_requests
+    response = curl_requests.get(request.full_url, impersonate="chrome", timeout=timeout, allow_redirects=False,
+                                 headers={"User-Agent": request.get_header("User-agent") or ""})
+    if response.status_code >= 300:
+        raise urllib.error.HTTPError(request.full_url, response.status_code, "HTTP error", None, None)
+    return _Body(response.content)
+
+
 def _http_bytes(url: str, *, max_bytes: int | None = None, opener: Callable[..., Any] | None = None) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (InvestorIntelligence public observation)"})
     until = _request_until()
-    with (opener or urllib.request.urlopen)(request, timeout=until - time.monotonic()) as response:  # noqa: S310 - fixed public hosts
+    if opener is None:
+        opener = _nasdaq_open if urllib.parse.urlsplit(url).hostname == "api.nasdaq.com" else urllib.request.urlopen
+    with opener(request, timeout=until - time.monotonic()) as response:  # noqa: S310 - fixed public hosts
         body = bytearray()
         while chunk := response.read(65536):  # a body that trickles is cut at the request's end, not only per read
             body += chunk

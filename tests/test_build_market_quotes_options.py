@@ -471,7 +471,7 @@ class BroadUniverseTests(unittest.TestCase):
             output.write_text('{"previous": true}', encoding="utf-8")
             code, seconds, log = self._cli(
                 self._FAKE_SOURCES
-                + "urllib.request.urlopen = lambda request, timeout=None: Body()\n"  # headers arrive, the body never ends
+                + "urllib.request.urlopen = b._nasdaq_open = lambda request, timeout=None: Body()\n"  # headers arrive, the body never ends
                 "b.REQUEST_TIMEOUT_SECONDS = 1.0\n"
                 "b.COLLECTION_DEADLINE_SECONDS = 4.0\n"
                 f"b.BROAD = __import__('pathlib').Path({str(Path(folder) / 'universe.json')!r})\n"
@@ -494,7 +494,7 @@ class BroadUniverseTests(unittest.TestCase):
                 "    if url == b.US_SCREENER: return Body(US)\n"
                 "    if url == b.STOCKHOLM_LARGE_CAP: return Body(STO)\n"
                 "    return Body()\n"  # every Nordic option-chain body trickles forever
-                "urllib.request.urlopen = urlopen\n"
+                "urllib.request.urlopen = b._nasdaq_open = urlopen\n"
                 "b.REQUEST_TIMEOUT_SECONDS = 1.0\n"
                 "b.COLLECTION_DEADLINE_SECONDS = 4.0\n"
                 f"b.BROAD = __import__('pathlib').Path({str(cache)!r})\n"
@@ -527,7 +527,7 @@ class BroadUniverseTests(unittest.TestCase):
                 "calls = []\n"
                 "def hang(request, timeout=None):\n"
                 "    calls.append(timeout); time.sleep(timeout); raise TimeoutError('hung source')\n"
-                "urllib.request.urlopen = hang\n"
+                "urllib.request.urlopen = b._nasdaq_open = hang\n"
                 "b.universe = lambda: []\n"
                 f"code = b.main(['--output', {str(output)!r}])\n"
                 "print(json.dumps({'calls': len(calls), 'max_timeout': max(calls or [0])}))\n"
@@ -809,7 +809,7 @@ class OptionPresessionAcceptanceTests(unittest.TestCase):
         self.saved_now = builder.utc_now
         self.saved_av_key = builder.alpha_vantage_key
         self.saved_http = builder.http_json
-        self.saved_urlopen = urllib.request.urlopen
+        self.saved_urlopen, self.saved_nasdaq = urllib.request.urlopen, builder._nasdaq_open
         builder.alpha_vantage_key = lambda: None
         builder.utc_now = lambda: self.NOW
         builder.broad_universe = lambda now: {"us": [], "sweden": {}}
@@ -818,7 +818,7 @@ class OptionPresessionAcceptanceTests(unittest.TestCase):
 
         def blocked_urlopen(*args, **kwargs):
             raise AssertionError("Hermetic test violation: external network request attempted!")
-        urllib.request.urlopen = blocked_urlopen
+        urllib.request.urlopen = builder._nasdaq_open = blocked_urlopen
 
     def tearDown(self):
         if self.saved_yf is None:
@@ -830,7 +830,7 @@ class OptionPresessionAcceptanceTests(unittest.TestCase):
         builder.utc_now = self.saved_now
         builder.alpha_vantage_key = self.saved_av_key
         builder.http_json = self.saved_http
-        urllib.request.urlopen = self.saved_urlopen
+        urllib.request.urlopen, builder._nasdaq_open = self.saved_urlopen, self.saved_nasdaq
 
     def _run_main_capture(self, argv: list[str]) -> tuple[int, dict[str, Any] | None, str]:
         buf = io.StringIO()
