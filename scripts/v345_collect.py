@@ -359,6 +359,34 @@ def _doc_cache_path(root: Path, name: str) -> Path:
     return cache_path(root, "prices") if name == "prices_fx" else _assert_inside(root, Path(root) / "data" / "cache" / "leopold_13f_t10_latest.json")
 
 
+STALL_FAILED_RUNS = 3      # consecutive runs with failed > 0
+STALL_RECORDS_HOURS = 6.0  # PIT record count unchanged this long while the universe is not covered
+
+
+def stall_next(prev: Any, now: datetime, failed: int, records: int, busy: bool) -> dict[str, Any]:
+    """Stall counters carried in the sec_companyfacts payload: failed_streak (a busy run keeps it) and the time the PIT record count last changed."""
+    prev = prev if isinstance(prev, dict) else {}
+    streak = int(prev.get("failed_streak") or 0)
+    since = prev.get("records_since") if prev.get("records") == records and _parse_utc(prev.get("records_since")) else _iso(now)
+    return {"failed_streak": streak + 1 if failed > 0 else (streak if busy else 0), "records": records, "records_since": since}
+
+
+def stale_lines(root: Path, now: datetime) -> list[str]:
+    """STALE lines for the status output (read only, no network, no push): the SEC fill failed for 3 runs in a row or stopped growing for 6 h before the universe is covered."""
+    doc = load_fresh_cache(root, "sec_companyfacts", now, ignore_age=True)
+    payload = (doc or {}).get("payload") or {}
+    stall = payload.get("stall")
+    if not isinstance(stall, dict):
+        return []
+    out = []
+    if int(stall.get("failed_streak") or 0) >= STALL_FAILED_RUNS:
+        out.append(f"STALE sec_companyfacts: failed > 0 for {stall['failed_streak']} consecutive runs")
+    since = _parse_utc(stall.get("records_since"))
+    if since and (now - since).total_seconds() >= STALL_RECORDS_HOURS * 3600.0 and int(stall.get("records") or 0) < int(payload.get("universe_count") or 0):
+        out.append(f"STALE sec_companyfacts: PIT records unchanged at {stall.get('records')} of {payload.get('universe_count')} for {STALL_RECORDS_HOURS:g} h or more")
+    return out
+
+
 def offline_fresh(root: Path, name: str, now: datetime) -> bool:
     """Freshness the way each job writes it: prices_fx writes data/cache/prices/latest.json (generated_at), every other job a stamped cache."""
     if name not in ("prices_fx", "leopold_13f"):
@@ -757,6 +785,7 @@ def collect_sec_companyfacts(
     prev = load_fresh_cache(root, "sec_companyfacts", now, max_age_hours=30 * 24.0)
     prev_entries: dict[str, Any] = {}
     prev_cursor = 0
+    prev_stall = ((prev or {}).get("payload") or {}).get("stall") if prev else None
     if prev and isinstance(prev.get("payload"), dict):
         if isinstance(prev["payload"].get("ciks"), dict):
             prev_entries = dict(prev["payload"]["ciks"])
@@ -889,6 +918,7 @@ def collect_sec_companyfacts(
         "cached_count": len(prev_entries),
         "cache_pruned": pruned,
         "pit": {"written": pit_written, "failed": pit_failed, "records": len(have)},
+        "stall": stall_next(prev_stall, now, failed, len(have), busy),
         "empty": empty,
         "cursor": cursor,
         "max_rps": rate.max_rps,
@@ -1729,7 +1759,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.offline_check:
         now = _utc_now()
         status = {name: offline_fresh(root, name, now) for name in selected}
-        print(json.dumps({"status": "V345_OFFSLOT_CHECK_OK", "fresh": status, "max_rps": args.sec_max_rps}, sort_keys=True))
+        print(json.dumps({"status": "V345_OFFSLOT_CHECK_OK", "fresh": status, "max_rps": args.sec_max_rps, "stale": stale_lines(root, now)}, sort_keys=True))
         return 0
     summary = run_all(
         root,
@@ -1742,6 +1772,7 @@ def main(argv: list[str] | None = None) -> int:
         import estimate_scorecard  # noqa: PLC0415
 
         summary["scorecard"] = estimate_scorecard.run(root, _utc_now())
+    summary["stale"] = stale_lines(root, _utc_now())
     print(json.dumps(summary, sort_keys=True, separators=(",", ":")))
     return 0 if summary["failed"] == 0 else 1
 
