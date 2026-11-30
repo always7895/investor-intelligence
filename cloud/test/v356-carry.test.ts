@@ -20,7 +20,8 @@ const count = (s: string, w: string) => s.split(w).length - 1;
 describe("K2 security type", () => {
   it("classifies by symbol shape, SEC class or note title; an ordinary code is null", () => {
     expect(secondaryKind("MU-PA")).toEqual({ issuer: "MU" });
-    expect(secondaryKind("ABC.WS")).toEqual({ issuer: "ABC" });
+    for (const dotted of ["AI.PA", "X.PR", "Y.UN", "Y.U", "ABC.WS"]) expect(secondaryKind(dotted), dotted).toBeNull();
+    expect(secondaryKind("BRK-B")).toBeNull();
     expect(secondaryKind("XYZN", "Acme Corp 6.5% Senior Notes due 2030")).toEqual({ issuer: null });
     expect(secondaryKind("XYZP", "Acme Series A", "PREFERRED_STOCK")).toEqual({ issuer: null });
     expect(secondaryKind("MU", "Micron Technology Inc Common Stock", "COMMON_STOCK")).toBeNull();
@@ -32,6 +33,9 @@ describe("K2 security type", () => {
     expect(count(out, SECONDARY_NOTE)).toBe(1);
     expect(out).toContain("SEC 公司分析");
     expect(await ask(env, "ZZZZ-PA")).toContain("UNKNOWN_SYMBOL");
+    for (const q of ["AI.PA", "X.PR", "Y.UN", "MU.PA"]) expect(await ask(env, q), q).not.toContain(SECONDARY_NOTE);
+    expect(await ask(env, "BRK-B")).not.toContain(SECONDARY_NOTE);
+    expect(await ask(env, "Top20 公司 MU-PA")).toContain(SECONDARY_NOTE);
     expect(await ask(env, "SOI.PA")).toContain("SOI.PA");   // a Paris listing is still the lookup row, not a preferred
     expect(await ask(env, "SOI.PA")).not.toContain(SECONDARY_NOTE);
   });

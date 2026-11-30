@@ -176,10 +176,10 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
     pair = next((p for p in pairs if (today - _day(p[0]["end"])).days <= STALE_DAYS), None)
     out["rc"] = ("REVENUE_FY_STALE" if pairs else "REVENUE_HISTORY_UNDER_2Y") if pair is None else "REVENUE_NONPOSITIVE" if pair[0]["val"] <= 0 or pair[1]["val"] <= 0 \
         else [round(((pair[0]["val"] / pair[1]["val"]) ** 0.5 - 1) * 100, 1), pair[0]["end"], str(pair[0].get("filed"))]
-    # v3.5.6 K1: the revenue TTM ending at the deposit date (a fiscal-quarter offset to the balance date), else TTM_PERIOD_MISMATCH
-    rev_pc = None if not prepay else _ttm_of(facts, "rev", prepay["as_of"], prepay["as_of"])
-    out["pc"] = ("NO_PREPAYMENTS" if not prepay else "NO_REVENUE_TTM" if rev_pc is None or rev_pc[0] <= 0 else mismatch if not _same(prepay["as_of"], rev_pc[1])
-                 else [round(prepay["amount"] / rev_pc[0] * 100, 1), prepay["as_of"], filed])
+    # v3.5.6 K1: the revenue TTM ending at the deposit date (a fiscal-quarter offset to the balance date); a deposit older than TTM_ALIGN_DAYS before the balance date is stale
+    rev_pc = None if not prepay or (_day(day) - _day(prepay["as_of"])).days > TTM_ALIGN_DAYS else _ttm_of(facts, "rev", prepay["as_of"], prepay["as_of"])
+    out["pc"] = ("NO_PREPAYMENTS" if not prepay else "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if rev_pc is None or not _same(prepay["as_of"], rev_pc[1])
+                 else "NO_REVENUE_TTM" if rev_pc[0] <= 0 else [round(prepay["amount"] / rev_pc[0] * 100, 1), prepay["as_of"], rev_pc[2]])
     gp_k = "gp" if val("gp") is not None else "cor"   # v3.5.4: no GrossProfit tag -> revenue minus cost of revenue (same TTM and same-period rules)
     gross = val("gp") if gp_k == "gp" else None if val("cor") is None else (rev or 0) - val("cor")
     out["gm"] = ("NO_GROSS_PROFIT_TTM" if gross is None else "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if not _same(ttm[gp_k][1], ttm["rev"][1])

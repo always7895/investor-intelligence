@@ -308,14 +308,15 @@ async function v342SecondaryAnswer(view:PublicSnapshotView,ticker:string,now:num
  try{
   const cat=await loadIdentityCatalogForQuery(view,ticker);
   const res=cat?resolveGlobalIdentity(cat,ticker):null;
-  if(res?.status==="RESOLVED"&&res.record.market==="US"){title=res.record.security_name;cls=res.record.security_class;}
+  if(res?.status==="RESOLVED"&&res.record.market!=="US")return null;   // a foreign listing (AI.PA) is never mapped to a US issuer
+  if(res?.status==="RESOLVED"){title=res.record.security_name;cls=res.record.security_class;}
  }catch{/* identity shards are optional here: the symbol shape still classifies */}
  const kind=secondaryKind(ticker,title,cls);
  if(!kind)return null;
  const hit=kind.issuer?await loadSealedCompanyViewModelFor(view,kind.issuer,now).catch(()=>null):null;
  const card=hit&&kind.issuer?buildCompanyCardFromViewModel(hit.shard,kind.issuer):null;
- if(card)return [{type:"text" as const,text:SECONDARY_NOTE},...card].slice(0,5);
- return secondaryKind("",title,cls)?[{type:"text" as const,text:SECONDARY_UNSUPPORTED}]:null;   // a shape alone (SOI.PA is Paris) never answers without the issuer card
+ if(card)return [{type:"text" as const,text:SECONDARY_NOTE},...card.slice(0,4)];
+ return secondaryKind("",title,cls)?[{type:"text" as const,text:SECONDARY_UNSUPPORTED}]:null;   // a hyphen shape without the issuer card falls to the unknown reason
 }
 async function v342BareTickerAnswer(env:Env,ticker:string,typed:string):Promise<LineOutboundMessage[]|null>{
  const view=await pinPublicSnapshot(env);
@@ -399,6 +400,7 @@ export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineO
  }
  const doc=await readFreshV342Report(env);
  if(!doc)return MISSING_TEXT;
+ if(!doc.universe.some(x=>x.ticker===action.ticker)){const secondary=await v342SecondaryAnswer(await pinPublicSnapshot(env),action.ticker!,Date.now());if(secondary)return secondary;}
  const options=await v342OptionCardFor(env,action.ticker!).catch(()=>null);
  if(uxOn(env))return formatV342Company(doc,action.ticker!,true);
  return buildV342CompanyMessages(doc,action.ticker!,{hasOptionCard:options!=null})??formatV342Company(doc,action.ticker!);

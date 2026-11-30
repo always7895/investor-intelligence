@@ -78,10 +78,10 @@ export const NON_US_NOTE = "非美股：資料來源與期權涵蓋有限";
 /** v3.5.6 K2: preferred, notes, warrants, units and rights are not the issuer's common stock; the typed code shows the issuer card with this line. */
 export const SECONDARY_NOTE = "此代碼為優先股／票據，顯示發行公司";
 export const SECONDARY_UNSUPPORTED = "此代碼為優先股／票據／權證（非普通股），本輪查無對應發行公司普通股，不提供公司卡、價格與預測。";
-const SECONDARY_SHAPE = /^([A-Z]{1,5})[-.](?:P[A-Z]?|PR[A-Z]?|WS[A-Z]?|WT[A-Z]?|W|U|UN|R|RT)$/;
+const SECONDARY_SHAPE = /^([A-Z]{1,5})-P[A-Z]?$/;
 const SECONDARY_CLASSES = new Set(["PREFERRED_STOCK", "WARRANT", "UNIT", "RIGHTS"]);
 const NOTE_TITLE = /\b(?:notes?|debentures?)\b.*\bdue\b|\bdue\s+(?:19|20)\d\d\b|\d(?:\.\d+)?%\s+(?:senior\s+|subordinated\s+)?notes?\b/i;
-/** null: an ordinary code. Else the issuer's common-stock ticker when the symbol shape names it (BAC-PL -> BAC), or null issuer for a title-only match (notes). */
+/** null: an ordinary code. Else the issuer's common-stock ticker when the symbol shape names it (BAC-PL -> BAC; the US dash form only, never a dot suffix), or null issuer for a title-only match (notes). */
 export function secondaryKind(symbol: string, title?: string, secClass?: string): { issuer: string | null } | null {
   const shaped = SECONDARY_SHAPE.exec(symbol.toUpperCase());
   const titled = (secClass !== undefined && SECONDARY_CLASSES.has(secClass)) || (title !== undefined && NOTE_TITLE.test(title));
