@@ -227,8 +227,8 @@ describe("v2.1.3 Top20 deep flow and 2Y total return UI contract", () => {
     expect(fullText).toContain("CapEx alone isn't a choke");
     expect(fullText).toContain("X/source view not company proof");
 
-    // System Bottleneck Explosion Score is UNAVAILABLE / UNRANKED
-    expect(fullText).toContain("System Bottleneck Explosion Score");
+    // System Bottleneck Explosion Rank is UNAVAILABLE / UNRANKED
+    expect(fullText).toContain("System Bottleneck Explosion Rank");
     expect(fullText).toContain("資料暫不可用 / 尚未評定");
 
     // Rank rationale: legacy candidate display position, not qualified bottleneck rank

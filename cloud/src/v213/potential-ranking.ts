@@ -115,7 +115,7 @@ function bubble(ranking: PotentialRanking, row: PotentialRecord) {
 
 const coverageText = (v: number | null) => (v === null ? "未揭露" : `${v < 10 ? v.toFixed(1) : v.toFixed(0)}%`); // 0.3% must not read as 0%
 const floorText = (coverage: number | null, floor: number | null) =>
-  floor !== null ? `成長下限 ${floor >= 0 ? "+" : ""}${floor.toFixed(1)}%` : coverage !== null ? "需新訂單" : "—";
+  floor !== null ? `營收成長下限 ${floor >= 0 ? "+" : ""}${floor.toFixed(1)}%` : coverage !== null ? "需新訂單" : "—";
 const ORDER_CALCULATION_UNAVAILABLE = "訂單計算資料已過期或無法驗證";
 const withheldOrdersNotice = (ranking: PotentialRanking) => ranking.records.some(row => row.orders_freshness)
   ? `${ORDER_CALCULATION_UNAVAILABLE}的公司已略過；其餘排名仍依本輪產業資料。` : null;
@@ -132,7 +132,7 @@ function ordersSection(row: PotentialRecord) {
     uiBox(HORIZONS.map(([key, label]) => statTile(`${label} 已簽約覆蓋`, coverageText(orders.coverage_pct[key]),
       undefined, floorText(orders.coverage_pct[key], orders.floor_growth_pct[key]))), { layout: "horizontal", spacing: "sm" }),
     bulletRow(`已簽約訂單（RPO，${orders.as_of}）依 ${orders.form}（${orders.filed}）揭露時程認列，對比最近一季營收 × 期間季數；`
-      + "覆蓋超過 100% 才有成長下限（利潤率、股數、本益比不變；未計新接訂單）。", { color: T.subtle }),
+      + "覆蓋超過 100% 才有營收成長下限（未計新接訂單）。", { color: T.subtle }),
   ], "detail");
 }
 
@@ -204,7 +204,7 @@ export function buildOrderRealizationFlex(ranking: PotentialRanking): LineOutbou
     }), { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
     footer: uiBox([
       ...(withheldOrdersNotice(ranking) ? [footnote(withheldOrdersNotice(ranking)!)] : []),
-      disclosureLine(["覆蓋＝已簽約訂單在期間內依揭露時程認列的營收 ÷（最近一季營收 × 期間季數）。超過 100% 的部分是營收與股價成長下限，假設利潤率、股數與本益比不變，未計新接訂單", "不是預測或投資建議"]),
+      disclosureLine(["覆蓋＝已簽約訂單在期間內依揭露時程認列的營收 ÷（最近一季營收 × 期間季數）。超過 100% 的部分是營收成長下限（訂單推算），未計新接訂單", "不是預測或投資建議"]),
       menuAction("回潛力榜", "潛力榜"),
     ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
   };
@@ -221,7 +221,7 @@ export function buildOrderRealizationText(ranking: PotentialRanking): LineOutbou
     ...rows.map((row, index) => `${index + 1}. ${row.ticker} ${row.name}｜${orderDisclosureLabel(row)}｜` + HORIZONS.map(([key, label]) =>
       `${label} ${coverageText(row.orders!.coverage_pct[key])}（${floorText(row.orders!.coverage_pct[key], row.orders!.floor_growth_pct[key])}）`).join("｜")),
     ...(withheldOrdersNotice(ranking) ? [withheldOrdersNotice(ranking)!] : []),
-    "覆蓋＝已簽約訂單在期間內認列的營收 ÷（最近一季營收 × 期間季數）；超過 100% 才有成長下限（利潤率、股數、本益比不變，未計新接訂單）。非預測、非投資建議。"];
+    "覆蓋＝已簽約訂單在期間內認列的營收 ÷（最近一季營收 × 期間季數）；超過 100% 才有營收成長下限（訂單推算，未計新接訂單）。非預測、非投資建議。"];
   const messages = packCompleteLines(lines);
   assertLineMessages(messages);
   return messages;

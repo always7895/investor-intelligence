@@ -64,7 +64,7 @@ class OrderScenarioTests(unittest.TestCase):
         self.assertEqual((rows["m6"]["floor_growth_pct"], rows["m24"]["floor_growth_pct"]), (3.0, None))
         self.assertEqual(rows["m6"]["run_rate"], round(11.104e9 * 2))
         text = cdr.order_text(orders)
-        self.assertIn("6M 營收與股價成長下限 +3.0%", text)
+        self.assertIn("6M 營收成長下限 +3.0%", text)
         self.assertIn("2Y 已簽約僅支撐 90%，其餘需新訂單", text)
         self.assertIn("未計新接訂單，屬下限", text)
         self.assertIn("多段 RPO 依各段金額加權", text)

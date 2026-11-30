@@ -82,9 +82,9 @@ export function formatSecCoreCandidateTop20(raw: unknown, locale: "zh" | "en" = 
     ? "行情：NO_QUOTE（沒有已核准每日報價，所有價格因子已排除）。瑞典：PAUSED。財測：GUIDANCE_NOT_VERIFIED；申報日期不是今日股價日期。"
     : "Quotes: NO_QUOTE (no approved daily price; all price factors excluded). Sweden: PAUSED. Guidance: NOT VERIFIED. Filing dates are not current stock prices.";
   const rows = data.ranks.map(r => zh
-    ? [String(r.rank) + ". " + r.ticker, "SEC 分數 " + r.score.toFixed(2), "年度營收年增 " + (r.revenue_yoy * 100).toFixed(1) + "%",
+    ? [String(r.rank) + ". " + r.ticker, "年度營收年增 " + (r.revenue_yoy * 100).toFixed(1) + "%",
        "申報 " + r.filed, "無報價"].join("｜")
-    : [String(r.rank) + ". " + r.ticker, "SEC score " + r.score.toFixed(2), "annual revenue YoY " + (r.revenue_yoy * 100).toFixed(1) + "%",
+    : [String(r.rank) + ". " + r.ticker, "annual revenue YoY " + (r.revenue_yoy * 100).toFixed(1) + "%",
        "filed " + r.filed, "NO QUOTE"].join(" | "));
   return [banner, zh ? "計算時間：" + data.computed_at : "Calculated at: " + data.computed_at, note, ...rows].join("\n");
 }

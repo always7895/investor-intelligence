@@ -125,7 +125,11 @@ describe("data-driven potential ranking", () => {
     ] };
     const card = visibleText(JSON.parse(await actualReply("潛力榜", await sealedEnv(ranking))));
     expect(card).toContain("1Y 已簽約覆蓋");
-    expect(card).toContain("成長下限 +3.0%");
+    expect(card).toContain("營收成長下限 +3.0%");
+    // v3.5.5 FIX R50: the floor is a revenue claim only; no price or multiple implication on any route (flex, text, order view, report)
+    const routes = [card];
+    for (const q of ["潛力榜 文字", "訂單實現榜 文字", "潛力報告 SYNA", "潛力報告 SYNA 文字"]) routes.push(visibleText(JSON.parse(await actualReply(q, await sealedEnv(ranking)))));
+    for (const r of routes) expect(r).not.toMatch(/股價成長|本益比|P\/E/);
     expect(card).toContain("需新訂單");
     expect(card).toContain("未揭露 RPO 認列時程");
     expect(validatePotentialRanking(ranking)!.records[3]!.orders).toBeNull();

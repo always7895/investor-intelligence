@@ -153,7 +153,7 @@ export function buildTop20DeepAnalysisMessages(
     `• 定價權判定（Pricing Power）：【WITHHELD / 扣留】\n` +
     `• 主張核對（Claim Audit）：\n` +
     `  - 毛利率高或改善不等於定價權（Margin isn't pricing power）。高毛利可能來自產品週期初期的暫時良率領先或折舊時程，非「漲價且客戶不流失」之結構性定價能力。\n` +
-    `  - [WITHHELD] 定價權因子在當輪評分架構中缺乏兩家以上一級來源交叉支持，予以扣留。\n` +
+    `  - [WITHHELD] 定價權因子在當輪排序架構中缺乏兩家以上一級來源交叉支持，予以扣留。\n` +
     `  - [研究待辦 / NOT_A_COMPANY_FINDING] 價格傳導與合約重議彈性：尚缺逐筆合約條款與供應鏈訪談驗證。`,
 
     // Section 4: 公司捕捉度與毛利槓桿
@@ -222,8 +222,8 @@ export function buildTop20DeepAnalysisMessages(
     `• 排位性質界線：\n` +
     `  - 當前序位 #${row.rank} 係沿用既有公開研究之「舊版候選展示序位（Legacy Candidate Display Position）」；\n` +
     `  - 嚴禁誤認：此序位【絕非】合格之系統瓶頸爆發排名（System Bottleneck Explosion Rank）！\n` +
-    `  - 系統瓶頸爆發分數（System Bottleneck Explosion Score）：【UNAVAILABLE / UNRANKED】（未評定 / 未經新政策與證據驗收）。\n` +
-    `  - 不得將舊版 serenity_score 或歷史 CAGR 年化報酬改名冒充為新版瓶頸爆發分數。\n` +
+    `  - 系統瓶頸爆發排名（System Bottleneck Explosion Rank）：【UNAVAILABLE / UNRANKED】（未評定 / 未經新政策與證據驗收）。\n` +
+    `  - 不得將舊版 serenity_score 或歷史 CAGR 年化報酬改名冒充為新版瓶頸爆發排名。\n` +
     `  - 新版排位理由在嚴格政策與獨立一級證據驗收前明確扣留（WITHHELD）。\n` +
     `  - 候選清單不代表永久白名單，亦無固化之特定板塊限制。`,
 

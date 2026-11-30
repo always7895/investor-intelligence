@@ -1,5 +1,5 @@
 {
- "base": "v3.5.4 flag OFF: the live 3.5.3 (74f25ca) output rebaselined on purpose (T1 no model return, T2 no score, T5 the pool in the title); Options, FreeText, TextCompanyUnknown and CompanyUsage are unchanged; FIX 1: Macro too (no 機會分 in either flag state); v3.5.5: the live disclaimer 「不提供目標價或預測」 is 「不提供價格預測」 in every text (the owner words list has no 目標價); the line-level change list is cloud/test/v354-flag-off-change.test.ts",
+ "base": "v3.5.4 flag OFF: the live 3.5.3 (74f25ca) output rebaselined on purpose (T1 no model return, T2 no score, T5 the pool in the title); Options, TextCompanyUnknown and CompanyUsage are unchanged (v3.5.5: FreeText changed with the disclaimer, 「不提供即時股價與目標價」 is 「…與價格預測」); FIX 1: Macro too (no 機會分 in either flag state); v3.5.5: the live disclaimer 「不提供目標價或預測」 is 「不提供價格預測」 in every text (the owner words list has no 目標價); the line-level change list is cloud/test/v354-flag-off-change.test.ts",
  "Top20": {
   "bytes": 133887,
   "sha256": "86336c6056932defdef2412f394f2b4de678640fa97c395e05eefbb319accbd9"

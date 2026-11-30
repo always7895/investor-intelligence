@@ -568,7 +568,7 @@ def company_signals(ticker: str, metrics: Mapping[str, Any], cik: str, industry:
 
 HORIZONS = ((6, "m6", "6M"), (12, "m12", "1Y"), (24, "m24", "2Y"))
 ORDER_PREMISES = ("目前營收水準＝最近一季營收 × 期間季數", "只計已簽約訂單（RPO）依揭露時程認列，未計新接訂單，因此是下限",
-                  "股價對應成長假設利潤率、稀釋後股數與本益比不變")
+                  "只陳述營收成長下限，不推算股價、利潤率或本益比")
 
 
 def order_scenario(metrics: Mapping[str, Any], timing: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -645,12 +645,12 @@ def order_text(orders: Mapping[str, Any] | None) -> str:
             outcomes.append(f"{label} 未揭露")
             continue
         parts.append(f"{label} 認列 {row['share_pct']:.1f}% → {_money(row['contracted'])}（目前水準的 {_coverage(row['coverage_pct'])}）")
-        outcomes.append(f"{label} 營收與股價成長下限 {row['floor_growth_pct']:+.1f}%" if row["floor_growth_pct"] is not None
+        outcomes.append(f"{label} 營收成長下限 {row['floor_growth_pct']:+.1f}%" if row["floor_growth_pct"] is not None
                         else f"{label} 已簽約僅支撐 {_coverage(row['coverage_pct'])}，其餘需新訂單")
     interpolation = [p for p in orders["premises"][len(ORDER_PREMISES):]]
     return (f"依 {orders['form']}（{orders['filed']}）揭露的認列時程，RPO {_money(orders['rpo'])}（{orders['rpo_as_of']}）："
             + "；".join(parts) + f"。目前營收水準＝最近一季 {_money(orders['quarter_revenue'])} × 期間季數。若訂單如期實現，"
-            + "且利潤率、稀釋後股數與本益比不變：" + "；".join(outcomes) + "。未計新接訂單，屬下限"
+            + "營收成長下限（訂單推算）：" + "；".join(outcomes) + "。未計新接訂單，屬下限"
             + (f"（{'；'.join(interpolation)}）" if interpolation else ""))
 
 

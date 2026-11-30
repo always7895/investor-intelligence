@@ -309,7 +309,7 @@ describe("TOP20 review acceptance suite (Reviewer RED cases)", () => {
       expect(text).toContain("舊版候選展示序位");
       expect(text).toContain("絕非");
       expect(text).toContain("System Bottleneck Explosion Rank");
-      expect(text).toContain("System Bottleneck Explosion Score");
+      expect(text).toContain("System Bottleneck Explosion Rank");
       expect(text).toContain("資料暫不可用 / 尚未評定");
     });
 
