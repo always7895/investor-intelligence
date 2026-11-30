@@ -27,6 +27,9 @@ const nodes = (v: unknown, pred: (n: Json) => boolean): Json[] => !v || typeof v
   : [...(pred(v as Json) ? [v as Json] : []), ...Object.values(v).flatMap(i => nodes(i, pred))];
 /** Every visible string, spans included. */
 const texts = (v: unknown): string[] => nodes(v, n => typeof n.text === "string" && n.type !== "button").map(n => n.text as string);
+const TAGS = new Set(["利多", "利空", "中性", "ATM", "併購", "訂單", "13F", "Serenity"]);
+/** An event row: a tinted rounded box whose first child (a horizontal box) starts with the tag pill. */
+const evRows = (v: unknown) => nodes(v, n => n.type === "box" && n.cornerRadius === "md" && n.contents?.[0]?.layout === "horizontal" && TAGS.has(texts(n.contents[0])[0]!));
 const baseline = JSON.parse(readFileSync(resolve(__dirname, "fixtures/v352-flag-off-baseline.json"), "utf-8")) as Json;
 const RAW_CODE = /\b[A-Z][A-Z0-9]{1,}(?:_[A-Z0-9]+)+\b/;
 const SCORE = /成長分|分數|評分|score|SCORE/;
@@ -81,8 +84,8 @@ describe("flag ON: Top20 (phase A2: cover, five big cards, one list bubble)", ()
     const bubbles = bubblesOf(msgs);
     expect(bubbles.length).toBe(7);
     for (const m of msgs) expect(bytes(m)).toBeLessThanOrEqual(46_000 + LINE_CAROUSEL_FRAME_BYTES);
-    for (const b of bubbles.slice(0, 6)) expect(bytes(b)).toBeLessThanOrEqual(5_000);
-    expect(bytes(bubbles[6])).toBeLessThanOrEqual(16_000);   // the list of 15 rows
+    for (const b of bubbles.slice(0, 6)) expect(bytes(b)).toBeLessThanOrEqual(7_000);   // v3.5.3 visual layer: hero tint, bars, event chip
+    expect(bytes(bubbles[6])).toBeLessThanOrEqual(26_000);   // the list of 15 rows with rank badge and mini bars
     expect(JSON.stringify(msgs)).not.toBe(JSON.stringify(buildTop20FlexFromViewModel(top20)));
   });
 
@@ -95,7 +98,7 @@ describe("flag ON: Top20 (phase A2: cover, five big cards, one list bubble)", ()
     assertLineMessages(msgs);
     expect(msgs.length).toBeLessThanOrEqual(3);
     for (const m of msgs) expect(bytes(m)).toBeLessThanOrEqual(46_000 + LINE_CAROUSEL_FRAME_BYTES);
-    for (const b of bubblesOf(msgs)) expect(bytes(b)).toBeLessThanOrEqual(16_000);
+    for (const b of bubblesOf(msgs)) expect(bytes(b)).toBeLessThan(30_000);   // hard limit of the v3.5.3 brief
   });
 
   it("the cover shows 規則組樣本外回測年化 (64 期) once, with the coverage line, and no card repeats it", async () => {
@@ -132,8 +135,8 @@ describe("flag ON: Top20 (phase A2: cover, five big cards, one list bubble)", ()
     expect(mu).toContain("US$ 6B｜趨勢法");
     expect(mu).toContain("+61.4%");
     expect(texts(cards[0]!.header)).toContain("成長潛力 高・加速");
-    expect(nodes(cards[0]!.body, n => n.type === "box" && n.layout === "horizontal" && n.cornerRadius === "sm").length).toBe(1);   // MU has an event
-    expect(nodes(cards[4]!.body, n => n.type === "box" && n.layout === "horizontal" && n.cornerRadius === "sm").length).toBe(0);   // SEI has none: no row, no empty-state line
+    expect(evRows(cards[0]!.body).length).toBe(1);   // MU has an event
+    expect(evRows(cards[4]!.body).length).toBe(0);   // SEI has none: no row, no empty-state line
   });
 
   it("the list bubble holds ranks 6-20, one tappable row each: rank, ticker, short name, 模型試算 12M, 2Y 年化, potential pill", async () => {
@@ -145,7 +148,7 @@ describe("flag ON: Top20 (phase A2: cover, five big cards, one list bubble)", ()
     const first = texts(rows[0]).join("|");   // AAOI, rank 6
     for (const s of ["6", "AAOI", "應用光電", "+70.1%", "高・減速"]) expect(first, s).toContain(s);
     expect(texts(list.header)).toContain("#6–20");
-    for (const h of ["試算 12M", "2Y 年化", "潛力"]) expect(texts(list.body), h).toContain(h);
+    for (const h of ["營收成長預估", "試算 12M", "2Y 年化", "潛力"]) expect(texts(list.body), h).toContain(h);
     const mtsi = texts(rows.find(r => r.action.text.endsWith("MTSI"))!);
     expect(mtsi.filter(x => x === "—").length).toBeGreaterThanOrEqual(1);   // no quote: no 2Y figure
   });
@@ -211,7 +214,7 @@ describe("flag ON: company deep card", () => {
     expect(t.join("\n")).not.toMatch(/ROE|年複合|營收 6M|估值 6M/);
     expect(t).toContain("熊 -32.0% ／ 牛 +30.0%｜歷史倍數試算，非目標價｜P/S 中位法");
     expect(t.filter(x => x.startsWith("10-K 申報"))).toHaveLength(1);
-    const rows = nodes(msgs, n => n.type === "box" && n.layout === "horizontal" && n.cornerRadius === "md" && n.backgroundColor !== undefined && n.backgroundColor !== T.soft);
+    const rows = evRows(msgs);
     expect(rows.length).toBe(5);   // 7 event types in the fixture, the cap is 5: the types in priority order
     expect(rows.map(r => texts(r)[0])).toEqual(expect.arrayContaining(["ATM", "利空", "訂單"]));
     expect(t.join("\n")).toContain("Serenity");
@@ -220,7 +223,7 @@ describe("flag ON: company deep card", () => {
     expect(t.join("\n").match(RAW_CODE)).toBeNull();
     expect(nodes(msgs, n => n.action?.type === "uri").every(n => n.action.uri.startsWith("https://www.sec.gov/Archives/edgar/data/"))).toBe(true);
     expect(nodes(msgs, n => n.action?.type === "uri").length).toBeGreaterThanOrEqual(3);   // every sourced event links its filing
-    expect(bytes(msgs)).toBeLessThan(18_000);
+    expect(bytes(msgs)).toBeLessThan(22_000);   // v3.5.3 visual layer (was 18 KB)
     expect([...hexes(msgs)].filter(h => !PALETTE.has(h))).toEqual([]);
     expect(contrastFailures(msgs)).toEqual([]);
   });
@@ -294,7 +297,7 @@ describe("R34 fix round 1", () => {
     shard.cards.MU = structuredClone(ux.cards!.MU);
     (shard.cards.MU as any).dc.ma = [["425", "2026-09-01", PATH]];
     const msgs = buildCompanyCardFromViewModel(shard, "MU", { ux: heavy })!;
-    expect(nodes(msgs, n => n.type === "box" && n.layout === "horizontal" && n.cornerRadius === "md" && n.backgroundColor !== undefined && n.backgroundColor !== T.soft).length).toBe(5);
+    expect(evRows(msgs).length).toBe(5);
     expect(bytes(msgs)).toBeLessThan(20_000);
     const top = nodes(buildTop20FlexFromViewModel(top20, { ux: heavy }), n => n.type === "bubble").slice(1)[0]!;
     expect(texts(top.body)).toContain("ATM");   // an old ATM filing still wins the chip over 12 newer news rows
@@ -399,7 +402,7 @@ describe("R39 fix round 2", () => {
     // B4: without the r5 receipt there is no pill and no potential column in the list
     const list = nodes(buildTop20FlexFromViewModel(top20, { ux: { ...ux, potential: undefined } }), n => n.type === "bubble")[6]!;
     expect(texts(list.body)).not.toContain("潛力");
-    expect(nodes(list.body, n => n.type === "box" && n.action?.type === "message").every(r => !texts(r).includes("—") || texts(r).length <= 6)).toBe(true);
+    expect(nodes(list.body, n => n.type === "box" && n.action?.type === "message").every(r => !texts(r).includes("—") || texts(r).length <= 7)).toBe(true);   // 6 cells and the tap action text
   });
 });
 
@@ -494,7 +497,7 @@ describe("phase B: real data behind the flag", () => {
     card.dc = { k8: [["2026-11-20", "4.02", PATH], ["2026-11-18", "2.02", PATH], ["2026-11-12", "5.02", PATH]], hm: ["2026-11-26", 6, 3, 1] };
     shard.cards.MU = card;
     const msgs = buildCompanyCardFromViewModel(shard, "MU", { ux: { ...ux, news: {} } })!;
-    const rows = nodes(msgs, n => n.type === "box" && n.layout === "horizontal" && n.cornerRadius === "md" && n.backgroundColor !== undefined && n.backgroundColor !== T.soft);
+    const rows = evRows(msgs);
     expect(rows.length).toBe(4);   // 4.02, 2.02, 5.02 and the heat (the cap is 5)
     const t = texts(rows).join("\n");
     for (const s of ["8-K 項目 4.02｜過往財報不可再依賴（重編）", "8-K 項目 2.02｜財報發布", "8-K 項目 5.02｜董事或高管異動", "新聞熱度：6 則、3 個來源（含 8-K）", "新聞雷達（只計數，不含標題）", "SEC 8-K 2026-11-20"]) expect(t, s).toContain(s);
@@ -523,7 +526,7 @@ describe("phase B: real data behind the flag", () => {
     expect(mu).toContain("利空");
     expect(mu).toContain("8-K 項目 4.02");
     expect(mu).not.toContain("8-K 項目 2.02");
-    expect(nodes(big[1]!.body, n => n.type === "box" && n.layout === "horizontal" && n.cornerRadius === "sm").length).toBe(0);
+    expect(evRows(big[1]!.body).length).toBe(0);
   });
 
   it("B4 both states: a sealed r5 block gives the cover line and the pills (header, list column); without it a grey 「規則組回測進行中」 and no pill, no MOCK", async () => {
@@ -598,5 +601,147 @@ describe("preview JSON", () => {
     put("free-text", [{ type: "text", text: V352_FREE_FORM_REPLY }]);
     put("current-free-text", [{ type: "text", text: V342_NO_FREE_FORM_REPLY }]);
     put("current-menu", buildV342MenuMessages(false));
+  });
+});
+
+// v3.5.3 card polish (S16): U1 withhold an untrustworthy model return, U2 no label cut by 「…」, U3 the visual layer (decorative bars; every value is still text).
+describe("v3.5.3 card polish", () => {
+  const top = (m: unknown) => nodes(m, n => n.type === "bubble");
+  /** The uxWorld with the model-return band of `ticker` set to `pct` (null = band missing). `mu` = the real MU values: base +128, band ±248. */
+  async function world(pct: number | null, ticker = "MU", mu = false) {
+    const w = await uxWorld();
+    const px = (w.ux.cards![ticker] as any).estimate_ladders.px;
+    px.band.pct = pct;
+    if (mu) px.h12 = [-50, 128, 306];
+    return w;
+  }
+  type W = Awaited<ReturnType<typeof world>>;
+  const big = (w: W, i = 1) => top(buildTop20FlexFromViewModel(w.top20, { ux: w.ux }))[i]!;
+  const deep = async (w: W, t = "MU") => { const { shard } = await w.shardOf(t); shard.cards[t] = w.ux.cards![t]; return buildCompanyCardFromViewModel(shard, t, { ux: w.ux })!; };
+  const MARKER = (n: Json) => n.type === "box" && n.width === "4px" && n.height === "12px";
+  const PCT = (n: Json) => typeof n.width === "string" && n.width.endsWith("%");
+
+  it("U1: band 60 and 100 show the model return with its range bar; 101, a missing band and the real MU values (±248%) withhold it on the Top20 card and the deep card", async () => {
+    for (const pct of [60, 100]) {
+      const w = await world(pct);
+      const card = big(w), t = texts(card.body);
+      expect(t, `${pct} big`).toContain("模型試算報酬（12M）");
+      expect(nodes(card.body, MARKER).length, `${pct} range bar`).toBe(1);
+      expect(texts(await deep(w))).toContain("熊 -32.0% ／ 牛 +30.0%｜歷史倍數試算，非目標價｜P/S 中位法");
+    }
+    const hidden: Array<[string, W, string, string]> = [
+      ["101", await world(101), "試算報酬：回測誤差過大，不試算", "回測誤差 ±101%，不試算"],
+      ["missing", await world(null), "無回測區間，不試算", "無回測區間，不試算"],
+      ["MU real", await world(248, "MU", true), "試算報酬：回測誤差過大，不試算", "回測誤差 ±248%，不試算"],
+    ];
+    for (const [name, w, line, deepLine] of hidden) {
+      const card = big(w), t = texts(card.body);
+      expect(t, `${name} big`).not.toContain("模型試算報酬（12M）");
+      expect(t.join("|"), `${name} no band`).not.toMatch(/熊 |牛 |\+128%/);
+      expect(t, `${name} grey line`).toContain(line);
+      expect(t[0], `${name} hero is the revenue growth estimate`).toBe("營收成長預估（12M）");
+      expect(card.body.contents[0].cornerRadius, name).toBe("md");   // the hero block keeps its tinted box
+      expect(nodes(card.body, MARKER).length, `${name} no range bar`).toBe(0);
+      const d = texts(await deep(w));
+      expect(d, `${name} deep`).toContain(deepLine);
+      expect(d.join("|"), `${name} deep no band`).not.toMatch(/熊 |牛 /);
+    }
+    // a Top20 row alone (the Worker path) carries no band: withheld
+    const w = await uxWorld(); delete w.ux.cards!.MU;
+    expect(texts(big(w).body)).toContain("無回測區間，不試算");
+  });
+
+  it("U1: the list row withholds it too (「不試算」); when no row shows one the column is not drawn", async () => {
+    const w = await uxWorld();
+    const second = w.top20.rows[6]!.ticker;   // rank 7 (rank 6 has no model return at all)
+    (w.ux.cards![second] as any).estimate_ladders.px.band.pct = 101;
+    const list = big(w, 6);
+    const rows = nodes(list.body, n => n.type === "box" && n.action?.type === "message");
+    expect(texts(rows[1]!)).toContain("不試算");
+    expect(texts(rows[2]!)).not.toContain("不試算");
+    expect(texts(list.body)).toContain("試算 12M");
+    for (const r of w.top20.rows) delete w.ux.cards![r.ticker];   // no joined card: no band anywhere
+    const none = big(w, 6);
+    expect(texts(none.body)).not.toContain("試算 12M");
+    expect(texts(none.body)).not.toContain("不試算");
+  });
+
+  it("U2: no text of 7 or more characters relies on ellipsis (wrap on) in the Top20 cards and the deep card; the known long labels wrap", async () => {
+    const w = await uxWorld();
+    const msgs = [buildTop20FlexFromViewModel(w.top20, { ux: w.ux }), await deep(w), await deep(await world(248, "MU", true))];
+    const loose = nodes(msgs, n => n.type === "text" && typeof n.text === "string" && Array.from(n.text as string).length >= 7 && n.wrap !== true).map(n => n.text);
+    expect(loose).toEqual([]);
+    const label = nodes(msgs[1], n => n.type === "text" && n.text === "模型試算報酬（12M）");
+    expect(label.length).toBeGreaterThan(0);
+    for (const known of ["模型試算報酬（12M）", "營收成長預估（12M）", "2Y 年化報酬（日收盤）"]) for (const n of nodes(msgs, x => x.text === known)) expect(n.wrap, known).toBe(true);
+  });
+
+  it("U3: section headers (accent bar), hero block (tinted, label above, caption below), range bar weights, revenue bars, gauges, event chips", async () => {
+    const w = await uxWorld();
+    (w.ux.cards!.MU as any).mx.roic = [250, "2026-09-03", "2026-10-09"];
+    const d = await deep(w);
+    expect(nodes(d, n => n.width === "4px" && n.height === "14px" && n.backgroundColor === T.accent).length).toBe(4);   // 基本面, 預估, 其他資料, 重要事件
+    // hero of the rank-1 card (base -4.5% is a fall: green tint)
+    const card = big(w);
+    const hero = card.body.contents[0];
+    expect([hero.backgroundColor, hero.cornerRadius]).toEqual([TOKENS.downTint, "md"]);
+    expect(texts(hero).slice(0, 2)).toEqual(["模型試算報酬（12M）", "-4.5%"]);
+    expect(texts(hero).at(-1)).toBe("熊 -32.0% ／ 牛 +30.0%｜歷史倍數試算，非目標價");
+    // range bar = 熊→base and base→牛 as flex weights, marker between
+    const rb = nodes(hero, n => n.layout === "horizontal" && n.contents?.some(MARKER))[0]!;
+    expect(rb.contents.map((x: Json) => x.flex)).toEqual([275, 0, 345]);
+    // revenue bars: last 12M = estimate / (1 + 12%), the estimate is the longer bar; both amounts are text
+    const bars = nodes(d, n => n.layout === "horizontal" && ["近 12M", "12M 預估"].includes(texts(n)[0]!));
+    expect(bars.map(b => nodes(b, PCT)[0]!.width)).toEqual(["89%", "100%"]);
+    expect(texts(bars)).toEqual(expect.arrayContaining(["US$ 5.36B", "US$ 6B"]));
+    expect(nodes(card, n => n.type === "text" && n.text === "12M 預估").length).toBe(1);
+    // gauges: 250 clamps to 100%; a negative FCF 率 is the down token; 預收款覆蓋 has none
+    const tileOf = (label: string) => nodes(d, n => n.type === "box" && n.backgroundColor === T.soft && texts(n)[0] === label)[0]!;
+    expect(nodes(tileOf("ROIC"), n => n.width === "100%").length).toBe(1);
+    const fcf = nodes(tileOf("FCF 率"), PCT)[0]!;
+    expect([fcf.width, fcf.backgroundColor]).toEqual(["13%", T.down]);
+    expect(nodes(tileOf("預收款覆蓋"), PCT).length).toBe(0);
+    // event chips: pill colour per tag, date right-aligned
+    const FILL: Record<string, string> = { 利空: TOKENS.down, 利多: TOKENS.up, 中性: TOKENS.pillText, 訂單: TOKENS.alert, ATM: TOKENS.alert };
+    const rows = evRows(d);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) {
+      const [tag, date] = texts(r.contents[0]);
+      if (FILL[tag!]) expect(nodes(r.contents[0], n => n.cornerRadius === "xxl")[0]!.backgroundColor, tag).toBe(FILL[tag!]);
+      if (/^\d{4}-/.test(date ?? "")) expect(nodes(r.contents[0], n => n.text === date)[0]!.align).toBe("end");
+    }
+    expect(rows.map(r => texts(r.contents[0])[0])).toEqual(expect.arrayContaining(["ATM", "訂單"]));
+  });
+
+  it("U3: the list rows have a rank badge, alternating tint and a right-aligned 營收成長預估 with a mini bar", async () => {
+    const w = await uxWorld();
+    const rows = nodes(big(w, 6).body, n => n.type === "box" && n.action?.type === "message");
+    expect(rows.map(r => r.backgroundColor)).toEqual(rows.map((_, i) => i % 2 ? T.quietTint : undefined));
+    for (const r of rows) {
+      expect(nodes(r, n => n.width === "22px" && n.cornerRadius === "xxl").length).toBe(1);
+      expect(nodes(r, n => n.type === "text" && /^[+-]\d/.test(n.text) && n.align === "end").length).toBeGreaterThan(0);
+      expect(nodes(r, PCT).length).toBe(1);
+    }
+    expect(JSON.stringify(buildTop20FlexFromViewModel(w.top20, { ux: w.ux }))).not.toMatch(SCORE);
+  });
+
+  it("budgets, worst case (20 rows, 12-character names, 4 long events each): bubbles under 30 KB, carousels under 50 KB, 3 messages or fewer, 12 bubbles or fewer; render time per card", async () => {
+    const w = await uxWorld();
+    for (const r of w.top20.rows) (r as any).name_zh = ["長長長長長長長長長長長長", "MOCK"];
+    const long = (): UxEvent[] => [4, 3, 2, 1].map(d => ({ date: `2026-11-2${d}`, tag: "利多" as const, text: `${MOCK}｜${"長".repeat(60)}`, src: `${MOCK} 新聞分類器，來源名稱很長很長很長很長` }));
+    const heavy = { ...w.ux, news: Object.fromEntries(w.top20.rows.map(r => [r.ticker, long()])) };
+    const msgs = buildTop20FlexFromViewModel(w.top20, { ux: heavy });
+    assertLineMessages(msgs);
+    expect(msgs.length).toBeLessThanOrEqual(3);
+    expect(top(msgs).length).toBeLessThanOrEqual(12);
+    for (const m of msgs) expect(bytes(m)).toBeLessThan(50_000);
+    for (const b of top(msgs)) expect(bytes(b)).toBeLessThan(30_000);
+    const { shard } = await w.shardOf("MU"); shard.cards.MU = heavy.cards!.MU;
+    const co = buildCompanyCardFromViewModel(shard, "MU", { ux: heavy })!;
+    assertLineMessages(co);
+    expect(bytes(co)).toBeLessThan(30_000);
+    const time = (f: () => unknown) => { let best = Infinity; for (let k = 0; k < 5; k++) { const t = performance.now(); for (let i = 0; i < 50; i++) f(); best = Math.min(best, (performance.now() - t) / 50); } return best; };
+    expect(time(() => buildTop20FlexFromViewModel(w.top20, { ux: heavy }))).toBeLessThan(3);   // ms; the free plan allows 10 ms CPU
+    expect(time(() => buildCompanyCardFromViewModel(shard, "MU", { ux: heavy }))).toBeLessThan(3);
   });
 });

@@ -45,7 +45,8 @@ const DASH = "—";
 const DEEP_EVENTS = 5;
 const BIG_CARDS = 5;
 /** Lean nodes (no default spacing or wrap): twenty cards must pack into the five messages of one LINE reply. */
-const uiText = (text: string, size: string, color: string, extra: Record<string, unknown> = {}) => ({ type: "text", text: humanizeStatusText(text), size, color, ...extra });
+// U2: a text of 7 or more characters always wraps: a flex column never cuts a label with 「…」 (an explicit `extra` still wins)
+const uiText = (text: string, size: string, color: string, extra: Record<string, unknown> = {}) => ({ type: "text", text: humanizeStatusText(text), size, color, ...(Array.from(text).length >= 7 ? { wrap: true } : {}), ...extra });
 const uiBox = (contents: unknown[], extra: Record<string, unknown> = {}) => ({ type: "box", layout: "vertical", contents, ...extra });
 const SHORT = [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]] as const;
 const amt = (v: number, ccy: string) => {
@@ -59,9 +60,9 @@ const sgn = (v: number, digits = 1) => `${v >= 0 ? "+" : "-"}${Math.abs(v).toFix
 const sgnAuto = (v: number) => sgn(v, Math.abs(v) >= 100 ? 0 : 1);   // a 3-digit percentage prints without decimals so it fits a tile
 const plain = (v: number) => `${v.toFixed(1)}%`;
 
-/** Event tag: [solid fill, row tint]. Red = up, green = down, amber = dilution (ATM), grey = neutral. */
+/** Event tag: [solid fill, row tint]. Red = up (利多), green = down (利空), amber = dilution and orders (ATM, 訂單), grey = neutral. */
 const TAG: Record<UxTag, [string, string]> = {
-  利多: [TOKENS.up, TOKENS.upTint], 訂單: [TOKENS.up, TOKENS.upTint], 利空: [TOKENS.down, TOKENS.downTint], ATM: [TOKENS.alert, TOKENS.alertTint],
+  利多: [TOKENS.up, TOKENS.upTint], 訂單: [TOKENS.alert, TOKENS.alertTint], 利空: [TOKENS.down, TOKENS.downTint], ATM: [TOKENS.alert, TOKENS.alertTint],
   併購: [T.accent, T.accentTint], Serenity: [T.accent, T.accentTint], 中性: [TOKENS.pillText, TOKENS.pill], "13F": [TOKENS.pillText, TOKENS.pill],
 };
 const tagPill = (tag: UxTag) => uiBox([uiText(tag, "xxs", T.onInk, { weight: "bold", align: "center" })],
@@ -116,8 +117,8 @@ type Mx = Partial<Record<MxKey | "gm", number | string>>;
 interface Co {
   ticker: string; rank: number | null; zh: string | null; exchange?: string; q?: V345Quote; d1?: number;
   yoy: number | null; nim: number | null; gm: number | null; mx: Mx; unbound: boolean; potential?: UxPotential;
-  px: { base: number; low: number | null; high: number | null; method: string } | null;
-  rev: { amt: string; g12: number | null; method: string } | null; ord: { amt: string; note: string } | null;
+  px: { base: number; low: number | null; high: number | null; method: string; band: number | null } | null;
+  rev: { amt: string; g12: number | null; method: string; m12: number; ccy: string } | null; ord: { amt: string; note: string } | null;
   ev: UxEvent[]; hasOpt: boolean; asOf: string; tenK: string | null;
   /** Fields of the v3.5.1 company card the sections above do not show: market cap, net debt / EBITDA, FCF, original screening layer and the deep keys that are not events (ROE, 負債比 and 2Y revenue CAGR left the card by owner decision). */
   more: string; rest?: V349Deep; mxAsOf: string | null; estNote: string | null;
@@ -135,10 +136,10 @@ function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel 
   const lad = card?.estimate_ladders, est = row?.est;
   const rp = lad?.rev.lv != null ? lad.rev : null, op = lad?.ord.lv != null ? lad.ord : null;
   const method = (v: string | null | undefined) => v === "QUOTED" ? "P/S 中位法" : "固定倍數法";
-  const px = lad?.px.v ? { base: lad.px.h12![1], low: lad.px.h12![0], high: lad.px.h12![2], method: method(lad.px.v) }
-    : est?.px ? { base: est.px[1], low: null, high: null, method: method(est.px[0]) } : null;
-  const rev = rp ? { amt: amt(rp.m12!, rp.ccy!), g12: rp.g12 ?? null, method: rp.label ?? REV_NOTE[rp.lv!] ?? "" }
-    : est?.rev ? { amt: amt(est.rev[2], est.rev[1]), g12: est.rg ?? null, method: REV_NOTE[est.rev[0]] ?? "" } : null;   // the row carries the ladder's own g12: the same figure as the company card
+  const px = lad?.px.v ? { base: lad.px.h12![1], low: lad.px.h12![0], high: lad.px.h12![2], method: method(lad.px.v), band: lad.px.band?.pct ?? null }
+    : est?.px ? { base: est.px[1], low: null, high: null, method: method(est.px[0]), band: null } : null;   // a Top20 row carries no backtest band: only the joined company card does
+  const rev = rp ? { amt: amt(rp.m12!, rp.ccy!), g12: rp.g12 ?? null, method: rp.label ?? REV_NOTE[rp.lv!] ?? "", m12: rp.m12!, ccy: rp.ccy! }
+    : est?.rev ? { amt: amt(est.rev[2], est.rev[1]), g12: est.rg ?? null, method: REV_NOTE[est.rev[0]] ?? "", m12: est.rev[2], ccy: est.rev[1] } : null;   // the row carries the ladder's own g12: the same figure as the company card
   const ord = op ? { amt: amt(op.m12!, op.ccy!), note: ORD_NOTE[op.lv!] ?? "" } : est?.ord ? { amt: amt(est.ord[2], est.ord[1]), note: ORD_NOTE[est.ord[0]] ?? "" } : null;
   const deepEvents = [...(ux.news?.[ticker] ?? []), ...eventsFromDeep(card?.dc)];
   const allEvents = [...deepEvents, ...(card?.dc ? [] : eventsFromMarkers(row?.bd, deepEvents))];
@@ -160,12 +161,20 @@ function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel 
   };
 }
 
-const title = (text: string, sub?: string) => [{ type: "separator", margin: "lg", color: T.border }, uiBox([uiText(text, "sm", T.ink, { weight: "bold", flex: 0 }), ...(sub ? [uiText(sub, "xxs", T.subtle, { gravity: "bottom", flex: 1, wrap: true })] : [])], { layout: "horizontal", spacing: "sm" })];
-/** A tile: grey label, bold figure (a longer figure steps down a size), optional tiny grey reason; a missing figure is 「—」 and its reason. */
+/** Section header: a 4px accent bar and the title, one spacing scale (lg above, sm inside). */
+const title = (text: string, sub?: string) => [uiBox([uiBox([], { width: "4px", height: "14px", flex: 0, backgroundColor: T.accent, cornerRadius: "xs" }), uiText(text, "sm", T.ink, { weight: "bold", flex: 0 }),
+  ...(sub ? [uiText(sub, "xxs", T.subtle, { gravity: "bottom", flex: 1 })] : [])], { layout: "horizontal", spacing: "sm", alignItems: "center", margin: "lg" })];
+/** Decorative bar (the value is always printed as text too): a fill of `frac` (0-1, at least 3%) on a grey track. */
+const bar = (frac: number, color: string, height = "6px") =>
+  uiBox([uiBox([], { width: `${Math.max(3, Math.min(100, Math.round(frac * 100)))}%`, height, backgroundColor: color, cornerRadius: "md" })], { height, backgroundColor: T.border, cornerRadius: "md" });
+/** Gauge under a ratio tile: 0-100 clamp of the value; a negative value is green (down token), a signed rise red, an unsigned ratio the accent. */
+const gauge = (v: number, color: string) => bar(Math.min(Math.abs(v), 100) / 100, v < 0 ? T.down : color === T.ink ? T.accent : color, "4px");
+/** A tile: grey label, bold figure (a longer figure steps down a size), optional gauge, optional tiny grey reason; a missing figure is 「—」 and its reason. */
 const fits = (v: string | null, size: string) => v === null || size !== "xl" || v.length <= 6 ? size : v.length === 7 ? "lg" : "md";
-const tile = (label: string, value: string | null, color: string, size: string, reason?: string) => uiBox([
+const tile = (label: string, value: string | null, color: string, size: string, reason?: string, gv?: number | null) => uiBox([
   uiText(label, "xxs", T.subtle),
   uiText(value ?? DASH, fits(value, size), value === null ? T.subtle : color, { weight: "bold" }),
+  ...(value !== null && typeof gv === "number" ? [gauge(gv, color)] : []),
   ...(value === null || reason ? [uiText(reason ?? "未提供", "xxs", T.subtle, { wrap: true })] : []),
 ], { flex: 1, spacing: "xs", backgroundColor: T.soft, cornerRadius: "sm", paddingAll: "sm" });
 const row3 = (tiles: unknown[]) => uiBox(tiles, { layout: "horizontal", spacing: "sm" });
@@ -184,10 +193,39 @@ const metric = (label: string, note: string, value: unknown[]) => uiBox([
 ], { layout: "horizontal", spacing: "md" });
 const big = (v: string | null, color: string) => uiText(v ?? DASH, v === null || v.length <= 6 ? "xl" : v.length <= 8 ? "lg" : "md", v === null ? T.subtle : color, { weight: "bold", align: "end" });   // a long amount steps down so it is never cut
 
+/** U1: the 12M model return is shown only when its backtest band exists and is at most this many percentage points wide each way; a wider band means the model's own error is larger than the figure, so it is withheld. */
+export const PX_BAND_MAX = 100;
+type Px = NonNullable<Co["px"]>;
+export const pxShown = (px: Co["px"]): px is Px => px !== null && px.band !== null && px.band <= PX_BAND_MAX;
+/** The one grey line that replaces a withheld model return (one helper for the Top20 card, the list and the deep card). */
+const pxWhy = (px: Co["px"], deep: boolean) => px === null || px.band === null ? "無回測區間，不試算" : deep ? `回測誤差 ±${px.band}%，不試算` : "試算報酬：回測誤差過大，不試算";
 /** "熊 x% ／ 牛 y%｜歷史倍數試算，非目標價": the band under the model figure. */
-const bandLine = (px: Co["px"], method?: boolean) => px
-  ? `${px.low !== null ? `熊 ${sgnAuto(px.low)} ／ 牛 ${sgnAuto(px.high!)}` : "區間未提供"}｜歷史倍數試算，非目標價${method ? `｜${px.method}` : ""}`
-  : "無試算｜歷史倍數試算，非目標價";
+const bandLine = (px: Px, method?: boolean) => `${px.low !== null ? `熊 ${sgnAuto(px.low)} ／ 牛 ${sgnAuto(px.high!)}` : "區間未提供"}｜歷史倍數試算，非目標價${method ? `｜${px.method}` : ""}`;
+/** Range bar of a shown model return: grey track from 熊 to 牛 with a marker at the base; the three numbers stay in the text line. */
+const rangeBar = (px: Px): unknown[] => px.low === null || px.high === null ? [] : [uiBox([
+  uiBox([], { flex: Math.max(1, Math.round((px.base - px.low) * 10)), height: "6px", backgroundColor: T.frame, cornerRadius: "md" }),
+  uiBox([], { flex: 0, width: "4px", height: "12px", backgroundColor: T.ink, cornerRadius: "xs" }),
+  uiBox([], { flex: Math.max(1, Math.round((px.high - px.base) * 10)), height: "6px", backgroundColor: T.border, cornerRadius: "md" }),
+], { layout: "horizontal", alignItems: "center" })];
+/** Revenue bars: the last twelve months (the 12M estimate divided by its own growth) against the 12M estimate, widths proportional to the larger one; both amounts are text. */
+const revBars = (r: Co["rev"]): unknown[] => {
+  if (!r || r.g12 === null || r.g12 <= -100) return [];
+  const ttm = r.m12 / (1 + r.g12 / 100), top = Math.max(ttm, r.m12);
+  const line = (label: string, v: number, color: string) => uiBox([uiText(label, "xxs", T.subtle, { flex: 2 }), uiBox([bar(v / top, color)], { flex: 5, justifyContent: "center" }), uiText(amt(v, r.ccy), "xxs", T.ink, { flex: 3, align: "end" })], { layout: "horizontal", spacing: "sm", alignItems: "center" });
+  return [uiBox([line("近 12M", ttm, T.muted), line("12M 預估", r.m12, signColor(sgn(r.g12)))], { spacing: "xs" })];
+};
+/** Hero block of a big card: tinted rounded box (tint follows the sign), label above, large number, optional bars, one caption below. */
+const hero = (label: string, value: string | null, caption: string, extra: unknown[] = []) => {
+  const color = value === null ? T.subtle : signColor(value), c = color === T.up ? TOKENS.upTint : color === T.down ? TOKENS.downTint : T.soft;
+  return uiBox([uiText(label, "xs", T.ink, { weight: "bold" }), uiText(value ?? DASH, value !== null && value.length > 8 ? "xl" : "xxl", color, { weight: "bold" }), ...extra, uiText(caption, "xxs", T.subtle)],
+    { spacing: "xs", backgroundColor: c, cornerRadius: "md", paddingAll: "md" });
+};
+/** One event chip: tag pill with the date right-aligned, the text, then the source (a filing links to its original). */
+const evRow = (v: UxEvent, chars: number, link: boolean) => uiBox([
+  uiBox([tagPill(v.tag), ...(v.date ? [uiText(v.date, "xxs", T.subtle, { flex: 1, align: "end", gravity: "center" })] : [])], { layout: "horizontal", spacing: "md" }),
+  uiText(clampText(v.text, chars), "xs", T.ink, { maxLines: 2, wrap: true }),
+  uiText(`${v.src}${link && v.url ? "｜點開看原文" : ""}`, "xxs", T.subtle, { wrap: true, ...(link && v.url ? { action: { type: "uri", label: "SEC原文", uri: v.url } } : {}) }),
+], { spacing: "xs", backgroundColor: TAG[v.tag][1], cornerRadius: "md", paddingAll: "sm" });
 const potentialText = (p: UxPotential | undefined) => p ? `${p.level}・${p.trend}` : null;
 
 /** A big Top20 card (ranks 1-5): the header with the potential pill, 模型試算報酬 as the big number, 營收成長預估, 2Y 年化 actual, and an event row only when there is an event. */
@@ -196,8 +234,8 @@ function topBubble(c: Co): unknown {
   const revValue = g !== null ? sgnAuto(g) : c.rev ? c.rev.amt : null;   // no ladder, no growth rate: the sealed 12M amount is the figure, never 「無預估」
   const revNote = c.rev ? (g !== null ? `${c.rev.amt}｜${c.rev.method}` : `12M 預估金額｜增速未提供｜${c.rev.method}`) : yoy !== null ? `無預估；改列年度營收 YoY ${yoy}（非預估）` : "無預估";
   const r2 = fig(c.mx.r2, sgnAuto);
-  const ev = topEvent(c.ev);
-  const base = c.px ? sgnAuto(c.px.base) : null;
+  const ev = topEvent(c.ev), px = pxShown(c.px) ? c.px : null;
+  const rev = metric("營收成長預估（12M）", revNote, [big(revValue, g !== null ? colorOf(revValue) : T.ink)]);
   return {
     type: "bubble", size: "mega",
     header: uiBox([
@@ -205,35 +243,39 @@ function topBubble(c: Co): unknown {
       ...(c.potential ? [uiBox([chip(`成長潛力 ${potentialText(c.potential)}`)], { layout: "horizontal" })] : []),   // no r5 receipt yet: no pill
     ], { ...headerStyle, paddingAll: "lg", spacing: "md" }),
     body: uiBox([
-      uiBox([uiText("模型試算報酬（12M）", "sm", T.ink, { weight: "bold" }), uiText(base ?? DASH, "xxl", base === null ? T.subtle : signColor(base), { weight: "bold" }), uiText(bandLine(c.px), "xxs", T.subtle, { wrap: true })], { spacing: "xs" }),
-      { type: "separator", color: T.border },
-      metric("營收成長預估（12M）", revNote, [big(revValue, g !== null ? colorOf(revValue) : T.ink)]),
+      // U1: a withheld model return hands the hero slot to the revenue growth estimate, with one grey line saying why
+      ...(px ? [hero("模型試算報酬（12M）", sgnAuto(px.base), bandLine(px), rangeBar(px)), rev, ...revBars(c.rev)]
+        : [hero("營收成長預估（12M）", revValue, revNote, revBars(c.rev)), uiText(pxWhy(c.px, false), "xxs", T.subtle)]),
       metric("2Y 年化報酬（日收盤）", c.mx.r2 === undefined ? "本輪未提供" : typeof c.mx.r2 === "string" ? reasonZh(c.mx.r2) : "近兩年，非預估", [big(r2, colorOf(r2))]),
-      ...(ev ? [uiBox([tagPill(ev.tag), uiBox([uiText(clampText(ev.text, 30), "xs", T.ink, { maxLines: 2, wrap: true }), uiText(ev.date ? `${ev.date}｜${ev.src}` : ev.src, "xxs", T.subtle, { wrap: true })], { flex: 1, spacing: "xs" })],
-        { layout: "horizontal", spacing: "md", backgroundColor: TAG[ev.tag][1], cornerRadius: "sm", paddingAll: "sm" })] : []),
+      ...(ev ? [evRow(ev, 30, false)] : []),
     ], { paddingAll: "lg", spacing: "lg", backgroundColor: T.paper }),
     footer: uiBox([detailsButton("完整報告", `Top20 公司 ${c.ticker}`), uiText("模型試算非目標價、非共識｜報酬為日收盤｜非投資建議", "xxs", T.subtle, { align: "center" })], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
   };
 }
 
-/** Ranks 6-20 in ONE bubble, one compact row each: rank, ticker over short name, 模型試算報酬 12M, 2Y 年化, potential pill. Tapping a row opens that company's deep card. Raw nodes keep it small. */
+/** Ranks 6-20 in ONE bubble, one compact row each: rank badge, ticker over short name, 營收成長預估 with a mini bar, 模型試算報酬 12M (only when some row shows one), 2Y 年化, potential pill; rows alternate a quiet tint.
+ * Tapping a row opens that company's deep card. Raw nodes keep it small. */
 function listBubble(cos: Co[], first: number): unknown {
   const hasPot = cos.some(c => c.potential);   // without the r5 receipt the column is not drawn at all
-  const val = (v: string | null) => ({ type: "text", text: v ?? DASH, size: "xs", weight: "bold", color: v === null ? T.subtle : signColor(v), flex: 2, align: "end" });
-  const head = (t: string, extra: Record<string, unknown> = {}) => ({ type: "text", text: t, size: "xxs", color: T.subtle, ...extra });
+  const hasPx = cos.some(c => pxShown(c.px));   // U1: when every row withholds the model return, the column is not drawn either
+  const val = (v: string | null, flex?: number) => ({ type: "text", text: v ?? DASH, size: "xs", weight: "bold", color: v === null ? T.subtle : signColor(v), align: "end", ...(flex ? { flex } : {}) });
+  const cell = (flex: number, contents: unknown[]) => ({ type: "box", layout: "vertical", flex, spacing: "xs", contents });
+  const head = (t: string, extra: Record<string, unknown> = {}) => ({ type: "text", text: t, size: "xxs", color: T.subtle, wrap: true, ...extra });
   const SLOT = "58px";
   const pill = (p: UxPotential | undefined) => p
     ? { type: "box", layout: "vertical", width: SLOT, flex: 0, backgroundColor: TREND_FILL[p.trend], cornerRadius: "xxl", paddingAll: "xs", contents: [{ type: "text", text: potentialText(p), size: "xxs", weight: "bold", color: T.onInk, align: "center" }] }
     : { type: "box", layout: "vertical", width: SLOT, flex: 0, contents: [] };
+  const grow = (c: Co) => { const g = c.rev?.g12; return g === null || g === undefined ? val(null, 2) : cell(2, [val(sgnAuto(g)), bar(Math.min(Math.abs(g), 100) / 100, signColor(sgn(g)), "4px")]); };
   return {
     type: "bubble", size: "mega",
     header: uiBox([uiBox([chip(`#${first}–${first + cos.length - 1}`), uiText("其餘名單", "xs", T.headerMuted, { gravity: "center", flex: 1 })], { layout: "horizontal", spacing: "md" })], { ...headerStyle, paddingAll: "lg" }),
     body: uiBox([
-      { type: "box", layout: "horizontal", spacing: "sm", contents: [head("#", { flex: 0 }), head("公司", { flex: 3 }), head("試算 12M", { flex: 2, align: "end" }), head("2Y 年化", { flex: 2, align: "end" }), ...(hasPot ? [head("潛力", { width: SLOT, flex: 0, align: "center" })] : [])] },
-      ...cos.map(c => ({ type: "box", layout: "horizontal", spacing: "sm", alignItems: "center", paddingTop: "sm", action: { type: "message", label: "完整報告", text: `Top20 公司 ${c.ticker}` }, contents: [
-        { type: "text", text: String(c.rank), size: "xs", weight: "bold", color: T.ink, flex: 0 },
-        { type: "text", size: "xs", color: T.ink, flex: 3, wrap: true, contents: [{ type: "span", text: `${c.ticker}\n`, weight: "bold" }, { type: "span", text: clampText(c.zh ?? DASH, 6), size: "xxs", color: T.subtle }] },
-        val(c.px ? sgnAuto(c.px.base) : null), val(fig(c.mx.r2, sgnAuto)), ...(hasPot ? [pill(c.potential)] : []),
+      { type: "box", layout: "horizontal", spacing: "sm", contents: [{ type: "box", layout: "vertical", width: "22px", flex: 0, contents: [] }, head("公司", { flex: 3 }), head("營收成長預估", { flex: 2, align: "end" }), ...(hasPx ? [head("試算 12M", { flex: 2, align: "end" })] : []), head("2Y 年化", { flex: 2, align: "end" }), ...(hasPot ? [head("潛力", { width: SLOT, flex: 0, align: "center" })] : [])] },
+      ...cos.map((c, i) => ({ type: "box", layout: "horizontal", spacing: "sm", alignItems: "center", paddingAll: "xs", cornerRadius: "sm", ...(i % 2 ? { backgroundColor: T.quietTint } : {}), action: { type: "message", label: "完整報告", text: `Top20 公司 ${c.ticker}` }, contents: [
+        { type: "box", layout: "vertical", width: "22px", height: "22px", flex: 0, justifyContent: "center", backgroundColor: T.accentTint, cornerRadius: "xxl", contents: [{ type: "text", text: String(c.rank), size: "xxs", weight: "bold", color: T.accent, align: "center" }] },
+        { type: "text", size: "xs", color: T.ink, flex: 3, wrap: true, contents: [{ type: "span", text: `${c.ticker}
+`, weight: "bold" }, { type: "span", text: clampText(c.zh ?? DASH, 6), size: "xxs", color: T.subtle }] },
+        grow(c), ...(hasPx ? [pxShown(c.px) ? val(sgnAuto(c.px.base), 2) : { ...val(null, 2), text: "不試算", size: "xxs", weight: "regular" }] : []), val(fig(c.mx.r2, sgnAuto), 2), ...(hasPot ? [pill(c.potential)] : []),
       ] })),
       uiText("點任一列看該公司完整報告", "xxs", T.subtle, { align: "center" }),
     ], { paddingAll: "md", spacing: "xs", backgroundColor: T.paper }),
@@ -283,7 +325,7 @@ function deepBubble(c: Co): unknown {
   const yoy = pctOf(c.yoy, v => sgn(v * 100)), nim = pctOf(c.nim, v => plain(v * 100));
   const miss = c.unbound ? "缺兩期年度財報" : undefined;
   const e = (label: string, value: string, sub: string, color: string = T.ink) => uiBox([
-    uiBox([uiText(label, "xs", T.subtle, { flex: 2 }), uiText(value, "md", color, { flex: 3, align: "end", weight: "bold" })], { layout: "horizontal", spacing: "sm" }),
+    uiBox([uiText(label, "xs", T.subtle, { flex: 3 }), uiText(value, "md", color, { flex: 2, align: "end", weight: "bold" })], { layout: "horizontal", spacing: "sm" }),
     uiText(sub, "xxs", T.subtle, { wrap: true }),
   ], { spacing: "xs" });
   const body: unknown[] = [
@@ -292,16 +334,18 @@ function deepBubble(c: Co): unknown {
     row3([tile("6M", ret(c.q?.r6), colorOf(ret(c.q?.r6)), "xl", c.q ? undefined : "無報價"), tile("1Y", ret(c.q?.r1), colorOf(ret(c.q?.r1)), "xl", c.q ? undefined : "無報價"), tile("2Y 年化", r2, colorOf(r2), "xl", reasonOf(c.mx.r2))]),
     uiText(c.q ? `收盤 ${c.q.d}（日收盤，非即時）｜2Y 為年化報酬` : "本輪無報價來源", "xxs", T.subtle, { wrap: true }),
     ...title("基本面"),
-    row3([tile("營收 YoY", yoy, colorOf(yoy), "md", miss), tile("淨利率", nim, T.ink, "md", miss ?? (c.nim === null ? "未取得相符 SEC 分子" : undefined)), tile("毛利率", pctOf(c.gm, plain), T.ink, "md", miss ?? (c.gm === null ? (typeof c.mx.gm === "string" ? reasonZh(c.mx.gm) : "本輪封存未含") : undefined))]),
-    row3([tile("ROIC", fig(c.mx.roic, plain), T.ink, "md", reasonOf(c.mx.roic)), tile("FCF 率", fig(c.mx.fm, v => sgn(v)), colorOf(fig(c.mx.fm, v => sgn(v))), "md", reasonOf(c.mx.fm)),
+    row3([tile("營收 YoY", yoy, colorOf(yoy), "md", miss), tile("淨利率", nim, T.ink, "md", miss ?? (c.nim === null ? "未取得相符 SEC 分子" : undefined), c.nim === null ? null : c.nim * 100),
+      tile("毛利率", pctOf(c.gm, plain), T.ink, "md", miss ?? (c.gm === null ? (typeof c.mx.gm === "string" ? reasonZh(c.mx.gm) : "本輪封存未含") : undefined), c.gm)]),
+    row3([tile("ROIC", fig(c.mx.roic, plain), T.ink, "md", reasonOf(c.mx.roic), typeof c.mx.roic === "number" ? c.mx.roic : null), tile("FCF 率", fig(c.mx.fm, v => sgn(v)), colorOf(fig(c.mx.fm, v => sgn(v))), "md", reasonOf(c.mx.fm), typeof c.mx.fm === "number" ? c.mx.fm : null),
       tile("預收款覆蓋", fig(c.mx.pc, plain), T.ink, "md", reasonOf(c.mx.pc))]),
     ...(c.mxAsOf ? [uiText(c.mxAsOf, "xxs", T.subtle, { wrap: true })] : []),
     ...(c.tenK ? [uiText(c.tenK, "xxs", T.subtle, { wrap: true })] : []),
     ...title("預估（12M）", `${MODEL}，非實績，不提供目標價`),
     c.rev?.g12 != null ? e("營收成長預估", sgnAuto(c.rev.g12), `${c.rev.amt}｜${c.rev.method}`, signColor(sgn(c.rev.g12)))
       : c.rev ? e("營收成長預估", c.rev.amt, `12M 預估金額｜增速未提供｜${c.rev.method}`) : e("營收成長預估", DASH, "無預估", T.subtle),
-    c.px ? e("模型試算報酬（12M）", sgnAuto(c.px.base), bandLine(c.px, true), signColor(sgn(c.px.base)))
-      : e("模型試算報酬（12M）", DASH, bandLine(null), T.subtle),
+    ...revBars(c.rev),
+    ...(pxShown(c.px) ? [e("模型試算報酬（12M）", sgnAuto(c.px.base), bandLine(c.px, true), signColor(sgn(c.px.base))), ...rangeBar(c.px)]
+      : [e("模型試算報酬（12M）", DASH, pxWhy(c.px, true), T.subtle)]),
     c.potential ? e("成長潛力", `${c.potential.level}｜${c.potential.trend}`, "r5 規則組分位＋營收趨勢（不含股價變動）", T.ink) : e("成長潛力", DASH, "尚未提供", T.subtle),
     c.ord ? e("訂單估", c.ord.amt, c.ord.note || "方法推估") : e("訂單估", DASH, "無預估", T.subtle),
     ...(c.estNote ? [uiText(c.estNote, "xxs", T.subtle, { wrap: true })] : []),
@@ -309,8 +353,7 @@ function deepBubble(c: Co): unknown {
     uiText(c.more, "xxs", T.subtle, { wrap: true }),
     ...(c.rest ? deepLines(c.rest).slice(2) : []),
     ...title("重要事件", `最多 ${DEEP_EVENTS} 筆，每類先取最新；附日期與來源`),
-    ...(c.ev.length ? c.ev.map(v => uiBox([tagPill(v.tag), uiBox([uiText(clampText(v.text, 36), "xs", T.ink, { maxLines: 2, wrap: true }), uiText(`${v.date ? `${v.date}｜` : ""}${v.src}${v.url ? "｜點開看原文" : ""}`, "xxs", T.subtle, { wrap: true, ...(v.url ? { action: { type: "uri", label: "SEC原文", uri: v.url } } : {}) })], { flex: 1, spacing: "xs" })],
-      { layout: "horizontal", spacing: "md", backgroundColor: TAG[v.tag][1], cornerRadius: "md", paddingAll: "sm" }))
+    ...(c.ev.length ? c.ev.map(v => evRow(v, 36, true))
       : [uiText("近期無已確認事件（來源：SEC 申報，非即時新聞）", "xs", T.subtle, { wrap: true })]),
   ];
   const d1 = c.d1 === undefined ? [] : [chip(sgn(c.d1), T.paper, signColor(sgn(c.d1)))];
