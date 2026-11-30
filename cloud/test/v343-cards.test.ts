@@ -353,10 +353,11 @@ describe("Alpha Vantage rows and the friend view (D0 supersedes the 2026-10-11 o
     expect(flat(typed)).toContain("現價暫不可用");
   });
 
-  it("the docs record the supersession", () => {
-    const doc = readFileSync(resolve(__dirname, "../../docs/LINE_ALL_FRIENDS_ACCESS.md"), "utf-8");
-    expect(doc).toContain("v3.4.3 exception");
+  it("the supersession is recorded (LINE_ALL_FRIENDS_ACCESS.md was folded away in v3.5.0: source note + rights review)", () => {
+    const src = readFileSync(resolve(__dirname, "../src/v213/alpha-vantage-viewer.ts"), "utf-8");
+    expect(src).toContain("v3.4.3 NOTE");
+    expect(src).toContain("never seals v213:quotes:v1");
+    const doc = readFileSync(resolve(__dirname, "../../docs/PUBLIC_OPTIONS_PROVIDER_RIGHTS_REVIEW.md"), "utf-8");
     expect(doc).toContain("OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126");
-    expect(doc).toContain("never seals `v213:quotes:v1`");
   });
 });

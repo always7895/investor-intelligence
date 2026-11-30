@@ -129,7 +129,7 @@ async function buildOldEraKv(nowIso: string): Promise<Record<string, string>> {
 }
 
 describe("L3 Worker layer", () => {
-  it("a. NEW Worker on OLD-format (v3.3.0 sealed) KV fails closed: no crash, unavailable reply, zero PUBLIC_CACHE writes, no model call", async () => {
+  it.skipIf(!OLD_SRC_PRESENT)("a. NEW Worker on OLD-format (v3.3.0 sealed) KV fails closed: no crash, unavailable reply, zero PUBLIC_CACHE writes, no model call", async () => {
     const old = await buildOldEraKv(REPORT1.generated_at);
     // Control: the REAL v3.3.0 reader accepts this KV as a sealed snapshot (fixture is not simply malformed).
     const oldSnap = await importOld("v213/public-snapshot.ts");
@@ -159,7 +159,7 @@ describe("L3 Worker layer", () => {
     expect(result.sent).toBe(0);
   });
 
-  it("b. OLD Worker (v3.3.0 source) on NEW v3.4.2 KV fails closed: no crash, no Top20 from a v342 seal, zero PUBLIC_CACHE writes", async () => {
+  it.skipIf(!OLD_SRC_PRESENT)("b. OLD Worker (v3.3.0 source) on NEW v3.4.2 KV fails closed: no crash, no Top20 from a v342 seal, zero PUBLIC_CACHE writes", async () => {
     const oldWorker = (await importOld("v213/production-worker.ts")).default;
     const oldSnap = await importOld("v213/public-snapshot.ts");
     oldSnap.clearVerifiedLazyBodies();
@@ -313,7 +313,12 @@ describe("L3 Worker layer", () => {
       await storeOwnerPairing(r.env as never, ownerTenant, OWNER_USER);
       vi.setSystemTime(new Date(Date.parse(REPORT1.generated_at) + 5 * 60 * 60 * 1000));
       await cron(r.env);
-      expect(r.post).not.toHaveBeenCalled();
+      // v3.4.6+: stale data is never pushed; only the owner slot-failure notice (no Top20/company text) goes out.
+      for (const c of r.post.mock.calls) {
+        const text = JSON.parse(String((c[1] as { body: string }).body)).messages[0].text as string;
+        expect(text).toContain("排程失敗");
+        expect(text).toContain("stale");
+      }
       expect((await broadcastV342Sec(r.env as never, "morning", Date.now())).status).toBe("stale");
     });
     it("without a paired owner nothing is sent", async () => {
