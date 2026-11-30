@@ -9,6 +9,7 @@ import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -46,7 +47,7 @@ class StallTests(unittest.TestCase):
             (root / "scripts").mkdir()
             (root / "scripts" / "v345_collect.py").write_text("", encoding="utf-8")
             out = io.StringIO()
-            with redirect_stdout(out):
+            with redirect_stdout(out), mock.patch.object(c, "_utc_now", lambda: T0):   # injected clock: the 6 h line must not depend on the wall clock
                 rc = c.main(["--runtime-root", str(root), "--collectors", "sec_companyfacts", "--offline-check"])
             doc = json.loads(out.getvalue())
             self.assertEqual((rc, len(doc["stale"])), (0, 1))

@@ -360,6 +360,9 @@ def _doc_cache_path(root: Path, name: str) -> Path:
 
 
 STALL_FAILED_RUNS = 3      # consecutive runs with failed > 0
+PIT_FAIL_CAP = 200         # per-CIK failure records kept in the payload
+PIT_QUARANTINE_RUNS = 3    # consecutive runs with the same non-retryable reason
+PIT_QUARANTINE_DAYS = 7    # a quarantined CIK is retried once per this many days
 STALL_RECORDS_HOURS = 6.0  # PIT record count unchanged this long while the universe is not covered
 
 
@@ -369,6 +372,29 @@ def stall_next(prev: Any, now: datetime, failed: int, records: int, busy: bool) 
     streak = int(prev.get("failed_streak") or 0)
     since = prev.get("records_since") if prev.get("records") == records and _parse_utc(prev.get("records_since")) else _iso(now)
     return {"failed_streak": streak + 1 if failed > 0 else (streak if busy else 0), "records": records, "records_since": since}
+
+
+def fail_reason(err: BaseException) -> tuple[str, bool]:
+    """(reason, retryable). 403/429/5xx, timeouts and network errors stay retryable (a real SEC block must alert); other 4xx and parse/size/shape errors are not."""
+    if isinstance(err, urllib.error.HTTPError):
+        return f"HTTP_{err.code}", not (400 <= err.code < 500 and err.code not in (403, 429))
+    return type(err).__name__, isinstance(err, OSError)
+
+
+def fail_record(fails: dict[str, Any], key: str, reason: str, retryable: bool, now: datetime) -> None:
+    """Update the bounded per-CIK failure record (once per run per CIK; the caller dedupes). Eviction drops retryable records first, then the oldest."""
+    day = now.date().isoformat()
+    old = fails.get(key)
+    if isinstance(old, dict) and old.get("reason") == reason:
+        fails[key] = {"reason": reason, "first": old.get("first", day), "last": day, "count": int(old.get("count") or 0) + 1, "retry": retryable}
+    else:
+        fails[key] = {"reason": reason, "first": day, "last": day, "count": 1, "retry": retryable}
+    for k in sorted(fails, key=lambda k: (not fails[k].get("retry", True), str(fails[k].get("last"))))[: max(0, len(fails) - PIT_FAIL_CAP)]:
+        del fails[k]
+
+
+def fail_quarantined(rec: Any) -> bool:
+    return isinstance(rec, dict) and int(rec.get("count") or 0) >= PIT_QUARANTINE_RUNS and not rec.get("retry", True)
 
 
 def stale_lines(root: Path, now: datetime) -> list[str]:
@@ -382,7 +408,7 @@ def stale_lines(root: Path, now: datetime) -> list[str]:
     if int(stall.get("failed_streak") or 0) >= STALL_FAILED_RUNS:
         out.append(f"STALE sec_companyfacts: failed > 0 for {stall['failed_streak']} consecutive runs")
     since = _parse_utc(stall.get("records_since"))
-    if since and (now - since).total_seconds() >= STALL_RECORDS_HOURS * 3600.0 and int(stall.get("records") or 0) < int(payload.get("universe_count") or 0):
+    if since and (now - since).total_seconds() >= STALL_RECORDS_HOURS * 3600.0 and int(stall.get("records") or 0) + int(payload.get("quarantined_uncovered") or 0) < int(payload.get("universe_count") or 0):
         out.append(f"STALE sec_companyfacts: PIT records unchanged at {stall.get('records')} of {payload.get('universe_count')} for {STALL_RECORDS_HOURS:g} h or more")
     return out
 
@@ -846,6 +872,10 @@ def collect_sec_companyfacts(
             pit_failed += 1   # the bulk file is cached anyway; the next run or the universe job's catch-up writes the record
             return False
 
+    fails: dict[str, Any] = {k: v for k, v in ((prev or {}).get("payload", {}).get("fails") or {}).items() if isinstance(v, dict)}
+    quarantine_from = (now - timedelta(days=PIT_QUARANTINE_DAYS)).date().isoformat()
+    quarantined = {k for k, v in fails.items() if fail_quarantined(v) and str(v.get("last")) > quarantine_from}
+    run_fails: dict[str, tuple[str, bool]] = {}   # this run's failing CIKs; recorded once each after the loop
     not_found = 0   # 404 answers are requests too: they count toward the batch
     while (queue or processed < total) and fetched + not_found < batch_size and (deadline is None or clock_fn() < deadline):
         index, rotating = (queue.pop(0), False) if queue else (cursor, True)
@@ -861,6 +891,8 @@ def collect_sec_companyfacts(
                 fresh = True
         if cik_key in empty or (not item["tickers"] and have.get(cik, 0.0) >= stale_ts):
             fresh = True   # a 404 of this week, or a historical CIK (no ticker) whose record is current: only the compact record is kept for it, never the bulk file
+        if cik_key in quarantined or cik_key in run_fails:
+            fresh = True   # quarantined: not asked again until the 7 days pass; already failed this run: not asked twice (the cursor revisits the queue)
         if fresh:
             skipped_fresh += 1
             if cik not in have:   # resident and fresh, but no record yet: build it from the file, no request
@@ -890,13 +922,17 @@ def collect_sec_companyfacts(
                 else:   # no record yet: keep the file (the next run builds the record from it, no request) and do not ask again for a week
                     empty[cik_key] = now.date().isoformat()
                 fetched += 1
+                fails.pop(cik_key, None)
+                run_fails.pop(cik_key, None)
             except sec_lock.SecLockBusy:
                 busy = True
                 break
             except urllib.error.HTTPError as err:
                 if err.code != 404:
-                    failed += 1
-                else:   # no XBRL companyfacts for this CIK (a pre-2009 filer, a fund): an empty record, so the queue moves on and asks again after a week
+                    run_fails[cik_key] = fail_reason(err)
+                else:
+                    fails.pop(cik_key, None)
+                    run_fails.pop(cik_key, None)   # no XBRL companyfacts for this CIK (a pre-2009 filer, a fund): an empty record, so the queue moves on and asks again after a week
                     not_found += 1
                     empty[cik_key] = now.date().isoformat()
                     try:
@@ -904,11 +940,29 @@ def collect_sec_companyfacts(
                         have[cik] = now.timestamp()
                     except OSError:
                         pit_failed += 1
-            except (OSError, ValueError, TypeError, KeyError, UnicodeError):
-                failed += 1
+            except (OSError, ValueError, TypeError, KeyError, UnicodeError) as err:
+                run_fails[cik_key] = fail_reason(err)
         if rotating:
             cursor = (cursor + 1) % total
             processed += 1
+
+    # Batch guard: a burst of failures is a SEC-side or network problem, never per-CIK data. It counts as failed (STALE can fire) and quarantines nothing;
+    # a non-retryable class only quarantines when other requests of the run succeeded (the CIK failed alone).
+    today = now.date().isoformat()
+    ok_day = today if fetched + not_found > 0 else str(((prev or {}).get("payload") or {}).get("ok_day") or "")
+    n_new = len(run_fails)
+    if n_new >= 20 or (n_new >= 3 and n_new * 10 >= rate.requests):
+        failed += n_new
+    else:
+        for key, (reason, retry) in run_fails.items():
+            first = (fails.get(key) or {}).get("first", today)
+            # shortcut: "others succeeded" means any success on or after the CIK's first failure day, not in this very run; upgrade if SEC outages hide behind one stale CIK
+            fail_record(fails, key, reason, retry or ok_day < first, now)
+            if not fail_quarantined(fails.get(key)):
+                failed += 1
+    quar_keys = [k for k, v in fails.items() if fail_quarantined(v) and str(v.get("last")) > quarantine_from]
+    n_quarantined = len(quar_keys)
+    n_uncovered = sum(1 for k in quar_keys if int(k) not in have)   # quarantined CIKs that already have a PIT record are counted in `records`
 
     pruned = prune_companyfacts_cache(
         ciks_dir, prev_entries, now, max_bytes=cache_max_bytes, max_age_days=cache_max_age_days, keep=keep
@@ -920,6 +974,10 @@ def collect_sec_companyfacts(
         "pit": {"written": pit_written, "failed": pit_failed, "records": len(have)},
         "stall": stall_next(prev_stall, now, failed, len(have), busy),
         "empty": empty,
+        "fails": fails,
+        "ok_day": ok_day,
+        "quarantined_uncovered": n_uncovered,
+        "quarantined": n_quarantined,
         "cursor": cursor,
         "max_rps": rate.max_rps,
         "batch_size": batch_size,
@@ -947,6 +1005,7 @@ def collect_sec_companyfacts(
         "fetched": fetched,
         "skipped_fresh": skipped_fresh,
         "failed": failed,
+        "quarantined": n_quarantined,
         "pit_written": pit_written,
         "pit_failed": pit_failed,
         **({"pit_error": pit_error} if pit_error else {}),
