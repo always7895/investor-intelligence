@@ -10,6 +10,7 @@ import { GENERATED, sealedEnvWithViewModels } from "./v345-vm-fixture";
 
 const T0 = Date.parse(GENERATED);
 const LABEL = "SEC 分數代理，未經人工層級驗證";
+const SHOWN = "SEC 指標代理，未經人工層級驗證";   // v3.5.4: a card prints no score wording
 const ROT = {
   v: 1, q: "2026Q3", label: LABEL,
   co: [["AAOI", 3, "+2", "評分領先上一名次達門檻"], ["MU", 1, "=", "評分變動未達門檻，名次維持"], ["NEWCO", 2, "NEW", "首次排名"]],
@@ -29,11 +30,13 @@ describe("rotation reasons on the Top20 rows", () => {
   it("a row in the quarterly list shows rank, move, reason and the proxy label; a row outside it shows nothing", async () => {
     const env = await sealedEnvWithViewModels({ rot: ROT });
     const top = await ask(env, "Top20");
-    expect(top).toContain("輪替榜 2026Q3 #3（上升2）評分領先上一名次達門檻｜" + LABEL);
-    expect(top).toContain("輪替榜 2026Q3 #1（持平）評分變動未達門檻，名次維持");
+    expect(top).toContain("輪替榜 2026Q3 #3（上升2）指標領先上一名次達門檻｜" + SHOWN);
+    expect(top).toContain("輪替榜 2026Q3 #1（持平）指標變動未達門檻，名次維持");
+    expect(top).not.toMatch(/評分|分數/);
     expect(top.split("輪替榜 2026Q3").length - 1).toBe(2);    // AAOI and MU are Top20 rows; NEWCO is not
     const unlabelled = await ask(await sealedEnvWithViewModels({ rot: { ...ROT, label: null } }), "Top20");
     expect(unlabelled).not.toContain(LABEL);
+    expect(unlabelled).not.toContain(SHOWN);
   });
   it("a v3.4.7 seal and an invalid block render without the line", async () => {
     for (const rot of [undefined, { ...ROT, q: "Q3" }, { ...ROT, co: [["AAOI", 99, "+2", "x"]] }]) {

@@ -12,6 +12,7 @@ import { v342OptionCardFor, v342OptionNotCoveredMessage, v342OriginalOptionsSour
 import { V342_COMPANY_USAGE_TEXT, V342_HELP_TEXT, V342_RICH_MENU_ACTIONS, buildV342MenuMessages, buildV342SystemStatusMessages } from "./v342-menu";
 import { buildV342Top20FlexMessages } from "./v342-top20-card";
 import { uxFromVm, V352_COMPANY_USAGE_TEXT } from "./v352-ux";
+import { top20Title } from "./v351-metrics";
 import { loadV342MacroSnapshot, v342MacroLineAnswer } from "./v342-macro";
 import {
   buildCompanyCardFromViewModel, buildTop20FlexFromViewModel,
@@ -179,7 +180,7 @@ function usd(v:number):string{return "US$"+Math.round(v).toLocaleString("en-US")
 function reportLines(report:V342GrowthReport,ux=false):string[]{
  const c=report.coverage;
  return [
-  "【SEC 財報成長 Top20｜已封存公開研究，非投資建議】",
+  `【${top20Title(c.screened_symbol_count)}｜已封存公開研究，非投資建議】`,
   dataTimeText(report.generated_at),
   "本輪計算："+report.generated_at+"｜最新年度申報："+c.latest_annual_filed_at+
     "｜財報所屬期末："+c.latest_annual_period_end,
@@ -187,7 +188,7 @@ function reportLines(report:V342GrowthReport,ux=false):string[]{
 SEC 身分 ${c.sec_listing_identity_count}、年度雙申報可驗證 ${c.annual_two_period_sec_bound_count}、Top20 20；不代表整個美國股市。`,
   ux?"方法：Serenity 原篩選邏輯與 Leopold 13F 保留；只用 SEC 年度財報，不含股價因子。":"方法：Serenity 原篩選邏輯與 Leopold 13F 保留；只用 SEC 財報（不含股價）的明示方法，非含價原策略。",
   ux?"本文字版不含股價；不提供目標價或預測。":"價格／股價報酬／市值：無報價（沒有已核准來源）；不提供目標價或預測。",
-  ...report.ranks.map(x=>ux?`${x.rank}. ${x.ticker}｜年度營收 YoY ${pct(x.revenue_yoy)}｜申報 ${x.filed}`:`${x.rank}. ${x.ticker}｜SEC 成長分 ${x.score.toFixed(2)}｜年度營收 YoY ${pct(x.revenue_yoy)}｜申報 ${x.filed}｜無報價`),
+  ...report.ranks.map(x=>`${x.rank}. ${x.ticker}｜年度營收 YoY ${pct(x.revenue_yoy)}｜申報 ${x.filed}${ux?"":"｜無報價"}`),
  ];
 }
 function chunks(lines:string[]):LineOutboundMessage[]{
@@ -223,7 +224,7 @@ export function formatV342Company(report:V342GrowthReport,raw:string,ux=false):s
   if(rank)lines.push("本輪研究排名："+rank.rank+"/20",
     "本年度營收："+usd(rank.annual_revenue_usd),
     "上一年度營收："+usd(rank.prior_annual_revenue_usd),
-    "原篩選層："+rank.original_layer,...(ux?[]:["SEC 財報（不含股價）分數："+rank.score.toFixed(2)]));
+    "原篩選層："+rank.original_layer);
   else lines.push("本輪未進入 Top20；不能推論公司營收為零。");
  }else lines.push("缺資料≠零成長；不產生推測訂單或價格。");
  lines.push("不包含本期權利金／歷史價格；原期權卡片仍依 B8.2 封存來源與時效獨立判斷。");

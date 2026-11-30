@@ -46,7 +46,8 @@ const macroCard = (rank: number): MacroIndustryCard => ({
   catalysts: { m6: "下次檢查 2026-11-12", y1: "每季更新", y2: "無已公告事件" }, risks_lifecycle: "存貨年增超過營收 10 個百分點",
   opportunity_score: 90 - rank * 7, confidence: { data_completeness: 80, source_independence: 67, verification_status: "VERIFIED" },
 });
-export const macroMessages = () => buildMacroTop5OverviewFlex({ title: "TOP5產業總覽", generated_at: "2026-09-25T12:00:00Z", horizon: "12-36M", qualified_count: 5, shortfall: 0, status: "ADMITTED_TOP5", industries: [1, 2, 3, 4, 5].map(macroCard) });
+export const macroOverview = () => ({ title: "TOP5產業總覽", generated_at: "2026-09-25T12:00:00Z", horizon: "12-36M", qualified_count: 5, shortfall: 0, status: "ADMITTED_TOP5", industries: [1, 2, 3, 4, 5].map(macroCard) }) as never;
+export const macroMessages = () => buildMacroTop5OverviewFlex(macroOverview());
 
 export function optionsCycle(): any {
   const stamp = (fixture as Json).stamp as string;

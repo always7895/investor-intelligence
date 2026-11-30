@@ -7,6 +7,7 @@ import {
   forecastLines,
   forecastText,
   parseOrderForecast,
+  parseOrderForecastRaw,
   parseOrderForecastV3,
   type ForecastHorizon,
   type OrderForecast,
@@ -225,8 +226,10 @@ function makeSyntheticV3(overrides: Record<string, any> = {}): any {
 describe("version-3 order & revenue forecast", () => {
   it("implements Section 8.1 synthetic Oracles 1-7 exactly", () => {
     // Oracle 1: quarter guidance G=120, actuals=[80, 90, 100, 110]
-    const o1 = parseOrderForecast(makeSyntheticV3(), REPORT_DAY, "NVDA", GENERATED);
+    const o1 = parseOrderForecastRaw(makeSyntheticV3(), REPORT_DAY, "NVDA", GENERATED);   // the arithmetic; the exported parse withdraws the figure (v3.5.4)
     expect(o1.version).toBe(3);
+    const shown = parseOrderForecast(makeSyntheticV3(), REPORT_DAY, "NVDA", GENERATED);
+    expect([shown.m6.amount, shown.m6.scenario]).toEqual([240.0, { status: "NO_BASIS", reason: "WITHDRAWN_PX" }]);   // the order amount stays, the price figure is gone
     expect(o1.m6.status).toBe("AVAILABLE");
     expect(o1.m6.amount).toBe(240.0);
     expect(o1.m12.amount).toBe(480.0);
@@ -259,7 +262,7 @@ describe("version-3 order & revenue forecast", () => {
         period_end: "2026-12-31",
       },
     ];
-    const o2 = parseOrderForecast(
+    const o2 = parseOrderForecastRaw(
       makeSyntheticV3({
         forward_quarters: fw2,
         m6: { status: "AVAILABLE", basis: "COMPANY_GUIDANCE", amount: 290.0, currency: "USD", start: "2026-07-01", end: "2026-12-31", ttm_revenue: 500.0, scenario: { status: "AVAILABLE", change: 120.0 / 380.0 } },
@@ -327,7 +330,7 @@ describe("version-3 order & revenue forecast", () => {
         period_end: "2026-12-31",
       },
     ];
-    const o3 = parseOrderForecast(
+    const o3 = parseOrderForecastRaw(
       makeSyntheticV3({
         forward_quarters: fw3,
         m6: { status: "AVAILABLE", basis: "COMPANY_GUIDANCE", amount: 290.0, currency: "USD", start: "2026-07-01", end: "2026-12-31", ttm_revenue: 500.0, scenario: { status: "AVAILABLE", change: 120.0 / 380.0 } },
@@ -359,7 +362,7 @@ describe("version-3 order & revenue forecast", () => {
       { quarter_index: 3, fiscal_label: "Q3", start: "2027-01-01", end: "2027-03-31", amount: 130.0, revenue: 130.0, derivation: "模型：持平於次季分析師共識" },
       { quarter_index: 4, fiscal_label: "Q4", start: "2027-04-01", end: "2027-06-30", amount: 130.0, revenue: 130.0, derivation: "模型：持平於次季分析師共識" },
     ];
-    const o4 = parseOrderForecast(
+    const o4 = parseOrderForecastRaw(
       makeSyntheticV3({
         revenue_basis: "CONSENSUS",
         forward_quarters: fw4,
@@ -422,7 +425,7 @@ describe("version-3 order & revenue forecast", () => {
         period_end: "2026-09-30",
       },
     ];
-    const o5 = parseOrderForecast(
+    const o5 = parseOrderForecastRaw(
       makeSyntheticV3({
         reported_quarters: flatActuals,
         baseline_b: 400.0,
@@ -467,7 +470,7 @@ describe("version-3 order & revenue forecast", () => {
         period_end: "2026-09-30",
       },
     ];
-    const o6 = parseOrderForecast(
+    const o6 = parseOrderForecastRaw(
       makeSyntheticV3({
         reported_quarters: flatActuals,
         baseline_b: 400.0,
@@ -488,7 +491,7 @@ describe("version-3 order & revenue forecast", () => {
 
     // Oracle 7: missing history
     const twoActuals = flatActuals.slice(2, 4);
-    const o7 = parseOrderForecast(
+    const o7 = parseOrderForecastRaw(
       makeSyntheticV3({
         reported_quarters: twoActuals,
         baseline_b: null,

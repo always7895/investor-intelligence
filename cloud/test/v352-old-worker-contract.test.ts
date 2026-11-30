@@ -19,8 +19,8 @@ vi.mock("../src/v213/public-options-admission", async importOriginal => {
 
 const PATH = "1633978/000119312526442758/d163169dex991.htm";
 const REPO = resolve(__dirname, "../..").replace(/\\/g, "/");
-let dir = "", dir2 = "";
-let old: any, old2: any;   // old = the 3.5.1 reader (3a6ded9), old2 = the live 3.5.2 reader (14bfc4d)
+let dir = "", dir2 = "", dir3 = "";
+let old: any, old2: any, old3: any;   // old = the 3.5.1 reader (3a6ded9), old2 = the 3.5.2 reader (14bfc4d), old3 = the live 3.5.3 reader (74f25ca)
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "reader-3a6ded9-")).replace(/\\/g, "/");
@@ -30,8 +30,11 @@ beforeAll(async () => {
   dir2 = mkdtempSync(join(tmpdir(), "reader-14bfc4d-")).replace(/\\/g, "/");
   execFileSync("tar", ["-x", "-C", dir2], { input: execFileSync("git", ["-C", REPO, "archive", "--format=tar", "14bfc4d", "cloud/src", "config"], { maxBuffer: 1 << 28 }) });
   old2 = await import(/* @vite-ignore */ pathToFileURL(join(dir2, "cloud/src/v213/v345-view-models.ts")).href);
+  dir3 = mkdtempSync(join(tmpdir(), "reader-74f25ca-")).replace(/\\/g, "/");
+  execFileSync("tar", ["-x", "-C", dir3], { input: execFileSync("git", ["-C", REPO, "archive", "--format=tar", "74f25ca", "cloud/src", "config"], { maxBuffer: 1 << 28 }) });
+  old3 = await import(/* @vite-ignore */ pathToFileURL(join(dir3, "cloud/src/v213/v345-view-models.ts")).href);
 }, 120_000);
-afterAll(() => { for (const d of [dir, dir2]) if (d) rmSync(d, { recursive: true, force: true }); });
+afterAll(() => { for (const d of [dir, dir2, dir3]) if (d) rmSync(d, { recursive: true, force: true }); });
 
 const texts = (v: unknown): string[] => !v || typeof v !== "object" ? [] : Array.isArray(v) ? v.flatMap(texts)
   : [...(typeof (v as any).text === "string" ? [(v as any).text as string] : []), ...Object.values(v).flatMap(texts)];
@@ -77,6 +80,24 @@ function renderWithOld(s: Awaited<ReturnType<typeof seal>>, old: any = olds()[0]
 }
 
 const olds = () => [old, old2];
+
+/** The v3.5.4 publisher shape (scripts/v345_view_models.card_block and compact_estimate): the model return is a named reason and no figure, a withheld revenue estimate is null beside its fact `fy`, `pp` rides along. */
+const PX_REASON = "模型試算暫停：未通過橫斷面校準";
+const withdrawnSeal = async () => {
+  const base = (await world351()).top20;
+  const est: Record<string, unknown> = {};
+  base.rows.forEach((r, i) => { est[r.ticker] = i === 0 ? { rev: null, ord: null, px: null, fy: [256.3, "T", "CAP"], pp: 85 } : { rev: [3, "USD", 1.2e9], ord: null, px: null, rg: 12.3, pp: 40 }; });
+  const env = await sealedEnvWithViewModels({ extra: { est, split: true } as any });
+  const view = (await pinPublicSnapshot(env)) as any;
+  const sha = await sha256Hex(await view.text(["v213:top20-report:latest"]));
+  const raw = (key: string) => view.text([key]).then((t: string) => JSON.parse(t));
+  const company = await raw("v213:vm:company:v1");
+  const t0 = base.rows[0]!.ticker;
+  company.cards[t0].estimate_ladders = { schema: "estimate-ladders-v1", as_of: "2026-11-27",
+    rev: { lv: null, reason: "不外推：年增過高或屬週期性", tried: [], fy: [256.3, "T", "CAP"] }, ord: { lv: null, reason: "不外推：年增過高或屬週期性" }, px: { v: null, reason: PX_REASON },
+    cov: { rev: [5, 61], ord: [3, 61], px: [0, 61] }, pp: [85, 104] };
+  return { sha, top: await raw("v213:vm:top20:v1"), company, deep: await raw("v213:vm:company-deep:v1"), tickers: [t0, base.rows[1]!.ticker, base.rows[2]!.ticker] };
+};
 describe("rollback safety: the 3a6ded9 and the 14bfc4d readers on a v3.5.2 / v3.5.3 seal", () => {
   it("renders every Top20 message and company card exactly as it renders the equivalent v3.5.1 seal, and keeps every 12M estimate line", async () => {
     const [oldSeal, newSeal] = [await seal(false), await seal(true)];
@@ -103,5 +124,38 @@ describe("rollback safety: the 3a6ded9 and the 14bfc4d readers on a v3.5.2 / v3.
     const dcs = old.parseV351CompanyDeep(structuredClone(s.deep), NOW);
     expect(Object.keys(dcs[s.tickers[0]!]).sort()).toEqual(["ev", "ly"]);   // k8 and hm are stripped per key
     expect(dcs[s.tickers[1]!]).toBeUndefined();   // only new keys: nothing left
+  });
+});
+
+describe("v3.5.4 publisher shape: the three live readers (3a6ded9, 14bfc4d, 74f25ca) show nothing this round withdraws", () => {
+  it("accept the seal, keep the rows and cards, and print no model return, no capped revenue figure and no band", async () => {
+    const s = await withdrawnSeal();
+    for (const [name, reader] of [["3a6ded9", old], ["14bfc4d", old2], ["74f25ca", old3]] as const) {
+      const { top20, cards, vm } = renderWithOld(s, reader);
+      expect(vm.rows.every((r: any) => r.est), name).toBe(true);   // an unknown key (fy, pp) is ignored, a null px and a null rev are valid
+      const all = [...texts(top20), ...Object.values(cards).flatMap(texts)].join(String.fromCharCode(10));
+      expect(all, name).not.toMatch(/股價成長 [+-]\d|熊\/基\/牛|P\/S 中位|P\/S中位|\+100%|僅百分比/);   // no price figure, no capped +100%
+      expect(all, name).not.toContain("近 12 月營收年增");   // the fact line is the new Worker's to print (an old one shows the sealed annual YoY and the reason)
+      if (name !== "3a6ded9") expect(all, name).toContain(`無預估：${PX_REASON}`);   // the company card block (3a6ded9 renders the same through its own wording)
+      expect(texts(top20).filter(t => t.startsWith("12M預估｜營收 無預估")).length, name).toBe(1);   // the withheld row says 無預估, never a number
+      expect(texts(top20).filter(t => t.startsWith("12M預估｜營收 USD 1.2B")).length, name).toBe(19);
+      expect(all, name).toContain("不外推：年增過高或屬週期性");
+    }
+  });
+
+  it("the live flag-ON readers (14bfc4d, 74f25ca) print no model return and no band on the Top20 or the deep card", async () => {
+    const s = await withdrawnSeal();
+    for (const [name, reader] of [["14bfc4d", old2], ["74f25ca", old3]] as const) {
+      const vm = reader.parseV345Top20ViewModel(structuredClone(s.top), s.sha, NOW);
+      const shard = reader.parseV345CompanyViewModel(structuredClone(s.company), s.sha, NOW);
+      const top = reader.buildTop20FlexFromViewModel(vm, { ux: {} });
+      const card = reader.buildCompanyCardFromViewModel(shard, s.tickers[0]!, { ux: {}, row: vm.rows[0] });
+      for (const x of [texts(top), texts(card)]) {
+        const flat = x.join(String.fromCharCode(10));
+        expect(flat, name).not.toMatch(/熊 [+-]|牛 [+-]/);   // no band (14bfc4d still draws its column and slot, with a dash)
+        expect(flat, name).not.toContain("+100%");
+        for (const [i, t] of x.entries()) if (t === "模型試算報酬（12M）" || t === "試算 12M") expect(x[i + 1], `${name} ${t}`).not.toMatch(/^[+-]\d/);   // a slot that survives in an old reader carries no figure
+      }
+    }
   });
 });

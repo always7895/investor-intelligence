@@ -33,7 +33,8 @@ class CardEmbedding(unittest.TestCase):
         self.assertEqual(set(plain), set(rich))  # same keys: no extra PUT
         self.assertNotEqual(plain, rich)
         self.assertTrue(all(len(b.encode()) <= vm.VM_BLOB_MAX_BYTES for b in rich.values()))
-        self.assertIn("estimate_ladders", json.loads(rich[vm.VM_COMPANY_KEY])["cards"][self.tickers()[0]])
+        sealed = json.loads(rich[vm.VM_COMPANY_KEY])["cards"][self.tickers()[0]]["estimate_ladders"]
+        self.assertEqual(sealed["px"], {"v": None, "reason": vm.PX_WITHDRAWN})   # v3.5.4: the sealed card block never carries the 12M model return
         self.assertLessEqual(project_day(prices=True, weekly_identity=True), PLAN_CAP)
         self.assertEqual(cadence.VIEW_MODEL_BLOBS, 3)   # v3.5.1: the third is the company-deep blob, sealed only when there are deep blocks
 
@@ -50,7 +51,8 @@ class CardEmbedding(unittest.TestCase):
         lazy = vm.build_view_model_lazy(self.REPORT, report_body=json.dumps(self.REPORT), ladders=ladders)
         top20 = json.loads(lazy[vm.VM_TOP20_KEY])
         row = top20["rows"][0]
-        self.assertEqual(set(row["est"]), {"rev", "ord", "px", "rg"})   # rg: the revenue growth, its own additive key
+        self.assertEqual(set(row["est"]), {"rev", "ord", "px", "fy", "pp"})   # v3.5.4: MU is memory, so its revenue estimate is withheld (fy is the reported fact); pp = P/S percentile; px is always None
+        self.assertIsNone(row["est"]["px"])
         self.assertEqual(row["est"], vm.compact_estimate(blocks["MU"]))
         self.assertLessEqual(len(lazy[vm.VM_TOP20_KEY].encode()), vm.VM_BLOB_MAX_BYTES)
         self.assertNotIn("est", json.loads(vm.build_view_model_lazy(self.REPORT, report_body="x")[vm.VM_TOP20_KEY])["rows"][0])

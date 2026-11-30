@@ -48,6 +48,7 @@ ORD_LABELS = {
     4: "預收款/合約負債(不是訂單)", 5: "營收推估需求量(非已簽約訂單)",   # L4/L5 wording is mandated by the plan
 }
 HALVED = "線性折半推估"
+REV_HOLD = "不外推：年增過高或屬週期性"   # the reason old Workers print for a withheld revenue estimate (<= 60 chars)
 
 
 def sig(x: float, n: int = 3) -> float:
@@ -68,14 +69,15 @@ def _day(v: Any) -> date | None:
 
 
 def _growth(rates: list[float | None]) -> tuple[float | None, str | None]:
-    """The TREND_YOY_V1 growth rule (middle value, clamped; |g| > 300% is outside the model)."""
+    """The TREND_YOY_V1 growth rule (middle value, clamped; |g| > 300% is outside the model). With a growth the second element is "CAPPED" when the clamp changed it (v3.5.4), else None."""
     have = [r for r in rates if r is not None]
     if not have:
         return None, "NO_ALIGNED_YOY"
     raw = rt._middle(have)
     if abs(raw) > rt.YOY_FAULT:
         return None, "YOY_OUT_OF_RANGE"
-    return min(rt.GROWTH_CAP, max(rt.GROWTH_FLOOR, raw)), None
+    g = min(rt.GROWTH_CAP, max(rt.GROWTH_FLOOR, raw))
+    return g, "CAPPED" if g != raw else None
 
 
 def _clamp(g: float) -> float:
@@ -135,6 +137,15 @@ def _annual_rate(inp: Mapping[str, Any]) -> float | None:
         r = [q["revenue"] for q in _run(inp.get("quarters"))]
         return sum(r[-4:]) / sum(r[-8:-4]) - 1 if len(r) >= 8 else None
     return rev / prior - 1
+
+
+def fact_yoy(inp: Mapping[str, Any]) -> tuple[float, str] | None:
+    """The reported year-over-year revenue growth in percent, never extrapolated: ("T", trailing twelve months against the twelve before) when the quarters give it, ("Y", the latest fiscal year, annual-only names), else ("Q", the latest quarter)."""
+    a = _annual_rate(inp)
+    if a is not None:
+        return round(a * 100, 1), "Y" if isinstance(inp.get("annual"), Mapping) else "T"
+    q = _rates(inp)[0]
+    return None if q is None else (round(q * 100, 1), "Q")
 
 
 def own_growth(inp: Mapping[str, Any]) -> float | None:
@@ -267,16 +278,18 @@ def revenue_ladder(name: str, inp: Mapping[str, Any], as_of: date, cohorts: Mapp
             out = (lv, res)
             break
         tried.append(f"L{lv}:{res}")
+    capped = False   # v3.5.4: the trend growth was clamped, so the shown 12M figure would be the cap, not the company
     if out is None:
         g3, why3 = _growth(_rates(inp)) if kind == "FILING" else (None, "NO_FILING_QUARTERS")
         if g3 is not None:
-            out = (3, _trend(base, g3, anchor.isoformat()))
+            out, capped = (3, _trend(base, g3, anchor.isoformat())), why3 == "CAPPED"
         else:
             tried.append(f"L3:{why3}")
             g4, why4 = _growth(_rates(inp)) if kind == "MARKET" else (None, "NO_HISTORY_BASIS")
+            capped = g4 is not None and why4 == "CAPPED"
             a = _annual_rate(inp) if g4 is None else None
             if a is not None and abs(a) <= rt.YOY_FAULT:
-                g4 = _clamp(a)
+                g4, capped = _clamp(a), _clamp(a) != a
             if g4 is not None:
                 out = (4, _trend(base, g4, anchor.isoformat()))
             else:
@@ -288,8 +301,14 @@ def revenue_ladder(name: str, inp: Mapping[str, Any], as_of: date, cohorts: Mapp
         if not pick:
             tried.append("L5:NO_COHORT")
             return {"lv": None, "reason": str(inp.get("why_no_data") or "NO_COHORT"), "tried": tried}
-        out = (5, _trend(base, _clamp(statistics.median(pick)), anchor.isoformat()))
+        med = statistics.median(pick)
+        out, capped = (5, _trend(base, _clamp(med), anchor.isoformat())), not rt.GROWTH_FLOOR < med < rt.GROWTH_CAP   # a layer median that sits at the cap (peers are clamped already) is capped too
     lv, res = out
+    fact = fact_yoy(inp)
+    inv = _num(inp.get("inv_yoy"))
+    hold = "CAP" if capped else "INV" if inv is not None and fact is not None and inv > fact[0] / 100 else "MEM" if inp.get("layer") == "memory" else None
+    if hold:   # v3.5.4: a capped or cyclical growth is not extrapolated; the card shows the reported fact instead (fy = [yoy %, "T" or "Q", why])
+        return {"lv": None, "reason": REV_HOLD, "tried": tried, "_base": base, **({"fy": [fact[0], fact[1], hold]} if fact else {})}
     f, ttm = res["f"], sum(base)
     m6 = f[0] + f[1]
     return {
@@ -354,7 +373,7 @@ def order_ladder(name: str, inp: Mapping[str, Any], rev: Mapping[str, Any], as_o
         else:
             tried.append("L3:NO_COHORT")
     if res is None:
-        cl, ttm = inp.get("contract_liability"), sum(rev["_base"]) if rev.get("lv") else None
+        cl, ttm = inp.get("contract_liability"), sum(rev["_base"]) if rev.get("_base") else None
         amt = _pos(cl.get("amount")) if isinstance(cl, Mapping) else None
         cl_day = _day(cl.get("as_of")) if isinstance(cl, Mapping) else None
         if amt and ttm and amt / ttm >= LIABILITY_MIN and cl_day and 0 <= (as_of - cl_day).days <= ANCHOR_MAX_DAYS:   # same age rule as the RPO
@@ -422,6 +441,12 @@ def _pct(xs: list[float], q: float) -> float:
     k = (len(s) - 1) * q / 100
     lo, hi = math.floor(k), math.ceil(k)
     return s[lo] + (s[hi] - s[lo]) * (k - lo)
+
+
+def ps_percentile(inp: Mapping[str, Any], ttm_now: float) -> list[int] | None:
+    """v3.5.4 FACT: where today's P/S sits in the name's own last 2y of weekly P/S, as [share of those weeks at or below today (0-100), weeks]; None under PS_MIN_SAMPLES. No forecast."""
+    rel = ps_relative(inp, ttm_now)   # = past P/S over today's P/S, so <= 1 means that week was not dearer than today
+    return [round(100 * sum(1 for r in rel if r <= 1) / len(rel)), len(rel)] if rel else None
 
 
 def px_backtest(inp: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -499,7 +524,9 @@ def build_all(inputs: Mapping[str, Mapping[str, Any]], as_of: date) -> dict[str,
         rev = revenue_ladder(name, inp, as_of, cohorts, bt)
         orders = order_ladder(name, inp, rev, as_of, cohorts)
         px = price_growth(inp, rev)
-        blocks[name] = {"schema": SCHEMA, "as_of": as_of.isoformat(), "rev": rev, "ord": orders, "px": px}
+        base = _base(inp, as_of)[0]
+        pp = ps_percentile(inp, sum(base)) if base else None
+        blocks[name] = {"schema": SCHEMA, "as_of": as_of.isoformat(), "rev": rev, "ord": orders, "px": px, **({"pp": pp} if pp else {})}
         for key, part, lvl in (("rev", rev, rev.get("lv")), ("ord", orders, orders.get("lv")), ("px", px, px.get("v"))):
             bucket = cov[key].setdefault("by_level" if lvl else "reasons", {})
             tag = str(lvl) if lvl else str(part.get("reason"))

@@ -6,7 +6,8 @@ import copy
 import json
 import sys
 import unittest
-from datetime import date
+from datetime import date, timedelta
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -178,8 +179,8 @@ class Fixture61(unittest.TestCase):
             self.assertEqual(cov["n"] + sum(cov.get("reasons", {}).values()), 61, key)
             for b in res["blocks"].values():
                 self.assertEqual(b["cov"][key], [cov["n"], 61])
-        self.assertEqual(res["coverage"]["rev"]["n"], 58)  # 3 named key-gated / no-source names
-        self.assertEqual(set(res["coverage"]["rev"]["reasons"]), {"NO_PERIODIC_REVENUE_SOURCE", "KR_DART_KEY_MISSING", "JP_EDINET_KEY_MISSING"})
+        self.assertEqual(res["coverage"]["rev"]["n"], 50)  # 3 named key-gated / no-source names, plus the 8 memory-layer names whose estimate is withheld since v3.5.4
+        self.assertEqual(set(res["coverage"]["rev"]["reasons"]), {"NO_PERIODIC_REVENUE_SOURCE", "KR_DART_KEY_MISSING", "JP_EDINET_KEY_MISSING", el.REV_HOLD})
         self.assertEqual(set(res["coverage"]["rev"]["by_level"]), {"1", "2", "3", "4", "5"})
         self.assertEqual(set(res["coverage"]["ord"]["by_level"]), {"1", "2", "3", "4", "5"})
 
@@ -187,6 +188,65 @@ class Fixture61(unittest.TestCase):
         a, b = el.build_all(FIXTURE, AS_OF), el.build_all(copy.deepcopy(FIXTURE), AS_OF)
         self.assertEqual(json.dumps(a, sort_keys=True), json.dumps(b, sort_keys=True))
         self.assertEqual(json.loads(json.dumps(gen.build())), FIXTURE)
+
+
+class V354Honesty(unittest.TestCase):
+    """v3.5.4: a capped or cyclical revenue growth is not extrapolated (the reported fact stays), and the P/S percentile is a fact."""
+    ENDS8 = ENDS[-8:]
+    CAPPED = [{"end": e, "revenue": r} for e, r in zip(ENDS8, (10.0, 10.0, 10.0, 10.0, 35.6, 35.6, 35.6, 35.6))]   # MU-like: +256% year over year
+
+    def test_a_capped_growth_shows_the_fact_not_the_cap(self):
+        r = run(one(quarters=self.CAPPED))["rev"]
+        self.assertEqual((r["lv"], r["reason"], r["fy"]), (None, el.REV_HOLD, [256.0, "T", "CAP"]))
+        self.assertLessEqual(len(r["reason"]), 60)
+        g, why = el._growth([2.56, 2.56])
+        self.assertEqual((g, why), (1.0, "CAPPED"))   # the flag _growth carries
+        self.assertEqual(el._growth([0.4, 0.44])[1], None)
+        self.assertEqual(el._growth([-0.7, -0.7]), (-0.5, "CAPPED"))
+        b = run(one(quarters=self.CAPPED))
+        self.assertIsNone(b["px"]["v"])   # the price chain starts from the withheld revenue
+        self.assertEqual(b["px"]["reason"], el.REV_HOLD)
+
+    def test_r47_annual_only_names_are_labelled_fiscal_year_and_a_capped_layer_median_is_withheld(self):
+        r = run(one(quarters=None, annual={"end": "2026-06-30", "revenue": 3.0e9, "prior": 1.0e9}))["rev"]
+        self.assertEqual((r["lv"], r["fy"]), (None, [200.0, "Y", "CAP"]))   # a fiscal year, not "近 12 月"
+        capped = lambda **kw: one(quarters=QS8[-4:], yoy=None, yoy_prev=None, **kw)  # noqa: E731
+        peers = {f"P{i}": one(symbol=f"P{i}", yoy=2.0, yoy_prev=2.0) for i in range(3)}   # every peer grows at the cap
+        got = run(capped(), peers)["rev"]
+        self.assertEqual(got["lv"], None)
+        self.assertEqual(got["reason"], el.REV_HOLD)
+
+    def test_inventory_growing_faster_than_revenue_withholds_a_normal_growth(self):
+        normal = run(one())["rev"]
+        self.assertEqual(normal["lv"], 3)
+        self.assertNotIn("fy", normal)
+        built = run(one(inv_yoy=0.2))["rev"]   # revenue +40.8 %, inventory +20 %: the estimate stays
+        self.assertEqual(built["lv"], 3)
+        stock = run(one(inv_yoy=0.6))["rev"]   # inventory +60 % against revenue +40.8 %
+        self.assertEqual((stock["lv"], stock["fy"]), (None, [40.8, "T", "INV"]))
+        self.assertEqual(run(one(inv_yoy=0.6, quarters=self.CAPPED))["rev"]["fy"][2], "CAP")   # the cap is named first
+
+    def test_the_memory_layer_is_withheld_and_a_short_history_reports_the_latest_quarter(self):
+        r = run(one(layer="memory", quarters=QS8[-6:]))["rev"]
+        self.assertEqual((r["lv"], r["fy"][1:]), (None, ["Q", "MEM"]))
+        self.assertAlmostEqual(r["fy"][0], (140 / 100 - 1) * 100, delta=0.05)   # the newest quarter against the same quarter a year earlier
+        self.assertEqual(run(one(layer="memory", quarters=QS8[-4:]))["rev"]["tried"][0][:3], "L1:")   # no year-ago quarters: still a named hold, no fact
+        self.assertNotIn("fy", run(one(layer="memory", quarters=QS8[-4:]))["rev"])
+
+    def test_order_estimates_that_do_not_come_from_revenue_survive_the_hold(self):
+        o = run(one(layer="memory", orders={"kind": "RPO", "scope_kind": "COMPANY", "amount": 5e9, "as_of": "2026-09-30", "share12": 0.4}))["ord"]
+        self.assertEqual((o["lv"], o["m12"]), (1, 2e9))
+        self.assertIsNone(run(one(layer="memory"))["ord"]["lv"])   # L5 would be the withheld revenue: it is withheld with it
+
+    def test_the_ps_percentile_is_the_share_of_weeks_not_dearer_than_today(self):
+        with mock.patch.object(el, "ps_relative", return_value=[0.5, 0.8, 1.0, 1.2]):
+            self.assertEqual(el.ps_percentile({}, 1.0), [75, 4])
+        with mock.patch.object(el, "ps_relative", return_value=None):
+            self.assertIsNone(el.ps_percentile({}, 1.0))
+        inp = one(price={"last": 100.0, "ccy": "USD", "closes": [[(date(2026, 11, 27) - timedelta(days=7 * (103 - k))).isoformat(), 100.0 * (1 + 0.01 * k)] for k in range(104)], "shares_common": 1e9})
+        got = run(inp)["pp"]
+        self.assertTrue(0 <= got[0] <= 100 and got[1] >= el.PS_MIN_SAMPLES)
+        self.assertNotIn("pp", run(one()))   # no quote: no percentile
 
 
 if __name__ == "__main__":

@@ -71,7 +71,8 @@ describe("M4 Top20 two-line rows", () => {
     expect(msgs.length).toBeLessThanOrEqual(5);
     for (const m of msgs) expect(bytes(m)).toBeLessThanOrEqual(46_000 + LINE_CAROUSEL_FRAME_BYTES);
     const all = texts(msgs);
-    for (const label of ["SEC 成長分 ", "｜營收 YoY ", "｜股價成長估 12M ", "｜2Y 年化 "]) expect(all.filter(t => t === label || t === label.slice(1)).length, label).toBe(20);
+    for (const label of ["營收 YoY ", "｜2Y 年化 "]) expect(all.filter(t => t === label || t === label.slice(1)).length, label).toBe(20);   // v3.5.4: no score and no model price return on a row
+    expect(all.some(t => /成長分|股價成長估/.test(t))).toBe(false);
     for (const label of ["訂單估 12M ", "ROIC ", "負債比 ", "FCF 率 ", "預收款覆蓋 "]) expect(all.filter(t => t.startsWith(label)).length, label).toBe(20);
     expect(all).toContain("ROIC 23.1%");
     expect(all).toContain("FCF 率 -12.5%");
@@ -87,7 +88,7 @@ describe("M4 Top20 two-line rows", () => {
     const { top20: old } = await world({ plain: true });
     const oldAll = texts(buildTop20FlexFromViewModel(old));
     for (const label of ["ROIC —", "負債比 —", "FCF 率 —", "預收款覆蓋 —", "訂單估 12M —"]) expect(oldAll.filter(t => t === label).length, label).toBe(20);
-    expect(oldAll.filter(t => t === "—").length).toBeGreaterThanOrEqual(40);   // 股價成長估 and 2Y 年化 of every row
+    expect(oldAll.filter(t => t === "—").length).toBeGreaterThanOrEqual(20);   // the 2Y 年化 of every row (the withdrawn 股價成長估 no longer adds a second dash)
   });
 
   it("four markers on every row still fit five messages and no marker is lost (the rank bubbles keep them)", async () => {
@@ -120,7 +121,8 @@ describe("M4 Top20 two-line rows", () => {
     expect(msgs.length).toBe(5);
     for (const m of msgs) expect(bytes(m)).toBeLessThanOrEqual(46_000);
     const all = texts(msgs);
-    for (const label of ["SEC 成長分 ", "營收 YoY ", "股價成長估 12M ", "2Y 年化 "]) expect(all.filter(t => t.replace("｜", "") === label).length, label).toBe(20);
+    for (const label of ["營收 YoY ", "2Y 年化 "]) expect(all.filter(t => t.replace("｜", "") === label).length, label).toBe(20);
+    expect(all.some(t => /成長分|股價成長估/.test(t))).toBe(false);
     expect(all.filter(t => t === "-123.4%" || t === "+157.4%").length, "ROIC pill and 2Y value present").toBeGreaterThan(0);
     expect(all.filter(t => /^ROIC /.test(t)).length, "the ROIC pill survives the trimming on every row").toBe(20);
     expect(all.filter(t => /^訂單估 12M /.test(t)).length).toBe(20);
@@ -180,9 +182,9 @@ describe("M4 Top20 two-line rows", () => {
     expect(colorsOf(msgs, "-8.2%")).toContain(T.down);
     expect(colorsOf(msgs, "—").every(c => c === T.subtle)).toBe(true);
     const flat = structuredClone(top20);
-    flat.rows[0]!.revenue_yoy = 0; flat.rows[0]!.mx = { ...flat.rows[0]!.mx, r2: 0 }; flat.rows[0]!.est = { rev: null, ord: null, px: ["QUOTED", 0] };
+    flat.rows[0]!.revenue_yoy = 0; flat.rows[0]!.mx = { ...flat.rows[0]!.mx, r2: 0 }; flat.rows[0]!.est = { rev: null, ord: null, px: null };
     const zero = buildTop20FlexFromViewModel(flat);
-    for (const text of ["+0.0%", "+0%"]) { const c = colorsOf(zero, text); expect(c.length, text).toBeGreaterThan(0); expect(c.every(x => x === T.flat), text).toBe(true); }
+    for (const text of ["+0.0%"]) { const c = colorsOf(zero, text); expect(c.length, text).toBeGreaterThan(0); expect(c.every(x => x === T.flat), text).toBe(true); }
     expect([signColor("+0.0%"), signColor("-0.0%"), signColor("+0%")]).toEqual([T.flat, T.flat, T.flat]);
   });
 

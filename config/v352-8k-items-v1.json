@@ -1,6 +1,6 @@
 {
  "schema": "v352-8k-items-v1",
- "note": "8-K item -> tag and Chinese label. Master decision: only 4.02 (restatement), 3.01 (listing notice) and 2.06 (impairment) are 利空; every other item is 中性 until a figure says more. Nothing is inferred from the text, and no 利多 is ever inferred from an item code.",
+ "note": "8-K item -> tag and Chinese label. Master decision: 利空 are 1.03 (bankruptcy), 2.04 (debt acceleration), 2.06 (impairment), 3.01 (listing notice), 4.01 (auditor change, an owner-confirmed red flag) and 4.02 (restatement); every other item is 中性 until a figure says more. Nothing is inferred from the text, and no 利多 is ever inferred from an item code.",
  "window_days": 45,
  "max_per_name": 3,
  "items": {
@@ -12,9 +12,17 @@
    "tag": "中性",
    "zh": "重大協議終止"
   },
+  "1.03": {
+   "tag": "利空",
+   "zh": "破產或接管程序"
+  },
   "2.02": {
    "tag": "中性",
    "zh": "財報發布"
+  },
+  "2.04": {
+   "tag": "利空",
+   "zh": "債務加速或觸發事件"
   },
   "2.05": {
    "tag": "中性",
@@ -28,9 +36,17 @@
    "tag": "利空",
    "zh": "未達上市標準通知"
   },
+  "4.01": {
+   "tag": "利空",
+   "zh": "更換簽證會計師"
+  },
   "4.02": {
    "tag": "利空",
    "zh": "過往財報不可再依賴（重編）"
+  },
+  "5.01": {
+   "tag": "中性",
+   "zh": "公司控制權變更"
   },
   "5.02": {
    "tag": "中性",

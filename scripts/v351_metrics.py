@@ -7,7 +7,7 @@ silently blank. Formulas (all TTM = latest fiscal year + current YTD - prior-yea
   roe  = net income / equity            dr  = Liabilities / Assets (else Assets - equity)        nde = (debt - cash) / EBITDA, EBITDA = operating income + D&A
   fcf  = CFO - CapEx                    fm  = fcf / revenue                                      rc  = 2-year revenue CAGR (fiscal years)
   r2   = 2-year annualised price return (T05 cagr_2y)                                            pc  = prepayments (contract liability + deposits) / revenue
-  gm   = gross profit / revenue (both TTM, ending on the same period within a week)
+  gm   = gross profit / revenue (both TTM, ending on the same period within a week); v3.5.4: else (revenue - cost of revenue) / revenue for a filer without a GrossProfit tag
 shortcut: a filer without any debt or cash tag is treated as debt-free / cash-free (a custom-tag debt is not seen); upgrade when a case shows up.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import Any
 FORMS = frozenset({"10-K", "10-K/A", "10-Q", "10-Q/A", "20-F", "20-F/A", "40-F", "40-F/A"})
 TAGS = {
     "rev": ("RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax", "Revenues", "SalesRevenueNet", "SalesRevenueGoodsNet"),
-    "oi": ("OperatingIncomeLoss",), "gp": ("GrossProfit",),
+    "oi": ("OperatingIncomeLoss",), "gp": ("GrossProfit",), "cor": ("CostOfRevenue", "CostOfGoodsAndServicesSold"),   # cor: the gross-margin fallback (revenue - cost of revenue)
     "pre": ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
             "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"),
     "tax": ("IncomeTaxExpenseBenefit",), "ni": ("NetIncomeLoss", "ProfitLoss"),
@@ -136,7 +136,7 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
     day, filed = top["end"], str(top.get("filed"))
     if (today - _day(day)).days > STALE_DAYS:
         return _all("FACTS_STALE", out["r2"])
-    ttm = {k: _ttm_of(facts, k, day) for k in ("rev", "oi", "gp", "pre", "tax", "ni", "da", "cfo", "capex")}
+    ttm = {k: _ttm_of(facts, k, day) for k in ("rev", "oi", "gp", "cor", "pre", "tax", "ni", "da", "cfo", "capex")}
     val = lambda k: None if ttm[k] is None else ttm[k][0]  # noqa: E731
     eq, cash = _at(facts, "eq", day), _at(facts, "cash", day) or 0.0
     lt = _at(facts, "debt_lt", day)
@@ -176,8 +176,10 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
     out["rc"] = ("REVENUE_FY_STALE" if pairs else "REVENUE_HISTORY_UNDER_2Y") if pair is None else "REVENUE_NONPOSITIVE" if pair[0]["val"] <= 0 or pair[1]["val"] <= 0 \
         else [round(((pair[0]["val"] / pair[1]["val"]) ** 0.5 - 1) * 100, 1), pair[0]["end"], str(pair[0].get("filed"))]
     out["pc"] = "NO_PREPAYMENTS" if not prepay else "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if not _same(prepay["as_of"], ttm["rev"][1]) else [round(prepay["amount"] / rev * 100, 1), prepay["as_of"], filed]
-    out["gm"] = ("NO_GROSS_PROFIT_TTM" if val("gp") is None else "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if not _same(ttm["gp"][1], ttm["rev"][1])
-                 else "GM_OUT_OF_RANGE" if abs(val("gp") / rev * 100) > 1000 else ref(round(val("gp") / rev * 100, 1), ttm["gp"][1], ttm["gp"][2]))   # a tiny-revenue filer: the Worker shows up to +-1000 %
+    gp_k = "gp" if val("gp") is not None else "cor"   # v3.5.4: no GrossProfit tag -> revenue minus cost of revenue (same TTM and same-period rules)
+    gross = val("gp") if gp_k == "gp" else None if val("cor") is None else (rev or 0) - val("cor")
+    out["gm"] = ("NO_GROSS_PROFIT_TTM" if gross is None else "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if not _same(ttm[gp_k][1], ttm["rev"][1])
+                 else "GM_OUT_OF_RANGE" if abs(gross / rev * 100) > 1000 else ref(round(gross / rev * 100, 1), ttm[gp_k][1], ttm[gp_k][2]))   # a tiny-revenue filer: the Worker shows up to +-1000 %
     return {k: out[k] for k in KEYS}
 
 

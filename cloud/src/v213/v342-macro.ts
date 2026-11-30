@@ -127,7 +127,7 @@ const moves = (v: unknown): v is Array<[string, string, number, number]> => Arra
 /** v3.5.2 (T3 M1): the lines under the Top5: the last TOP5 change with its driving BLS PPI / XBRL figure move, and when the seal last recomputed.
  * `rotation_history` is read by named fields; a missing or malformed block (older seals) only drops the change lines, never the answer. */
 export function rotationHistoryLines(doc: Record<string, unknown> | null, generatedAt: string, noScore = false): string[] {
-  const plain = (why: string) => noScore ? why.replace(/（機會分 [+-][\d.]+）/, "") : why;   // the points delta is a score too: the figure move stays
+  const plain = (why: string) => noScore ? why.replace(/（機會分 [+-][\d.]+）/, "").replace(/評分|分數/g, "指標") : why;   // the points delta is a score too: the figure move stays
   const lines = ["TOP5 輪動紀錄"];
   const h = doc?.rotation_history as { v?: unknown; since?: unknown; events?: unknown } | null | undefined;
   if (h && h.v === 1 && typeof h.since === "string" && DAY.test(h.since) && Array.isArray(h.events)) {
@@ -230,7 +230,7 @@ export async function v342MacroLineAnswer(
   const kind = v342MacroKind(command);
   if (!kind) return null;
   const isText = env.V213_LINE_PRESENTATION === "text" || /文字\s*$/i.test(command);
-  const noScore = env.V352_UX === "1";   // owner 2026-11-30: no score on the macro card; flag OFF = the current output, byte for byte
+  const noScore = true;   // owner rule (v3.5.4): no score on the macro card in either flag state; rank, rotation lines and the figure move stay
   if (kind.kind === "delegate") {
     const normalized = /^(?:宏觀資料說明|宏观资料说明)\s*文字$/i.test(command)
       ? command.replace(/\s*文字$/i, "") : query.normalized;

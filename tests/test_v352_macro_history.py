@@ -39,30 +39,30 @@ class AdvanceTests(unittest.TestCase):
     def test_entry_and_exit_name_the_strength_input_whose_points_moved_most(self):
         ev = self.event([row("c", 3.0, 10.0), row("b", 4.0, 2.0)], [row("c", 12.0, 12.0), row("b", -2.0, 2.0)])
         self.assertEqual(ev["d"], "2026-11-09")
-        self.assertEqual(ev["in"], [["c", "c中文", "最大變動：BLS PPI 年增 +3.0%→+12.0%（機會分 +18.0）"]])   # RPO also moved (+1.6 points) but did not drive
-        self.assertEqual(ev["out"], [["b", "b中文", "最大變動：BLS PPI 年增 +4.0%→-2.0%（機會分 -8.0）"]])
+        self.assertEqual(ev["in"], [["c", "c中文", "最大變動：BLS PPI 年增 +3.0%→+12.0%"]])   # RPO also moved (+1.6 points) but did not drive
+        self.assertEqual(ev["out"], [["b", "b中文", "最大變動：BLS PPI 年增 +4.0%→-2.0%"]])
         self.assertNotIn("mv", ev)
 
     def test_the_biggest_raw_move_is_not_the_reason_when_another_input_moved_more_points(self):
         # revenue 5 -> 35 (+30 raw, +15 points at 0.5/pt) against PPI 3 -> 12 (+9 raw, +18 points at 2/pt): PPI drove the score
         ev = self.event([row("c", 3.0, None, 5.0), row("b", 0.0)], [row("c", 12.0, None, 35.0), row("b", 0.0)])
-        self.assertIn("BLS PPI 年增 +3.0%→+12.0%（機會分 +18.0）", ev["in"][0][2])
+        self.assertIn("BLS PPI 年增 +3.0%→+12.0%", ev["in"][0][2])
 
     def test_capped_and_unchanged_inputs_are_not_a_reason(self):
         # PPI 25 -> 40 stays above the 20 % cap: zero points; revenue 10 -> 20 is the only input that moved the score
         ev = self.event([row("c", 25.0, None, 10.0), row("b", 0.0)], [row("c", 40.0, None, 20.0), row("b", 0.0)])
-        self.assertEqual(ev["in"][0][2], "最大變動：SEC 營收年增 +10.0%→+20.0%（機會分 +5.0）")
+        self.assertEqual(ev["in"][0][2], "最大變動：SEC 營收年增 +10.0%→+20.0%")
 
     def test_taiwan_revenue_and_the_inventory_penalty_can_drive(self):
         ev = self.event([row("c", 0.0, tw=10.0), row("b", 0.0, inv=0.0)], [row("c", 0.0, tw=30.0), row("b", 0.0, inv=15.0)])
-        self.assertEqual(ev["in"][0][2], "最大變動：臺灣同業月營收年增 +10.0%→+30.0%（機會分 +5.0）")
-        self.assertEqual(ev["out"][0][2], "最大變動：存貨成長高於營收（百分點） +0.0pp→+15.0pp（機會分 -15.0）")
+        self.assertEqual(ev["in"][0][2], "最大變動：臺灣同業月營收年增 +10.0%→+30.0%")
+        self.assertEqual(ev["out"][0][2], "最大變動：存貨成長高於營收（百分點） +0.0pp→+15.0pp")
 
     def test_no_points_moved_a_leaver_that_failed_the_gate_and_a_first_record_are_said_plainly(self):
         same = [row("c", 3.0, 10.0), row("b", 4.0, 2.0)]
         ev = self.event(same, same, qualified={"a", "b", "c"})
-        self.assertEqual(ev["in"][0][2], "本身各項分數與上次相同，名次來自其他產業的變動")
-        self.assertEqual(ev["out"][0][2], "本身各項分數與上次相同，名次來自其他產業的變動")
+        self.assertEqual(ev["in"][0][2], "本身各項數字與上次相同，名次來自其他產業的變動")
+        self.assertEqual(ev["out"][0][2], "本身各項數字與上次相同，名次來自其他產業的變動")
         self.assertEqual(self.event(same, same, qualified={"a", "c"})["out"][0][2], "未通過發布門檻（本輪不在合格名單）")
         self.assertEqual(self.event([row("b", 1.0)], same)["in"][0][2], "首次記錄，無前次數字可比")
 
@@ -70,8 +70,8 @@ class AdvanceTests(unittest.TestCase):
         same = [row("c", 3.0, 10.0), row("b", 4.0, 2.0)]
         with patch.object(hist, "CONFIG", Path("does-not-exist.json")):
             ev = self.event(same, same, qualified={"a", "b", "c"})
-        self.assertEqual(ev["in"][0][2], "無法計算分數變動（設定檔不可讀）")
-        self.assertEqual(ev["out"][0][2], "無法計算分數變動（設定檔不可讀）")
+        self.assertEqual(ev["in"][0][2], "無法計算變動（設定檔不可讀）")
+        self.assertEqual(ev["out"][0][2], "無法計算變動（設定檔不可讀）")
         self.assertNotIn("名次來自其他產業", ev["in"][0][2])
 
     def test_a_readable_config_without_a_formula_has_its_own_reason(self):
@@ -82,11 +82,11 @@ class AdvanceTests(unittest.TestCase):
                 cfg.write_text(body, encoding="utf-8")
                 with patch.object(hist, "CONFIG", cfg):
                     ev = self.event(same, same, qualified={"a", "b", "c"})
-                self.assertEqual(ev["in"][0][2], "無法計算分數變動（設定檔沒有分數公式）", body)
-                self.assertEqual(ev["out"][0][2], "無法計算分數變動（設定檔沒有分數公式）", body)
+                self.assertEqual(ev["in"][0][2], "無法計算變動（設定檔沒有計算公式）", body)
+                self.assertEqual(ev["out"][0][2], "無法計算變動（設定檔沒有計算公式）", body)
             cfg.write_text("{not json", encoding="utf-8")   # unparsable = unreadable
             with patch.object(hist, "CONFIG", cfg):
-                self.assertEqual(self.event(same, same, qualified={"a", "b", "c"})["in"][0][2], "無法計算分數變動（設定檔不可讀）")
+                self.assertEqual(self.event(same, same, qualified={"a", "b", "c"})["in"][0][2], "無法計算變動（設定檔不可讀）")
 
     def test_pure_reorder_lists_the_rank_moves_and_missing_figures_are_said(self):
         s1 = hist.advance(None, top("a", "b"), [], "2026-11-01")
@@ -151,7 +151,7 @@ class SealTests(unittest.TestCase):
                 self.assertEqual(ev["d"], taipei)
                 self.assertEqual([e[0] for e in ev["in"]], ["medical_devices"])
                 self.assertEqual([e[0] for e in ev["out"]], [ids[4]])
-                self.assertEqual(ev["in"][0][2], "最大變動：BLS PPI 年增 +1.0%→+9.5%（機會分 +17.0）")
+                self.assertEqual(ev["in"][0][2], "最大變動：BLS PPI 年增 +1.0%→+9.5%")
                 self.assertEqual(ev["out"][0][2], "未通過發布門檻（本輪不在合格名單）")
                 self.assertLessEqual(len(seal.macro_body(stamp).encode("utf-8")), seal.MACRO_BODY_MAX_BYTES)
 

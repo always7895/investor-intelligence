@@ -64,6 +64,18 @@ def _stock(facts: dict[str, Any], tag: str, unit: str = "USD", taxonomy: str = "
     return {"amount": rows[-1]["val"], "as_of": rows[-1]["end"], **({"prior": rows[-2]["val"]} if len(rows) > 1 else {})}
 
 
+def inventory_yoy(facts: dict[str, Any], as_of: date, anchor: str | None = None) -> float | None:
+    """v3.5.4: InventoryNet at the newest balance date over the same balance date a year earlier (+-15 days), minus 1; None when either is missing or the newest is older than the anchor limit."""
+    rows = _instants(facts, "InventoryNet")
+    if not rows or (as_of - date.fromisoformat(rows[-1]["end"])).days > 200:
+        return None
+    last = date.fromisoformat(rows[-1]["end"])
+    if anchor and abs((last - date.fromisoformat(anchor)).days) > 15:   # the balance date must sit at the revenue TTM end it is compared with
+        return None
+    prior = next((r for r in rows if abs((last - date.fromisoformat(r["end"])).days - 365) <= 15), None)
+    return None if prior is None else rows[-1]["val"] / prior["val"] - 1
+
+
 def prepayments(facts: dict[str, Any], unit: str) -> dict[str, Any] | None:
     """v3.4.9 (11): contract liability plus customer deposits at ONE balance date (the newest one any part reports), never mixing dates.
     us-gaap: ContractWithCustomerLiability (else its current + noncurrent parts) + CustomerDepositsCurrent + CustomerDepositsNoncurrent;
@@ -158,6 +170,8 @@ def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: d
             facts = json.loads(path.read_text(encoding="utf-8")) if path and path.is_file() else None
             if facts:
                 inp.update(_revenue(facts, str(cik), as_of))
+                if (inv := inventory_yoy(facts, as_of, (inp.get("quarters") or [{}])[-1].get("end") or (inp.get("annual") or {}).get("end"))) is not None:
+                    inp["inv_yoy"] = inv
                 st = _stock(facts, "RevenueRemainingPerformanceObligation") if inp.get("rev_ccy") == "USD" else None
                 if st:
                     s12, s6 = _timing(root, cik)
