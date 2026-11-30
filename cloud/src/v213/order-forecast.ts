@@ -2767,8 +2767,7 @@ function priceRow(forecast: OrderForecast, key: Key): string {
   const head = `若${LABEL[key]}內實現訂單 → `;
   if (h.status === "AVAILABLE") {
     const s = h.scenario;
-    if (s.reason === "WITHDRAWN_PX") return `${head}暫停試算（模型試算未通過校準）`;
-    if (s.status === "AVAILABLE") return `${head}股價預估 ${signedPct(s.change!)}`;
+    if (s.reason === "WITHDRAWN_PX" || s.status === "AVAILABLE") return `${head}暫停試算（未通過校準）`;   // v3.5.5: a figure never prints, even from an unwithdrawn parse
     if (s.status === "INSUFFICIENT_COVERAGE") return `${head}無法估價（訂單僅覆蓋同期營收 ${coveragePct(s.coverage!)}）`;
     return `${head}無法估價（${s.reason === "NO_MATCHING_REVENUE" ? "缺同期營收" : "缺認列時程"}）`;
   }
@@ -2921,10 +2920,7 @@ function priceRowV3(forecast: OrderForecast, key: Key): string {
   // The price scenarios of the consensus basis carry its short label (operator 2026-10-13).
   const subject = h.basis === "CONSENSUS" ? `${hLabel}達成${CONSENSUS_PRICE_LABEL}營收推估` : `${hLabel}達成營收推估`;
   const s = h.scenario;
-  if (s.reason === "WITHDRAWN_PX") return `若${subject} → 股價情境暫停試算（模型試算未通過校準）`;
-  if (s.status === "AVAILABLE" && s.change !== undefined) {
-    return `若${subject} → 股價情境 ${signedPct(s.change)}`;
-  }
+  if (s.reason === "WITHDRAWN_PX" || (s.status === "AVAILABLE" && s.change !== undefined)) return `若${subject} → 股價情境暫停試算（未通過校準）`;
   return `若${subject} → 無法估算（缺完整四季營收基準，無法估算）`;
 }
 

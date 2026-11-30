@@ -18,7 +18,7 @@ import {
 
 type PresentationEnv = V213Top20Env & { V213_LINE_PRESENTATION?: string };
 const NOTICE = "歷史報酬，非預測；公開研究，非投資建議。 / Historical returns, not forecasts. Public research, not investment advice.";
-const SCENARIO_STATUS = "6個月／1年／2年：實現、延遲及未實現訂單的目標價／漲跌幅，尚缺逐筆訂單與估值依據；不是零成長或零風險。時程見深度化分析。";
+const SCENARIO_STATUS = "6個月／1年／2年：實現、延遲及未實現訂單的價格預測／漲跌幅，尚缺逐筆訂單與估值依據；不是零成長或零風險。時程見深度化分析。";
 export const companyText = (record: V213Top20ReportRecord, labels: readonly string[]) =>
   `── ${record.rank}/20 · ${record.ticker}｜原文：${record.name} ──\n中文名稱：${legacyCompanyNameLabel(record.ticker, record.name)}\n` + v213Top20DisplayValues(record).map((value, i) => `${labels[i]}：${value}`).join("\n");
 

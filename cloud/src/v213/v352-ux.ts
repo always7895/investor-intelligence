@@ -338,7 +338,7 @@ function deepBubble(c: Co): unknown {
       tile("預收款覆蓋", fig(c.mx.pc, plain), T.ink, "md", reasonOf(c.mx.pc))]),
     ...(c.mxAsOf ? [uiText(c.mxAsOf, "xxs", T.subtle, { wrap: true })] : []),
     ...(c.tenK ? [uiText(c.tenK, "xxs", T.subtle, { wrap: true })] : []),
-    ...title("預估（12M）", `${MODEL}，非實績，不提供目標價`),
+    ...title("預估（12M）", `${MODEL}，非實績，不提供價格預測`),
     c.fy ? e("營收年增（已實現，非預估）", sgnAuto(c.fy[0]), factYoyText(c.fy), signColor(sgn(c.fy[0])))
       : c.rev?.g12 != null ? e("營收成長預估", sgnAuto(c.rev.g12), `${c.rev.amt}｜${c.rev.method}`, signColor(sgn(c.rev.g12)))
       : c.rev ? e("營收成長預估", c.rev.amt, `12M 預估金額｜增速未提供｜${c.rev.method}`) : e("營收成長預估", DASH, "無預估", T.subtle),

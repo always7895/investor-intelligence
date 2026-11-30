@@ -54,7 +54,6 @@ export const HISTORY_ELIGIBLE_REASONS: ReadonlySet<string> = new Set(
 
 export const HISTORY_HEADING = "歷史模型推估（依公司過去財報；非公司財測、非分析師共識、非訂單）";
 export const HISTORY_FOOTNOTE = "歷史模型＝以已報四季營收與年增外推（無可比年增時以最近一季持平），未計入其他資訊，實際可能大幅偏離。";
-export const HISTORY_PRICE_TAG = "歷史模型；P/S與股數不變；非目標價";
 
 const DAY_MS = 86_400_000;
 const isDay = (v: unknown): v is string => typeof v === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v)
@@ -182,20 +181,17 @@ function basisText(e: HistoryEstimate): string {
   return `去年同期已報營收×(1+${label} ${signedPct(e.g!)})${cap}`;
 }
 
-/** The block's lines. Compact: heading, two rows, two price rows, footnote. Detail adds the model inputs. */
+/** The block's lines. Compact: heading, two rows, footnote (the price rows are withdrawn, v3.5.5). Detail adds the model inputs. */
 export function historyBlockLines(view: HistoryView | null | undefined, money: Money, detail = false): string[] {
   if (!view) return [];
   if (view.status === "STALE_ANCHOR") return [`歷史模型推估：歷史財報已逾${HISTORY_MAX_ANCHOR_DAYS}天（最近一季至${view.anchor}），暫不推估`];
   if (view.status === "NEWER_QUARTER") return [`歷史模型推估：公司已公布至${view.latest}的較新季度，尚未收錄（已收錄至${view.anchor}），暫不推估`];
   const e = view;
   const row = (label: string, amount: number) => `${label}：${money(amount, e.currency)}（${basisText(e)}；自${e.start}起，非今日起）`;
-  const price = (label: string, change: number) => `若${label}達成歷史模型推估 → 股價情境約 ${signedPct(change)}（${HISTORY_PRICE_TAG}）`;
   const lines = [
     HISTORY_HEADING,
     row("約6個月（2財季）", e.m6),
     row("約1年（4財季）", e.m12),
-    price("約6個月（2財季）", e.change6),
-    price("約1年（4財季）", e.change12),
     HISTORY_FOOTNOTE,
   ];
   if (!detail) return lines;

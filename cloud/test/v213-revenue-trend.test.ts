@@ -163,9 +163,9 @@ describe("TREND_YOY_V1 on the Top20 card (POET: no reviewed record, INPUTS_MISSI
     expect(text).toContain("約1年趨勢推估");
     expect(text).toContain("US$294M");
     expect(text).toContain("US$672M");
-    expect(text).toMatch(/\+18%/); // (120+150+294)/480-1 = 17.5% -> 18%
-    expect(text).toContain("+40%"); // 672/480-1
-    expect(text).not.toContain("無法估價");
+    expect(text).not.toMatch(/\+18%/); // v3.5.5 (owner U2): the price scenario of the estimate ((120+150+294)/480-1 = 17.5%) is withdrawn
+    expect(text).not.toContain("+40%");
+    expect(text).toContain("暫停試算（未通過校準）");
     expect(text).toContain(TREND_LABEL); // the footer reminder names the label
     expect(text).toContain("截至 2026-06-30");
     // never presented as an actual or as company guidance
@@ -211,7 +211,7 @@ describe("TREND_YOY_V1 on the Top20 card (POET: no reviewed record, INPUTS_MISSI
     const lines = outlookForecast(withTrend.parsed, withTrend.entry).map(([text]) => text);
     expect(lines).toContain(`${TREND_LABEL}｜截至最近已申報季末 2026-06-30`);
     expect(lines.some(line => line.startsWith("約6個月（2財季）：") && line.includes("近兩季年增平均 +40%"))).toBe(true);
-    expect(lines.some(line => line.startsWith("若約1年（4財季）達成趨勢推估 → 股價情境約 +40%"))).toBe(true);
+    expect(lines.some(line => line.includes("股價情境約"))).toBe(false);   // v3.5.5: the trend price rows are withdrawn
     const detail = buildBottleneckDetail(withTrend.parsed, "POET", "text");
     const flat = typeof detail === "string" ? detail : detail.map(message => (message.type === "text" ? message.text : "")).join(" ");
     expect(flat).toContain("趨勢推估方法：TREND_YOY_V1");

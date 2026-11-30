@@ -83,8 +83,8 @@ describe("estimate_ladders block", () => {
     const messages = buildCompanyCardFromViewModel(parsed, "MU")!;
     assertLineMessages(messages);
     const card = JSON.stringify(messages);
-    expect(card).toContain("預估為方法推估，非實績，不提供目標價");
-    expect(card).not.toContain("不提供目標價或預測");
+    expect(card).toContain("預估為方法推估，非實績，不提供價格預測");
+    expect(card).not.toContain("｜不提供價格預測｜");   // the generic disclosure item is replaced by the estimate one
   });
 
   it("v3.5.0b B1: every revenue ladder level renders its Chinese method name, never 資料暫不可用 or an internal code (new and old seals)", () => {
@@ -131,7 +131,7 @@ describe("estimate_ladders block", () => {
     expect(dropped.cards.MU!.estimate_ladders).toBeUndefined();
     const plain = parseV345CompanyViewModel(shardWith(undefined), SHA, NOW)!;
     const card = JSON.stringify(buildCompanyCardFromViewModel(plain, "MU")!);
-    expect(card).toContain("不提供目標價或預測");
+    expect(card).toContain("｜不提供價格預測｜");
     expect(card).not.toContain("預估（方法推估");
   });
 });
@@ -164,7 +164,7 @@ describe("Top20 row estimate line and non-US cards", () => {
     for (const m of messages) expect(new TextEncoder().encode(JSON.stringify(m)).byteLength).toBeLessThan(50_000);
     const text = JSON.stringify(messages);
     expect(text).toContain("12M預估");
-    expect(text).toContain("預估為方法推估，非實績，不提供目標價");
+    expect(text).toContain("預估為方法推估，非實績，不提供價格預測");
     expect(JSON.stringify(buildTop20FlexFromViewModel(parseV345Top20ViewModel(top20With(() => undefined), SHA, NOW)!))).not.toContain("12M預估");
   });
 

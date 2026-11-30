@@ -252,7 +252,7 @@ describe("history block in the golden's failed-evidence states", () => {
       };
       for (const [name, body] of Object.entries(surfaces)) {
         expect(body, `${sym} ${name}`).toContain(HISTORY_HEADING);
-        expect(body, `${sym} ${name}`).toContain("若約6個月（2財季）達成歷史模型推估 → 股價情境約 +");
+        expect(body, `${sym} ${name}`).not.toContain("歷史模型推估 → 股價情境");   // v3.5.5 (owner U2): the history price rows are withdrawn
       }
     }
     // The AVAILABLE issuers carry none.
@@ -265,7 +265,7 @@ describe("history block in the golden's failed-evidence states", () => {
       const plain = forecastCard(f, money).map(([t]) => t);
       const withModel = forecastCard(f, money, view(f)).map(([t]) => t);
       const block = historyBlockLines(view(f), money);
-      expect(block.length).toBe(6);
+      expect(block.length).toBe(4);   // heading, two rows, footnote (the two price rows are withdrawn)
       // The first rows are the failed-state rows exactly as before; the block follows the suspension line.
       const suspensionIdx = plain.findIndex(t => t.startsWith("營收推估："));
       expect(suspensionIdx, sym).toBe(3);

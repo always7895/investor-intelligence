@@ -41,7 +41,6 @@ export const TREND_SCHEMA = "revenue-trend-v1";
 export const TREND_LABEL = "趨勢推估（依已申報營收外推，非公司指引）";
 export const TREND_CHIP = "趨勢推估·非公司指引";
 export const TREND_FOOTNOTE = "趨勢推估＝以已報四季營收與年增外推（無可比年增時以最近一季持平），未計入其他資訊，實際可能大幅偏離。";
-export const TREND_PRICE_TAG = "趨勢推估；P/S與股數不變；非目標價";
 const TREND_MAX_ANCHOR_DAYS = 200;
 const QUARTER_GAP = [76, 106] as const;
 const DAY_MS = 86_400_000;
@@ -239,7 +238,7 @@ export function trendBasisText(t: TrendEstimate): string {
   return `去年同期已報營收×(1+${label} ${signedPct(t.growth!)})${cap}`;
 }
 
-/** Lines for the text edition and the detail: heading, two figure rows, two price rows, footnote (+ inputs when `detail`). */
+/** Lines for the text edition and the detail: heading, two figure rows, footnote (the price rows are withdrawn, v3.5.5) (+ inputs when `detail`). */
 export function trendBlockLines(t: TrendEstimate | null | undefined, money: (amount: number, currency: string | null) => string,
   forecast: TrendForecastView, detail = false): string[] {
   if (!t || !trendEligible(forecast)) return [];
@@ -248,7 +247,6 @@ export function trendBlockLines(t: TrendEstimate | null | undefined, money: (amo
   const name = { m6: "約6個月（2財季）", m12: "約1年（4財季）" } as const;
   const lines = [`${TREND_LABEL}｜截至最近已申報季末 ${t.anchor}`];
   for (const key of keys) lines.push(`${name[key]}：${money(t[key].amount, t.currency)}（${trendBasisText(t)}；自${t[key].start}起，非今日起）`);
-  for (const key of keys) lines.push(`若${name[key]}達成趨勢推估 → 股價情境約 ${signedPct(t[key].change)}（${TREND_PRICE_TAG}）`);
   lines.push(TREND_FOOTNOTE);
   if (!detail) return lines;
   lines.push(`趨勢推估方法：${TREND_METHOD}；已報四季營收合計 ${money(t.baseline, t.currency)}；輸入：${t.quarters.map(x => `${x.end} ${money(x.revenue, t.currency)}`).join("，")}`);

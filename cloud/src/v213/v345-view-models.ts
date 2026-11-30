@@ -49,7 +49,7 @@ const STATES = new Set<V342UniverseState>([
 ]);
 const MAX_AGE_MS = 14 * 3600 * 1000;
 const DEEP_MAX_AGE_MS = 48 * 3600 * 1000;   // the deep blob is stamped with a day (as_of), so its own limit is wider than the core's 14 h
-const DISCLOSURE = ["價格／股價報酬／市值：無報價（沒有已核准來源）", "不提供目標價或預測", "公開研究，非投資建議"];
+const DISCLOSURE = ["價格／股價報酬／市值：無報價（沒有已核准來源）", "不提供價格預測", "公開研究，非投資建議"];
 const ENCODER = new TextEncoder();
 
 export interface V345Top20ViewModelRow {
@@ -646,7 +646,7 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel): unknown[] {
         ...(x.has_option_card ? [detailsButton(`${x.ticker} 期權`, `${x.ticker} 期權`)] : []),
         detailsButton(`${x.ticker} 公司分析`, `Top20 公司 ${x.ticker}`),
         disclosureLine([`資料基準 ${c.sec_annual_retrieved_at}（擷取時間，非行情日期）`,
-          ...withQuoteDisclosure(x.est ? DISCLOSURE.map(d => d === "不提供目標價或預測" ? "預估為方法推估，非實績，不提供目標價" : d) : DISCLOSURE, x.q !== undefined)]),
+          ...withQuoteDisclosure(x.est ? DISCLOSURE.map(d => d === "不提供價格預測" ? "預估為方法推估，非實績，不提供價格預測" : d) : DISCLOSURE, x.q !== undefined)]),
       ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
     };
   });
@@ -733,7 +733,7 @@ export function buildCompanyCardFromViewModel(
     disclosureLine([
       `資料基準 ${shard.sec_annual_retrieved_at}（擷取時間，非行情日期）`,
       card.q ? QUOTE_DISCLOSURE : card.nq ? `股價／已實現報酬：無報價（${card.nq}）` : "股價／已實現報酬：無報價",
-      card.estimate_ladders ? "預估為方法推估，非實績，不提供目標價" : "不提供目標價或預測",
+      card.estimate_ladders ? "預估為方法推估，非實績，不提供價格預測" : "不提供價格預測",
       "公開研究，非投資建議",
     ]),
   ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper });

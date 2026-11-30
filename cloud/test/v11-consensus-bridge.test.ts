@@ -328,10 +328,10 @@ describe("consensus post-quarter-end bridge through the real LINE callers", () =
     for (const required of ["$100 Call", "$4.00", "$110 Call", "$1.50", "Pin Risk", "100股"]) expect.soft(spread).toContain(required);
   });
 
-  it("preserves the conditional dilution and financing penalty in the actual full-text score route", async () => {
+  it("the actual full-text route carries no score or score composition (v3.5.5, owner U2)", async () => {
     const env = await sealedEnv(doc(Date.now()));
     const score = await lineReply(env, "瓶頸詳情 S3 文字");
-    expect(score).toContain("稀釋／融資扣分 -2");
+    expect(score).not.toMatch(/分數|扣分/);
   });
 
   it("preserves the industry source quotation and count operands in the actual full-text route", async () => {

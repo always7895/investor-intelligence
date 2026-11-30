@@ -316,7 +316,7 @@ describe("analyst-consensus revenue route through the real LINE callers", () => 
     expect(flex).toContain(`若約6個月（2財季）達成${CONSENSUS_PRICE_LABEL}營收推估 → 股價情境`);
     // V25-FIX3 places the qualifier under the bold "情境" label and shortens only connective wording.
     expect(flattenFlexBreaks(flex)).toContain("營收推估達成，P/S與股數不變；基準：最新已報四季");
-    expect(flex).toContain("分析師共識情境（非訂單）：無分析師共識可推算。");
+    expect(flex).toContain("分析師共識情境（非訂單）：已撤回，不列推算");
     expect(flex).toContain("瓶頸詳情 000660.KS");
     expect(flattenFlexBreaks(flex)).toContain(KR_LABEL);
     expect(text).toContain(KR_LABEL.split("｜")[0]!);
@@ -382,4 +382,5 @@ describe("analyst-consensus revenue route through the real LINE callers", () => 
 
 /** sha256 of the rendering of every earlier sealed outlook by the reader at cb48779 (before the consensus route was turned on). */
 // v3.5.4 FIX 1 rebaseline: the only changed lines are the order price rows, 「若…→ 股價預估 ±N%」 / 「→ 股價情境 ±N%」 became 「→ 暫停試算（模型試算未通過校準）」 / 「→ 股價情境暫停試算（…）」, and the 條件情境 line that followed them is gone (v213-bottleneck-v3 and v213-order-forecast-v3 list the rows)
-const BASELINE_RENDERING_SHA256 = "25735e1895bb8534beb6489e02a04b7421eb2012e1fe9b3eaa5f0aac96646769";
+// v3.5.5 rebaseline: the only changed text is the withdrawn-row wording, 「（模型試算未通過校準）」 became 「（未通過校準）」 on every 「暫停試算」 row (the owner words list has no 模型試算); nothing else moved.
+const BASELINE_RENDERING_SHA256 = "b20118ac4a3e4c027766f35d6aa67f6a8f98fc518357d7dcdd90aa2578594dae";

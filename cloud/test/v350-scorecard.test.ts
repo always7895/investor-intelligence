@@ -104,7 +104,7 @@ describe("v3.5.0 scorecard", () => {
     const strings = (v: unknown): string[] => !v || typeof v !== "object" ? [] : Array.isArray(v) ? v.flatMap(strings)
       : [...(typeof (v as { text?: unknown }).text === "string" ? [(v as { text: string }).text] : []), ...Object.values(v).flatMap(strings)];
     // v3.5.2 T3: the live ref shows NO_QUOTE as the generic 資料暫不可用; the new text says 無報價
-    const tone = (s: string) => s.replace("歷史年增 歷史營收年增外推模型", "歷史年增").replace("±未定（資料暫不可用）", "±未定（訂單回測歷史不足）")
+    const tone = (s: string) => s.replace("不提供目標價或預測", "不提供價格預測").replace("非實績，不提供目標價", "非實績，不提供價格預測").replace("歷史年增 歷史營收年增外推模型", "歷史年增").replace("±未定（資料暫不可用）", "±未定（訂單回測歷史不足）")
       .replace("價格 資料暫不可用", "價格 無報價").replace("SEC-only 資料暫不可用", "只用 SEC 財報（不含股價）").replace("市值：資料暫不可用", "市值：無報價").replace("報酬：資料暫不可用", "報酬：無報價").replace(/^資料暫不可用(?=$|（無已核准來源）)/, "無報價");
     // v3.5.4 withdrew, on purpose, the score text (「SEC 成長分」 and its value, which the fixture sets to 50) and the 12M model price return lines
     const REPLACED = /^\d+\. [A-Z0-9.-]+｜|^榜單一覽$|^排名｜SEC 成長分｜年度營收 YoY$|^SEC 成長分$|^50\.00$|^股價成長預估$|^.*（熊\/基\/牛）$|^6M .*｜僅百分比$|^as of .*｜覆蓋 \d+\/\d+$/;

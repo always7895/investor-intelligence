@@ -5,6 +5,7 @@
 //   T2  no score: 「SEC 成長分」 tile or stat and its value on the Top20 rows, the rank cards, the company card and the legacy card; the text lines' 「SEC 成長分 NN.NN｜」; 「SEC 財報（不含股價）分數」
 //       (also the rotation line of a rank card: 「評分」 and 「分數」 print as 「指標」, covered by v348-rotation.test.ts)
 //   FIX 1  the macro cards print no 機會分 / 分數 (both flag states) and the order-linked 「股價預估」 figure is withdrawn on every path (order-forecast parse; see v213-order-forecast-v3 and v213-bottleneck-v3 tests)
+//   v3.5.5 (S19)  the word 目標價 is gone from every disclaimer: 「不提供目標價或預測」 reads 「不提供價格預測」 and 「非實績，不提供目標價」 reads 「非實績，不提供價格預測」 (Top20 rows and rank cards, company card, legacy card, both text answers)
 //   T5  the Top20 title says the pool: 「SEC 財報成長 Top20（觀察池 N 檔）」 on the cover, the alt text, the text answer and the legacy card (N = the sealed candidate count)
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -41,6 +42,8 @@ beforeAll(async () => {
 afterAll(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
 
 const NL = String.fromCharCode(10);
+/** v3.5.5 rule: the disclaimer wording without 目標價 (the old reader's lines are rewritten). */
+const disclaimer = (xs: string[]) => xs.map(s => s.replace("不提供目標價或預測", "不提供價格預測").replace("非實績，不提供目標價", "非實績，不提供價格預測"));
 /** Every visible string of a payload in order (`text`); a text answer is split into its lines. The alt texts are checked on their own: the carousels pack by bytes, so fewer bytes can move a bubble to the previous message. */
 const visible = (v: unknown): string[] => !v || typeof v !== "object" ? [] : Array.isArray(v) ? v.flatMap(visible)
   : [...(typeof (v as { text?: unknown }).text === "string" ? [(v as { text: string }).text] : []), ...Object.values(v).flatMap(visible)];
@@ -74,7 +77,7 @@ describe("flag OFF: v3.5.4 against the live 3.5.3 (74f25ca)", () => {
   it("Top20 cards: no score, no model return, the pool in the title; nothing else moves", async () => {
     const { top20 } = await uxWorld();
     const old = lines(oldVm.buildTop20FlexFromViewModel(top20)), now = lines(buildTop20FlexFromViewModel(top20));
-    let x = dropPairs(old, /^SEC 成長分 ?$/);
+    let x = dropPairs(disclaimer(old), /^SEC 成長分 ?$/);
     x = dropPairs(x, /^｜股價成長估 12M $/);
     x = x.map(s => s === "｜營收 YoY " ? "營收 YoY " : s)   // the first stat of the row line lost its separator
       .map(s => s.replace(/^(12M預估｜.*)｜股價成長 .*$/, "$1"))
@@ -92,7 +95,7 @@ describe("flag OFF: v3.5.4 against the live 3.5.3 (74f25ca)", () => {
       const { shard } = await shardOf(t);
       shard.cards[t] = ux.cards![t];
       const old = lines(oldVm.buildCompanyCardFromViewModel(shard, t, {})), now = lines(buildCompanyCardFromViewModel(shard, t, {}));
-      expect(dropPriceBlock(dropPairs(old, /^SEC 成長分$/)), t).toEqual(now);
+      expect(dropPriceBlock(dropPairs(disclaimer(old), /^SEC 成長分$/)), t).toEqual(now);
       expect(now.join(NL), t).not.toMatch(/成長分|股價成長預估/);
       expect(old.includes("股價成長預估"), t).toBe(true);
     }
@@ -101,9 +104,9 @@ describe("flag OFF: v3.5.4 against the live 3.5.3 (74f25ca)", () => {
   it("the text answers: no score on a row or on the company text; the pool in the title", async () => {
     const { env } = await world351();
     const doc = (await readV342Sealed(env))!;
-    const top = lines(oldSec.buildV342Top20Messages(doc)).map(s => s.replace(/SEC 成長分 \d+\.\d{2}｜/, "")).map(s => s.replace("【SEC 財報成長 Top20｜", `【SEC 財報成長 Top20（觀察池 ${doc.coverage.screened_symbol_count} 檔）｜`));
+    const top = disclaimer(lines(oldSec.buildV342Top20Messages(doc))).map(s => s.replace(/SEC 成長分 \d+\.\d{2}｜/, "")).map(s => s.replace("【SEC 財報成長 Top20｜", `【SEC 財報成長 Top20（觀察池 ${doc.coverage.screened_symbol_count} 檔）｜`));
     expect(top).toEqual(lines(buildV342Top20Messages(doc)));
-    expect(lines(oldSec.formatV342Company(doc, "MU")).filter(s => !/^SEC 財報（不含股價）分數：/.test(s))).toEqual(lines(formatV342Company(doc, "MU")));
+    expect(disclaimer(lines(oldSec.formatV342Company(doc, "MU")).filter(s => !/^SEC 財報（不含股價）分數：/.test(s)))).toEqual(lines(formatV342Company(doc, "MU")));
     expect(lines(formatV342Company(doc, "MU")).join(NL)).not.toMatch(/分數|成長分/);
   });
 
@@ -125,7 +128,7 @@ describe("flag OFF: v3.5.4 against the live 3.5.3 (74f25ca)", () => {
     const { env } = await world351();
     const doc = (await readV342Sealed(env))!;
     const old = lines(oldTop.buildV342Top20FlexMessages(doc));
-    let x = dropPairs(old, /^SEC 成長分$/).map(s => s.replace(/^(\d+\. [A-Z0-9.-]+)｜\d+\.\d{2}｜/, "$1｜")).map(s => s === "排名｜SEC 成長分｜年度營收 YoY" ? "排名｜年度營收 YoY" : s);
+    let x = dropPairs(disclaimer(old), /^SEC 成長分$/).map(s => s.replace(/^(\d+\. [A-Z0-9.-]+)｜\d+\.\d{2}｜/, "$1｜")).map(s => s === "排名｜SEC 成長分｜年度營收 YoY" ? "排名｜年度營收 YoY" : s);
     x = retitle(x, doc.coverage.screened_symbol_count);
     expect(x).toEqual(lines(buildV342Top20FlexMessages(doc)));
     altsOk(buildV342Top20FlexMessages(doc), doc.coverage.screened_symbol_count, "無報價");

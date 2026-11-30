@@ -448,7 +448,7 @@ function corporateActionText(entry: CorporateActionDisplay): string | null {
   const terms = deal.kind === "ALL_STOCK" ? `每股換 ${deal.exchange_ratio!.toFixed(3)} 股 ${deal.acquirer_symbol}`
     : deal.kind === "CASH" ? `每股現金 ${deal.cash_per_share} ${deal.currency}`
     : `每股換 ${deal.exchange_ratio!.toFixed(3)} 股 ${deal.acquirer_symbol} 加現金 ${deal.cash_per_share} ${deal.currency}`;
-  return `併購進行中：${deal.target_symbol} ${terms}，預計 ${expected}完成；收購方維持獨立評分，完成仍待審核`;
+  return `併購進行中：${deal.target_symbol} ${terms}，預計 ${expected}完成；收購方維持獨立排名，完成仍待審核`;
 }
 
 function corporateActionNotice(entry: CorporateActionDisplay): string | null {
@@ -714,6 +714,16 @@ function closeLongTerm(market: Market, reportDay: string): Market {
     cagr_listed_span_days: span, history_request_start: requested };
 }
 
+/** v3.5.5 (owner U2): analyst target prices, EPS estimates, the second consensus source and every price scenario built from them are withdrawn at the reader, for every renderer;
+ * the revenue consensus stays. shortcut: Worker-side, because the validators of the older Workers cross-check scenarios against these fields, so the publisher cannot null them. */
+function withdrawAnalystPrices(outlook: Outlook | null | undefined): Outlook | null | undefined {
+  if (!outlook) return outlook;
+  const { consensus_second: _second, ...rest } = outlook;
+  const c = outlook.consensus;
+  return { ...rest, scenarios: [], consensus: c ? { ...c, eps_fy0: null, eps_fy1: null, eps_growth: null, eps_analysts: null,
+    target_mean: null, target_analysts: null, target_upside: null } : c };
+}
+
 export function parseBottleneckV3(raw: unknown, now = Date.now(), options: BottleneckReadOptions = {}): BottleneckV3 | null {
   if (!raw || typeof raw !== "object") return null;
   const doc = raw as any;
@@ -730,7 +740,8 @@ export function parseBottleneckV3(raw: unknown, now = Date.now(), options: Bottl
   const top = doc.top.map((entry: BottleneckEntry) => {
     const trend = validTrend((entry as any).revenue_trend, entry.fundamentals, reportDay, (entry as any).revenue_trend_basis);
     return { ...entry, market: closeLongTerm(entry.market, reportDay),
-      forecast: parseOutlookForecast(entry.outlook, reportDay, entry.symbol, doc.generated_at, options), ...(trend ? { trend } : {}) };
+      forecast: parseOutlookForecast(entry.outlook, reportDay, entry.symbol, doc.generated_at, options),
+      ...(entry.outlook ? { outlook: withdrawAnalystPrices(entry.outlook) } : {}), ...(trend ? { trend } : {}) };
   });
   return { generated_at: doc.generated_at, serenity_source: serenity, leopold_filing: leopold,
     top, industries: doc.industries, deep_reports: deep, excluded_actions: doc.excluded_actions,
@@ -796,10 +807,8 @@ function money(amount: number, currency: string | null | undefined): string {
   return amount >= 1e12 ? `${(amount / 1e12).toFixed(2)}兆 ${label}` : amount >= 1e8 ? `${(amount / 1e8).toFixed(1)}億 ${label}` : `${Math.round(amount).toLocaleString("en-US")} ${label}`;
 }
 
-const SCENARIO_LABEL: Record<ScenarioKind, string> = { REVENUE_CONSTANT_PS: "營收實現·市銷率不變", EPS_CONSTANT_PE: "EPS實現·本益比不變", ANALYST_TARGET: "分析師目標價" };
-/** Fewer analysts than this: the Top20 card lists no price scenario and the detail marks it as thin. */
-const MIN_ANALYSTS = 3;
-const SCENARIO_NOTE = "分析師共識情境＝本財年→下一財年共識成長，套用目前股價與估值倍數的算術推算；市場若已反映部分成長，實際漲幅較小。非預測、非投資建議。";
+/** Shown wherever the analyst price scenarios used to stand (they are withdrawn at the reader). */
+const SCENARIO_WITHDRAWN = "分析師共識情境（非訂單）：已撤回，不列推算。";
 
 /** "目前訂單": SEC remaining performance obligations or the company's own order backlog, else why none is shown. */
 const ORDER_STOCK_MAX_AGE_DAYS = 200; // same source-state ceiling as order_forecast.py
@@ -836,58 +845,9 @@ function futureOutlook(outlook: Outlook | null | undefined, reportDay: string): 
     if (guidance) lines.push(`公司指引：${guidance.year} 年新接訂單 ${money(guidance.amount, o.currency)}${num(guidance.previous) && guidance.previous > 0 ? `（原 ${money(guidance.previous, o.currency)}）` : ""}。`);
   }
   const c = outlook?.consensus;
-  const s = outlook?.consensus_second;
-  if (s) {
-    const parts = [s.target_mean != null ? `平均目標價 ${s.target_mean}${s.target_upside != null ? `（${pct(s.target_upside, 0)}` : "（"}${s.target_analysts ? `，${s.target_analysts} 位）` : "）"}` : "",
-      s.eps_fy1 != null ? `${s.eps_fiscal_end || "下一財年"} EPS ${s.eps_fy1}${s.eps_growth != null ? `（${pct(s.eps_growth, 1)}` : "（"}${s.eps_analysts ? `，${s.eps_analysts} 位）` : "）"}` : ""].filter(Boolean);
-    lines.push(`第二來源（${sourceZh(s.source)}）：${parts.join("；")}。`);
-    const yahooTarget = (outlook?.scenarios ?? []).find(row => row.kind === "ANALYST_TARGET")?.change;
-    if (yahooTarget != null && s.target_upside != null && Math.abs(yahooTarget - s.target_upside) > 0.15) {
-      lines.push(`兩家來源目標價差距大（Yahoo ${pct(yahooTarget, 0)}／Nasdaq ${pct(s.target_upside, 0)}），請審慎參考。`);
-    }
-  }
-  if (!c || c.revenue_growth == null) {
-    lines.push("分析師營收共識：未取得。");
-    if (c?.eps_fy1 != null) lines.push(`分析師 EPS 共識（非訂單）：下一財年 ${c.eps_fy1}（${c.eps_analysts} 位）${c.eps_growth != null ? `，成長 ${pct(c.eps_growth, 1)}` : "；未具備可比正值，未推算成長"}。`);
-    if (c?.target_mean != null) lines.push(`分析師平均目標價（非訂單）：${c.target_mean}（${c.target_analysts} 位）。`);
-  }
-  else lines.push(`分析師營收共識（非訂單）：下一財年營收 ${pct(c.revenue_growth, 1)}${c.revenue_analysts ? `（${c.revenue_analysts} 位）` : ""}`
-    + `${c.eps_growth === null || c.eps_growth === undefined ? "" : `；EPS ${pct(c.eps_growth, 1)}${c.eps_analysts ? `（${c.eps_analysts} 位）` : ""}`}。`);
+  lines.push(c?.revenue_growth == null ? "分析師營收共識：未取得。"
+    : `分析師營收共識（非訂單）：下一財年營收 ${pct(c.revenue_growth, 1)}${c.revenue_analysts ? `（${c.revenue_analysts} 位）` : ""}。`);
   return lines;
-}
-
-function scenarioCount(outlook: Outlook | null | undefined, kind: ScenarioKind): number {
-  const c = outlook?.consensus;
-  return (kind === "ANALYST_TARGET" ? c?.target_analysts : kind === "EPS_CONSTANT_PE" ? c?.eps_analysts : c?.revenue_analysts) ?? 0;
-}
-function scenarioSample(outlook: Outlook | null | undefined, kind: ScenarioKind): string {
-  const count = scenarioCount(outlook, kind);
-  return count < MIN_ANALYSTS ? `僅 ${count} 位分析師，參考性低（樣本不足）` : `${count} 位分析師`;
-}
-function compactScenarioText(outlook: Outlook | null | undefined): string {
-  const all = outlook?.scenarios ?? [];
-  const rows = all.filter(row => scenarioCount(outlook, row.kind) >= MIN_ANALYSTS);
-  return "分析師共識情境（非訂單）：" + (rows.length ? rows.map(row => `${SCENARIO_LABEL[row.kind]} ${pct(row.change, 0)}`).join("、")
-    : all.length ? "分析師樣本不足，不列推算。" : "無可計算的正值基礎或分析師共識，不列推算。");
-}
-
-/** Price change if the consensus is realized at unchanged valuation multiples, and the mean analyst target. */
-function scenarioBlocks(outlook: Outlook | null | undefined, compact: boolean): unknown[] {
-  const c = outlook?.consensus;
-  const allRows = outlook?.scenarios ?? [];
-  const countFor = (kind: ScenarioKind) => (kind === "ANALYST_TARGET" ? c?.target_analysts : kind === "EPS_CONSTANT_PE" ? c?.eps_analysts : c?.revenue_analysts) ?? 0;
-  const rows = compact ? allRows.filter(row => countFor(row.kind) >= MIN_ANALYSTS) : allRows;
-  if (!c || allRows.length === 0) return [uiText("分析師共識情境（非訂單）：無分析師共識可推算。", "xs", T.ink)];
-  const analystsFor = (kind: ScenarioKind) => (kind === "ANALYST_TARGET" ? c.target_analysts : kind === "EPS_CONSTANT_PE" ? c.eps_analysts : c.revenue_analysts) ?? 0;
-  const analysts = Math.min(...allRows.map(row => analystsFor(row.kind)));
-  if (compact && rows.length === 0) return [uiText(`分析師共識情境（非訂單）：分析師樣本不足（${analysts} 位），不列推算。`, "xs", T.ink)];
-  const sub = (kind: ScenarioKind) => kind === "ANALYST_TARGET" ? (c.target_analysts ? `${c.target_analysts} 位` : undefined)
-    : kind === "EPS_CONSTANT_PE" ? (c.eps_analysts ? `${c.eps_analysts} 位` : undefined) : (c.revenue_analysts ? `${c.revenue_analysts} 位` : undefined);
-  return [
-    uiText("分析師共識情境（非訂單）", "xxs", T.ink, { weight: "bold" }),
-    uiBox(rows.map(row => statTile(SCENARIO_LABEL[row.kind], pct(row.change, 0), undefined, compact ? undefined : sub(row.kind))), { layout: "horizontal", spacing: "sm" }),
-    ...(analysts < MIN_ANALYSTS ? [uiText(`僅 ${analysts} 位分析師，參考性低。`, "xxs", T.negative)] : []),
-  ];
 }
 
 /** "交易所收盤交叉比對：<exchange> <price> <currency>（<date>），與 Yahoo 差 <diff>" beside the card's Yahoo price line. */
@@ -1151,10 +1111,6 @@ function wrapForecastRow(text: string, splitQualifier = false): string {
   return lines.join("\n");
 }
 
-const scoreIndicator = (score: number, prefix = "") => uiBox([
-  uiText(`${prefix}${score.toFixed(1)} 分`, "xxs", T.headerText, { weight: "bold" }),
-  score <= 0 ? uiBox([], { backgroundColor: T.border, height: "6px", cornerRadius: "3px" }) : meter(score, 100, T.accent),
-], { width: prefix ? "150px" : "70px", spacing: "xs", flex: 0 });
 const signedHero = (label: string, value: string, context?: string, compactLabel = false) => {
   const glyph = isZeroMove(value) ? "" : /^[-−]\d/.test(value) ? "▼ " : /^\+\d/.test(value) ? "▲ " : "";
   return uiBox([
@@ -1269,40 +1225,36 @@ export function estimateTop20Fallback(doc: BottleneckV3, entry: BottleneckEntry)
   return {m6:make(6),m12:make(12)};
 }
 interface Top20Horizon {
-  amount:string; change:number|null; basis:string; asof:string; reason:string; estimate:boolean;
+  amount:string; basis:string; asof:string; reason:string; estimate:boolean;
 }
 function top20Horizon(doc:BottleneckV3,entry:BottleneckEntry,index:0|1):Top20Horizon|null {
   const forecast=forecastOf(doc,entry);
   const h=index===0?forecast.m6:forecast.m12;
   const ownEstimate=estimateTop20Fallback(doc,entry)?.[index===0?"m6":"m12"];
-  const scenario=h.scenario.status==="AVAILABLE" && typeof h.scenario.change==="number" &&
-    Number.isFinite(h.scenario.change) ? h.scenario.change : null;
   if (h.status==="AVAILABLE" && typeof h.amount==="number" && Number.isFinite(h.amount) && h.amount>=0) {
     const label=h.basis==="RECOGNITION"?"訂單認列":h.basis==="COMPANY_GUIDANCE"?"公司指引":
       h.basis==="CONSENSUS"?"分析師共識":"營收依據";
-    return {amount:money(h.amount,h.currency),change:scenario??ownEstimate?.change??null,
+    return {amount:money(h.amount,h.currency),
       basis:label,asof:h.end??entry.fundamentals?.quarter_end??doc.generated_at.slice(0,10),
-      reason:scenario!==null?"封存資料的條件情境；非實績":ownEstimate?"無股價情境，採財報增幅並假定P/S與股數不變；非目標價":"缺可核對成長依據，股價情境未驗證",
+      reason:ownEstimate?"採財報增幅推估營收；非實績":"缺可核對成長依據",
       estimate:true};
   }
   const trend=trendHorizonFor(entry.trend,forecast,index===0?"m6":"m12");
-  if (trend) return {amount:money(trend.amount,entry.trend!.currency),change:scenario??trend.change,
-    basis:"趨勢推估",asof:entry.trend!.anchor,reason:"既有已驗證營收趨勢；固定P/S與股數",estimate:true};
+  if (trend) return {amount:money(trend.amount,entry.trend!.currency),
+    basis:"趨勢推估",asof:entry.trend!.anchor,reason:"既有已驗證營收趨勢",estimate:true};
   const historical=historyOf(doc,entry);
   if (historical?.status==="ESTIMATE") return {amount:money(index===0?historical.m6:historical.m12,historical.currency),
-    change:scenario??(index===0?historical.change6:historical.change12),
-    basis:"歷史推估",asof:historical.anchor,reason:"已報四季歷史模型；固定P/S與股數",estimate:true};
-  if (ownEstimate) return {amount:money(ownEstimate.amount,ownEstimate.currency),change:scenario??ownEstimate.change,
-    basis:ownEstimate.basis,asof:ownEstimate.asof,reason:ownEstimate.explanation+"；固定P/S與股數；非目標價",estimate:true};
+    basis:"歷史推估",asof:historical.anchor,reason:"已報四季歷史模型",estimate:true};
+  if (ownEstimate) return {amount:money(ownEstimate.amount,ownEstimate.currency),
+    basis:ownEstimate.basis,asof:ownEstimate.asof,reason:ownEstimate.explanation,estimate:true};
   return null;
 }
 function visibleHorizon(row:Top20Horizon|null,label:string):string {
   return row ? label+"："+row.amount+"（"+row.basis+"；截至"+row.asof+"；推估、非實績）" :
     label+"：未驗證（缺可核對營收金額、幣別或成長依據）";
 }
-function visibleScenario(row:Top20Horizon|null,label:string):string {
-  return row?.change!==null && row?.change!==undefined ? label+"："+pct(row.change,0)+"（"+row.basis+"；P/S與股數不變；推估、非實績、非目標價）" :
-    label+"：未驗證（缺可核對的成長或估價基準）";
+function visibleScenario(_row:Top20Horizon|null,label:string):string {
+  return label+"：已撤回，不列數字（未通過校準）";   // v3.5.5: no price scenario figure on any path
 }
 
 /** Only replace missing numeric horizons that can be projected from a genuine company quarter.
@@ -1385,8 +1337,9 @@ function companyBubble(doc: BottleneckV3, entry: BottleneckEntry, notes: ReplyDi
   const revenueScenarioRows = [forecast.m6, forecast.m12].map((horizon, index) => {
     const label = index === 0 ? "半年" : "1年";
     if (horizon.scenario.status === "AVAILABLE" && horizon.scenario.change !== undefined) return `${label}：${pct(horizon.scenario.change, 0)}`;
+    if (horizon.scenario.reason === "WITHDRAWN_PX") return `${label}：暫停試算（未通過校準）`;
     const reason = scenarioRows[index]?.match(/無法估價（([^）]+)）/u)?.[1];
-    return `${label}：無法估價${reason ? `（${reason}）` : ""}`;
+    return `${label}：${reason ? `無法估價（${reason}）` : "無法估價"}`;
   });
   const revenueBasis = unavailableRevenue
     ? `${unavailableRevenueNote}${trendShown ? `；${TREND_LABEL}，截至已申報季末 ${trend!.anchor}，${trendBasisText(trend!)}` : ""}`
@@ -1395,10 +1348,7 @@ function companyBubble(doc: BottleneckV3, entry: BottleneckEntry, notes: ReplyDi
     horizon.start && horizon.end ? [`${index === 0 ? "約半年" : "約1年"}：${horizon.start}–${horizon.end}${horizon.basis_label && horizon.basis_label !== revenueBasis ? `；${horizon.basis_label}` : ""}`] : []);
   const scenarioClaim = scenarioRows[0]?.includes("→ 股價情境")
     ? `${scenarioRows[0].split("→ 股價情境")[0]}→ 股價情境` : "";
-  const analystNote = consensusV3
-    ? (!entry.outlook?.consensus || !entry.outlook.scenarios?.length
-      ? "分析師共識情境（非訂單）：無分析師共識可推算。" : "其他分析師情境見詳情")
-    : "";
+  const analystNote = consensusV3 ? SCENARIO_WITHDRAWN : "";
   // An RPO figure keeps its meaning and coverage qualifier on this card, once: from the forecast basis when it states it,
   // otherwise from the displayed orders figure itself, with or without a future forecast and whatever its version.
   const forecastCaveat = forecast.version === 3 ? "營收推估非保證" : "預計認列非保證";
@@ -1431,7 +1381,7 @@ function companyBubble(doc: BottleneckV3, entry: BottleneckEntry, notes: ReplyDi
   return {
     type: "bubble", size: "mega",
     header: uiBox([
-      uiBox([chip(`#${entry.rank}`), chip(layerName(doc, entry.layer)), chip(`分數 ${entry.score.toFixed(1)}`)],
+      uiBox([chip(`#${entry.rank}`), chip(layerName(doc, entry.layer))],
         { layout: "horizontal", spacing: "xs" }),
       uiBox([
         { type: "text", size: "lg", wrap: true, contents: [
@@ -1439,7 +1389,6 @@ function companyBubble(doc: BottleneckV3, entry: BottleneckEntry, notes: ReplyDi
           { type: "span", text: `\n${!lean ? `${entry.name}｜` : ""}${entry.archetype === "EXPLOSION" ? "爆發型" : "核心複利型"}｜${entry.role_zh ?? entry.role}｜截至 ${entry.market.asof}${entry.name_zh ? `｜中文名來源：${ZH_SOURCE_LABEL[entry.name_zh_source ?? ""] ?? "來源已核對"}` : ""}`.slice(0, 155),
             size: "xs", color: T.headerMuted },
         ] },
-        entry.score <= 0 ? uiBox([], { backgroundColor: T.border, height: "6px", cornerRadius: "3px" }) : meter(entry.score, 100, T.accent),
       ], { layout: "horizontal", spacing: "sm" }),
     ], { ...headerStyle, spacing: "sm" }),
     body: uiBox([
@@ -1449,7 +1398,7 @@ function companyBubble(doc: BottleneckV3, entry: BottleneckEntry, notes: ReplyDi
       uiBox([
         accentKpiTile("毛利變化", ppShort(fund?.gross_margin_change)),
         accentKpiTile("6個月",entry.market.ret_6m!==null || !needsFallback ? pct(entry.market.ret_6m,0)
-          : pct(doc.industries.find(x=>x.id===entry.layer)?.median_return_6m ?? visible[0]?.change ?? null,0)
+          : pct(doc.industries.find(x=>x.id===entry.layer)?.median_return_6m ?? null,0)
              +"（"+(entry.market.return_reasons?.ret_6m?"未調整配發；":"")+"產業推估・非實績）"),
         accentKpiTile("2年年化", long.value),
       ], { layout: "horizontal", spacing: "sm" }),
@@ -1484,7 +1433,7 @@ function companyBubble(doc: BottleneckV3, entry: BottleneckEntry, notes: ReplyDi
           uiBox([forecast.m6, forecast.m12].map((horizon, index) => {
             const label = index === 0 ? "約半年" : "約1年";
             const estimate = horizon.scenario.status === "AVAILABLE" ? null : trendOf(index);
-            if (estimate) return barRow(`${label}趨勢`, Math.abs(estimate.change * 100), pct(estimate.change, 0), 150);
+            if (estimate) return uiBox([uiText(`${label}趨勢`, "xs", T.subtle), chip("暫停試算（未通過校準）", T.soft, T.subtle)], { layout: "horizontal", spacing: "sm" });
             return horizon.scenario.status === "AVAILABLE" && horizon.scenario.change !== undefined
               ? barRow(label, Math.abs(horizon.scenario.change * 100), pct(horizon.scenario.change, 0), 150)
               : uiBox([uiText(label, "xs", T.subtle), chip(revenueScenarioRows[index]!.split("：").slice(1).join("："), T.soft, T.subtle)],
@@ -1531,7 +1480,6 @@ export function buildBottleneckTop20Messages(doc: BottleneckV3, style: "flex" | 
     const lines = doc.top.map(entry => [
       `${entry.rank}. ${entry.symbol} ${chineseName(entry)}（${entry.name}）`,
       `產業層級：${layerName(doc, entry.layer)}`,
-      `分數：${entry.score.toFixed(1)}`,
       `營收年增 ${pct(entry.fundamentals?.revenue_yoy ?? null, 0)}`,
       `6 個月 ${pct(entry.market.ret_6m, 0)}`,
       `2 年年化 ${longTermText(entry.market)}`,
@@ -1543,7 +1491,6 @@ export function buildBottleneckTop20Messages(doc: BottleneckV3, style: "flex" | 
         const estimate=top20Horizon(doc,entry,index), label=index===0?"半年":"1年";
         return [visibleHorizon(estimate,label+"營收推估"),visibleScenario(estimate,label+"股價情境")];
       }) : forecastText(forecastOf(doc,entry),money).split("｜")),
-      ...(entry.outlook?.consensus?.revenue_growth == null && entry.outlook?.consensus ? [compactScenarioText(entry.outlook)] : []),
     ].join("\n"));
     // Paginated into at most five messages of whole entries (never an entry cut away by a length limit).
     const blocks = [`瓶頸爆發 TOP20（v3，產生 ${formatTaipeiTimestamp(doc.generated_at)}）`,
@@ -1616,13 +1563,11 @@ function detailBubbles(doc: BottleneckV3, entry: BottleneckEntry) {
       { type: "text", size: "xxs", wrap: true, contents: [
         { type: "span", text: `瓶頸詳情 · #${entry.rank} · ${eyebrow}\n`, size: "xxs", color: T.headerMuted, weight: "bold" },
         { type: "span", text: `${entry.symbol}｜${chineseName(entry)}`.slice(0, 60), size: "xl", color: T.headerText, weight: "bold" },
-        { type: "span", text: `\n${entry.name.slice(0, 80)}｜${layerName(doc, entry.layer)}｜${entry.score.toFixed(1)} 分｜股價至 ${entry.market.asof}${fund ? `｜股數 ${pct(fund.shares_yoy, 1)}${sharesBasis(fund) ? `（${sharesBasis(fund)}）` : ""}` : ""}`, size: "xxs", color: T.headerMuted },
+        { type: "span", text: `\n${entry.name.slice(0, 80)}｜${layerName(doc, entry.layer)}｜股價至 ${entry.market.asof}${fund ? `｜股數 ${pct(fund.shares_yoy, 1)}${sharesBasis(fund) ? `（${sharesBasis(fund)}）` : ""}` : ""}`, size: "xxs", color: T.headerMuted },
       ] },
-      uiBox([entry.score <= 0 ? uiBox([], { backgroundColor: T.border, height: "6px", cornerRadius: "3px" }) : meter(entry.score, 100, T.accent)],
-        { width: "70px" }),
     ], { ...headerStyle, spacing: "sm" }) : productHeader(`瓶頸詳情 · #${entry.rank} · ${eyebrow}`, `${entry.symbol}｜${chineseName(entry)}`.slice(0, 60), [
       uiText(`${entry.name.slice(0, 80)}｜${entry.archetype === "EXPLOSION" ? "爆發型" : "核心複利型"}`, "xxs", T.headerMuted),
-      uiBox([chip(layerName(doc, entry.layer)), scoreIndicator(entry.score)], { layout: "horizontal", spacing: "sm" }),
+      uiBox([chip(layerName(doc, entry.layer))], { layout: "horizontal", spacing: "sm" }),
     ]),
     body: uiBox([...(eyebrow.startsWith("財報") ? corporateActionBanner(entry) : []), ...body], { paddingAll: "lg", spacing: "md" }),
     footer: uiBox([compactDisclosures([{ label: "提醒", text: `${eyebrow === "訂單與情境" ? "投資有風險" : forecast.version === 2 ? "預計認列非保證" : "營收推估非保證"}；非投資建議；不自動下單` }]), ...buttons], footerStyle),
@@ -1686,14 +1631,7 @@ function detailBubbles(doc: BottleneckV3, entry: BottleneckEntry) {
         ? [annualRecognition.amount === 0 ? orderValueRow("認列進度", "0%")
           : barRow("認列進度", annualRecognition.amount, `${(annualRecognition.amount / annualRecognition.rpo * 100).toFixed(0)}%`, annualRecognition.rpo)] : []),
     ], { spacing: "xs" }),
-    uiBox(history?.status === "ESTIMATE" ? [
-      accentHeading("歷史模型股價情境"),
-      barRow("6M", Math.abs(history.change6 * 100), pct(history.change6, 0)),
-      barRow("1Y", Math.abs(history.change12 * 100), pct(history.change12, 0)),
-    ] : trendRows.some(row => row !== null) ? [
-      accentHeading("趨勢推估股價情境"),
-      ...trendRows.flatMap((row, index) => row ? [barRow(index === 0 ? "6M" : "1Y", Math.abs(row.change * 100), pct(row.change, 0))] : []),
-    ] : [forecast.m6, forecast.m12].map((horizon, index) => {
+    uiBox([forecast.m6, forecast.m12].map((horizon, index) => {
       const label = index === 0 ? "半年股價" : "1年";
       const change = horizon.scenario.status === "AVAILABLE" ? horizon.scenario.change : undefined;
       if (change !== undefined) return change === 0 ? orderValueRow(label, "0%") : barRow(label, Math.abs(change * 100), pct(change, 0), 150);
@@ -1727,7 +1665,7 @@ function detailBubbles(doc: BottleneckV3, entry: BottleneckEntry) {
     uiText(forecastWarnings ? wrapForecastRow(forecastWarnings) : "逐項條件、期後披露與預估見文字版", "xs", T.ink),
   ], [
     { label: "預計", text: orders || forecast.version === 2 ? "認列非保證；未計新訂單、取消或遞延" : "沒有可驗證的認列預估" },
-    { label: "情境", text: "分析師共識為算術推算；非預測" },
+    { label: "情境", text: "分析師共識情境已撤回；非預測" },
     { label: "用途", text: "非投資建議；不自動下單" },
   ]);
 
@@ -1748,7 +1686,6 @@ function detailText(doc: BottleneckV3, entry: BottleneckEntry): string {
   const fund = entry.fundamentals;
   const long = longTerm(entry.market);
   const outlook = entry.outlook;
-  const scenarios = (outlook?.scenarios ?? []).map(row => `${SCENARIO_LABEL[row.kind]} ${pct(row.change, 0)}（${scenarioSample(outlook, row.kind)}）`).join("、");
   const official = officialPrevious(fund);
   const { orders } = ordersOf(doc, entry.symbol);
   const floorValue = (value: number | null | undefined) => value === null || value === undefined ? "需新訂單" : `≥${value >= 0 ? "+" : ""}${value.toFixed(0)}%`;
@@ -1766,7 +1703,6 @@ function detailText(doc: BottleneckV3, entry: BottleneckEntry): string {
     screenConditionsText(entry),
     latestEventText(entry),
     ...(entry.latest_event ? [`最新事件來源：${entry.latest_event.source_url}`] : []),
-    `分數構成：層級熱度 ${entry.parts.layer_heat}｜公司捕獲 ${entry.parts.capture}｜市場確認 ${entry.parts.confirmation}｜爆發性 ${entry.parts.size}${entry.parts.penalty !== 0 ? `｜條件式稀釋／融資扣分 -${entry.parts.penalty}` : ""}`,
     fund ? `財報（${sourceZh(fund.source)}${official ? "；前一季年增採官方合併季報" : ""}，季末 ${fund.quarter_end}）：營收年增 ${pct(fund.revenue_yoy)}，前一季年增 ${pct(fund.revenue_yoy_prev)}（加速度 ${pp(accelOf(fund))}）；毛利率 ${gmText(fund.gross_margin)}（年變化 ${pp(fund.gross_margin_change)}）；剩餘履約義務年增 ${pct(fund.rpo_yoy)}；股數年增 ${pct(fund.shares_yoy)}${sharesBasis(fund) ? `（${sharesBasis(fund)}）` : ""}\n來源：${fund.source_url}${official ? `\n${official.label}\n前一季來源：${official.url}` : ""}` : "財報：未取得可比季度（不以估計替代）。",
     fund?.cross_check ? `${revenueCheck(fund.cross_check)}\n來源：${fund.cross_check.source_url}` : "官方營收未交叉比對",
     `股價（${sourceZh(entry.market.source)}，至 ${entry.market.asof}）：6個月 ${pct(entry.market.ret_6m)}、2年年化 ${long.value}${long.sub ? `（${long.sub}）` : ""}\n來源：${entry.market.source_url}`,
@@ -1779,8 +1715,7 @@ function detailText(doc: BottleneckV3, entry: BottleneckEntry): string {
     ...forecastLines(forecastOf(doc, entry), money, historyOf(doc, entry)),
     ...trendBlockLines(entry.trend, money, forecastOf(doc, entry), true),
     ...futureOutlook(outlook, doc.generated_at.slice(0, 10)),
-    scenarios ? `分析師共識情境（非訂單）：${scenarios}${outlook?.consensus ? `\n來源：${outlook.consensus.source_url}` : ""}` : "分析師共識情境（非訂單）：無分析師共識可推算。",
-    `${SCENARIO_NOTE}不自動下單。`,
+    `${SCENARIO_WITHDRAWN}不自動下單。`,
   ].join("\n");
 }
 
@@ -1852,10 +1787,6 @@ function industryBubble(doc: BottleneckV3, industry: IndustryEntry) {
       chip(`#${industry.rank}`),
     ], { ...headerStyle, spacing: "sm" }),
     body: uiBox([
-      { type: "text", size: "3xl", weight: "bold", wrap: true, contents: [
-        { type: "span", text: "產業爆發力\n", size: "xs", color: T.subtle, weight: "regular" },
-        { type: "span", text: industry.explosiveness.toFixed(1), size: "3xl", color: T.ink, weight: "bold" },
-      ] },
       uiBox([accentKpiTile("營收中位", pct(industry.median_revenue_yoy, 0)),
         accentKpiTile("加速", acceleration),
         accentKpiTile("6個月", pct(industry.median_return_6m, 0))], { layout: "horizontal", spacing: "sm" }),
@@ -1871,14 +1802,13 @@ export function buildIndustryExplosionMessages(doc: BottleneckV3, style: "flex" 
     const lines = doc.industries.map(industry => {
       const members = doc.top.filter(entry => entry.layer === industry.id).map(entry => entry.name_zh ? `${entry.symbol} ${entry.name_zh}` : entry.symbol);
       return [
-        `${industry.rank}. ${industry.name_zh}｜爆發力 ${industry.explosiveness.toFixed(1)}｜營收年增中位數 ${pct(industry.median_revenue_yoy, 0)}｜加速度中位數 ${industry.median_acceleration === null || industry.median_acceleration === undefined ? "未揭露" : `${industry.median_acceleration >= 0 ? "+" : ""}${(industry.median_acceleration * 100).toFixed(0)}pp`}｜SEC申報熱度 ${newsRatio(industry.news)}｜6個月股價中位數 ${pct(industry.median_return_6m, 0)}`,
+        `${industry.rank}. ${industry.name_zh}｜營收年增中位數 ${pct(industry.median_revenue_yoy, 0)}｜加速度中位數 ${industry.median_acceleration === null || industry.median_acceleration === undefined ? "未揭露" : `${industry.median_acceleration >= 0 ? "+" : ""}${(industry.median_acceleration * 100).toFixed(0)}pp`}｜SEC申報熱度 ${newsRatio(industry.news)}｜6個月股價中位數 ${pct(industry.median_return_6m, 0)}`,
         `Leopold 綁定限制：${industry.leopold_constraint_zh ?? industry.leopold_constraint}\n原文引句：「${industry.leopold_constraint}」`,
         `SEC申報統計：近30天 ${industry.news?.recent_30d ?? "未取得"} 件｜前60天 ${industry.news?.prior_60d ?? "未取得"} 件｜近30天／前60天比率 ${industry.news?.ratio === null || industry.news?.ratio === undefined ? "未取得" : `${industry.news.ratio.toFixed(2)}x`}`,
         `本輪 TOP20 成員：${members.length ? members.join("、") : "（無）"}`,
       ].join("\n");
     });
     const messages = pagesAtLineBoundary([`產業爆發榜（Leopold 因果鏈，產生 ${formatTaipeiTimestamp(doc.generated_at)}）`,
-      "爆發力構成：因果鏈位置35＋機構持倉權重25＋營收加速20＋SEC申報熱度10＋社群熱度10",
       ...lines, "非投資建議。"].join("\n"), 4900)
       .map(text => ({ type: "text" as const, text }));
     assertLineMessages(messages);

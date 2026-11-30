@@ -118,7 +118,7 @@ describe("bottleneck-explosion Top20 v3", () => {
     expect(detail[0]!.text).toContain("https://data.sec.gov/api/xbrl/companyfacts/");
     expect(detail[0]!.text).not.toMatch(/Serenity|Leopold/);
     expect(detail[0]!.text).toContain("瓶頸位置：合成稀缺層角色（原文：synthetic scarce layer role）");
-    expect(detail[0]!.text).toContain("僅 1 位分析師，參考性低");
+    expect(detail[0]!.text).toContain("分析師共識情境（非訂單）：已撤回，不列推算");   // v3.5.5 (owner U2): no analyst target, EPS or price scenario
     expect(buildBottleneckDetail(parsed, "ZZZ")).toContain("不在本輪");
     // Operator 2026-09-26: every detail is a card with the full figures, orders, estimate, scenarios and sources;
     // an SEC filer's sealed company report follows it.
@@ -137,12 +137,12 @@ describe("bottleneck-explosion Top20 v3", () => {
     // V25: synthetic S1 has no curated previous-quarter source; the dedicated 5351 case below verifies that attribution.
     expect(s1Text).toContain("財報（SEC EDGAR XBRL 財報資料，季末 2026-06-30）");
     for (const detail of [
-      "加速度", "股數年增", "50 位",
-      "https://finance.yahoo.com/quote/S1/analysis", "目前訂單：剩餘履約義務（RPO，已簽約未認列） US$3.2B（2026-07-26，年增 +68%）",
+      "加速度", "股數年增",
+      "目前訂單：剩餘履約義務（RPO，已簽約未認列） US$3.2B（2026-07-26，年增 +68%）",
       "下一財年營收 +70.0%（58 位）",
-      "第二來源（Nasdaq.com 分析師預估）：平均目標價 250（+11%，33 位）；Jan 2028 EPS 13.5（+45.9%，15 位）",
-      "兩家來源目標價差距大（Yahoo +46%／Nasdaq +11%）",
     ]) expect(s1Text).toContain(detail);
+    // v3.5.5: the second consensus source, the analyst target price and the EPS estimate are withdrawn at the reader
+    for (const gone of ["第二來源", "目標價", "平均目標價", "327.7", "EPS", "+46%", "+45.9%"]) expect(s1Text).not.toContain(gone);
     const korea = JSON.stringify(buildBottleneckDetail(parsed, "S4", "flex"));
     expect(korea).not.toContain("最新一季新接訂單 3.32兆 KRW");
     const koreaText = (buildBottleneckDetail(parsed, "S4", "text") as { text: string }[]).map(message => message.text).join("\n");
@@ -161,14 +161,13 @@ describe("bottleneck-explosion Top20 v3", () => {
     expect(sivePayload).not.toMatch(/Serenity|Leopold/);
     expect(sivePayload).toContain("回TOP20");
     const siveText = (buildBottleneckDetail(parsed, "SIVE.ST", "text") as { text: string }[]).map(message => message.text).join("\n");
-    expect(siveText).toContain("+2860%");
-    expect(siveText).toContain("僅 1 位分析師，參考性低");
+    expect(siveText).toContain("下一財年營收 +2860.0%");   // the revenue consensus stays; the price scenario built from it is withdrawn
+    expect(siveText).not.toContain("+2860%");
     expect(siveText).toContain("原文：synthetic scarce layer role");
-    expect(siveText).toContain("市場若已反映部分成長，實際漲幅較小");
     expect(siveText).not.toMatch(/Serenity|Leopold/);
     const textWithReport = buildBottleneckDetail(parsed, "S1", "text") as { type: string; text: string }[];
     expect(textWithReport.length).toBeLessThanOrEqual(5);
-    expect(textWithReport[0]!.text).toContain("分析師共識情境（非訂單）：營收實現·市銷率不變 +70%");  // the analyst scenario is labelled as such
+    expect(textWithReport[0]!.text).toContain("分析師共識情境（非訂單）：已撤回，不列推算");
     expect(textWithReport.every(message => message.type === "text" && message.text.length <= 4900)).toBe(true);
     const industries = JSON.stringify(buildIndustryExplosionMessages(parsed, "flex"));
     // V25: the compact card names the chain; the full text route retains the detailed Leopold logic label.
@@ -206,8 +205,8 @@ describe("bottleneck-explosion Top20 v3", () => {
     expect(s2Text).toContain("起算日 2026-06-30，至 2027-06-30");
     // V25-D2 moves score composition to the existing detail command when it does not fit the compact Top20 card.
     expect(s2Text).not.toContain("分數構成：");
-    expect(s2Text).toContain("若半年內實現訂單 → 暫停試算（模型試算未通過校準）");
-    expect(s2Text).toContain("若1年內實現訂單 → 暫停試算（模型試算未通過校準）");
+    expect(s2Text).toContain("若半年內實現訂單 → 暫停試算（未通過校準）");
+    expect(s2Text).toContain("若1年內實現訂單 → 暫停試算（未通過校準）");
     expect(s2Text).not.toContain("股價預估");
     // V25-D4 keeps the condition and basis while the group supplies the label.
     expect(s2Text).toContain("情境");
@@ -246,8 +245,7 @@ describe("bottleneck-explosion Top20 v3", () => {
       const detail = JSON.stringify(buildBottleneckDetail(parsed, "S2", style));
       expect(noWhitespace(detail), style).toContain(noWhitespace("上市沿革：2025-02-21 自 Synthetic Parent（SPAR）分拆；2025-02-24 起正常交易"));
       // V25-D2 keeps score composition on the full text detail route; the Flex detail page stays within the unchanged V20 ceiling.
-      if (style === "text") expect(detail, style).toContain("分數構成：層級熱度 20｜公司捕獲 20｜市場確認 12｜爆發性 8");
-      else expect(detail, style).not.toContain("分數構成：");
+      expect(detail, style).not.toContain("分數構成：");   // v3.5.5: no score or its parts on any path
       if (style === "text") expect(detail, style).toContain("2025-02-24 https://www.sec.gov/Archives/edgar/data/1/000000000000000001/synthetic8k.htm");
       else expect(detail, style).not.toContain("https://www.sec.gov/Archives/edgar/data/1/");
       expect(noWhitespace(detail), style).toContain(noWhitespace("正常交易以來年化 +64%（非2年）"));
@@ -492,8 +490,8 @@ describe("bottleneck-explosion Top20 v3", () => {
     expect(detail("S1")).not.toContain("揭露日");  // the as-of date is the measurement date, never called the disclosure date
     // S2: explicit 6 and 12 months covering the revenue level: two order amounts, two price changes, never the same figure.
     expect(card(parsed, "S2")).toEqual(["未來訂單預估", "半年內預計認列：US$12.0B（起算日 2026-06-30（非今日起），至 2026-12-30）",
-      "1年內預計認列：US$22.0B（起算日 2026-06-30（非今日起），至 2027-06-30）", "訂單實現後股價情境", "若半年內實現訂單 → 暫停試算（模型試算未通過校準）",
-      "若1年內實現訂單 → 暫停試算（模型試算未通過校準）", "RPO 為剩餘履約義務，非全部訂單；預計認列非保證",
+      "1年內預計認列：US$22.0B（起算日 2026-06-30（非今日起），至 2027-06-30）", "訂單實現後股價情境", "若半年內實現訂單 → 暫停試算（未通過校準）",
+      "若1年內實現訂單 → 暫停試算（未通過校準）", "RPO 為剩餘履約義務，非全部訂單；預計認列非保證",
       "訂單資料截至 2026-06-30｜來源公布 2026-08-10"]);
     expect(detail("S2")).not.toContain("條件情境");   // v3.5.4: no price scenario, so no condition line either
     expect(card(parsed, "S3")[1]).toBe("半年內預計認列：未揭露");  // an interpolated 6 months is not shown
@@ -514,14 +512,14 @@ describe("bottleneck-explosion Top20 v3", () => {
     expect(detail("S10")).toContain("（對比 2025-06-30 的 US$1.6B）自今日起外推");
     // S11: the 6-month window ended before the report: not a future estimate; the 12-month one still stands.
     expect(card(parsed, "S11").slice(1, 6)).toEqual(["半年內預計認列：期間已結束", "1年內預計認列：US$22.0B（起算日 2026-03-11（非今日起），至 2027-03-11）",
-      "訂單實現後股價情境", "若半年內實現訂單 → 無法估價（期間已結束）", "若1年內實現訂單 → 暫停試算（模型試算未通過校準）"]);
+      "訂單實現後股價情境", "若半年內實現訂單 → 無法估價（期間已結束）", "若1年內實現訂單 → 暫停試算（未通過校準）"]);
     // S12: Sandisk's fourth quarter derived from the 10-K is named in the revenue level.
     expect(card(parsed, "S12")[2]).toBe("1年內預計認列：US$11.4B（起算日 2026-07-03（非今日起），至 2027-07-03）");
     expect(detail("S12")).toContain("同期營收水準＝2026-07-03 當季（第四季＝全年 US$20.2B − 前九個月 US$11.3B）");
     // The text form of the Top20 carries both rows of both blocks for every entry.
     const text = JSON.stringify(buildBottleneckTop20Messages(parsed, "text"));
     expect(text).toContain("半年內預計認列：未揭露");
-    expect(text).toContain("若半年內實現訂單 → 暫停試算（模型試算未通過校準）");
+    expect(text).toContain("若半年內實現訂單 → 暫停試算（未通過校準）");
     expect(text).toContain("訂單餘額外推敏感度（非訂單實現情境）");
     expect(text.match(/半年內預計認列：/g)).toHaveLength(20);
   });

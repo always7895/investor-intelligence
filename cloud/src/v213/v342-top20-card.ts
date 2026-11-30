@@ -13,7 +13,7 @@ import { top20Title } from "./v351-metrics";
 
 const pct = (v: number) => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
 const usd = (v: number) => "US$" + Math.round(v).toLocaleString("en-US");
-const DISCLOSURE = ["價格／股價報酬／市值：無報價（沒有已核准來源）", "不提供目標價或預測", "公開研究，非投資建議"];
+const DISCLOSURE = ["價格／股價報酬／市值：無報價（沒有已核准來源）", "不提供價格預測", "公開研究，非投資建議"];
 
 function summaryBubble(report: V342GrowthReport) {
   const c = report.coverage;

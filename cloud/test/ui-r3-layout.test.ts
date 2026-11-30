@@ -63,7 +63,7 @@ describe("UI-R3 LINE mobile layout with synthetic largest fixtures", () => {
       const bubbles = await (v25Surfaces as Record<string, () => Promise<any[]> | any[]>)[name]!();
       for (const bubble of bubbles.slice(0, 4)) {
         const body = nodes(bubble.body);
-        expect(body.filter(n => n.type === "text" && n.size === "3xl").length, name).toBe(1);
+        expect(body.filter(n => n.type === "text" && n.size === "3xl").length, name).toBe(name === "bottleneck industry" ? 0 : 1);   // v3.5.5: the 爆發力 hero number of the industry card is withdrawn
         const rows = body.filter(n => n.type === "box" && n.layout === "horizontal");
         for (const row of rows) {
           const tiles = (row.contents ?? []).filter((node: any) => node.type === "box" && node.backgroundColor === "#EEF3F8");

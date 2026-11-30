@@ -28,7 +28,7 @@ export function buildV342MenuMessages(text = false): LineOutboundMessage[] {
       "不連券商｜不自動下單｜非投資建議",
       ...V342_RICH_MENU_ACTIONS.map((a) => `• ${a.label}（${a.text}）：${a.note}`),
       "• 其他常用指令：當輪產業分布｜產業爆發榜｜宏觀資料說明｜期權教學｜全球期權來源狀態｜系統狀態｜瓶頸詳情 AAOI",
-      "價格／股價報酬／市值：無報價（沒有已核准來源）；不提供目標價或預測。",
+      "價格／股價報酬／市值：無報價（沒有已核准來源）；不提供價格預測。",
     ];
     const messages: LineOutboundMessage[] = [{ type: "text", text: lines.join("\n") }];
     assertLineMessages(messages);
@@ -47,7 +47,7 @@ export function buildV342MenuMessages(text = false): LineOutboundMessage[] {
         uiText(a.label, "sm", T.ink, { weight: "bold" }), footnote(a.note)]),
       divider(),
       footnote("進階指令：當輪產業分布｜產業爆發榜｜期權教學｜全球期權來源狀態｜系統狀態"),
-      footnote("價格／股價報酬／市值：無報價（沒有已核准來源）；不提供目標價或預測。"),
+      footnote("價格／股價報酬／市值：無報價（沒有已核准來源）；不提供價格預測。"),
     ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper }),
     footer: uiBox([
       detailsButton("每日 TOP20 榜單", "Top20"),

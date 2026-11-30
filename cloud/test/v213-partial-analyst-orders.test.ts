@@ -8,40 +8,30 @@ function document() {
   (value.top[1] as any).outlook = structuredClone(actual.partial);
   return value;
 }
+// v3.5.5 (owner U2): analyst target prices, EPS estimates and the price scenarios built from them are withdrawn at the reader; the sealed records still validate.
+const GONE = /(?<!非)目標價|EPS|分析師樣本不足|參考性低|位分析師/;
 describe("partial analyst actual producer/publisher fields and historical order displays", () => {
-  it("renders missing revenue with independently published EPS and target in detail/text while the partial outlook stays a summary", () => {
+  it("a partial analyst record (EPS and target only) still validates but shows no EPS, target or scenario", () => {
     const parsed = parseBottleneckV3(document(), NOW + HOUR)!;
     const detailFlex = JSON.stringify(buildBottleneckDetail(parsed, parsed.top[1]!.symbol, "flex"));
     const detailText = JSON.stringify(buildBottleneckDetail(parsed, parsed.top[1]!.symbol, "text"));
-    expect(detailText).toContain("分析師 EPS 共識（非訂單）");
-    expect(detailText).toContain("分析師平均目標價（非訂單）");
-    // This record has no V3 order/revenue forecast; its separate analyst scenarios remain on detail and text.
-    expect(detailText).toContain("+50%");
+    expect(detailText).not.toMatch(GONE);
+    expect(detailText).toContain("分析師共識情境（非訂單）：已撤回，不列推算");
     expect(detailFlex).toContain("瓶頸詳情");
-    // V25-FIX1 shows sealed order horizons on Top20; this analyst-only fixture has no V3 order forecast to place there.
     const topFlex = JSON.stringify(buildBottleneckTop20Messages(parsed, "flex"));
     expect(topFlex).toContain("瓶頸詳情 S1");
-    expect(JSON.stringify(buildBottleneckTop20Messages(parsed, "text"))).toContain("+25%");
+    expect(topFlex).not.toMatch(GONE);
+    expect(JSON.stringify(buildBottleneckTop20Messages(parsed, "text"))).not.toMatch(GONE);
+    expect(parsed.top[1]!.outlook!.scenarios).toEqual([]);
   });
-  it("retains each scenario sample count and thin warning on the complete detail route", () => {
-    for (const [index, thin] of ["eps", "target"].entries()) {
-      const value = document();(value.top[1] as any).outlook = structuredClone(actual.mixed[index]);
-      const parsed = parseBottleneckV3(value,NOW+HOUR)!;
-      const detailText = JSON.stringify(buildBottleneckDetail(parsed,parsed.top[1]!.symbol,"text"));
-      expect(detailText).toContain("僅 1 位分析師，參考性低（樣本不足）");
-      expect(detailText).toContain(thin === "eps" ? "4 位分析師" : "5 位分析師");
-      expect(detailText).not.toContain("0 位分析師");
-      // V25 keeps this detailed disclosure on the existing text action rather than repeating it in the carousel.
-      const detailFlex = JSON.stringify(buildBottleneckDetail(parsed,parsed.top[1]!.symbol,"flex"));
-      expect(detailFlex).toContain("瓶頸詳情");
-    }
-  });
-  it("explains all-thin and noncomputable analyst rows in Top20 text", () => {
-    for (const [outlook, reason] of [[actual.all_thin,"分析師樣本不足，不列推算"], [actual.no_basis,"無可計算的正值基礎或分析師共識，不列推算"]] as const) {
+  it("thin or sufficient analyst samples, all-thin and noncomputable rows: nothing of them is shown", () => {
+    for (const outlook of [...actual.mixed, actual.all_thin, actual.no_basis]) {
       const value = document();(value.top[1] as any).outlook = structuredClone(outlook);
       const parsed = parseBottleneckV3(value,NOW+HOUR)!;expect(parsed).not.toBeNull();
-      const text = buildBottleneckTop20Messages(parsed,"text").map((m:any)=>m.text??"").join("\n");
-      expect(text).toContain(reason);
+      for (const style of ["flex", "text"] as const) {
+        expect(JSON.stringify(buildBottleneckDetail(parsed,parsed.top[1]!.symbol,style)), style).not.toMatch(GONE);
+        expect(JSON.stringify(buildBottleneckTop20Messages(parsed,style)), style).not.toMatch(GONE);
+      }
     }
   });
   it("renders real publisher official references in text without inventing recognition horizons", () => {
@@ -62,10 +52,10 @@ describe("partial analyst actual producer/publisher fields and historical order 
       }
     }
   });
-  it("never calculates EPS growth on a negative baseline", () => {
+  it("a negative-baseline EPS record still validates and shows no EPS figure", () => {
     const value = document();(value.top[1] as any).outlook = structuredClone(actual.loss);
     const parsed = parseBottleneckV3(value, NOW + HOUR)!;
-    expect(parsed).not.toBeNull();expect(JSON.stringify(buildBottleneckDetail(parsed, parsed.top[1]!.symbol))).toContain("未具備可比正值，未推算成長");
+    expect(parsed).not.toBeNull();expect(JSON.stringify(buildBottleneckDetail(parsed, parsed.top[1]!.symbol))).not.toMatch(/EPS|未推算成長/);
   });
   it("rejects forged partial fields, counts, source clocks and scenarios", () => {
     const mutations = [
@@ -77,31 +67,11 @@ describe("partial analyst actual producer/publisher fields and historical order 
     ];
     for (const mutate of mutations) { const value = document();mutate((value.top[1] as any).outlook);expect(parseBottleneckV3(value, NOW + HOUR)).toBeNull(); }
   });
-  it("keeps sufficient target or EPS samples in text while the partial record has no V3 card scenario", () => {
-    for (const [index, thin] of ["eps", "target"].entries()) {
-      const kept = thin === "eps" ? "+25%" : "+50%";
-      const value = document();(value.top[1] as any).outlook = structuredClone(actual.mixed[index]);
-      const parsed = parseBottleneckV3(value,NOW+HOUR)!;
-      const detailText = JSON.stringify(buildBottleneckDetail(parsed,parsed.top[1]!.symbol, "text"));
-      expect(detailText).toContain("分析師");
-      const messages = buildBottleneckTop20Messages(parsed,"flex");
-      const focus = messages.flatMap((m: any) => m.contents?.contents ?? []).find((b: any) => JSON.stringify(b.header).includes("S1｜"));
-      expect(JSON.stringify(focus)).toContain("瓶頸詳情 S1");
-      expect(JSON.stringify(focus)).not.toContain(thin === "eps" ? "EPS實現·本益比不變" : "分析師目標價");
-      // No V3 revenue-consensus forecast is sealed here, so this independent EPS/target scenario stays off the compact card.
-      expect(detailText).toContain(thin === "eps" ? "EPS實現·本益比不變" : "分析師目標價");
-      const detailFlex = JSON.stringify(buildBottleneckDetail(parsed,parsed.top[1]!.symbol,"flex"));
-      expect(detailFlex).toContain("瓶頸詳情");
-      const line = buildBottleneckTop20Messages(parsed,"text").map((m:any)=>m.text??"").join("\n");
-      expect(line).toContain(kept);
-      expect(line).not.toContain(thin === "eps" ? "EPS實現·本益比不變" : "分析師目標價");
-    }
-  });
   it("admits actual publisher sanitized order clocks without losing sibling consensus", () => {
     for (const row of actual.order_clocks) {
       const value = document();(value.top[1] as any).outlook = structuredClone(row.outlook);
       const parsed = parseBottleneckV3(value,NOW+HOUR)!;expect(parsed).not.toBeNull();
-      expect(parsed.top[1]!.outlook!.consensus!.target_mean).toBe(125);
+      expect(parsed.top[1]!.outlook!.consensus!.target_mean).toBeNull();   // withdrawn at the reader, the sibling consensus record is still admitted
       expect(!!parsed.top[1]!.outlook!.orders).toBe(["2026-10-23","2021-04-03"].includes(row.input as string));
     }
   });
@@ -191,40 +161,22 @@ const overflowCases = [
 // END ACTUAL OVERFLOW FIXTURE
 
 describe("actual producer/publisher derived-ratio overflow", () => {
-  it.each(overflowCases)("retains the valid sibling in $label across public text callers", ({ label, outlook }) => {
+  it.each(overflowCases)("admits the record and shows no EPS or target in $label across public callers", ({ label, outlook }) => {
     const value = document();
     (value.top[1] as any).outlook = structuredClone(outlook);
     const parsed = parseBottleneckV3(value, NOW + HOUR)!;
     expect(parsed).not.toBeNull();
-    const kept = label === "EPS_OVERFLOW" ? "ANALYST_TARGET" : "EPS_CONSTANT_PE";
-    const keptLabel = label === "EPS_OVERFLOW" ? "分析師目標價" : "EPS實現·本益比不變";
-    const lostLabel = label === "EPS_OVERFLOW" ? "EPS實現·本益比不變" : "分析師目標價";
-    const change = label === "EPS_OVERFLOW" ? 0.25 : 0.5;
-    const percentage = label === "EPS_OVERFLOW" ? "+25%" : "+50%";
     const entry = parsed.top[1]!;
-    expect(entry.outlook!.consensus).toEqual(outlook.consensus);
-    expect(entry.outlook!.scenarios).toEqual([{ kind: kept, change }]);
-    expect(entry.outlook!.consensus![label === "EPS_OVERFLOW" ? "eps_growth" : "target_upside"]).toBeNull();
-    const focus = buildBottleneckTop20Messages(parsed, "flex")
-      .flatMap((message: any) => message.contents?.contents ?? [])
-      .find((bubble: any) => JSON.stringify(bubble.header).includes("S1｜"));
-    expect(focus).toBeDefined();
-    expect(JSON.stringify(focus)).toContain("瓶頸詳情 S1");
-    const topText = buildBottleneckTop20Messages(parsed, "text").map((message: any) => message.text ?? "")
-      .join("\n");
-    expect(topText).toBeDefined();
+    expect(entry.outlook!.consensus).toEqual({ ...outlook.consensus, eps_fy0: null, eps_fy1: null, eps_growth: null, eps_analysts: null, target_mean: null, target_analysts: null, target_upside: null });
+    expect(entry.outlook!.scenarios).toEqual([]);
+    const topText = buildBottleneckTop20Messages(parsed, "text").map((message: any) => message.text ?? "").join("\n");
     const detailText = JSON.stringify(buildBottleneckDetail(parsed, entry.symbol, "text"));
-    // V25 keeps the valid sibling and rejects its overflowed peer in the complete text contract.
-    for (const encoded of [JSON.stringify(topText), detailText]) {
-      expect(encoded).toContain(keptLabel);
-      expect(encoded).toContain(percentage);
-      expect(encoded).not.toContain(lostLabel);
+    for (const encoded of [JSON.stringify(topText), detailText, JSON.stringify(buildBottleneckTop20Messages(parsed, "flex")), JSON.stringify(buildBottleneckDetail(parsed, entry.symbol, "flex"))]) {
+      expect(encoded).not.toMatch(GONE);
       expect(encoded).not.toContain("Infinity");
       expect(encoded).not.toContain("NaN");
     }
-    expect(detailText).toContain("分析師 EPS 共識（非訂單）：下一財年 " + outlook.consensus.eps_fy1);
-    expect(detailText).toContain("分析師平均目標價（非訂單）：125（4 位）");
-    expect(JSON.stringify(buildBottleneckDetail(parsed, entry.symbol, "flex"))).toContain("瓶頸詳情");
+    expect(detailText).toContain("瓶頸詳情");
   });
 
   it.each(overflowCases)("still refuses finite mismatches, arbitrary null and transmitted nonfinite values in $label", ({ label, outlook }) => {

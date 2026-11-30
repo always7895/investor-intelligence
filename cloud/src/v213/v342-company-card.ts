@@ -60,7 +60,7 @@ export function buildV342CompanyMessages(report: V342GrowthReport, raw: string, 
     disclosureLine([
       `資料基準 ${report.coverage.sec_annual_retrieved_at}（擷取時間，非行情日期）`,
       "股價／已實現報酬：無報價",
-      "不提供目標價或預測",
+      "不提供價格預測",
       "公開研究，非投資建議",
     ]),
   ], { paddingAll: "lg", spacing: "sm", backgroundColor: T.paper });

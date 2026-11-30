@@ -56,7 +56,7 @@ describe("V29 card visual hierarchy", () => {
       expect(text.contents?.[1]?.weight).toBe("bold");
     }
     expect(all(orders!.body).some(n => n.text === "需新訂單" && n.wrap === false)).toBe(true);
-    expect(all(finance!.header).some(n => n.backgroundColor === "#344F70")).toBe(true);
+    expect(all(finance!.header).some(n => n.backgroundColor === "#344F70")).toBe(false);   // v3.5.5: the score meter is withdrawn
     const top = (await v20Surfaces["bottleneck Top20 card"]!())[1]!;
     const forecasts = all(top.body).filter(n => n.type === "text" && /未來訂單｜|股價情境｜/.test(n.text ?? ""));
     expect(forecasts).toHaveLength(2);
