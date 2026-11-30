@@ -98,6 +98,9 @@ class Inputs(unittest.TestCase):
         self.assertIsNone(li.inventory_yoy(inv(("2026-06-30", 150.0), ("2026-09-30", 160.0)), NOW.date()))   # no year-ago date
         self.assertIsNone(li.inventory_yoy(inv(("2025-03-31", 100.0), ("2026-03-31", 160.0)), NOW.date()))   # the newest balance is older than the anchor limit
         self.assertIsNone(li.inventory_yoy({"facts": {"us-gaap": {}}}, NOW.date()))
+        full = inv(("2025-09-30", 100.0), ("2026-09-30", 160.0))
+        self.assertAlmostEqual(li.inventory_yoy(full, NOW.date(), "2026-09-30"), 0.6)
+        self.assertIsNone(li.inventory_yoy(full, NOW.date(), "2026-06-30"))   # R47 F7: the balance date must sit at the revenue anchor it is compared with
         self.assertEqual(li.build_inputs(self.report, self.root, NOW)[US].get("inv_yoy"), None)   # the fixture facts carry no InventoryNet
 
     def test_rpo_timing_from_the_order_timing_cache_gives_order_level_1(self):

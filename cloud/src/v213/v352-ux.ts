@@ -260,7 +260,9 @@ function listBubble(cos: Co[], first: number): unknown {
   const pill = (p: UxPotential | undefined) => p
     ? { type: "box", layout: "vertical", width: SLOT, flex: 0, backgroundColor: TREND_FILL[p.trend], cornerRadius: "xxl", paddingAll: "xs", contents: [{ type: "text", text: potentialText(p), size: "xxs", weight: "bold", color: T.onInk, align: "center" }] }
     : { type: "box", layout: "vertical", width: SLOT, flex: 0, contents: [] };
-  const grow = (c: Co) => val(c.rev?.g12 == null ? null : sgnAuto(c.rev.g12), 2);   // F3: the list is the biggest bubble, so its decoration (mini bars, alternating tints) was cut before any information
+  // R47 P2-3: a withheld revenue estimate shows the reported YoY (the same fact as the Top20 card and the deep card) with a tiny note, never a bare dash
+  const grow = (c: Co) => c.fy ? { type: "box", layout: "vertical", flex: 2, contents: [val(sgnAuto(c.fy[0])), { type: "text", text: `${c.fy[1] === "T" ? "近12月" : c.fy[1] === "Y" ? "最近財年" : "最近一季"}年增，不外推`, size: "xxs", color: T.subtle, align: "end", wrap: true }] }
+    : val(c.rev?.g12 == null ? null : sgnAuto(c.rev.g12), 2);   // F3: the list is the biggest bubble, so its decoration (mini bars, alternating tints) was cut before any information
   return {
     type: "bubble", size: "mega",
     header: uiBox([uiBox([chip(`#${first}–${first + cos.length - 1}`), uiText("其餘名單", "xs", T.headerMuted, { gravity: "center", flex: 1 })], { layout: "horizontal", spacing: "md" })], { ...headerStyle, paddingAll: "lg" }),

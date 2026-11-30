@@ -381,4 +381,5 @@ describe("analyst-consensus revenue route through the real LINE callers", () => 
 });
 
 /** sha256 of the rendering of every earlier sealed outlook by the reader at cb48779 (before the consensus route was turned on). */
+// v3.5.4 FIX 1 rebaseline: the only changed lines are the order price rows, 「若…→ 股價預估 ±N%」 / 「→ 股價情境 ±N%」 became 「→ 暫停試算（模型試算未通過校準）」 / 「→ 股價情境暫停試算（…）」, and the 條件情境 line that followed them is gone (v213-bottleneck-v3 and v213-order-forecast-v3 list the rows)
 const BASELINE_RENDERING_SHA256 = "25735e1895bb8534beb6489e02a04b7421eb2012e1fe9b3eaa5f0aac96646769";

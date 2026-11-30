@@ -207,6 +207,15 @@ class V354Honesty(unittest.TestCase):
         self.assertIsNone(b["px"]["v"])   # the price chain starts from the withheld revenue
         self.assertEqual(b["px"]["reason"], el.REV_HOLD)
 
+    def test_r47_annual_only_names_are_labelled_fiscal_year_and_a_capped_layer_median_is_withheld(self):
+        r = run(one(quarters=None, annual={"end": "2026-06-30", "revenue": 3.0e9, "prior": 1.0e9}))["rev"]
+        self.assertEqual((r["lv"], r["fy"]), (None, [200.0, "Y", "CAP"]))   # a fiscal year, not "近 12 月"
+        capped = lambda **kw: one(quarters=QS8[-4:], yoy=None, yoy_prev=None, **kw)  # noqa: E731
+        peers = {f"P{i}": one(symbol=f"P{i}", yoy=2.0, yoy_prev=2.0) for i in range(3)}   # every peer grows at the cap
+        got = run(capped(), peers)["rev"]
+        self.assertEqual(got["lv"], None)
+        self.assertEqual(got["reason"], el.REV_HOLD)
+
     def test_inventory_growing_faster_than_revenue_withholds_a_normal_growth(self):
         normal = run(one())["rev"]
         self.assertEqual(normal["lv"], 3)

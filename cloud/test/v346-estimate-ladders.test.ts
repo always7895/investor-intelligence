@@ -169,8 +169,9 @@ describe("Top20 row estimate line and non-US cards", () => {
   });
 
   it("shows no-estimate wording for an absent level and drops an invalid est instead of failing", () => {
-    expect(top20EstimateLine({ rev: null, ord: null, px: null })).toBe("營收 無預估｜訂單 無預估");
+    expect(top20EstimateLine({ rev: null, ord: null, px: null })).toBe("12M預估｜營收 無預估｜訂單 無預估");   // the prefix stays when there is no fact (R47 F8: the old line, minus the withdrawn price part)
     expect(top20EstimateLine({ rev: null, ord: null, px: null, fy: [256.3, "T", "CAP"], pp: 85 })).toBe("近 12 月營收年增 +256%（不外推）｜訂單 無預估｜估值位置：P/S 在自身兩年 85% 分位");
+    expect(top20EstimateLine({ rev: null, ord: null, px: null, fy: [200, "Y", "CAP"] })).toBe("近 12 月".replace("近 12 月", "最近財年") + "營收年增 +200%（不外推）｜訂單 無預估");   // R47 F5: an annual-only name says fiscal year
     expect(top20EstimateLine({ rev: [3, "USD", 1.2e9], ord: null, px: null, pp: 0 })).toBe("12M預估｜營收 USD 1.2B（趨勢）｜訂單 無預估｜估值位置：P/S 在自身兩年 0% 分位");
     const vm = parseV345Top20ViewModel(top20With(i => (i === 0 ? { rev: [9, "usd", -1], ord: null, px: null } : EST)), SHA, NOW)!;
     expect(vm).not.toBeNull();

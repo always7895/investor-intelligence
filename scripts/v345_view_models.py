@@ -122,7 +122,7 @@ def compact_estimate(block: dict[str, Any]) -> dict[str, Any]:
             "px": None,   # v3.5.4: the 12M model return is withdrawn (card_block); pb and ph left with it
             **({"rg": rev["g12"]} if rev.get("lv") and isinstance(rev.get("g12"), (int, float)) and not isinstance(rev.get("g12"), bool) and abs(rev["g12"]) < 100_000 else {}),
             # v3.5.4 additive facts: fy = reported YoY [percent, "T" or "Q", why the estimate is withheld], pp = P/S percentile in its own 2y (0-100)
-            **({"fy": [fy[0], fy[1], fy[2]]} if not rev.get("lv") and isinstance(fy, list) and len(fy) == 3 and _num(fy[0]) and abs(fy[0]) < 100_000 and fy[1] in ("T", "Q") and fy[2] in ("CAP", "INV", "MEM") else {}),
+            **({"fy": [fy[0], fy[1], fy[2]]} if not rev.get("lv") and isinstance(fy, list) and len(fy) == 3 and _num(fy[0]) and abs(fy[0]) < 100_000 and fy[1] in ("T", "Q", "Y") and fy[2] in ("CAP", "INV", "MEM") else {}),
             **({"pp": pp[0]} if isinstance(pp, list) and len(pp) == 2 and _num(pp[0]) and 0 <= pp[0] <= 100 else {}),
         }
     except (KeyError, IndexError, TypeError):

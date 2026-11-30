@@ -127,7 +127,7 @@ const moves = (v: unknown): v is Array<[string, string, number, number]> => Arra
 /** v3.5.2 (T3 M1): the lines under the Top5: the last TOP5 change with its driving BLS PPI / XBRL figure move, and when the seal last recomputed.
  * `rotation_history` is read by named fields; a missing or malformed block (older seals) only drops the change lines, never the answer. */
 export function rotationHistoryLines(doc: Record<string, unknown> | null, generatedAt: string, noScore = false): string[] {
-  const plain = (why: string) => noScore ? why.replace(/（機會分 [+-][\d.]+）/, "") : why;   // the points delta is a score too: the figure move stays
+  const plain = (why: string) => noScore ? why.replace(/（機會分 [+-][\d.]+）/, "").replace(/評分|分數/g, "指標") : why;   // the points delta is a score too: the figure move stays
   const lines = ["TOP5 輪動紀錄"];
   const h = doc?.rotation_history as { v?: unknown; since?: unknown; events?: unknown } | null | undefined;
   if (h && h.v === 1 && typeof h.since === "string" && DAY.test(h.since) && Array.isArray(h.events)) {

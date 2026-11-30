@@ -61,8 +61,8 @@ class AdvanceTests(unittest.TestCase):
     def test_no_points_moved_a_leaver_that_failed_the_gate_and_a_first_record_are_said_plainly(self):
         same = [row("c", 3.0, 10.0), row("b", 4.0, 2.0)]
         ev = self.event(same, same, qualified={"a", "b", "c"})
-        self.assertEqual(ev["in"][0][2], "本身各項分數與上次相同，名次來自其他產業的變動")
-        self.assertEqual(ev["out"][0][2], "本身各項分數與上次相同，名次來自其他產業的變動")
+        self.assertEqual(ev["in"][0][2], "本身各項數字與上次相同，名次來自其他產業的變動")
+        self.assertEqual(ev["out"][0][2], "本身各項數字與上次相同，名次來自其他產業的變動")
         self.assertEqual(self.event(same, same, qualified={"a", "c"})["out"][0][2], "未通過發布門檻（本輪不在合格名單）")
         self.assertEqual(self.event([row("b", 1.0)], same)["in"][0][2], "首次記錄，無前次數字可比")
 
@@ -70,8 +70,8 @@ class AdvanceTests(unittest.TestCase):
         same = [row("c", 3.0, 10.0), row("b", 4.0, 2.0)]
         with patch.object(hist, "CONFIG", Path("does-not-exist.json")):
             ev = self.event(same, same, qualified={"a", "b", "c"})
-        self.assertEqual(ev["in"][0][2], "無法計算分數變動（設定檔不可讀）")
-        self.assertEqual(ev["out"][0][2], "無法計算分數變動（設定檔不可讀）")
+        self.assertEqual(ev["in"][0][2], "無法計算變動（設定檔不可讀）")
+        self.assertEqual(ev["out"][0][2], "無法計算變動（設定檔不可讀）")
         self.assertNotIn("名次來自其他產業", ev["in"][0][2])
 
     def test_a_readable_config_without_a_formula_has_its_own_reason(self):
@@ -82,11 +82,11 @@ class AdvanceTests(unittest.TestCase):
                 cfg.write_text(body, encoding="utf-8")
                 with patch.object(hist, "CONFIG", cfg):
                     ev = self.event(same, same, qualified={"a", "b", "c"})
-                self.assertEqual(ev["in"][0][2], "無法計算分數變動（設定檔沒有分數公式）", body)
-                self.assertEqual(ev["out"][0][2], "無法計算分數變動（設定檔沒有分數公式）", body)
+                self.assertEqual(ev["in"][0][2], "無法計算變動（設定檔沒有計算公式）", body)
+                self.assertEqual(ev["out"][0][2], "無法計算變動（設定檔沒有計算公式）", body)
             cfg.write_text("{not json", encoding="utf-8")   # unparsable = unreadable
             with patch.object(hist, "CONFIG", cfg):
-                self.assertEqual(self.event(same, same, qualified={"a", "b", "c"})["in"][0][2], "無法計算分數變動（設定檔不可讀）")
+                self.assertEqual(self.event(same, same, qualified={"a", "b", "c"})["in"][0][2], "無法計算變動（設定檔不可讀）")
 
     def test_pure_reorder_lists_the_rank_moves_and_missing_figures_are_said(self):
         s1 = hist.advance(None, top("a", "b"), [], "2026-11-01")

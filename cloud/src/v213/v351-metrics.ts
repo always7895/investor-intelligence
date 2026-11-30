@@ -61,10 +61,10 @@ export interface Top20RowInput {
   rank: number; ticker: string; name: string | null; yoy: string; orders: string | null; mx?: V351RowMetrics; markers: readonly string[];
 }
 /** v3.5.4 FACT texts shared by every renderer. fy = [reported revenue YoY %, "T" trailing twelve months or "Q" latest quarter, why the estimate is withheld]; no forecast wording. */
-export type RevFact = [number, "T" | "Q", "CAP" | "INV" | "MEM"];
+export type RevFact = [number, "T" | "Q" | "Y", "CAP" | "INV" | "MEM"];
 export const validRevFact = (v: unknown): v is RevFact => Array.isArray(v) && v.length === 3 && typeof v[0] === "number" && Number.isFinite(v[0]) && Math.abs(v[0]) < 100_000
-  && (v[1] === "T" || v[1] === "Q") && (v[2] === "CAP" || v[2] === "INV" || v[2] === "MEM");
-export const factYoyText = (fy: RevFact) => `${fy[1] === "T" ? "近 12 月" : "最近一季"}營收年增 ${fy[0] >= 0 ? "+" : "-"}${Math.abs(fy[0]).toFixed(Math.abs(fy[0]) >= 100 ? 0 : 1)}%（不外推）`;
+  && (v[1] === "T" || v[1] === "Q" || v[1] === "Y") && (v[2] === "CAP" || v[2] === "INV" || v[2] === "MEM");
+export const factYoyText = (fy: RevFact) => `${fy[1] === "T" ? "近 12 月" : fy[1] === "Y" ? "最近財年" : "最近一季"}營收年增 ${fy[0] >= 0 ? "+" : "-"}${Math.abs(fy[0]).toFixed(Math.abs(fy[0]) >= 100 ? 0 : 1)}%（不外推）`;
 /** v3.5.4: while the pool is the fixed candidate list the title says so (N = the sealed candidate count), never 美股 or 全市場. */
 export const top20Title = (pool: number) => `SEC 財報成長 Top20（觀察池 ${pool} 檔）`;
 export const ppText = (pp: number) => `估值位置：P/S 在自身兩年 ${pp}% 分位`;

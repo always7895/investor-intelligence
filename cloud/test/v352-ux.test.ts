@@ -693,6 +693,18 @@ describe("v3.5.3 card polish", () => {
     delete f.ux.cards!.MU;
     (f.top20.rows[0] as any).est = { rev: null, ord: null, px: null, fy: [256.3, "T", "CAP"] };
     expect(texts(big(f).body)).toContain("近 12 月營收年增 +256%（不外推）");
+    // R47 P2-3: the list row (ranks 6-20) of a withheld name shows the fact, not a dash
+    const l = await uxWorld();
+    const row7 = l.top20.rows[6]!.ticker;   // rank 7, in the list bubble
+    (l.ux.cards![row7] as any).estimate_ladders.rev = { lv: null, reason: "不外推：年增過高或屬週期性", fy: [175.3, "T", "CAP"] };
+    (l.top20.rows[6] as any).est = { ...(l.top20.rows[6] as any).est, rev: null };
+    const listRows = nodes(big(l, 6).body, n => n.type === "box" && n.action?.type === "message");
+    const t7 = texts(listRows[1]!);
+    expect(t7).toContain("+175%");
+    expect(t7).toContain("近12月年增，不外推");
+    (l.top20.rows[6] as any).est = { rev: null, ord: null, px: null, fy: [-12.34, "Q", "MEM"] };
+    delete l.ux.cards![row7];   // the Worker path: the row's own fy
+    expect(texts(nodes(big(l, 6).body, n => n.type === "box" && n.action?.type === "message")[1]!)).toEqual(expect.arrayContaining(["-12.3%", "最近一季年增，不外推"]));
     // a shown estimate never carries a fact beside it
     const g = await uxWorld();
     (g.ux.cards!.MU as any).estimate_ladders.rev.fy = [1, "T", "CAP"];

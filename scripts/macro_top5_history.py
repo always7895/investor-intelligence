@@ -71,7 +71,7 @@ def _why(before: dict[str, Any] | None, after: dict[str, Any] | None, qualified:
     if not moved:
         if unpriced:   # no component was priced, so "nothing moved" would be a claim the data do not support
             return unpriced
-        return "本身各項分數與上次相同，名次來自其他產業的變動"
+        return "本身各項數字與上次相同，名次來自其他產業的變動"
     _, key, label, rb, ra, delta = max(moved, key=lambda m: m[0])
     return f"最大變動：{label} {_fmt(key, rb)}→{_fmt(key, ra)}"   # v3.5.4: no points delta (a score); the figure move stays. Older stored events keep theirs and the Worker strips it
 
@@ -83,7 +83,7 @@ def advance(prev: dict[str, Any] | None, top5: list[dict[str, str]], industries:
     ids = [t["id"] for t in top5]
     names = {t["id"]: _short(t["name"]) for t in top5}
     formula = _formula()
-    unpriced = None if formula else "無法計算分數變動（設定檔不可讀）" if formula is None else "無法計算分數變動（設定檔沒有分數公式）"
+    unpriced = None if formula else "無法計算變動（設定檔不可讀）" if formula is None else "無法計算變動（設定檔沒有計算公式）"
     formula = formula or {}
     figs = {str(r.get("industry_id")): _entry(r, formula) for r in industries if isinstance(r, dict)}
     valid = isinstance(prev, dict) and prev.get("v") == 1 and isinstance(prev.get("ids"), list) and isinstance(prev.get("events"), list)

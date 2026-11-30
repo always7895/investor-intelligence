@@ -18,8 +18,9 @@ const REF_DIR = resolve(__dirname, ".ref-v349r1");
 const T0 = Date.parse(GENERATED);
 const clone = (v: unknown): any => JSON.parse(JSON.stringify(v));
 const ladders = JSON.parse(readFileSync(resolve(__dirname, "fixtures/v346-estimate-ladders.json"), "utf-8")).MU;
-const SC = { p: [["px", 6, "QUOTED", 3, 10, 0], ["rev", 6, "L3", 310, 322, 1]], hr: { "px:QUOTED": [0, 1], "rev:L3": [1, 1] } };
-const TOP_SC = { rec: 40, n: 2, m: { "rev:L3": [1, 1], "px:QUOTED": [0, 1] } };
+const SC = { p: [["rev", 6, "L3", 310, 322, 1]], hr: { "rev:L3": [1, 1] } };
+const TOP_SC = { rec: 40, n: 2, m: { "rev:L3": [1, 1] } };
+const PX_SC = { p: [["px", 6, "QUOTED", 3, 10, 0], ["rev", 6, "L3", 310, 322, 1]], hr: { "px:QUOTED": [0, 1], "rev:L3": [1, 1] } };   // an old seal
 const sha = "d".repeat(64);
 const all = (v: unknown) => JSON.stringify(v);
 
@@ -54,14 +55,20 @@ describe("v3.5.0 scorecard", () => {
     const cur = parseV345CompanyViewModel(shard({ ...clone(ladders), sc: SC }), sha, now)!;
     expect(cur.cards.MU!.estimate_ladders!.sc).toBeDefined();
     const text = all(buildCompanyCardFromViewModel(cur, "MU"));
-    expect(text).toContain("上期預估 vs 實際（股價 P/S 6M）");
-    expect(text).toContain("預估 +3%｜實際 +10%｜未命中");
     expect(text).toContain("預估 " + "USD 310");
-    expect(text).toContain("命中率 股價 P/S 0/1（0%）、營收 L3 1/1（100%）");
+    expect(text).toContain("命中率 營收 L3 1/1（100%）");
+    expect(text).not.toMatch(/熊|牛|股價 P|上期預估 vs 實際（股價/);   // v3.5.4: no price row and no 熊牛 footnote
     expect(text.split("營收命中=實際落在回測帶內").length - 1).toBe(1);   // the rule is printed once per card, not per row
     const t = parseV345Top20ViewModel(top({ sc: TOP_SC }), sha, now)!;
-    expect(all(buildTop20FlexFromViewModel(t))).toContain("預估核對｜已登錄 40 筆，已核對 2 筆｜命中率 營收 L3 1/1（100%）、股價 P/S 0/1（0%）");
+    expect(all(buildTop20FlexFromViewModel(t))).toContain("預估核對｜已登錄 40 筆，已核對 2 筆｜命中率 營收 L3 1/1（100%）");
     expect(top20ScoreLine({ rec: 3, n: 0, m: {} })).toBe("預估核對｜已登錄 3 筆，尚無到期可核對");
+  });
+
+  it("v3.5.4: a scored price row or a price hit rate (an old seal) makes the sc invalid: it is dropped, the card keeps its block and prints no price figure", () => {
+    const cur = parseV345CompanyViewModel(shard({ ...clone(ladders), sc: PX_SC }), sha, now)!;
+    expect(cur.cards.MU!.estimate_ladders!.sc).toBeUndefined();
+    expect(all(buildCompanyCardFromViewModel(cur, "MU"))).not.toMatch(/上期預估|熊|牛|股價 P\/S/);
+    expect(parseV345Top20ViewModel(top({ sc: { rec: 1, n: 1, m: { "px:QUOTED": [0, 1] } } }), sha, now)!.sc).toBeUndefined();
   });
 
   it("drops an invalid sc on its own and keeps the estimate block and the Top20", () => {

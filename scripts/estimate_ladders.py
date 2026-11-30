@@ -140,10 +140,10 @@ def _annual_rate(inp: Mapping[str, Any]) -> float | None:
 
 
 def fact_yoy(inp: Mapping[str, Any]) -> tuple[float, str] | None:
-    """The reported year-over-year revenue growth in percent, never extrapolated: ("T", trailing twelve months against the twelve before) when the history has it, else ("Q", the latest quarter)."""
+    """The reported year-over-year revenue growth in percent, never extrapolated: ("T", trailing twelve months against the twelve before) when the quarters give it, ("Y", the latest fiscal year, annual-only names), else ("Q", the latest quarter)."""
     a = _annual_rate(inp)
     if a is not None:
-        return round(a * 100, 1), "T"
+        return round(a * 100, 1), "Y" if isinstance(inp.get("annual"), Mapping) else "T"
     q = _rates(inp)[0]
     return None if q is None else (round(q * 100, 1), "Q")
 
@@ -301,7 +301,8 @@ def revenue_ladder(name: str, inp: Mapping[str, Any], as_of: date, cohorts: Mapp
         if not pick:
             tried.append("L5:NO_COHORT")
             return {"lv": None, "reason": str(inp.get("why_no_data") or "NO_COHORT"), "tried": tried}
-        out = (5, _trend(base, _clamp(statistics.median(pick)), anchor.isoformat()))
+        med = statistics.median(pick)
+        out, capped = (5, _trend(base, _clamp(med), anchor.isoformat())), not rt.GROWTH_FLOOR < med < rt.GROWTH_CAP   # a layer median that sits at the cap (peers are clamped already) is capped too
     lv, res = out
     fact = fact_yoy(inp)
     inv = _num(inp.get("inv_yoy"))
