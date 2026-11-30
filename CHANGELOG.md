@@ -2,6 +2,11 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v3.5.3 (v3.5.2 + card polish and Top20 price band) — flag V352_UX, default OFF (candidate, not released)
+
+- `/health` reports `product_version: "3.5.3"`; package and installer names move to `3.5.3`. `V352_UX` is still set in no shipped config: flag OFF output is byte-identical to 3.5.2 (contract test).
+- Behind the flag: one section header component, range bar end labels, same-day same-title events collapse, 點開看原文 source link, Top20 row price band as additive `est.pb`/`est.ph` keys, lighter list bubble, backtest band over 100 points withheld (R45 P3-1..3 fixed).
+
 ## v3.5.2 (v3.5.1 + UX, news radar, macro and options, replica) — flag V352_UX, default OFF (candidate, not released)
 
 - `/health` reports `product_version: "3.5.2"`; package and installer names move to `3.5.2`. `V352_UX` is set in no shipped config: with it unset every card and text is the v3.5.1 one, byte for byte; the owner switches it on later.

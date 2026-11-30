@@ -7,6 +7,7 @@ Facts only; history lives in Git and receipts.
 - Branches: `v3.4.2` and `v3.4.3` (2aeb8db) are local, unpushed; `main` is still v3.3.0. Push/merge/tag/release wait for a passing owner LINE test.
 - Candidate: **v3.4.4** (T01 UI restore 1, scratch-V344, not deployed). Package `investor-intelligence-3.4.4.zip` sha256 in sibling `SHA256SUMS`.
 - Candidate: **v3.4.6** (T03-T08, T14: non-US and TW revenue ledgers, price/FX collector jobs, estimate ladders in the seal, collector task enabled by default, 93 tries per cycle; scratch-V346 R2, not deployed, L1 on the v3.4.6 package not yet run). Package `investor-intelligence-3.4.6.zip`.
+- Candidate: **v3.5.3** (v3.5.2 plus card polish and the Top20 price band est.pb/est.ph; flag default OFF; scratch-V347 worktree wt-v353 branch v3.5.3, local commits only, not deployed)
 - Candidate: **v3.5.2** (v3.5.1 plus the V352_UX cards, real-data blocks, news radar collector, macro/options, Serenity public-data replica; flag default OFF; scratch-V347 worktree wt-v352-int branch v3.5.2-int, local commits only, not deployed)
 - Candidate: **v3.5.1** (v3.5.0.3 plus P1: metrics module, split company blob, design system, Top20 two-line rows, company metrics block, 96 tries per cycle; scratch-V347 worktree wt-v351 branch v3.5.1 on a573c04, local commits only, not deployed, no L1 yet)
 - Candidate: **v3.5.0.3** (v3.5.0.2 plus R24-01..06 fixes and the T2 Serenity r5 research code, R24/R29 PASS; scratch-V347 branch v3.5.0.3 on v3.5.0.2 efc3f66, local commits only, not deployed)
