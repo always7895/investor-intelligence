@@ -41,6 +41,10 @@ class KvBudget(unittest.TestCase):
         # guard the guard: a 10x price partition must trip the cap
         self.assertGreater(project_day(prices=True, weekly_identity=True) + 10 * len(pub.PRICE_MARKETS) * c.RETRY_ATTEMPTS * c.SCHEDULED_MAX, PLAN_CAP)
 
+    def test_v354_enforced_limit_is_549_and_covers_the_projected_worst_day(self):
+        self.assertEqual((c.PUT_DAILY_LIMIT, c.PUT_LEDGER_CAP), (549, 600))   # reserve() refuses above 549; the ledger file keeps cap 600 (rollback compatibility)
+        self.assertLessEqual(project_day(prices=True, weekly_identity=True), c.PUT_DAILY_LIMIT)
+
     def test_render_check_nonce_put_fits_in_the_margin(self):
         # an owner-run dry run adds 1 PUT/call; even 10 calls on the worst day stay below the ledger cap
         worst = project_day(prices=True, weekly_identity=True)
