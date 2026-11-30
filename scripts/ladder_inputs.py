@@ -83,7 +83,7 @@ def prepayments(facts: dict[str, Any], unit: str) -> dict[str, Any] | None:
     counted once only when it uses the total tag; upgrade when a double-count case is found. The result is a floor, never an order book."""
     parts: dict[str, dict[str, Any]] = {}
     for tax, tags in (("us-gaap", ("ContractWithCustomerLiability", "ContractWithCustomerLiabilityCurrent", "ContractWithCustomerLiabilityNoncurrent",
-                                   "CustomerDepositsCurrent", "CustomerDepositsNoncurrent")), ("ifrs-full", ("ContractLiabilities",))):
+                                   "CustomerDepositsCurrent", "CustomerDepositsNoncurrent", "DeferredRevenue", "DeferredRevenueCurrent", "DeferredRevenueNoncurrent")), ("ifrs-full", ("ContractLiabilities",))):
         for tag in tags:
             row = _stock(facts, tag, unit, tax)
             if row:
@@ -93,8 +93,9 @@ def prepayments(facts: dict[str, Any], unit: str) -> dict[str, Any] | None:
     day = max(r["as_of"] for r in parts.values())
     at = {tag: r["amount"] for tag, r in parts.items() if r["as_of"] == day}
     total = at.get("ContractWithCustomerLiability") or at.get("ContractLiabilities")
+    total = total or at.get("DeferredRevenue")   # v3.5.7 N5: the older tag of the same item (a filer that never moved to ContractWithCustomerLiability)
     if total is None:
-        total = at.get("ContractWithCustomerLiabilityCurrent", 0) + at.get("ContractWithCustomerLiabilityNoncurrent", 0)
+        total = at.get("ContractWithCustomerLiabilityCurrent", 0) + at.get("ContractWithCustomerLiabilityNoncurrent", 0) or at.get("DeferredRevenueCurrent", 0) + at.get("DeferredRevenueNoncurrent", 0)
     deposits = at.get("CustomerDepositsCurrent", 0) + at.get("CustomerDepositsNoncurrent", 0)
     return {"amount": total + deposits, "as_of": day, "deposits": deposits} if total + deposits > 0 else None
 

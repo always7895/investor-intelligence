@@ -174,6 +174,8 @@ def view_model_lazy(report,option_bodies,ladders=None,extras=None,quotes=None,lo
                 names_path=SCRATCH/"data/cache/zh_names_latest.json",
                 official_path=SCRATCH/"config/company-zh-names-v1.json",
             )
+            try:zh=vm_builder.english_name_fallback(zh,tickers,json.loads((SCRATCH/"data/cache/identity_shards_latest.json").read_bytes().decode("utf-8")),pub.build_zh_names.listing_key,lookup)   # v3.5.7 N7
+            except (OSError,ValueError):pass
         except Exception:
             zh={}
         return vm_builder.build_view_model_lazy(

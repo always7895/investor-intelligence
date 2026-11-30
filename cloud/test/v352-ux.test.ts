@@ -85,7 +85,7 @@ describe("flag ON: Top20 (phase A2: cover, five big cards, one list bubble)", ()
     expect(bubbles.length).toBe(7);
     for (const m of msgs) expect(bytes(m)).toBeLessThanOrEqual(46_000 + LINE_CAROUSEL_FRAME_BYTES);
     for (const b of bubbles.slice(0, 6)) expect(bytes(b)).toBeLessThanOrEqual(7_000);   // v3.5.3 visual layer: hero tint, bars, event chip
-    expect(bytes(bubbles[6])).toBeLessThanOrEqual(20_000);   // the list of 15 rows with rank badge
+    expect(bytes(bubbles[6])).toBeLessThanOrEqual(24_000);   // the list of 15 rows with rank badge (v3.5.7: plus the 股價成長預估 column; the LINE limit is 30 KB)
     expect(JSON.stringify(msgs)).not.toBe(JSON.stringify(buildTop20FlexFromViewModel(top20)));
   });
 
@@ -405,7 +405,8 @@ describe("R39 fix round 2", () => {
     // B4: without the r5 receipt there is no pill and no potential column in the list
     const list = nodes(buildTop20FlexFromViewModel(top20, { ux: { ...ux, potential: undefined } }), n => n.type === "bubble")[6]!;
     expect(texts(list.body)).not.toContain("潛力");
-    expect(nodes(list.body, n => n.type === "box" && n.action?.type === "message").every(r => !texts(r).includes("—") || texts(r).length <= 7)).toBe(true);   // 6 cells and the tap action text
+    // v3.5.7: every row carries a 股價成長預估 cell: a figure with its method, or 「—」 with the stated reason (the fixture rows have no price growth)
+    expect(nodes(list.body, n => n.type === "box" && n.action?.type === "message").every(r => texts(r).some(t => /無營收基礎|A 分位|B 固定P\/S/.test(t)))).toBe(true);
   });
 });
 
@@ -439,7 +440,7 @@ describe("R41 H1: the deep card carries the sealed 12M estimates of its Top20 ro
     expect(withRow).toContain("US$ 6B");
     expect(withRow).toContain("12M 預估金額｜增速未提供｜趨勢");
     const without = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!);
-    expect(without.join("|")).toContain("營收成長預估|—|無預估");
+    expect(without.join("|")).toContain("營收成長預估|—|營收來源待補（尚無營收預估）");
   });
 });
 
@@ -489,7 +490,7 @@ describe("phase B: real data behind the flag", () => {
     const env = await sealedEnvWithViewModels({ extra: { est, split: true } as any });
     const top = (await (await import("../src/v213/v342-sec-growth")).v342SecLineAnswer({ ...env, V352_UX: "1" } as any, { normalized: "Top20", raw: "Top20" } as any)) as any[];
     const b = nodes(top, n => n.type === "bubble");
-    for (const i of [1, 2, 3, 4, 5]) expect(texts(b[i]!.body).join("|"), `card ${i}`).not.toMatch(/模型試算|熊 |牛 |不試算/);
+    for (const i of [1, 2, 3, 4, 5]) expect(texts(b[i]!.body).join("|"), `card ${i}`).not.toMatch(/熊 |牛 |不試算/);
     expect(texts(b[6]!.body)).not.toContain("試算 12M");
     expect(texts(b[1]!.body)).toContain("+20.0%");   // the revenue growth is the hero
     const view = (await pinPublicSnapshot(env)) as any;
@@ -654,11 +655,11 @@ describe("v3.5.3 card polish", () => {
       expect(card.body.contents[0].cornerRadius, String(pct)).toBe("md");   // the hero block keeps its tinted box
       expect(nodes(card.body, MARKER).length, `${pct} no range bar`).toBe(0);
       const d = texts(await deep(w));
-      expect(d.join("|"), `${pct} deep`).not.toMatch(/模型試算|熊 |牛 |不試算/);
+      expect(d.join("|"), `${pct} deep`).not.toMatch(/熊 |牛 |不試算/);
     }
     // a Top20 row alone (the Worker path) carries no band and no model return either
     const w = await uxWorld(); delete w.ux.cards!.MU;
-    expect(texts(big(w).body).join("|")).not.toMatch(/模型試算|熊 |牛 |不試算/);
+    expect(texts(big(w).body).join("|")).not.toMatch(/熊 |牛 |不試算/);
   });
 
   it("v3.5.4: the list has no model-return column; the facts: a withheld revenue estimate shows the reported YoY, and the P/S percentile has its own line on the card and the deep card", async () => {
@@ -807,7 +808,7 @@ describe("v3.5.3 card polish", () => {
     expect(top(msgs).length).toBeLessThanOrEqual(12);
     for (const m of msgs) expect(bytes(m)).toBeLessThan(50_000);
     for (const b of top(msgs)) expect(bytes(b)).toBeLessThan(30_000);
-    expect(bytes(top(msgs).at(-1))).toBeLessThanOrEqual(20_000);   // the list bubble, worst case (F3)
+    expect(bytes(top(msgs).at(-1))).toBeLessThanOrEqual(24_000);   // the list bubble, worst case (F3)
     const { shard } = await w.shardOf("MU"); shard.cards.MU = heavy.cards!.MU;
     const co = buildCompanyCardFromViewModel(shard, "MU", { ux: heavy })!;
     assertLineMessages(co);

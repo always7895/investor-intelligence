@@ -89,7 +89,14 @@ export interface Top20Estimate {
   /** v3.5.4: the 12M model return is withdrawn, so `px` is always null on a new seal (an older seal may still carry a figure; no renderer reads it) and the v3.5.3 band pair (pb, ph) is gone.
    * Additive keys (old readers ignore them): `fy` = the reported revenue YoY when the revenue estimate is withheld as capped or cyclical, `pp` = the P/S percentile (0-100) within the name's own two years. */
   fy?: RevFact; pp?: number;
+  /** v3.5.7 (additive, older readers ignore them): pw = the weeks behind pp, pg = the 股價成長預估 12M, pt = the 成長潛力 from the pool (revenue YoY percentile and trend), oc = 1 when the order estimate ran on the capped growth. */
+  pw?: number; pg?: PxGrowth; pt?: [string, string]; oc?: 1;
 }
+/** v3.5.7 N3: [method "A" (P/S historical percentile band) | "B" (revenue growth x a constant P/S), base %, low %, high %]; low and high are null when the band is undefined. Percent only, never a target price. */
+export type PxGrowth = ["A" | "B", number, number | null, number | null];
+export const validPxGrowth = (v: unknown): v is PxGrowth => Array.isArray(v) && v.length === 4 && (v[0] === "A" || v[0] === "B") && isFiniteNum(v[1]) && v[1] > -100 && v[1] < 100_000
+  && [v[2], v[3]].every(x => x === null || (isFiniteNum(x) && x > -100 && x < 100_000)) && (v[2] === null) === (v[3] === null) && (v[2] === null || (v[2] <= v[1] && v[1] <= (v[3] as number)));
+const validPot = (v: unknown): v is [string, string] => Array.isArray(v) && v.length === 2 && ["高", "中", "低"].includes(v[0] as string) && ["加速", "持平", "減速", "單期"].includes(v[1] as string);
 
 /** v3.5.2 (B4): the r5 receipt's Top20 display block: the rule set's out-of-sample annualised return [pct, periods] and the potential [level, trend] per name. Absent until the receipt exists. */
 export interface V352R5 { oos?: [number, number]; pot?: Record<string, [string, string]> }
@@ -157,6 +164,8 @@ export interface EstimatePart {
   fy?: RevFact;
   lv: number | null; reason?: string; label?: string; ccy?: string; m12?: number; m6?: number; g12?: number; m6_note?: string | null;
   as_of?: string; band?: EstimateBand;
+  /** v3.5.7 N4: an order estimate (L5) that ran on the clamped growth of a capped name. */
+  cap?: boolean;
 }
 export interface EstimatePrice {
   v: "QUOTED" | "無報價情境" | null; reason?: string; label?: string; as_of?: string; band?: EstimateBand; why?: string | null;
@@ -167,6 +176,8 @@ export interface EstimateLadders {
   cov: { rev: [number, number]; ord: [number, number]; px: [number, number] };
   /** v3.5.4: [P/S percentile within the name's own two years (0-100), weekly samples]; absent without a quote or a long enough history. */
   pp?: [number, number];
+  /** v3.5.7: the 股價成長預估 12M (see PxGrowth) and the 成長潛力 [level, trend] from the pool. */
+  pg?: PxGrowth; pot?: [string, string];
   /** v3.5.0 (T16): scored past estimates of this name; absent on v3.4.9 seals. */
   sc?: CardScore;
 }
@@ -286,6 +297,10 @@ export function parseV345Top20ViewModel(
     if (isObj(row.est)) {   // a bad fact costs only itself
       if (row.est.fy !== undefined && !validRevFact(row.est.fy)) delete row.est.fy;
       if (row.est.pp !== undefined && !(isFiniteNum(row.est.pp) && row.est.pp >= 0 && row.est.pp <= 100)) delete row.est.pp;
+      if (row.est.pw !== undefined && !(Number.isSafeInteger(row.est.pw) && (row.est.pw as number) >= 1 && (row.est.pw as number) <= 1000)) delete row.est.pw;
+      if (row.est.pg !== undefined && !validPxGrowth(row.est.pg)) delete row.est.pg;
+      if (row.est.pt !== undefined && !validPot(row.est.pt)) delete row.est.pt;
+      if (row.est.oc !== undefined && row.est.oc !== 1) delete row.est.oc;
     }
     cleanQuote(row);
     cleanBadges(row);
@@ -421,6 +436,9 @@ export function parseEstimateLadders(b: unknown): EstimateLadders | null {
     || !isDay(px.as_of) || !isBand(px.band)) return null;
   if (b.sc !== undefined && !validCardScore(b.sc)) delete b.sc;   // an invalid scorecard is dropped on its own
   if (isObj(b.rev) && b.rev.fy !== undefined && !validRevFact(b.rev.fy)) delete b.rev.fy;
+  if (b.pg !== undefined && !validPxGrowth(b.pg)) delete b.pg;
+  if (b.pot !== undefined && !validPot(b.pot)) delete b.pot;
+  if (isObj(b.ord) && b.ord.cap !== undefined && b.ord.cap !== true) delete b.ord.cap;
   if (b.pp !== undefined && !(Array.isArray(b.pp) && b.pp.length === 2 && isFiniteNum(b.pp[0]) && b.pp[0] >= 0 && b.pp[0] <= 100 && Number.isSafeInteger(b.pp[1]) && b.pp[1] >= 1)) delete b.pp;
   return JSON.stringify(b).includes("$") ? null : (b as unknown as EstimateLadders);
 }

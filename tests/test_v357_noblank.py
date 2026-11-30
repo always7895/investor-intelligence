@@ -1,0 +1,202 @@
+"""v3.5.7 no-blank fields (S24): N1 since-first-close, N2 pool potential, N3 price growth A/B, N4 capped order L5, N5 prepayment tags, N6 26-week P/S fact, N7 English names, N8 stale fact."""
+from __future__ import annotations
+
+import sys
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+import estimate_ladders as el  # noqa: E402
+import ladder_inputs as li  # noqa: E402
+import v345_view_models as vm  # noqa: E402
+import v351_metrics as m  # noqa: E402
+from test_v346_estimate_ladders import AS_OF, BASE, ENDS, one, run  # noqa: E402
+from test_v351_metrics import STOCKS, TODAY, facts, flows  # noqa: E402
+
+LAST = date(2026, 11, 27)
+
+
+def weekly(n: int, start: float = 100.0, step: float = 0.5) -> list[list]:
+    return [[(LAST - timedelta(days=7 * (n - 1 - k))).isoformat(), start + step * k] for k in range(n)]
+
+
+def price_row(n: int, **kw):
+    rows = weekly(n)
+    return {"price_state": "QUOTED", "asof": LAST.isoformat(), "cagr_2y": None, "ret_2y": None, "closes_w": rows, **kw}
+
+
+class SinceFirstClose(unittest.TestCase):
+    def test_n1_annualised_from_one_year_total_below(self):
+        # 90 weekly closes = 623 days: annualised over 1.7 years; 30 weeks = 203 days: the total return
+        long_ = m.compute(None, price_row(90), TODAY)
+        self.assertEqual(long_["r2"], "PRICE_HISTORY_UNDER_2Y")   # r2 stays the named reason (an old Worker still prints it)
+        days = 89 * 7
+        want = round(((144.5 / 100.0) ** (365.25 / days) - 1) * 100, 1)
+        self.assertEqual(long_["r2s"], [want, LAST.isoformat(), weekly(90)[0][0]])
+        short = m.compute(None, price_row(30), TODAY)["r2s"]
+        self.assertEqual(short[0], round((114.5 / 100.0 - 1) * 100, 1))
+        self.assertGreater(m.compute(None, price_row(30), TODAY)["r2s"][0], 0)
+
+    def test_n1_only_when_the_two_year_figure_is_empty_for_a_short_history(self):
+        self.assertNotIn("r2s", m.compute(None, price_row(120, cagr_2y=0.3), TODAY))        # a real 2Y figure wins
+        self.assertNotIn("r2s", m.compute(None, {"price_state": "NO_QUOTE"}, TODAY))      # a quarantined name has no weekly closes to use
+        self.assertIsNone(m.since_first_close({"closes_w": [[LAST.isoformat(), 1.0]]}))   # one close is not a move
+
+    def test_n1_row_form_carries_days(self):
+        out = vm.row_mx({"r2s": [341.0, "2026-11-27", "2025-02-07"], "r2": "PRICE_HISTORY_UNDER_2Y"})
+        self.assertEqual(out["r2s"], [341.0, 658])
+        self.assertEqual(out["r2"], "PRICE_HISTORY_UNDER_2Y")
+
+
+class Prepayments(unittest.TestCase):
+    def test_n5_deferred_revenue_tags_are_read(self):
+        f = {"facts": {"us-gaap": {"DeferredRevenueCurrent": {"units": {"USD": [{"end": "2026-05-31", "val": 40.0, "filed": "2026-07-01"}]}},
+                                   "DeferredRevenueNoncurrent": {"units": {"USD": [{"end": "2026-05-31", "val": 10.0, "filed": "2026-07-01"}]}}}}}
+        self.assertEqual(li.prepayments(f, "USD"), {"amount": 50.0, "as_of": "2026-05-31", "deposits": 0})
+        f["facts"]["us-gaap"]["DeferredRevenue"] = {"units": {"USD": [{"end": "2026-05-31", "val": 70.0, "filed": "2026-07-01"}]}}
+        self.assertEqual(li.prepayments(f, "USD")["amount"], 70.0)   # the total tag wins over its parts
+        f["facts"]["us-gaap"]["ContractWithCustomerLiability"] = {"units": {"USD": [{"end": "2026-05-31", "val": 90.0, "filed": "2026-07-01"}]}}
+        self.assertEqual(li.prepayments(f, "USD")["amount"], 90.0)   # and the newer tag wins over the old
+
+    def test_n5_a_stopped_tag_is_divided_at_its_own_date_not_called_a_period_mismatch(self):
+        got = m.compute(facts(flows(), STOCKS), None, TODAY, {"amount": 154.0, "as_of": "2025-12-31", "deposits": 0})
+        self.assertEqual(got["pc"][:2], [10.7, "2025-12-31"])
+
+
+class Pool(unittest.TestCase):
+    @staticmethod
+    def pool():
+        out = {}
+        for i in range(6):   # the YoY of the last quarter rises with i: 0.1 ... 0.6 over a flat base
+            qs = [{"end": e, "revenue": 100.0} for e in ENDS[:8]] + [{"end": e, "revenue": 100.0 * (1 + 0.1 * (i + 1))} for e in ENDS[8:]]
+            out[f"P{i}"] = one(symbol=f"P{i}", quarters=qs)
+        return out
+
+    def test_n2_level_is_the_pool_percentile_and_trend_the_yoy_change(self):
+        pot = el.potentials(self.pool())
+        self.assertEqual(pot["P5"][0], "高")
+        self.assertEqual(pot["P0"][0], "低")
+        self.assertIn(pot["P3"][0], ("中", "高"))
+        self.assertEqual({v[1] for v in pot.values()} <= {"加速", "持平", "減速", "單期"}, True)
+
+    def test_n2_trend_threshold_and_single_period(self):
+        base = self.pool()
+        base["P5"] = {**base["P5"], "yoy": 0.9, "yoy_prev": 0.88}   # +2 points
+        base["P4"] = {**base["P4"], "yoy": 0.9, "yoy_prev": 0.8 - 0.06}   # +16 points above the previous one
+        base["P3"] = {**base["P3"], "yoy": 0.5, "yoy_prev": 0.9}
+        base["P2"] = {**base["P2"], "quarters": None, "annual": {"end": "2026-09-30", "revenue": 200.0, "prior": 100.0}}
+        pot = el.potentials(base)
+        self.assertEqual(pot["P5"][1], "持平")
+        self.assertEqual(pot["P4"][1], "加速")
+        self.assertEqual(pot["P3"][1], "減速")
+        self.assertEqual(pot["P2"][1], "單期")
+        self.assertEqual(el.potentials({"A": base["P0"]}), {})   # a pool under five names has no percentile
+
+    def test_n2_rides_in_every_block(self):
+        blocks = el.build_all(self.pool(), AS_OF)["blocks"]
+        self.assertEqual(blocks["P5"]["pot"][0], "高")
+        self.assertEqual(vm.compact_estimate(blocks["P5"])["pt"], blocks["P5"]["pot"])
+
+
+class PriceGrowth(unittest.TestCase):
+    def test_n3_method_b_is_revenue_growth_at_constant_ps_with_the_revenue_band(self):
+        b = run(one())   # no quote: the constant multiple
+        pg = b["pg"]
+        ratio = b["rev"]["m12"] / sum(BASE)
+        self.assertEqual(pg[0], "B")
+        self.assertAlmostEqual(pg[1], (ratio - 1) * 100, delta=0.2)
+        e = b["rev"]["band"]["pct"] / 100
+        self.assertAlmostEqual(pg[2], (ratio * (1 - e) - 1) * 100, delta=0.2)
+        self.assertAlmostEqual(pg[3], (ratio * (1 + e) - 1) * 100, delta=0.2)
+
+    def test_n3_method_a_needs_a_narrow_band_else_b(self):
+        closes = [[(LAST - timedelta(days=7 * (103 - k))).isoformat(), 100 * (1 + 0.004 * k) * (1.1 if k % 4 == 0 else 0.95)] for k in range(104)]
+        b = run(one(price={"last": 100.0, "ccy": "USD", "closes": closes, "shares_common": 1e9}))
+        self.assertEqual(b["px"]["v"], "QUOTED")
+        lo, mid, hi = b["px"]["h12"]
+        self.assertEqual(b["pg"][0], "A" if hi - lo < abs(mid) else "B")
+        if b["pg"][0] == "A":
+            self.assertEqual(b["pg"][1:], [mid, lo, hi])
+        wide = el.price_estimate(one(), {"_f": [1.0] * 4, "_base": [1.0] * 4, "band": {"pct": None}}, {"v": "QUOTED", "h12": [-50, 10, 200]})
+        self.assertEqual(wide, ["B", 0.0, None, None])   # a band wider than |base| is not method A; a missing band stays undefined
+
+    def test_n3_capped_name_gets_the_clamped_growth(self):
+        qs = [{"end": e, "revenue": 50.0} for e in ENDS[:8]] + [{"end": e, "revenue": 125.0} for e in ENDS[8:]]
+        b = run(one(quarters=qs))
+        self.assertIsNone(b["rev"]["lv"])
+        self.assertEqual(b["rev"]["fy"][2], "CAP")
+        self.assertEqual(b["pg"][0], "B")
+        self.assertAlmostEqual(b["pg"][1], 100.0, delta=1.0)   # the clamp (GROWTH_CAP = +100 %), not the +150 % of the filing
+        self.assertFalse([k for part in ("rev", "ord", "px") for k in b[part] if k.startswith("_")])
+
+    def test_n3_no_revenue_base_has_no_figure(self):
+        self.assertNotIn("pg", run({"symbol": "T1", "layer": "L", "rev_ccy": "USD", "why_no_data": "NO_PERIODIC_REVENUE_SOURCE"}))
+
+    def test_n3_compact_form_is_validated(self):
+        ok = {"rev": {"lv": None, "reason": "x"}, "ord": {"lv": None, "reason": "x"}, "px": {"v": None, "reason": "y"}}
+        self.assertEqual(vm.compact_estimate({**ok, "pg": ["B", 12.0, 3.0, 20.0]})["pg"], ["B", 12.0, 3.0, 20.0])
+        for bad in (["C", 1, 0, 2], ["B", 1, 5, 2], ["B", 1, None, 2], ["A", float("nan"), None, None], ["B", 1, 0]):
+            self.assertNotIn("pg", vm.compact_estimate({**ok, "pg": bad}))
+
+
+class Orders(unittest.TestCase):
+    def test_n4_capped_name_runs_l5_on_the_clamped_growth(self):
+        qs = [{"end": e, "revenue": 50.0} for e in ENDS[:8]] + [{"end": e, "revenue": 125.0} for e in ENDS[8:]]
+        b = run(one(quarters=qs))
+        o = b["ord"]
+        self.assertEqual((o["lv"], o["cap"]), (5, True))
+        self.assertAlmostEqual(o["m12"], 2 * sum(125.0 for _ in range(4)), delta=sum(125.0 for _ in range(4)) * 0.01 + 1)   # base x (1 + 100 %)
+        self.assertEqual(vm.compact_estimate(b)["oc"], 1)
+        self.assertNotIn("cap", run(one())["ord"])
+
+    def test_n4_a_cyclical_hold_does_not_get_an_order_estimate(self):
+        self.assertIsNone(run(one(layer="memory"))["ord"]["lv"])
+
+
+class PsFact(unittest.TestCase):
+    def test_n6_26_weeks_are_enough_for_the_fact_but_not_for_the_price_band(self):
+        # 40 weekly closes against quarters known 45 days before: fewer than the 60 the band needs, more than the 26 the fact needs
+        closes = [[(LAST - timedelta(days=7 * (39 - k))).isoformat(), 100 + k] for k in range(40)]
+        inp = one(price={"last": 139.0, "ccy": "USD", "closes": closes, "shares_common": 1e9})
+        self.assertIsNone(el.ps_relative(inp, sum(BASE)))
+        pp = el.ps_percentile(inp, sum(BASE))
+        self.assertIsNotNone(pp)
+        self.assertEqual(pp[1], 40)
+        self.assertEqual(vm.compact_estimate({"rev": {"lv": None, "reason": "x"}, "ord": {"lv": None, "reason": "x"}, "px": {"v": None, "reason": "y"}, "pp": pp})["pw"], 40)
+        self.assertNotIn("pw", vm.compact_estimate({"rev": {"lv": None, "reason": "x"}, "ord": {"lv": None, "reason": "x"}, "px": {"v": None, "reason": "y"}, "pp": [50, 104]}))
+
+
+class Names(unittest.TestCase):
+    IDENT = {"symbol_shards": {"1": {"rows": [["FN", "NYSE", "US", "United States", "Fabrinet", None], ["MU", "NASDAQ", "US", "United States", "Micron Technology", None],
+                                              ["SIVE", "NASDAQ STOCKHOLM", "SWEDEN", "Sweden", "Sivers Semiconductors", None]]}}}
+
+    def test_n7_english_name_fills_only_the_missing(self):
+        import build_zh_names as zh
+        got = vm.english_name_fallback({"MU": ["美光", "x"]}, ["MU", "FN", "SIVE.ST", "ZZZZ"], self.IDENT, zh.listing_key)
+        self.assertEqual(got["MU"], ["美光", "x"])
+        self.assertEqual(got["FN"], ["Fabrinet", "英文名稱"])
+        self.assertEqual(got["SIVE.ST"], ["Sivers Semiconductors", "英文名稱"])
+        self.assertNotIn("ZZZZ", got)
+        self.assertEqual(vm.english_name_fallback({}, ["FN"], None, zh.listing_key), {})   # a missing identity file never raises
+        lk = {"v": 1, "rows": [{"s": "ENR.DE", "n": "Siemens Energy AG"}, {"s": "XFAB.PA", "n": None}, {"s": "OTHER.DE", "n": "Not In Universe"}]}
+        got = vm.english_name_fallback({}, ["ENR.DE", "XFAB.PA", "SIVE.ST"], self.IDENT, zh.listing_key, lk)   # the T13 rows cover what the identity shards lack
+        self.assertEqual((got["ENR.DE"], got["SIVE.ST"][0]), (["Siemens Energy AG", "英文名稱"], "Sivers Semiconductors"))
+        self.assertNotIn("XFAB.PA", got)
+        self.assertNotIn("OTHER.DE", got)
+
+
+class StaleFact(unittest.TestCase):
+    def test_n8_a_stale_base_still_shows_the_reported_yoy(self):
+        old = [{"end": e, "revenue": r} for e, r in zip(ENDS[:8], (60.0, 64.0, 68.0, 75.0, 80.0, 85.0, 90.0, 100.0))]   # newest quarter 2025-09-30: older than the anchor limit
+        b = run(one(quarters=old))
+        self.assertIsNone(b["rev"]["lv"])
+        self.assertEqual(b["rev"]["fy"][2], "STALE")
+        self.assertEqual(vm.compact_estimate(b)["fy"][2], "STALE")
+
+
+if __name__ == "__main__":
+    unittest.main()

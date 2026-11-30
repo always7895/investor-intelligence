@@ -7,19 +7,19 @@ import { LINE_THEME as T, labelValue, pillRows, sectionHead, signColor, statLine
 
 export const MX_KEYS = ["roic", "roe", "dr", "nde", "fcf", "fm", "rc", "r2", "pc"] as const;
 /** v3.5.2: sealed and validated like the others, but only the flag-ON deep card prints it (the v3.5.1 card lists MX_KEYS only). */
-export const MX_EXTRA = ["gm"] as const;
+export const MX_EXTRA = ["gm", "r2s"] as const;   // v3.5.7 N1: r2s = the price move since the first close, sealed only when the history is under two years
 export type MxExtraKey = typeof MX_EXTRA[number];
 export type MxKey = typeof MX_KEYS[number];
 export type MxCardCell = [number, string, string] | string;
 export type MxRowCell = number | string;
 export type V351CardMetrics = Partial<Record<MxKey | MxExtraKey, MxCardCell>>;
-export type V351RowMetrics = Partial<Record<MxKey, MxRowCell>>;
+export type V351RowMetrics = Partial<Record<MxKey, MxRowCell>> & { r2s?: [number, number] };   // r2s on a row = [value %, days since the first close]
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const REASON = /^[A-Z][A-Z0-9_]{2,39}$/;
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const isDay = (v: unknown): v is string => typeof v === "string" && DAY.test(v) && new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
-const LIMIT: Record<MxKey | MxExtraKey, number> = { roic: 1e6, roe: 1e6, dr: 1e6, nde: 1e4, fcf: 1e14, fm: 1e6, rc: 1e6, r2: 1e6, pc: 1e6, gm: 1e3 };
+const LIMIT: Record<MxKey | MxExtraKey, number> = { roic: 1e6, roe: 1e6, dr: 1e6, nde: 1e4, fcf: 1e14, fm: 1e6, rc: 1e6, r2: 1e6, pc: 1e6, gm: 1e3, r2s: 1e6 };
 const okNum = (key: MxKey | MxExtraKey, v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < LIMIT[key];
 const okReason = (v: unknown): v is string => typeof v === "string" && REASON.test(v);
 
@@ -30,7 +30,7 @@ function clean(holder: { mx?: unknown }, cell: (key: MxKey | MxExtraKey, v: unkn
   if (Object.keys(holder.mx).length === 0) delete holder.mx;
 }
 export const cleanCardMx = (card: { mx?: unknown }) => clean(card, (k, v) => okReason(v) || (Array.isArray(v) && v.length === 3 && okNum(k, v[0]) && isDay(v[1]) && isDay(v[2])));
-export const cleanRowMx = (row: { mx?: unknown }) => clean(row, (k, v) => okReason(v) || okNum(k, v));
+export const cleanRowMx = (row: { mx?: unknown }) => clean(row, (k, v) => k === "r2s" ? Array.isArray(v) && v.length === 2 && okNum(k, v[0]) && Number.isSafeInteger(v[1]) && (v[1] as number) >= 7 && (v[1] as number) <= 20_000 : okReason(v) || okNum(k, v));
 
 const REASON_ZH: Record<string, string> = {
   NO_US_GAAP_FACTS: "非美國會計準則申報", NO_FACTS_FILE: "本機無此公司 SEC 財報檔", NO_BALANCE_SHEET: "無資產負債表資料", FACTS_STALE: "財報資料過舊", NO_OPERATING_INCOME_TTM: "缺近四季營業利益",
@@ -42,6 +42,8 @@ const REASON_ZH: Record<string, string> = {
 };
 /** The reason as Chinese text; an unknown code prints a generic phrase, never the code. */
 export const reasonZh = (code: string) => REASON_ZH[code] ?? "原因未列";
+/** v3.5.7 (V352_UX only): the same text, except that no reason says 「期間不同」 (the flag-OFF card keeps its own wording). */
+export const reasonZhUx = (code: string) => code === "TTM_PERIOD_MISMATCH" ? "組成項目的期末相差過大" : reasonZh(code);
 
 const short = (v: number) => { const a = Math.abs(v), s = v < 0 ? "-" : ""; return a >= 1e12 ? `${s}${Number((a / 1e12).toPrecision(3))}T` : a >= 1e9 ? `${s}${Number((a / 1e9).toPrecision(3))}B` : a >= 1e6 ? `${s}${Number((a / 1e6).toPrecision(3))}M` : `${s}${Math.round(a)}`; };
 const signed = (v: number) => `${v >= 0 ? "+" : "-"}${Math.abs(v).toFixed(1)}%`;
@@ -61,13 +63,14 @@ export interface Top20RowInput {
   rank: number; ticker: string; name: string | null; yoy: string; orders: string | null; mx?: V351RowMetrics; markers: readonly string[];
 }
 /** v3.5.4 FACT texts shared by every renderer. fy = [reported revenue YoY %, "T" trailing twelve months or "Q" latest quarter, why the estimate is withheld]; no forecast wording. */
-export type RevFact = [number, "T" | "Q" | "Y", "CAP" | "INV" | "MEM"];
+export type RevFact = [number, "T" | "Q" | "Y", "CAP" | "INV" | "MEM" | "STALE"];   // STALE (v3.5.7): the revenue base is too old for an estimate, the reported YoY is still a fact
 export const validRevFact = (v: unknown): v is RevFact => Array.isArray(v) && v.length === 3 && typeof v[0] === "number" && Number.isFinite(v[0]) && Math.abs(v[0]) < 100_000
-  && (v[1] === "T" || v[1] === "Q" || v[1] === "Y") && (v[2] === "CAP" || v[2] === "INV" || v[2] === "MEM");
-export const factYoyText = (fy: RevFact) => `${fy[1] === "T" ? "近 12 月" : fy[1] === "Y" ? "最近財年" : "最近一季"}營收年增 ${fy[0] >= 0 ? "+" : "-"}${Math.abs(fy[0]).toFixed(Math.abs(fy[0]) >= 100 ? 0 : 1)}%（不外推）`;
+  && (v[1] === "T" || v[1] === "Q" || v[1] === "Y") && (v[2] === "CAP" || v[2] === "INV" || v[2] === "MEM" || v[2] === "STALE");
+export const factYoyText = (fy: RevFact) => `${fy[1] === "T" ? "近 12 月" : fy[1] === "Y" ? "最近財年" : "最近一季"}營收年增 ${fy[0] >= 0 ? "+" : "-"}${Math.abs(fy[0]).toFixed(Math.abs(fy[0]) >= 100 ? 0 : 1)}%（${fy[2] === "STALE" ? "財報已逾期，" : ""}不外推）`;
 /** v3.5.4: while the pool is the fixed candidate list the title says so (N = the sealed candidate count), never 美股 or 全市場. */
 export const top20Title = (pool: number) => `SEC 財報成長 Top20（觀察池 ${pool} 檔）`;
-export const ppText = (pp: number) => `估值位置：P/S 在自身兩年 ${pp}% 分位`;
+/** v3.5.7 N6: `weeks` under 100 (a history shorter than two years, at least 26 weeks) says 「近 N 週」 instead of 「自身兩年」. */
+export const ppText = (pp: number, weeks?: number) => weeks !== undefined && weeks < 100 ? `估值位置：P/S 在自身近 ${weeks} 週 ${pp}% 分位` : `估值位置：P/S 在自身兩年 ${pp}% 分位`;
 /** The pills of line 2 in their fixed order (the byte trimming drops them from the right): order estimate, ROIC, debt ratio, FCF margin, prepayment coverage, markers. */
 export const top20Pills = (x: Top20RowInput): string[] => [
   `訂單估 12M ${x.orders ?? DASH}`, `ROIC ${rowCell(x.mx, "roic")}`, `負債比 ${rowCell(x.mx, "dr")}`, `FCF 率 ${rowCell(x.mx, "fm")}`, `預收款覆蓋 ${rowCell(x.mx, "pc")}`, ...x.markers,

@@ -119,7 +119,27 @@ def _all(reason: str, r2: Any) -> dict[str, Any]:
     return {k: r2 if k == "r2" else reason for k in KEYS}
 
 
+def since_first_close(px: dict[str, Any] | None) -> list[Any] | None:
+    """v3.5.7 N1: the price move since the first sealed weekly close, for a quoted name whose history is under two years: [value %, last close day, first close day].
+    One year or more = annualised (value = (last/first)^(1/years) - 1); under a year = the total return since then. The Worker words it from the two days. None without two usable closes."""
+    try:
+        (d0, c0), (d1, c1) = px["closes_w"][0], px["closes_w"][-1]
+        days = (_day(d1) - _day(d0)).days
+        if days < 7 or c0 <= 0 or c1 <= 0:
+            return None
+        return [round(((c1 / c0) ** (365.25 / days) - 1 if days >= 365 else c1 / c0 - 1) * 100, 1), d1, d0]
+    except (TypeError, KeyError, ValueError, IndexError):
+        return None
+
+
 def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, today: date, prepay: dict[str, Any] | None = None) -> dict[str, Any]:
+    """_compute plus v3.5.7 `r2s` (since_first_close) when the 2Y figure is empty only because the price history is under two years."""
+    out = _compute(facts, price_row, today, prepay)
+    since = since_first_close(price_row) if out.get("r2") == "PRICE_HISTORY_UNDER_2Y" and isinstance(price_row, dict) else None
+    return {**out, **({"r2s": since} if since else {})}
+
+
+def _compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, today: date, prepay: dict[str, Any] | None = None) -> dict[str, Any]:
     """{key: [value, period_end, filed] | REASON} for every key of KEYS; `prepay` is ladder_inputs.prepayments() of the same facts."""
     out: dict[str, Any] = {}
     px = price_row if isinstance(price_row, dict) else None
@@ -176,8 +196,9 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
     pair = next((p for p in pairs if (today - _day(p[0]["end"])).days <= STALE_DAYS), None)
     out["rc"] = ("REVENUE_FY_STALE" if pairs else "REVENUE_HISTORY_UNDER_2Y") if pair is None else "REVENUE_NONPOSITIVE" if pair[0]["val"] <= 0 or pair[1]["val"] <= 0 \
         else [round(((pair[0]["val"] / pair[1]["val"]) ** 0.5 - 1) * 100, 1), pair[0]["end"], str(pair[0].get("filed"))]
-    # v3.5.6 K1: the revenue TTM ending at the deposit date (a fiscal-quarter offset to the balance date); a deposit older than TTM_ALIGN_DAYS before the balance date is stale
-    rev_pc = None if not prepay or (_day(day) - _day(prepay["as_of"])).days > TTM_ALIGN_DAYS else _ttm_of(facts, "rev", prepay["as_of"], prepay["as_of"])
+    # v3.5.6 K1: the revenue TTM ending at the deposit date (a fiscal-quarter offset to the balance date). v3.5.7 N5: a deposit tag the filer stopped reporting is still divided by the TTM ending at ITS date
+    # (the cell's period end is that date, the Worker adds 「截至 YYYY-MM，其後未申報」); only a deposit with no revenue TTM near its date keeps the TTM_PERIOD_MISMATCH code (the Worker words it without 「期間不同」)
+    rev_pc = None if not prepay else _ttm_of(facts, "rev", prepay["as_of"], prepay["as_of"])
     out["pc"] = ("NO_PREPAYMENTS" if not prepay else "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if rev_pc is None or not _same(prepay["as_of"], rev_pc[1])
                  else "NO_REVENUE_TTM" if rev_pc[0] <= 0 else [round(prepay["amount"] / rev_pc[0] * 100, 1), prepay["as_of"], rev_pc[2]])
     gp_k = "gp" if val("gp") is not None else "cor"   # v3.5.4: no GrossProfit tag -> revenue minus cost of revenue (same TTM and same-period rules)

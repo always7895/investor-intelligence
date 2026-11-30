@@ -164,9 +164,9 @@ class Formulas(unittest.TestCase):
         both = {**flows()[REV], ("2026-01-01", "2026-06-30"): 600.0, ("2025-01-01", "2025-06-30"): 500.0}
         got = m.compute(facts(flows(**{REV: both}), STOCKS), None, TODAY, {"amount": 154.0, "as_of": "2026-06-30", "deposits": 0})
         self.assertEqual(got["pc"][:2], [10.0, "2026-06-30"])
-        # a deposit tag that stopped long before the balance date is not current coverage
+        # v3.5.7 N5: a deposit tag that stopped long before the balance date is divided by the revenue TTM ending at ITS date (the cell's period end says which; the Worker words it 「截至 YYYY-MM，其後未申報」)
         got = m.compute(facts(flows(), STOCKS), None, TODAY, {"amount": 154.0, "as_of": "2025-12-31", "deposits": 0})
-        self.assertEqual(got["pc"], "TTM_PERIOD_MISMATCH")
+        self.assertEqual(got["pc"][:2], [10.7, "2025-12-31"])
         # no revenue TTM can end at the deposit date (Q1 pieces absent): the flag stays
         got = m.compute(facts(flows(), STOCKS), None, TODAY, {"amount": 154.0, "as_of": "2026-03-31", "deposits": 0})
         self.assertEqual(got["pc"], "TTM_PERIOD_MISMATCH")

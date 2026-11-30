@@ -33,6 +33,7 @@ SANITY = (0.3, 2.5)                # guidance vs TTM (a quarter guide vs TTM/4)
 LIABILITY_MIN = 0.05               # contract liability / TTM
 RPO_JUMP = 3.0
 PS_MIN_SAMPLES = 60
+PS_FACT_MIN = 26                   # v3.5.7 N6: the P/S percentile FACT needs this many weeks; the price band keeps PS_MIN_SAMPLES
 FILING_LAG_DAYS = 45
 PS_WEEKS = 104                     # the P/S band keeps the last 2y of weekly closes; the price backtest uses the whole 3y
 # shortcut: overlapping 52-week windows inflate n, use non-overlapping windows when history grows
@@ -269,7 +270,8 @@ def revenue_ladder(name: str, inp: Mapping[str, Any], as_of: date, cohorts: Mapp
     tried: list[str] = []
     if base is None:
         tried = [f"L{i}:{why}" for i in range(1, 6)]
-        return {"lv": None, "reason": str(inp.get("why_no_data") or why), "tried": tried}
+        stale = fact_yoy(inp)   # v3.5.7 N8: a name whose base is stale still shows its reported YoY as a fact
+        return {"lv": None, "reason": str(inp.get("why_no_data") or why), "tried": tried, **({"fy": [stale[0], stale[1], "STALE"]} if stale else {})}
     ccy = str(inp.get("rev_ccy") or "")
     out = None
     for lv, fn in ((1, _l1), (2, _l2)):
@@ -308,7 +310,9 @@ def revenue_ladder(name: str, inp: Mapping[str, Any], as_of: date, cohorts: Mapp
     inv = _num(inp.get("inv_yoy"))
     hold = "CAP" if capped else "INV" if inv is not None and fact is not None and inv > fact[0] / 100 else "MEM" if inp.get("layer") == "memory" else None
     if hold:   # v3.5.4: a capped or cyclical growth is not extrapolated; the card shows the reported fact instead (fy = [yoy %, "T" or "Q", why])
-        return {"lv": None, "reason": REV_HOLD, "tried": tried, "_base": base, **({"fy": [fact[0], fact[1], hold]} if fact else {})}
+        # v3.5.7: the clamped figures stay private (leading underscore, dropped in build_all) so the order L5 (CAP) and the price growth (N3 method B) can use them; the card still shows only the fact
+        return {"lv": None, "reason": REV_HOLD, "tried": tried, "_base": base, "_f": res["f"], "_hold": hold, "_asof": res["as_of"],
+                "_band": band(bt, name, "L5" if lv == 5 else "L4" if lv == 4 else "L3", proxy=lv <= 2), **({"fy": [fact[0], fact[1], hold]} if fact else {})}
     f, ttm = res["f"], sum(base)
     m6 = f[0] + f[1]
     return {
@@ -380,16 +384,19 @@ def order_ladder(name: str, inp: Mapping[str, Any], rev: Mapping[str, Any], as_o
             res = (4, amt, amt / 2, HALVED, cl["as_of"], "")
         else:
             tried.append("L4:NO_LIABILITY_FLOOR")
+    cap = False
     if res is None:
         if rev.get("lv"):
             res = (5, rev["m12"], rev["m6"], "", rev["as_of"], "")
+        elif rev.get("_hold") == "CAP":   # v3.5.7 N4: L5 runs on the clamped growth; the part carries cap=True and the Worker words it 「推估需求量（封頂，非已簽約）」
+            res, cap = (5, sig(sum(rev["_f"])), sig(rev["_f"][0] + rev["_f"][1]), "", rev["_asof"], ""), True
         else:
             tried.append("L5:NO_REVENUE_BASE")
             return {"lv": None, "reason": str(rev.get("reason") or "NO_REVENUE_BASE"), "tried": tried}
     lv, v12, v6, note, day, scope = res
     b = ({"pct": None, "n": 0, "scope": None, "h": "1Q", "why": "NO_ORDER_BACKTEST_HISTORY"} if lv < 4
-         else {"pct": None, "n": 0, "scope": None, "h": "1Q", "why": "FLOOR_NOT_A_FORECAST"} if lv == 4 else rev["band"])
-    return {"lv": lv, "label": ORD_LABELS[lv] + scope, "ccy": ccy, "m12": sig(v12), "m6": sig(v6), "m6_note": note or None, "as_of": day, "band": b}
+         else {"pct": None, "n": 0, "scope": None, "h": "1Q", "why": "FLOOR_NOT_A_FORECAST"} if lv == 4 else rev["_band"] if cap else rev["band"])
+    return {"lv": lv, "label": ORD_LABELS[lv] + scope, "ccy": ccy, "m12": sig(v12), "m6": sig(v6), "m6_note": note or None, "as_of": day, "band": b, **({"cap": True} if cap else {})}
 
 
 # ------------------------------------------------------------------------------------------------ price growth
@@ -421,7 +428,7 @@ def _closes(inp: Mapping[str, Any]) -> list[tuple[date, float]]:
     return [(d, c) for d, c in rows if d and c]
 
 
-def ps_relative(inp: Mapping[str, Any], ttm_now: float) -> list[float] | None:
+def ps_relative(inp: Mapping[str, Any], ttm_now: float, min_samples: int = PS_MIN_SAMPLES) -> list[float] | None:
     """Own 2y P/S divided by today's P/S: price_t / TTM_t (revenue known 45 days after quarter end) over price_now / TTM_now."""
     closes = _closes(inp)[-PS_WEEKS:]
     run = [(_day(q["end"]), q["revenue"]) for q in _run(inp.get("quarters"))]
@@ -433,7 +440,7 @@ def ps_relative(inp: Mapping[str, Any], ttm_now: float) -> list[float] | None:
         known = [v for e, v in run if (d - e).days >= FILING_LAG_DAYS]
         if len(known) >= 4:
             out.append((c / sum(known[-4:])) / (last / ttm_now))
-    return out if len(out) >= PS_MIN_SAMPLES else None
+    return out if len(out) >= min_samples else None
 
 
 def _pct(xs: list[float], q: float) -> float:
@@ -444,8 +451,8 @@ def _pct(xs: list[float], q: float) -> float:
 
 
 def ps_percentile(inp: Mapping[str, Any], ttm_now: float) -> list[int] | None:
-    """v3.5.4 FACT: where today's P/S sits in the name's own last 2y of weekly P/S, as [share of those weeks at or below today (0-100), weeks]; None under PS_MIN_SAMPLES. No forecast."""
-    rel = ps_relative(inp, ttm_now)   # = past P/S over today's P/S, so <= 1 means that week was not dearer than today
+    """v3.5.4 FACT: where today's P/S sits in the name's own last 2y of weekly P/S, as [share of those weeks at or below today (0-100), weeks]; None under PS_FACT_MIN weeks (v3.5.7 N6: 26, the Worker says 「近 N 週」 below two years). No forecast."""
+    rel = ps_relative(inp, ttm_now, PS_FACT_MIN)   # = past P/S over today's P/S, so <= 1 means that week was not dearer than today
     return [round(100 * sum(1 for r in rel if r <= 1) / len(rel)), len(rel)] if rel else None
 
 
@@ -470,6 +477,12 @@ def px_backtest(inp: Mapping[str, Any]) -> dict[str, Any] | None:
     return {"pct": sig(_pct(errs, 50)), "n": len(errs)} if len(errs) >= PX_BACKTEST_MIN else None
 
 
+def _shares(inp: Mapping[str, Any]) -> tuple[float | None, float | None, float]:
+    sh = inp.get("shares")
+    b, d = (_pos(sh.get("basic_now")), _pos(sh.get("diluted_latest"))) if isinstance(sh, Mapping) else (None, None)
+    return b, d, b / d if b and d else 1.0
+
+
 def price_growth(inp: Mapping[str, Any], rev: Mapping[str, Any]) -> dict[str, Any]:
     """implied change % = (rev_est/TTM) x (PS_band/current_PS) x (S_basic_now/S_diluted_latest) - 1, bear/base/bull = P/S 25/50/75th pct."""
     if not rev.get("lv"):
@@ -477,9 +490,7 @@ def price_growth(inp: Mapping[str, Any], rev: Mapping[str, Any]) -> dict[str, An
     base, f = rev["_base"], rev["_f"]
     ttm = sum(base)
     ratio = {6: (base[2] + base[3] + f[0] + f[1]) / ttm, 12: sum(f) / ttm}
-    sh = inp.get("shares")
-    b, d = (_pos(sh.get("basic_now")), _pos(sh.get("diluted_latest"))) if isinstance(sh, Mapping) else (None, None)
-    sr = b / d if b and d else 1.0
+    b, d, sr = _shares(inp)
     rel = ps_relative(inp, ttm)
     why = None if rel else ("NO_QUOTE" if not isinstance(inp.get("price"), Mapping) else "PS_HISTORY_SHORT")
     if rel:
@@ -507,6 +518,39 @@ def price_growth(inp: Mapping[str, Any], rev: Mapping[str, Any]) -> dict[str, An
     }
 
 
+def price_estimate(inp: Mapping[str, Any], rev: Mapping[str, Any], px: Mapping[str, Any]) -> list[Any] | None:
+    """v3.5.7 N3 (owner override of U2), the 股價成長預估 12M as [method, base %, low %, high %]. Method "A" = the valuation ladder (price_growth: P/S 25/50/75 percentile band)
+    when it passed its own sanity gates and its band is narrower than |base|; else "B" = the revenue growth estimate at a constant P/S with the revenue method's backtested band
+    (also for a capped or cyclical name: the clamped growth, never the withheld one). None without a revenue base. Percent only, never a target price; low/high None = band undefined."""
+    f, base = rev.get("_f"), rev.get("_base")
+    if px.get("v") == "QUOTED":
+        lo, mid, hi = px["h12"]
+        if hi - lo < abs(mid):
+            return ["A", mid, lo, hi]
+    if not f or not base:
+        return None
+    ratio, sr = sum(f) / sum(base), _shares(inp)[2]
+    pct = (rev.get("band") or rev.get("_band") or {}).get("pct")
+    e = None if pct is None else pct / 100
+    at = lambda m: sig((ratio * m * sr - 1) * 100)  # noqa: E731
+    return ["B", at(1.0), None if e is None else at(1 - e), None if e is None else at(1 + e)]
+
+
+def potentials(inputs: Mapping[str, Mapping[str, Any]]) -> dict[str, list[str]]:
+    """v3.5.7 N2, until the r5 receipt gives a per-name score: [level, trend] per name from data in hand. level = the name's reported revenue YoY (TTM when the quarters give it) as a percentile
+    of the pool (>= 67 高, < 33 低, else 中); trend = YoY now against the previous quarter's YoY (+-5 percentage points 加速/減速, else 持平; no previous = 單期). Not a forecast; needs >= 5 names."""
+    yoy = {k: f[0] for k, v in inputs.items() if (f := fact_yoy(v)) is not None}
+    if len(yoy) < 5:
+        return {}
+    out = {}
+    for k, y in yoy.items():
+        p = 100 * sum(1 for x in yoy.values() if x <= y) / len(yoy)
+        now, prev = _rates(inputs[k])
+        d = None if now is None or prev is None else (now - prev) * 100
+        out[k] = ["高" if p >= 67 else "低" if p < 33 else "中", "單期" if d is None else "加速" if d >= 5 else "減速" if d <= -5 else "持平"]
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ assembly
 def build_all(inputs: Mapping[str, Mapping[str, Any]], as_of: date) -> dict[str, Any]:
     """{"blocks": {symbol: block}, "coverage": {...}} for every name; no name is left blank."""
@@ -519,6 +563,7 @@ def build_all(inputs: Mapping[str, Mapping[str, Any]], as_of: date) -> dict[str,
             shares[k] = _share(o, "share12")
     cohorts = {"growth": growth, "share12": shares, "layer": {k: v.get("layer") for k, v in inputs.items()}}
     blocks: dict[str, Any] = {}
+    pot = potentials(inputs)
     cov: dict[str, dict[str, Any]] = {"rev": {}, "ord": {}, "px": {}}
     for name, inp in inputs.items():
         rev = revenue_ladder(name, inp, as_of, cohorts, bt)
@@ -526,7 +571,8 @@ def build_all(inputs: Mapping[str, Mapping[str, Any]], as_of: date) -> dict[str,
         px = price_growth(inp, rev)
         base = _base(inp, as_of)[0]
         pp = ps_percentile(inp, sum(base)) if base else None
-        blocks[name] = {"schema": SCHEMA, "as_of": as_of.isoformat(), "rev": rev, "ord": orders, "px": px, **({"pp": pp} if pp else {})}
+        pg = price_estimate(inp, rev, px)
+        blocks[name] = {"schema": SCHEMA, "as_of": as_of.isoformat(), "rev": rev, "ord": orders, "px": px, **({"pp": pp} if pp else {}), **({"pg": pg} if pg else {}), **({"pot": pot[name]} if name in pot else {})}
         for key, part, lvl in (("rev", rev, rev.get("lv")), ("ord", orders, orders.get("lv")), ("px", px, px.get("v"))):
             bucket = cov[key].setdefault("by_level" if lvl else "reasons", {})
             tag = str(lvl) if lvl else str(part.get("reason"))
@@ -536,5 +582,6 @@ def build_all(inputs: Mapping[str, Mapping[str, Any]], as_of: date) -> dict[str,
     for block in blocks.values():
         block["cov"] = {k: [coverage[k]["n"], n_all] for k in coverage}
         for part in (block["rev"], block["ord"], block["px"]):
-            part.pop("_f", None), part.pop("_base", None)
+            for k in [k for k in part if k.startswith("_")]:   # the private figures (_f, _base, _hold, _asof, _band) never leave this module
+                del part[k]
     return {"blocks": blocks, "coverage": coverage}
