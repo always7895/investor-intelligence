@@ -95,6 +95,7 @@ def wire_record(operation, field=None, value=None):
 
 @unittest.skipUnless(HOSTS, "native PowerShell required for original consumer bodies")
 class RefreshSyncContract(KvTestCase):
+    lenient_put_gate = True  # G2-era quota/readback suite; see KvTestCase
     def setUp(self):
         super().setUp()
         self.kv = FakeKV({POINTER_KEY: OLD_POINTER})

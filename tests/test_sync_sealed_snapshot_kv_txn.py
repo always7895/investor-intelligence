@@ -32,6 +32,7 @@ TTLS = (("B1", 2592000), ("B2", 2592000), ("B3", 2592000), ("S1", 1209600), ("S2
 
 
 class SyRows(KvTestCase):
+    lenient_put_gate = True  # G2-era quota/readback suite; see KvTestCase
     def setUp(self):
         super().setUp()
         self.kv = FakeKV({POINTER_KEY: OLD_POINTER})

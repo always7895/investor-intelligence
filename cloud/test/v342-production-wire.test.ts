@@ -68,7 +68,9 @@ describe.skipIf(!HAS_RECEIPTS)("B37 installable v342 two real SEC sealed version
   vi.setSystemTime(new Date(ref2.generated_at));
   const two=await readV342Sealed(env);
   expect(two?.ranks).toHaveLength(20);
-  expect(two?.ranks.map(x=>x.ticker)).not.toEqual(one?.ranks.map(x=>x.ticker));
+  // The recorded generations may carry identical rankings; the served generation must still be the second one.
+  expect(two?.generated_at).toBe(ref2.generated_at);
+  expect(two?.generated_at).not.toBe(one?.generated_at);
   const topTwo=humanText(await v342SecLineAnswer(env,parseQuery("Top20")));
   expect(topTwo).toContain("無報價");
   expect(topTwo).not.toEqual(topOne);
