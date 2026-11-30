@@ -111,6 +111,24 @@ class RowTests(unittest.TestCase):
         self.assertTrue(all(r["q"] == rows5.quarter_end(date.fromisoformat(r["asof"])).isoformat() for r in self.rows))
         self.assertEqual(len({(r["cik"], r["q"]) for r in mine}), len(mine))                      # one row per (CIK, quarter)
 
+    def test_v354_o2_xbrl_values_join_prices_on_the_filing_date_never_the_period_end(self):
+        filed_of = {end: (date.fromisoformat(end) + timedelta(days=35)).isoformat() for end in ENDS}   # facts_for: filed = period end + 35 days
+        bars = {up.day_int(date.fromisoformat(d)) if isinstance(d, str) else d: b for d, *b in self.world.bars["T0"]}
+        mine = [r for r in self.rows if r["cik"] == 1000]
+        self.assertTrue(mine)
+        joined = 0
+        for r in mine:
+            usable = pit.usable_day(date.fromisoformat(filed_of[r["qe"]])).isoformat()
+            self.assertEqual(r["asof"], usable)                                                   # the value is usable the business day after it was FILED
+            self.assertGreater(r["asof"], r["qe"])                                                # never aligned to the period end
+            if r["px"] is None:
+                continue                                                                           # before the bars start
+            self.assertEqual(r["px"], bars[up.day_int(date.fromisoformat(r["asof"]))][0])         # the price joined is the close of the as-of day
+            qe_bar = bars.get(up.day_int(date.fromisoformat(r["qe"])))
+            self.assertTrue(qe_bar is None or qe_bar[0] != r["px"])                               # not the close of the period end
+            joined += 1
+        self.assertGreater(joined, 3)
+
     def test_features_use_only_data_filed_before_the_asof_day_lookahead_trap(self):
         spike_filed = "2026-02-10"
         trapped = World()
