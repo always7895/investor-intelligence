@@ -31,6 +31,7 @@ import v342_clock as clock
 LEDGER_SCHEMA = "V342_UTC_DAY_PUT_LEDGER_V1"
 ENABLE_SCHEMA = "V342_PUBLICATION_ENABLE_V1"
 DAY_CAP = cadence.PUT_LEDGER_CAP   # 600: single constant source from v342_cadence (recovery disabled)
+DAY_LIMIT = cadence.PUT_DAILY_LIMIT   # 549: what reserve() enforces; the file keeps cap DAY_CAP (rollback compatibility)
 LEGACY_CAPS = frozenset({240})     # known prior release caps migrated once to DAY_CAP on load
 STATE_DIRNAME = "V342State"
 LEDGER_NAME = "put-ledger.json"
@@ -207,7 +208,7 @@ def reserve(path: Path, now: datetime) -> bool:
     try:
         with _lock(path):
             doc = _load(path, now, locked=True)
-            if doc["used"] + 1 > DAY_CAP:
+            if doc["used"] + 1 > DAY_LIMIT:
                 return False
             doc["used"] += 1
             _write(path, doc)
@@ -305,7 +306,7 @@ def main(argv=None) -> int:
         else:
             doc = peek(ledger_path(root), now)      # read only: a legacy cap is reported, never migrated here
             print(json.dumps({"enabled": enabled(root), "utc_day": doc["utc_day"],
-                              "used": doc["used"], "cap": doc["cap"],
+                              "used": doc["used"], "cap": doc["cap"], "limit": DAY_LIMIT,
                               "cap_state": "CURRENT" if doc["cap"] == DAY_CAP else "LEGACY_CAP"}, sort_keys=True))
         return 0
     except (LedgerDenied, cadence.CadenceDenied, OSError, ValueError) as error:

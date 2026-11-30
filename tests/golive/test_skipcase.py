@@ -16,7 +16,7 @@ class T(unittest.TestCase):
         fake_case.__name__ = "c99_fake_guarded"
         m.CASES[:] = [fake_case]
         m.wait_window_safe = lambda *a, **k: (False, "old_writer_hourly_window")
-        sys.argv = ["run_l1", "--package-zip", str(d / "x.zip"), "--sha", "0" * 64, "--sandbox", str(sb)]
+        sys.argv = ["run_l1", "--package-zip", str(d / "x.zip"), "--sha", "0" * 64, "--sandbox", str(sb), "--force-time"]
         rc = m.main()
         res = json.loads((sb / "l1-results.json").read_text(encoding="utf-8"))
         self.assertEqual(rc, 0)

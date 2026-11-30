@@ -61,6 +61,24 @@ def neutralize_trigger(task):
     return r["rc"] == 0
 
 
+COLLECTOR_CACHE_DIRS = {"sec_companyfacts", "sec_pit", "sec_filings", "sec_universe", "universe_prices"}   # what a real collector run leaves in a runtime (V353 L1: 248 companyfacts files written by the sandbox collector)
+
+
+def collector_fetch_files(runtime: Path) -> list:
+    """Files under <runtime>/data and <runtime>/Cache that sit in a collector cache dir: any one means the sandbox collector fetched from the public network."""
+    out = []
+    for sub in ("data", "Cache"):
+        for dp, dn, fn in os.walk(Path(runtime) / sub):
+            if COLLECTOR_CACHE_DIRS & set(Path(dp).relative_to(runtime).parts):
+                out += [(Path(dp) / n).relative_to(runtime).as_posix() for n in fn]
+    return sorted(out)
+
+
+def start_time_refusal(now: dt.datetime, force: bool):
+    """The live collector runs at :20 and the sandbox must not overlap it: start only at minute 20..25 (V353 L1 started at :22) unless --force-time. None = go."""
+    return None if force or 20 <= now.minute <= 25 else "L1_START_MINUTE_%02d_NOT_IN_20_25 (use --force-time to override)" % now.minute
+
+
 def trigger_enabled(task):
     r = ps_text(X["sb"], "$t=Get-ScheduledTask -TaskName '%s' -ErrorAction SilentlyContinue; if($t){ [Console]::Out.Write(@($t.Triggers | Where-Object { $_.Enabled }).Count) } else { [Console]::Out.Write('absent') }" % task, "trq.ps1")
     return r["out"].strip()
@@ -101,6 +119,7 @@ def wrapper(mode, base: Path, task, extra=None, bk=None, pkg=True, kvenv=True, e
         r["text"] += "\n" + failed[-1][:280]
     if mode == "Install" and not dry and not keep_trigger and r["rc"] == 0 and "INSTALL PASS" in r["text"]:
         r["trigger_neutralized"] = neutralize_trigger(task)
+    if mode in ("Install", "Rollback") and not dry:   # v3.5.4 O5: after EVERY Install / Repair (an Install) / Rollback, pass or fail: the install re-registers <task>-collect with its hourly trigger on
         X["collector_watch"] = True
         if trigger_enabled(task + "-collect") not in ("absent", "0"):   # N2: the default-enabled hourly collector must not fire real public fetches from the harness
             r["collector_neutralized"] = neutralize_trigger(task + "-collect")
@@ -1591,6 +1610,9 @@ def c40_n_p1_2_rollback_disables_every_managed_task_before_the_swap():
     text = chr(10).join(l for l in out.splitlines() if l.startswith("V342GOLIVE"))
     OUTPUTS.append({"out": out, "err": err})
     after = tasks_dump(names)
+    X["collector_watch"] = True   # v3.5.4 O5: the popen path returns before wrapper()'s neutralization, so do it here (after the state snapshot above)
+    if trigger_enabled(T + "-collect") not in ("absent", "0"):
+        neutralize_trigger(T + "-collect")
     files_now = len(tree_paths(rt)) if rt.exists() else 0
     check("rr_simulated_trigger_fired_after_the_sealed_task_was_disabled", started, "the sealed task never showed Disabled while Rollback ran (too fast to observe)")
     check("rr_never_an_empty_runtime", files_now > 0, files_now)
@@ -1858,7 +1880,12 @@ def main():
     ap.add_argument("--sandbox", type=Path, required=True)
     ap.add_argument("--only", default="")
     ap.add_argument("--skip", default="")
+    ap.add_argument("--force-time", action="store_true", help="start outside minute 20..25 (the live :20 collector may overlap)")
     a = ap.parse_args()
+    why = start_time_refusal(dt.datetime.now(dt.timezone.utc), a.force_time)
+    if why:
+        print(why, file=sys.stderr)
+        return 2
     clone = HERE.parent.parent
     sb = Sandbox(a.sandbox, clone)
     port = free_port()
@@ -1896,6 +1923,9 @@ def main():
             left = ps_text(sb, "[Console]::Out.Write((@(Get-ScheduledTask | Where-Object { $_.TaskName -like 'IIHarness-%s-*-collect' -and @($_.Triggers | Where-Object { $_.Enabled }).Count -gt 0 } | ForEach-Object { $_.TaskName }) -join ','))" % X["rid"], "colq.ps1")["out"].strip()
             RESULTS.append({"name": "n2_no_harness_collector_trigger_enabled", "ok": left == "", "checks": [{"label": "no_enabled_collector_trigger", "ok": left == "", "detail": left}], "secs": 0})
             ok = ok and left == ""
+            fetched = collector_fetch_files(sb.root / "main" / "V213Runtime")   # v3.5.4 O5: no outbound fetch from the sandbox collector
+            RESULTS.append({"name": "o5_no_sandbox_collector_fetch", "ok": not fetched, "checks": [{"label": "no_collector_cache_file_in_sandbox_runtime", "ok": not fetched, "detail": "%d files" % len(fetched)}], "secs": 0})
+            ok = ok and not fetched
         # also for --only runs and after exceptions: every IIHarness-<rid>-* task of this run goes (nothing else is ever touched)
         ps_text(sb, "Get-ScheduledTask | Where-Object { $_.TaskName -like 'IIHarness-%s-*' } | ForEach-Object { Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue }" % X["rid"], "fin.ps1")
     total = sum(len(r["checks"]) for r in RESULTS)

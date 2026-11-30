@@ -31,12 +31,15 @@ class PutLedgerTests(LedgerBase):
   pl.init(self.path,NOW)
   for expected in (1,2,3):
    self.assertTrue(pl.reserve(self.path,NOW));self.assertEqual(self.used(),expected)
- def test_cap_minus_one_allows_exactly_one_more(self):
-  self.write(used=pl.DAY_CAP-1)
-  self.assertTrue(pl.reserve(self.path,NOW));self.assertEqual(self.used(),pl.DAY_CAP)
-  self.assertFalse(pl.reserve(self.path,NOW));self.assertEqual(self.used(),pl.DAY_CAP)
- def test_cap_reached_refuses_without_change(self):
-  self.write(used=pl.DAY_CAP)
+ def test_limit_minus_one_allows_exactly_one_more(self):
+  self.assertEqual((pl.DAY_LIMIT,pl.DAY_CAP),(549,600))   # v3.5.4: enforced at 549, the file still carries cap 600
+  self.write(used=pl.DAY_LIMIT-1)
+  self.assertTrue(pl.reserve(self.path,NOW));self.assertEqual(self.used(),pl.DAY_LIMIT)
+  self.assertFalse(pl.reserve(self.path,NOW));self.assertEqual(self.used(),pl.DAY_LIMIT)
+ def test_limit_reached_refuses_without_change(self):
+  self.write(used=pl.DAY_LIMIT)
+  self.assertFalse(pl.reserve(self.path,NOW));self.assertEqual(self.used(),pl.DAY_LIMIT)
+  self.write(used=pl.DAY_CAP)                              # a ledger already above the limit (from 3.5.3) stays valid and refuses
   self.assertFalse(pl.reserve(self.path,NOW));self.assertEqual(self.used(),pl.DAY_CAP)
  def test_legacy_cap_240_migrates_once_atomically_with_backup(self):
   old_raw=json.dumps({"schema":pl.LEDGER_SCHEMA,"utc_day":"2026-11-24","used":42,"cap":240},sort_keys=True,separators=(",",":"))
@@ -202,12 +205,12 @@ class SyncPutGateTests(LedgerBase):
   with patch.object(sync,"ACTIVE_WRITE_RESERVATION",self.reservation()),patch.object(sync.subprocess,"run",boom):
    with self.assertRaises(subprocess.TimeoutExpired):self.put()
   self.assertEqual(self.used(),1)
- def test_cap_minus_one_then_cap_stops_with_no_launch(self):
-  self.write(used=pl.DAY_CAP-1)
+ def test_limit_minus_one_then_limit_stops_with_no_launch(self):
+  self.write(used=pl.DAY_LIMIT-1)
   with patch.object(sync,"ACTIVE_WRITE_RESERVATION",self.reservation()):
    self.put();self.assertEqual(len(self.launches),1)
    with self.assertRaises(sync.WriteBudgetUnavailable):self.put()
-  self.assertEqual(len(self.launches),1);self.assertEqual(self.used(),pl.DAY_CAP)
+  self.assertEqual(len(self.launches),1);self.assertEqual(self.used(),pl.DAY_LIMIT)
  def test_missing_enable_file_stops_with_no_launch(self):
   pl.disable(self.root)
   with patch.object(sync,"ACTIVE_WRITE_RESERVATION",self.reservation()):
