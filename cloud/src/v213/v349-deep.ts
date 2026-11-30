@@ -101,25 +101,27 @@ const STATUS: Record<string, string> = { PENDING: "待完成（登記不等於�
 const ACTION: Record<string, string> = { NEW: "新進", ADD: "加碼", TRIM: "減碼", EXIT: "清倉", UNCHANGED: "持平" };
 
 /** The card lines of the deep block ([] without one). */
-export function deepLines(dc: V349Deep | undefined): unknown[] {
+export function deepLines(dc: V349Deep | undefined, linkOnly = false): unknown[] {
   if (!dc) return [];
+  // linkOnly (v3.5.3 cards): a source link reads 「點開看原文」 like the event rows do, never the raw URL as text; the default keeps the v3.5.1 text byte for byte
+  const link = (label: string, p: string) => linkOnly ? uiText(`${label}｜點開看原文`, "xxs", T.muted, { action: { type: "uri", label: "SEC原文", uri: EDGAR + p } }) : secLink(label, p);
   const out: unknown[] = [...sectionHead("公司深度資料（逐項附日期與來源）")];
   if (dc.ly) out.push(labelValue("瓶頸層", `${dc.ly[1]}（${dc.ly[0]}）`));
   if (dc.ca) {
     const [kind, status, close, other, p] = dc.ca;
     out.push(labelValue("公司行動", `${KIND[kind] ?? kind}｜${STATUS[status] ?? status}｜對象 ${other}${close ? `｜預計 ${close}` : ""}`, { weight: "bold" }));
-    if (p) out.push(secLink("登記來源", p));
+    if (p) out.push(link("登記來源", p));
   }
   for (const [form, filed, p] of dc.ma ?? []) {
     out.push(labelValue("併購相關申報", `${form}｜${filed}`, { weight: "bold" }));
-    out.push(secLink("申報原文（申報不等於交易成立）", p));
+    out.push(link("申報原文（申報不等於交易成立）", p));
   }
   if (dc.op) out.push(...optionLines(dc.op));
   if (dc.on) {
     for (const [filed, sentence, amount, customer, p] of dc.on) {
       out.push(labelValue("最新訂單消息", `${filed}${amount === null ? "" : `｜US$ ${short(amount)}`}${customer === null ? "" : `｜${customerLabel(sentence, customer)} ${customer}`}`, { weight: "bold" }));
       out.push(footnote(`公司公告摘錄：${sentence}`));
-      out.push(secLink("公告原文", p));
+      out.push(link("公告原文", p));
     }
     out.push(footnote("公司公告摘錄（含未交貨訂單 / backlog 敘述），不代表財測"));
   }
@@ -131,7 +133,7 @@ export function deepLines(dc: V349Deep | undefined): unknown[] {
   }
   for (const [date, headline, p, reviewed] of dc.ev ?? []) {
     out.push(footnote(`${date}｜${headline}｜${reviewed ? "已審核" : "內容待查"}`));
-    if (p) out.push(secLink("公告原文", p));
+    if (p) out.push(link("公告原文", p));
   }
   return out;
 }

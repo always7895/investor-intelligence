@@ -9,7 +9,7 @@ import { TOKENS } from "../src/v213/design-tokens";
 import { buildCompanyCardFromViewModel, buildTop20FlexFromViewModel, parseEstimateLadders } from "../src/v213/v345-view-models";
 import { buildV342MenuMessages } from "../src/v213/v342-menu";
 import { V342_NO_FREE_FORM_REPLY } from "../src/v213/v342-sec-growth";
-import { topEvent, V352_FREE_FORM_REPLY, type UxEvent } from "../src/v213/v352-ux";
+import { pickEvents, topEvent, V352_FREE_FORM_REPLY, type UxEvent } from "../src/v213/v352-ux";
 import { resetAdmissionToReal } from "./synthetic-option-admission";
 import { fakeNow, hexOf, offPayloads } from "./v352-world";
 import { MOCK, uxWorld } from "./v352-ux-world";
@@ -712,7 +712,7 @@ describe("v3.5.3 card polish", () => {
     const w = await uxWorld();
     (w.ux.cards!.MU as any).mx.roic = [250, "2026-09-03", "2026-10-09"];
     const d = await deep(w);
-    expect(nodes(d, n => n.width === "4px" && n.height === "14px" && n.backgroundColor === T.accent).length).toBe(4);   // 基本面, 預估, 其他資料, 重要事件
+    expect(nodes(d, n => n.width === "4px" && n.height === "14px" && n.backgroundColor === T.accent).length).toBe(5);   // 報酬, 基本面, 預估, 其他資料, 重要事件: one component
     // hero of the rank-1 card (base -4.5% is a fall: green tint)
     const card = big(w);
     const hero = card.body.contents[0];
@@ -722,6 +722,7 @@ describe("v3.5.3 card polish", () => {
     // range bar = 熊→base and base→牛 as flex weights, marker between
     const rb = nodes(hero, n => n.layout === "horizontal" && n.contents?.some(MARKER))[0]!;
     expect(rb.contents.map((x: Json) => x.flex)).toEqual([275, 0, 345]);
+    expect(texts(hero).slice(-3, -1)).toEqual(["熊 -32.0%", "牛 +30.0%"]);   // G2: end labels under the track
     // revenue bars: last 12M = estimate / (1 + 12%), the estimate is the longer bar; both amounts are text
     const bars = nodes(d, n => n.layout === "horizontal" && ["近 12M", "12M 預估"].includes(texts(n)[0]!));
     expect(bars.map(b => nodes(b, PCT)[0]!.width)).toEqual(["89%", "100%"]);
@@ -743,6 +744,24 @@ describe("v3.5.3 card polish", () => {
       if (/^\d{4}-/.test(date ?? "")) expect(nodes(r.contents[0], n => n.text === date)[0]!.align).toBe("end");
     }
     expect(rows.map(r => texts(r.contents[0])[0])).toEqual(expect.arrayContaining(["ATM", "訂單"]));
+  });
+
+  it("G3/G4: two filings of one type, date and title are one event (newest accession link); a source link reads 「點開看原文」 and never shows the raw URL", async () => {
+    const w = await uxWorld();
+    const P = (n: number) => `1633978/00011931252644${n}/d1.htm`;
+    (w.ux.cards!.MU as any).dc.ma = [["425", "2026-11-10", P(2758)], ["425", "2026-11-10", P(2759)], ["425", "2026-11-09", P(2700)]];
+    const d = await deep(w);
+    const ma = evRows(d).filter(r => texts(r)[0] === "併購");
+    expect(ma.map(r => texts(r)[1])).toEqual(["2026-11-10"]);
+    expect(nodes(ma[0]!, n => n.action?.type === "uri")[0]!.action.uri).toContain("442759");
+    const ev = (date: string, text: string, url?: string): UxEvent => ({ date, tag: "併購", text, src: "s", ...(url ? { url } : {}) });
+    const got = pickEvents([ev("2026-11-10", "425 申報", P(2758)), ev("2026-11-10", "425 申報", P(2759)), ev("2026-11-10", "424 申報", P(1)), ev("2026-11-09", "425 申報", P(2700))], 5);
+    expect(got.map(e => `${e.date} ${e.text}`)).toEqual(["2026-11-10 425 申報", "2026-11-10 424 申報", "2026-11-09 425 申報"]);   // the 5 slots hold distinct events
+    expect(got[0]!.url).toContain("442759");
+    const links = nodes(d, n => n.type === "text" && String(n.text).startsWith("登記來源"));
+    expect(links.map(n => n.text)).toEqual(["登記來源｜點開看原文"]);
+    expect(links[0]!.action.type).toBe("uri");
+    expect(texts(d).some(t => t.includes("sec.gov/Archives"))).toBe(false);
   });
 
   it("U3: the list rows have a rank badge and a right-aligned 營收成長預估 (mini bars and alternating tints were cut to keep the list small)", async () => {

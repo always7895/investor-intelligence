@@ -102,7 +102,10 @@ export const eventsFromMarkers = (bd: readonly string[] | undefined, have: reado
   (bd ?? []).filter(b => BD_TAG[b] && !have.some(e => e.tag === BD_TAG[b])).map(b => ({ date: "", tag: BD_TAG[b]!, text: "有已封存的申報或揭露，詳見完整報告", src: "SEC 申報標記" }));
 /** The newest event of every type first, the types in priority order (an older ATM or M&A filing is never pushed out by newer news, and a cap keeps the important types), then the rest by date up to the cap; shown newest first. */
 export function pickEvents(events: readonly UxEvent[], max: number): UxEvent[] {
-  const byDate = [...events].sort((a, b) => b.date.localeCompare(a.date));
+  // the same type, date and title is one event (two filings of one day): keep the newest accession link, so the slots carry distinct events
+  const one = new Map<string, UxEvent>();
+  for (const e of events) { const k = `${e.tag}|${e.date}|${e.text}`, o = one.get(k); if (!o || (e.url ?? "") > (o.url ?? "")) one.set(k, e); }
+  const byDate = [...one.values()].sort((a, b) => b.date.localeCompare(a.date));
   const chosen = new Set<UxEvent>();
   for (const tag of PRIORITY) { const e = byDate.find(x => x.tag === tag); if (e && chosen.size < max) chosen.add(e); }
   for (const e of byDate) if (chosen.size < max) chosen.add(e);
@@ -201,12 +204,13 @@ export const pxShown = (px: Co["px"]): px is Px => px !== null && px.band !== nu
 const pxWhy = (px: Co["px"], deep: boolean) => px === null || px.band === null ? "無回測區間，不試算" : deep ? `回測誤差 ±${px.band}%，不試算` : "試算報酬：回測誤差過大，不試算";
 /** "熊 x% ／ 牛 y%｜歷史倍數試算，非目標價": the band under the model figure. */
 const bandLine = (px: Px, method?: boolean) => `${px.low !== null ? `熊 ${sgnAuto(px.low)} ／ 牛 ${sgnAuto(px.high!)}` : "區間未提供"}｜歷史倍數試算，非目標價${method ? `｜${px.method}` : ""}`;
-/** Range bar of a shown model return: grey track from 熊 to 牛 with a marker at the base; the three numbers stay in the text line. */
+/** Range bar of a shown model return: grey track from 熊 to 牛 with a marker at the base, the two end values in tiny grey text under it; the text line keeps all three numbers. */
 const rangeBar = (px: Px): unknown[] => px.low === null || px.high === null ? [] : [uiBox([
   uiBox([], { flex: Math.max(1, Math.round((px.base - px.low) * 10)), height: "6px", backgroundColor: T.frame, cornerRadius: "md" }),
   uiBox([], { flex: 0, width: "4px", height: "12px", backgroundColor: T.ink, cornerRadius: "xs" }),
   uiBox([], { flex: Math.max(1, Math.round((px.high - px.base) * 10)), height: "6px", backgroundColor: T.border, cornerRadius: "md" }),
-], { layout: "horizontal", alignItems: "center" })];
+], { layout: "horizontal", alignItems: "center" }),
+  uiBox([uiText(`熊 ${sgnAuto(px.low)}`, "xxs", T.subtle, { flex: 1 }), uiText(`牛 ${sgnAuto(px.high)}`, "xxs", T.subtle, { flex: 1, align: "end" })], { layout: "horizontal" })];
 /** Revenue bars: the last twelve months (the 12M estimate divided by its own growth) against the 12M estimate, widths proportional to the larger one; both amounts are text. */
 const revBars = (r: Co["rev"]): unknown[] => {
   if (!r || r.g12 === null || r.g12 <= -100) return [];
@@ -329,7 +333,7 @@ function deepBubble(c: Co): unknown {
   ], { spacing: "xs" });
   const body: unknown[] = [
     ...(c.unbound ? [uiText("缺兩期年度財報：下列欄位以「—」標示，不代表零成長。", "xxs", T.caution, { weight: "bold", wrap: true })] : []),
-    uiText("報酬", "sm", T.ink, { weight: "bold" }),
+    ...title("報酬"),
     row3([tile("6M", ret(c.q?.r6), colorOf(ret(c.q?.r6)), "xl", c.q ? undefined : "無報價"), tile("1Y", ret(c.q?.r1), colorOf(ret(c.q?.r1)), "xl", c.q ? undefined : "無報價"), tile("2Y 年化", r2, colorOf(r2), "xl", reasonOf(c.mx.r2))]),
     uiText(c.q ? `收盤 ${c.q.d}（日收盤，非即時）｜2Y 為年化報酬` : "本輪無報價來源", "xxs", T.subtle, { wrap: true }),
     ...title("基本面"),
@@ -350,7 +354,7 @@ function deepBubble(c: Co): unknown {
     ...(c.estNote ? [uiText(c.estNote, "xxs", T.subtle, { wrap: true })] : []),
     ...title("其他資料", "市值、淨負債、現金流、篩選層、期權與公司行動"),
     uiText(c.more, "xxs", T.subtle, { wrap: true }),
-    ...(c.rest ? deepLines(c.rest).slice(2) : []),
+    ...(c.rest ? deepLines(c.rest, true).slice(2) : []),
     ...title("重要事件", `最多 ${DEEP_EVENTS} 筆，每類先取最新；附日期與來源`),
     ...(c.ev.length ? c.ev.map(v => evRow(v, 36, true))
       : [uiText("近期無已確認事件（來源：SEC 申報，非即時新聞）", "xs", T.subtle, { wrap: true })]),
