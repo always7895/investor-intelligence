@@ -26,6 +26,7 @@ from serenity_build_rows_r4 import quarter_ends  # noqa: E402
 TODAY = date(2026, 11, 28)
 LAST = "2026-11-27"          # the last price date of the World bars
 FAR = "2099-12-31"           # synthetic rows: every horizon has elapsed
+OK_META = {"settle": {"complete": True}, "research_universe": None, "pit_coverage": 1.0}   # a finished collector-era run; build_receipt fails closed on anything missing
 ENDS = quarter_ends(date(2020, 12, 31), date(2026, 9, 30))
 
 
@@ -352,7 +353,7 @@ class ProxyTests(unittest.TestCase):
         for needle in ("Form 25", "8-K item 3.01", "SEC ticker file", "456 days", "1.03", "WITHOUT the proxy-admitted rows", "RESIDUAL LIMITS", "going-concern", "eligibility_admission"):
             self.assertIn(needle, note)
         self.assertEqual(rows5.load_config()["protocol"]["eligibility_proxy"]["max_float_age_days"], 456)
-        receipt = bt5.build_receipt(synthetic_rows(survivors_only=True), VerdictTests().cfg(), {}, "2099-12-31", "x", FAR)
+        receipt = bt5.build_receipt(synthetic_rows(survivors_only=True), VerdictTests().cfg(), OK_META, "2099-12-31", "x", FAR)
         self.assertTrue(any("Eligibility without a price" in s and "going-concern" in s for s in receipt["limits"]))
 
     def test_r28_p3_d_a_backtest_member_with_only_an_8k_3_01_reaches_the_evidence_check_and_is_a_member_until_that_day(self):
@@ -413,7 +414,7 @@ class ProxyTests(unittest.TestCase):
         self.assertIn(i, y)
         self.assertLess(y[i], -0.9)
         self.assertEqual(bt5.outcome_values([dict(r, tc="EXCL") for r in fail], "EXC6M", "PRIMARY", cfg_small(), LAST), {})   # a merger stays excluded
-        receipt = bt5.build_receipt(rows, cfg_small(), {}, "2026-11-28", "x", LAST)
+        receipt = bt5.build_receipt(rows, cfg_small(), OK_META, "2026-11-28", "x", LAST)
         adm = receipt["eligibility_admission"]
         self.assertGreater(adm["failures"]["proxy"], 0)
         self.assertGreater(adm["survivors"]["proxy"], 0)
@@ -515,7 +516,7 @@ class SurvivorGateTests(unittest.TestCase):
         late = bt5.run_backtest(rows, cfg, FAR, survivor_floor="2025-06-30")["rules"]["R01_REV_GROWTH_20"]
         self.assertEqual([r.split(":")[1] for r in late["reasons"]], ["EXC6M", "REV4Q"])           # the revenue test window is checked too
         self.assertEqual(bt5.run_backtest(rows, cfg, FAR)["rules"]["R01_REV_GROWTH_20"]["verdict"], "KEPT")   # no floor given: not checked (library default)
-        r = bt5.build_receipt(rows, cfg, {}, "2099-12-31", "x", FAR, "2024-06-30")
+        r = bt5.build_receipt(rows, cfg, OK_META, "2099-12-31", "x", FAR, "2024-06-30")
         self.assertEqual((r["survivor_floor_bucket"], r["verdicts"]["R01_REV_GROWTH_20"]), ("2024-06-30", "UNVALIDATED"))
 
     def test_r26b_the_real_row_builder_makes_the_r26_probe_cases_unvalidated(self):
@@ -524,14 +525,14 @@ class SurvivorGateTests(unittest.TestCase):
         cfg["protocol"]["failure_gate"] = gate
         survivors = World()
         a, _ = survivors.rows(cfg, members=[m for m in survivors.members if not m.get("bt")])                # probe A: nobody ever failed
-        got = bt5.build_receipt(a, cfg, {}, "2026-11-28", "x", LAST)
+        got = bt5.build_receipt(a, cfg, OK_META, "2026-11-28", "x", LAST)
         self.assertEqual(got["verdicts"]["R01_REV_GROWTH_20"], "UNVALIDATED")
         self.assertTrue(got["backtest"]["rules"]["R01_REV_GROWTH_20"]["reasons"][0].startswith("NO_FAILURE_ROWS"))
         unclassified = World()
         unclassified.terms = {}                                                                     # probe B: the planted failures ended but no terminal class is known
         b, counts = unclassified.rows(cfg)
         self.assertTrue(any(r["tc"] == "UNK" for r in b) and not any(r["tc"] == "FAIL" for r in b))
-        got = bt5.build_receipt(b, cfg, {}, "2026-11-28", "x", LAST)
+        got = bt5.build_receipt(b, cfg, OK_META, "2026-11-28", "x", LAST)
         self.assertEqual(got["verdicts"]["R01_REV_GROWTH_20"], "UNVALIDATED")
         self.assertGreater(got["terminal_coverage"]["EXC6M"]["unclassified_endings"], 0)
         self.assertNotIn("R01_REV_GROWTH_20", got["kept"])
@@ -557,6 +558,17 @@ class SurvivorGateTests(unittest.TestCase):
         self.assertEqual(part["extra_lines"]["CAPTURE_SCORE_TOP_QUINTILE"]["verdict"], "UNVALIDATED")
         r = bt5.build_receipt(rows, VerdictTests().cfg(), {"settle": {"complete": False}}, "2026-11-29", "x", FAR)
         self.assertEqual(r["verdicts"]["R01_REV_GROWTH_20"], "UNVALIDATED")
+
+    def test_v354_o1_missing_meta_and_thin_pit_coverage_fail_closed(self):
+        rows, cfg = synthetic_rows(survivors_only=True), VerdictTests().cfg()
+        verdict = lambda meta: bt5.build_receipt(rows, cfg, meta, "2026-11-29", "x", FAR)["backtest"]["rules"]["R01_REV_GROWTH_20"]   # noqa: E731
+        self.assertEqual(verdict(OK_META)["verdict"], "KEPT")
+        self.assertEqual(verdict({})["reasons"], ["TERMINAL_LOOKUPS_INCOMPLETE"])                       # no settle flag = incomplete
+        self.assertEqual(verdict({k: v for k, v in OK_META.items() if k != "research_universe"})["reasons"], ["RESEARCH_LOOKUPS_INCOMPLETE"])
+        self.assertEqual(verdict({**OK_META, "research_universe": {"complete": False}})["reasons"], ["RESEARCH_LOOKUPS_INCOMPLETE"])
+        self.assertEqual(verdict({k: v for k, v in OK_META.items() if k != "pit_coverage"})["reasons"], ["PIT_COVERAGE:0.0<0.99"])
+        self.assertEqual(verdict({**OK_META, "pit_coverage": 0.98})["reasons"], ["PIT_COVERAGE:0.98<0.99"])
+        self.assertEqual(verdict({**OK_META, "pit_coverage": 0.99})["verdict"], "KEPT")
 
     def test_r26_p2_a_unplaced_endings_count_against_the_floor(self):
         rows = synthetic_rows()
@@ -592,8 +604,8 @@ class PipelineTests(unittest.TestCase):
 
     def test_the_planted_failures_flip_r01_and_price_rule_r06_is_validated_on_prices(self):
         world, cfg = World(), cfg_small()
-        full = bt5.build_receipt(world.rows(cfg)[0], cfg, {}, "2026-11-28", "x", LAST)
-        survivors = bt5.build_receipt(world.rows(cfg, members=[m for m in world.members if not m.get("bt")])[0], cfg, {}, "2026-11-28", "x", LAST)
+        full = bt5.build_receipt(world.rows(cfg)[0], cfg, OK_META, "2026-11-28", "x", LAST)
+        survivors = bt5.build_receipt(world.rows(cfg, members=[m for m in world.members if not m.get("bt")])[0], cfg, OK_META, "2026-11-28", "x", LAST)
         self.assertIn("R01_REV_GROWTH_20", survivors["kept"])                                    # on the survivors only the growth rule looks valid ...
         p = lambda receipt, t: receipt["backtest"]["rules"]["R01_REV_GROWTH_20"]["outcomes"]["EXC6M"][t]["test"]["mean_spread"]  # noqa: E731
         self.assertLess(p(full, "PRIMARY"), p(full, "SENSITIVITY"))                              # the failed high-growth names pull the PRIMARY spread below the survivors-only bound (the verdict flip itself: VerdictTests)
@@ -711,7 +723,7 @@ class VerdictTests(unittest.TestCase):
         self.assertLessEqual(kept["without_proxy"]["q"], 0.10)
         none = bt5.run_backtest(proxy_dependent_rows(1, 0), self.cfg(), FAR)["rules"]["R01_REV_GROWTH_20"]["without_proxy"]
         self.assertEqual((none["rows_removed"], none["q"], none["q_with_proxy"]), (0, none["q"], none["q"]))   # no proxy rows: the same sample, the same figure
-        receipt = bt5.build_receipt(rows, self.cfg(), {}, "2099-12-31", "x", FAR)
+        receipt = bt5.build_receipt(rows, self.cfg(), OK_META, "2099-12-31", "x", FAR)
         self.assertEqual(receipt["backtest"]["rules"]["R01_REV_GROWTH_20"]["without_proxy"]["rows_removed"], 80)
 
     def test_not_enough_data_or_no_input_is_unvalidated_with_the_reason_never_kept(self):
@@ -732,15 +744,15 @@ class VerdictTests(unittest.TestCase):
             r["f"]["shares_yoy"] = 0.0 if rng.random() < 0.5 else 0.5                            # R05 PASS / FAIL independent of the outcome
         cfg = self.cfg()
         self.assertNotEqual(bt5.run_backtest(rows, cfg, FAR)["rules"]["R05_DILUTION_BELOW_5"]["verdict"], "KEPT")
-        a = bt5.build_receipt(rows, cfg, {"x": 1}, "2099-12-31", "sha", FAR)
-        b = bt5.build_receipt(list(reversed(rows)), cfg, {"x": 1}, "2099-12-31", "sha", FAR)
+        a = bt5.build_receipt(rows, cfg, {**OK_META, "x": 1}, "2099-12-31", "sha", FAR)
+        b = bt5.build_receipt(list(reversed(rows)), cfg, {**OK_META, "x": 1}, "2099-12-31", "sha", FAR)
         self.assertEqual(json.dumps({k: v for k, v in a.items() if k != "rows_sha256"}, sort_keys=True), json.dumps({k: v for k, v in b.items() if k != "rows_sha256"}, sort_keys=True))
         self.assertEqual(set(a["kept"]) | set(a["dropped"]) | set(a["unvalidated"]) | set(a["undefined"]), set(a["verdicts"]))
         self.assertEqual(a["schema"], "serenity-r5-receipt-v1")
         with tempfile.TemporaryDirectory() as tmp:
             p1, p2 = Path(tmp) / "a.json", Path(tmp) / "b.json"
             bt5.write_json(p1, a)
-            bt5.write_json(p2, bt5.build_receipt(rows, cfg, {"x": 1}, "2099-12-31", "sha", FAR))
+            bt5.write_json(p2, bt5.build_receipt(rows, cfg, {**OK_META, "x": 1}, "2099-12-31", "sha", FAR))
             self.assertEqual(p1.read_bytes(), p2.read_bytes())
 
     def test_r25_p2_02_too_few_test_quarters_is_unvalidated_even_with_a_perfect_spread(self):
@@ -798,6 +810,7 @@ class CliTests(unittest.TestCase):
             receipt = json.loads(first)
             self.assertEqual((receipt["schema"], receipt["run_on"], receipt["inputs"]["members"], receipt["inputs"]["benchmarks_present"]), ("serenity-r5-receipt-v1", "2026-11-28", 48, {"QQQ": True, "SOXX": True}))
             self.assertGreater(receipt["rows"], 400)
+            self.assertEqual(receipt["inputs"]["pit_coverage"], 1.0)                              # every member has a PIT record in this world
             self.assertEqual(receipt["survivorship"]["rows_terminal_fail"] > 0, True)
             self.assertEqual(receipt["config_sha256"], rows5.config_sha256())
             self.assertEqual(bt5.main(["--root", str(root), "--pit-dir", str(pit_dir), "--run-on", "2026-11-28", "--receipt", str(out)]), 0)
