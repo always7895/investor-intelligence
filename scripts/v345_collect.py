@@ -408,7 +408,7 @@ def stale_lines(root: Path, now: datetime) -> list[str]:
     if int(stall.get("failed_streak") or 0) >= STALL_FAILED_RUNS:
         out.append(f"STALE sec_companyfacts: failed > 0 for {stall['failed_streak']} consecutive runs")
     since = _parse_utc(stall.get("records_since"))
-    if since and (now - since).total_seconds() >= STALL_RECORDS_HOURS * 3600.0 and int(stall.get("records") or 0) + int(payload.get("quarantined") or 0) < int(payload.get("universe_count") or 0):
+    if since and (now - since).total_seconds() >= STALL_RECORDS_HOURS * 3600.0 and int(stall.get("records") or 0) + int(payload.get("quarantined_uncovered") or 0) < int(payload.get("universe_count") or 0):
         out.append(f"STALE sec_companyfacts: PIT records unchanged at {stall.get('records')} of {payload.get('universe_count')} for {STALL_RECORDS_HOURS:g} h or more")
     return out
 
@@ -960,7 +960,9 @@ def collect_sec_companyfacts(
             fail_record(fails, key, reason, retry or ok_day < first, now)
             if not fail_quarantined(fails.get(key)):
                 failed += 1
-    n_quarantined = sum(1 for v in fails.values() if fail_quarantined(v) and str(v.get("last")) > quarantine_from)
+    quar_keys = [k for k, v in fails.items() if fail_quarantined(v) and str(v.get("last")) > quarantine_from]
+    n_quarantined = len(quar_keys)
+    n_uncovered = sum(1 for k in quar_keys if int(k) not in have)   # quarantined CIKs that already have a PIT record are counted in `records`
 
     pruned = prune_companyfacts_cache(
         ciks_dir, prev_entries, now, max_bytes=cache_max_bytes, max_age_days=cache_max_age_days, keep=keep
@@ -974,6 +976,7 @@ def collect_sec_companyfacts(
         "empty": empty,
         "fails": fails,
         "ok_day": ok_day,
+        "quarantined_uncovered": n_uncovered,
         "quarantined": n_quarantined,
         "cursor": cursor,
         "max_rps": rate.max_rps,

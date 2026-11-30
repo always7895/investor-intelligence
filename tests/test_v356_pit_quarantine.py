@@ -105,6 +105,7 @@ class EndToEnd(unittest.TestCase):
             res, payload, stale = self.run_day(day)
             self.assertEqual(payload["fails"]["0000001003"]["count"], day + 1)       # once per run, even if the cursor revisits it
         self.assertEqual((res["failed"], res["quarantined"], payload["stall"]["failed_streak"], stale), (0, 1, 0, []))
+        self.assertEqual(payload["quarantined_uncovered"], 1)                            # no PIT record for it, so it is the one uncovered name
         res, payload, stale = self.run_day(4)                                            # inside the 7 days: not asked
         self.assertNotIn(1003, self.fetched)
         self.assertEqual((res["quarantined"], stale), (1, []))
@@ -125,3 +126,13 @@ class EndToEnd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StaleCoverage(unittest.TestCase):
+    def test_quarantined_with_a_record_is_not_counted_twice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stall = {"failed_streak": 0, "records": 9, "records_since": c._iso(T0 - timedelta(hours=7))}
+            for uncovered, lines in ((0, 1), (1, 0)):   # 9 records of 10: only a quarantined name WITHOUT a record explains the gap
+                c.write_stamped_cache(root, "sec_companyfacts", {"universe_count": 10, "stall": stall, "quarantined": 1, "quarantined_uncovered": uncovered}, now=T0)
+                self.assertEqual(len(c.stale_lines(root, T0)), lines)
