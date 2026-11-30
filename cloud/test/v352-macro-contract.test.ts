@@ -35,10 +35,11 @@ describe("macro blob with and without rotation_history", () => {
     expect(JSON.stringify(oldFlex(b.overview))).toBe(JSON.stringify(oldFlex(a.overview)));
     expect(JSON.stringify(oldText(b.overview))).toBe(JSON.stringify(oldText(a.overview)));
   });
-  it("flag OFF (noScore false) the Top5 overview Flex and text are byte-identical to the live Worker", () => {
+  it("the builder option noScore false still equals the live Worker (no Worker path uses it since v3.5.4: the default is noScore true)", () => {
     const overview = (oldState(fixture()) as any).overview;
-    expect(JSON.stringify(buildMacroTop5OverviewFlex(overview))).toBe(JSON.stringify(oldFlex(overview)));
-    expect(JSON.stringify(buildMacroTop5OverviewText(overview))).toBe(JSON.stringify(oldText(overview)));
+    expect(JSON.stringify(buildMacroTop5OverviewFlex(overview, false))).toBe(JSON.stringify(oldFlex(overview)));
+    expect(JSON.stringify(buildMacroTop5OverviewText(overview, false))).toBe(JSON.stringify(oldText(overview)));
+    expect(JSON.stringify(buildMacroTop5OverviewFlex(overview))).not.toContain("機會分");
     expect(JSON.stringify(buildMacroTop5OverviewFlex(overview, true))).not.toContain("機會分");
   });
   it("this Worker validates and renders the same Top5 with the key, without it and with a malformed one", () => {

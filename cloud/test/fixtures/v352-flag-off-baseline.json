@@ -1,5 +1,5 @@
 {
- "base": "v3.5.4 flag OFF: the live 3.5.3 (74f25ca) output rebaselined on purpose (T1 no model return, T2 no score, T5 the pool in the title); Macro, Options, FreeText, TextCompanyUnknown and CompanyUsage are unchanged; the line-level change list is cloud/test/v354-flag-off-change.test.ts",
+ "base": "v3.5.4 flag OFF: the live 3.5.3 (74f25ca) output rebaselined on purpose (T1 no model return, T2 no score, T5 the pool in the title); Options, FreeText, TextCompanyUnknown and CompanyUsage are unchanged; FIX 1: Macro too (no 機會分 in either flag state); the line-level change list is cloud/test/v354-flag-off-change.test.ts",
  "Top20": {
   "bytes": 133833,
   "sha256": "a6efde346fbc6b3fb1ab7c93dd62cee1eeb38216b235618d6bcd59805c281e00"
@@ -9,8 +9,8 @@
   "sha256": "88c063a77375d95ebfb705868318d8b0318585f6937bf246d60bee520071c746"
  },
  "Macro": {
-  "bytes": 69822,
-  "sha256": "dcc8da603d0eb2cf4094da4c008b341590de1f6884cd32bb2f59fa071428ea70"
+  "bytes": 64784,
+  "sha256": "74a78099b8e0c3aec3a99e55846982cc045cbcb1fed4df3a6b0708ce9741bb28"
  },
  "Options": {
   "bytes": 28281,

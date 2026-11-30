@@ -206,8 +206,9 @@ describe("bottleneck-explosion Top20 v3", () => {
     expect(s2Text).toContain("起算日 2026-06-30，至 2027-06-30");
     // V25-D2 moves score composition to the existing detail command when it does not fit the compact Top20 card.
     expect(s2Text).not.toContain("分數構成：");
-    expect(s2Text).toContain("若半年內實現訂單 → 股價預估 +50%");
-    expect(s2Text).toContain("若1年內實現訂單 → 股價預估 +38%");
+    expect(s2Text).toContain("若半年內實現訂單 → 暫停試算（模型試算未通過校準）");
+    expect(s2Text).toContain("若1年內實現訂單 → 暫停試算（模型試算未通過校準）");
+    expect(s2Text).not.toContain("股價預估");
     // V25-D4 keeps the condition and basis while the group supplies the label.
     expect(s2Text).toContain("情境");
     expect(s2Text).toContain("營收達認列額，P/S與股數不變");
@@ -491,10 +492,10 @@ describe("bottleneck-explosion Top20 v3", () => {
     expect(detail("S1")).not.toContain("揭露日");  // the as-of date is the measurement date, never called the disclosure date
     // S2: explicit 6 and 12 months covering the revenue level: two order amounts, two price changes, never the same figure.
     expect(card(parsed, "S2")).toEqual(["未來訂單預估", "半年內預計認列：US$12.0B（起算日 2026-06-30（非今日起），至 2026-12-30）",
-      "1年內預計認列：US$22.0B（起算日 2026-06-30（非今日起），至 2027-06-30）", "訂單實現後股價情境", "若半年內實現訂單 → 股價預估 +50%",
-      "若1年內實現訂單 → 股價預估 +38%", "條件情境：營收達預計認列額，P/S與股數不變；非目標價、非今日起報酬", "RPO 為剩餘履約義務，非全部訂單；預計認列非保證",
+      "1年內預計認列：US$22.0B（起算日 2026-06-30（非今日起），至 2027-06-30）", "訂單實現後股價情境", "若半年內實現訂單 → 暫停試算（模型試算未通過校準）",
+      "若1年內實現訂單 → 暫停試算（模型試算未通過校準）", "RPO 為剩餘履約義務，非全部訂單；預計認列非保證",
       "訂單資料截至 2026-06-30｜來源公布 2026-08-10"]);
-    expect(detail("S2")).toContain("條件情境：營收達預計認列額，P/S與股數不變；非目標價、非今日起報酬；未計新訂單、取消或遞延");
+    expect(detail("S2")).not.toContain("條件情境");   // v3.5.4: no price scenario, so no condition line either
     expect(card(parsed, "S3")[1]).toBe("半年內預計認列：未揭露");  // an interpolated 6 months is not shown
     expect(card(parsed, "S5").slice(1, 3)).toEqual(["半年內預計認列：未取得訂單資料", "1年內預計認列：未取得訂單資料"]);  // not acquired, never 0 or 無
     expect(card(parsed, "S7")[2]).toBe("1年內預計認列：未揭露");  // CRWV: 24 months is a labelled reference only
@@ -513,14 +514,14 @@ describe("bottleneck-explosion Top20 v3", () => {
     expect(detail("S10")).toContain("（對比 2025-06-30 的 US$1.6B）自今日起外推");
     // S11: the 6-month window ended before the report: not a future estimate; the 12-month one still stands.
     expect(card(parsed, "S11").slice(1, 6)).toEqual(["半年內預計認列：期間已結束", "1年內預計認列：US$22.0B（起算日 2026-03-11（非今日起），至 2027-03-11）",
-      "訂單實現後股價情境", "若半年內實現訂單 → 無法估價（期間已結束）", "若1年內實現訂單 → 股價預估 +38%"]);
+      "訂單實現後股價情境", "若半年內實現訂單 → 無法估價（期間已結束）", "若1年內實現訂單 → 暫停試算（模型試算未通過校準）"]);
     // S12: Sandisk's fourth quarter derived from the 10-K is named in the revenue level.
     expect(card(parsed, "S12")[2]).toBe("1年內預計認列：US$11.4B（起算日 2026-07-03（非今日起），至 2027-07-03）");
     expect(detail("S12")).toContain("同期營收水準＝2026-07-03 當季（第四季＝全年 US$20.2B − 前九個月 US$11.3B）");
     // The text form of the Top20 carries both rows of both blocks for every entry.
     const text = JSON.stringify(buildBottleneckTop20Messages(parsed, "text"));
     expect(text).toContain("半年內預計認列：未揭露");
-    expect(text).toContain("若半年內實現訂單 → 股價預估 +50%");
+    expect(text).toContain("若半年內實現訂單 → 暫停試算（模型試算未通過校準）");
     expect(text).toContain("訂單餘額外推敏感度（非訂單實現情境）");
     expect(text.match(/半年內預計認列：/g)).toHaveLength(20);
   });

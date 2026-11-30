@@ -4,6 +4,7 @@
 //   T1  the 12M model price return is gone: the row stat 「股價成長估 12M」 and its value, the row footnote tail 「｜股價成長 …」, the company card block 「股價成長預估」 (label, method, 6M/12M line, as-of line)
 //   T2  no score: 「SEC 成長分」 tile or stat and its value on the Top20 rows, the rank cards, the company card and the legacy card; the text lines' 「SEC 成長分 NN.NN｜」; 「SEC 財報（不含股價）分數」
 //       (also the rotation line of a rank card: 「評分」 and 「分數」 print as 「指標」, covered by v348-rotation.test.ts)
+//   FIX 1  the macro cards print no 機會分 / 分數 (both flag states) and the order-linked 「股價預估」 figure is withdrawn on every path (order-forecast parse; see v213-order-forecast-v3 and v213-bottleneck-v3 tests)
 //   T5  the Top20 title says the pool: 「SEC 財報成長 Top20（觀察池 N 檔）」 on the cover, the alt text, the text answer and the legacy card (N = the sealed candidate count)
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -15,7 +16,8 @@ import { buildCompanyCardFromViewModel, buildTop20FlexFromViewModel } from "../s
 import { buildV342Top20FlexMessages } from "../src/v213/v342-top20-card";
 import { buildV342Top20Messages, formatV342Company, readV342Sealed } from "../src/v213/v342-sec-growth";
 import { resetAdmissionToReal } from "./synthetic-option-admission";
-import { fakeNow, world351 } from "./v352-world";
+import { fakeNow, macroMessages, macroOverview, world351 } from "./v352-world";
+import { buildMacroIndustryCardFlex, buildMacroIndustryCardText, buildMacroTop5OverviewText } from "../src/v213/macro-industry-product";
 import { uxWorld } from "./v352-ux-world";
 
 vi.mock("../src/v213/public-options-admission", async importOriginal => {
@@ -26,7 +28,7 @@ beforeEach(() => { resetAdmissionToReal(); fakeNow(); });
 afterEach(() => { vi.useRealTimers(); });
 
 const REPO = resolve(__dirname, "../..").replace(/[\\]/g, "/");
-let dir = "", oldVm: any, oldSec: any, oldTop: any;
+let dir = "", oldVm: any, oldSec: any, oldTop: any, oldMacro: any;
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "reader-74f25ca-")).replace(/[\\]/g, "/");
   execFileSync("tar", ["-x", "-C", dir], { input: execFileSync("git", ["-C", REPO, "archive", "--format=tar", "74f25ca", "cloud/src", "config"], { maxBuffer: 1 << 28 }) });
@@ -34,6 +36,7 @@ beforeAll(async () => {
   oldVm = await import(/* @vite-ignore */ at("v345-view-models.ts"));
   oldSec = await import(/* @vite-ignore */ at("v342-sec-growth.ts"));
   oldTop = await import(/* @vite-ignore */ at("v342-top20-card.ts"));
+  oldMacro = await import(/* @vite-ignore */ at("macro-industry-product.ts"));
 }, 120_000);
 afterAll(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
 
@@ -102,6 +105,20 @@ describe("flag OFF: v3.5.4 against the live 3.5.3 (74f25ca)", () => {
     expect(top).toEqual(lines(buildV342Top20Messages(doc)));
     expect(lines(oldSec.formatV342Company(doc, "MU")).filter(s => !/^SEC 財報（不含股價）分數：/.test(s))).toEqual(lines(formatV342Company(doc, "MU")));
     expect(lines(formatV342Company(doc, "MU")).join(NL)).not.toMatch(/分數|成長分/);
+  });
+
+  it("the macro card (FIX 1): no 機會分 in either flag state; it equals the 74f25ca builder with noScore on, which the flag-ON card already was", () => {
+    const o = macroOverview();
+    const oldDefault = lines(oldMacro.buildMacroTop5OverviewFlex(o)), now = lines(macroMessages());
+    expect(oldDefault.join(NL)).toMatch(/機會分/);   // the rule removed something
+    expect(now).toEqual(lines(oldMacro.buildMacroTop5OverviewFlex(o, true)));
+    expect(lines(buildMacroTop5OverviewText(o))).toEqual(lines(oldMacro.buildMacroTop5OverviewText(o, true)));
+    expect(lines(buildMacroTop5OverviewText(o)).join(NL)).not.toMatch(/機會分|分數/);
+    const card = (o as any).industries[0];
+    expect(lines(buildMacroIndustryCardFlex(card))).toEqual(lines(oldMacro.buildMacroIndustryCardFlex(card, true)));
+    expect(lines(buildMacroIndustryCardText(card))).toEqual(lines(oldMacro.buildMacroIndustryCardText(card, true)));
+    expect(now.join(NL)).not.toMatch(/機會分|分數/);
+    // the rotation facts stay (v344-ui-restore: rank, rotation line, the figure move)
   });
 
   it("the legacy flex card: no score tile or column, the pool in the title", async () => {

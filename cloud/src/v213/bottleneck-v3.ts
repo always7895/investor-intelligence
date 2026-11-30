@@ -1702,6 +1702,7 @@ function detailBubbles(doc: BottleneckV3, entry: BottleneckEntry) {
         : horizon.scenario.reason === "SCOPE_PARTIAL" ? "範圍不符"
         : horizon.scenario.reason === "NO_REVENUE_HISTORY" ? "缺營收歷史"
         : horizon.scenario.reason === "NO_REVENUE_BASIS" ? "缺營收依據"
+        : horizon.scenario.reason === "WITHDRAWN_PX" ? "暫停試算"
         : horizon.scenario.reason === "INVALID_BASELINE" ? "基準無效" : "缺認列時程";
       return uiBox([uiText(`${label}${reason}`, "xs", T.subtle), chip("無法估價", T.soft, T.subtle)], { layout: "horizontal", spacing: "sm" });
     }), { spacing: "xs" }),

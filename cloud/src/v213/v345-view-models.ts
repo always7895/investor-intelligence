@@ -487,7 +487,7 @@ export function rotationIndustryLines(rot: V345Rotation | undefined, industries:
   if (!rot || rot.ind.length === 0) return [];
   return [`產業輪替 ${rot.q}（季度重排，名次變動需達門檻）`, ...industries.map(i => {
     const e = rot.ind.find(r => r[0].toLowerCase() === String(i.industry_id).toLowerCase());
-    return `${i.industry_name.split(" (")[0]}：${e ? `輪替榜 #${e[2]}（${MOVE_TEXT(e[3])}）${e[4]}` : "未列入輪替榜"}`;
+    return `${i.industry_name.split(" (")[0]}：${e ? `輪替榜 #${e[2]}（${MOVE_TEXT(e[3])}）${e[4]}`.replace(/評分|分數/g, "指標") : "未列入輪替榜"}`;
   })];
 }
 const QUOTE_DISCLOSURE = "價格／報酬／市值：日收盤（非即時，非官方來源）";

@@ -91,8 +91,8 @@ export function phaseKnowledgeWithheldNotice(carrier?: unknown): string | null {
   }
 }
 
-/** `noScore` (flag V352_UX, default OFF): the owner wants no score on the card; rank, names and the sort basis stay. */
-export function buildMacroOverviewBubble(overview: MacroTop5Overview, noScore = false) {
+/** `noScore` (default true since v3.5.4, both flag states): the owner wants no score on the card; rank, names and the sort basis stay. */
+export function buildMacroOverviewBubble(overview: MacroTop5Overview, noScore = true) {
   const knowledgeNotice = phaseKnowledgeWithheldNotice(overview);
   const isShortfall = overview.status === "SHORTFALL_NOT_QUALIFIED" || overview.qualified_count < 5;
   const statusBadge = isShortfall
@@ -150,7 +150,7 @@ export function buildMacroOverviewBubble(overview: MacroTop5Overview, noScore = 
   };
 }
 
-export function buildMacroIndustryCardBubble(card: MacroIndustryCard, noScore = false) {
+export function buildMacroIndustryCardBubble(card: MacroIndustryCard, noScore = true) {
   return fitted(rt => industryCardBubble(card, rt, noScore));
 }
 
@@ -254,7 +254,7 @@ function deepAnalysisBubble(analysis: MacroDeepAnalysis, rt: Rich) {
   };
 }
 
-export function buildMacroTop5OverviewFlex(overview: MacroTop5Overview, noScore = false): LineOutboundMessage[] {
+export function buildMacroTop5OverviewFlex(overview: MacroTop5Overview, noScore = true): LineOutboundMessage[] {
   const validated = validateMacroTop5Overview(overview);
   const overviewBubble = buildMacroOverviewBubble(validated, noScore);
   // Carousel handles up to 5 bubbles per container per assertLineMessages
@@ -269,7 +269,7 @@ export function buildMacroTop5OverviewFlex(overview: MacroTop5Overview, noScore 
   return messages;
 }
 
-export function buildMacroTop5OverviewText(overview: MacroTop5Overview, noScore = false): LineOutboundMessage[] {
+export function buildMacroTop5OverviewText(overview: MacroTop5Overview, noScore = true): LineOutboundMessage[] {
   const validated = validateMacroTop5Overview(overview);
   const knowledgeNotice = phaseKnowledgeWithheldNotice(validated);
   const lines = [
@@ -332,7 +332,7 @@ export function buildMacroTop5OverviewText(overview: MacroTop5Overview, noScore 
   return messages;
 }
 
-export function buildMacroIndustryCardFlex(card: MacroIndustryCard, noScore = false): LineOutboundMessage[] {
+export function buildMacroIndustryCardFlex(card: MacroIndustryCard, noScore = true): LineOutboundMessage[] {
   const validated = validateMacroIndustryCard(card);
   const bubble = buildMacroIndustryCardBubble(validated, noScore);
   const rankLabel = validated.rank !== null ? `第${validated.rank}名` : "未定排名";
@@ -348,7 +348,7 @@ export function buildMacroIndustryCardFlex(card: MacroIndustryCard, noScore = fa
   return messages;
 }
 
-export function buildMacroIndustryCardText(card: MacroIndustryCard, noScore = false): LineOutboundMessage[] {
+export function buildMacroIndustryCardText(card: MacroIndustryCard, noScore = true): LineOutboundMessage[] {
   const validated = validateMacroIndustryCard(card);
   const growth = formatGrowthRate(validated.growth);
   const rankLabel = validated.rank !== null ? `第 ${validated.rank} 名` : "未定排名";

@@ -171,8 +171,8 @@ describe("v3.5.2 T3: no raw status code on any user text path", () => {
   });
 });
 
-describe("v3.5.2 T3: V352_UX hides every score on the macro card", () => {
-  it("flag OFF keeps 機會分 everywhere; flag ON shows none (Flex, text, altText) but keeps rank, rotation line and reason figures", async () => {
+describe("v3.5.4: no score on the macro card in either flag state", () => {
+  it("flag OFF and ON both show no 機會分 (Flex, text, altText, an older stored event's points delta) and keep rank, rotation line and reason figures", async () => {
     const w = await world();
     const hist = { v: 1, since: "2026-10-01", events: [{ d: "2026-10-12", in: [["networking", "網通", "最大變動：BLS PPI 年增 +3.1%→+12.3%（機會分 +9.2）"]], out: [] }] };
     const doc = JSON.parse(macroBodyFor(GENERATED, "2026-10-18")) as Doc;
@@ -181,7 +181,8 @@ describe("v3.5.2 T3: V352_UX hides every score on the macro card", () => {
     const ask = async (cmd: string, ux: boolean) => flat(await w.sec.v342SecLineAnswer(ux ? { ...base, V352_UX: "1" } : base, w.core.parseQuery(cmd)));
     for (const cmd of ["宏觀產業分析", "宏觀產業分析 文字", "宏觀產業卡片 semiconductors", "宏觀產業卡片 semiconductors 文字"]) {
       const off = await ask(cmd, false), on = await ask(cmd, true);
-      expect(off, `OFF ${cmd}`).toContain("機會分");
+      expect(off, `OFF ${cmd}`).not.toMatch(/機會分|分數構成|條長＝/);
+      expect(off, `OFF ${cmd}`).toMatch(/第 ?1 ?名|"1"/);
       expect(on, `ON ${cmd}`).not.toMatch(/機會分|分數構成|條長＝/);
       expect(on, `ON ${cmd}`).toMatch(/第 ?1 ?名|"1"/);
       expect(on.length, cmd).toBeGreaterThan(300);
@@ -189,7 +190,9 @@ describe("v3.5.2 T3: V352_UX hides every score on the macro card", () => {
     const on = await ask("宏觀產業分析", true);
     expect(on).toContain("BLS PPI 年增 +3.1%→+12.3%");     // the figure move stays, its points do not
     expect(on).toContain("上次重算");
-    expect(await ask("宏觀產業分析", false)).toContain("（機會分 +9.2）");
+    const off = await ask("宏觀產業分析", false);
+    expect(off).toContain("BLS PPI 年增 +3.1%→+12.3%");
+    expect(off).not.toContain("機會分");
   });
 });
 

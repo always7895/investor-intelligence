@@ -153,7 +153,7 @@ describe("Macro Industry Product presentation and schemas", () => {
     assertLineMessages(flex2);
     expect(JSON.stringify(flex2)).toContain("資料暫不可用（無已驗收來源之獨立市場成長率）");
 
-    const text2 = buildMacroIndustryCardText(cardNoGrowth);
+    const text2 = buildMacroIndustryCardText(cardNoGrowth, false);   // false = the score layout, no Worker path uses it since v3.5.4
     assertLineMessages(text2);
     expect(JSON.stringify(text2)).toContain("資料暫不可用（無已驗收來源之獨立市場成長率）");
     expect(JSON.stringify(text2)).toContain("System Operationalization 量化評分，非機率");

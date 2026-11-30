@@ -230,7 +230,7 @@ export async function v342MacroLineAnswer(
   const kind = v342MacroKind(command);
   if (!kind) return null;
   const isText = env.V213_LINE_PRESENTATION === "text" || /文字\s*$/i.test(command);
-  const noScore = env.V352_UX === "1";   // owner 2026-11-30: no score on the macro card; flag OFF = the current output, byte for byte
+  const noScore = true;   // owner rule (v3.5.4): no score on the macro card in either flag state; rank, rotation lines and the figure move stay
   if (kind.kind === "delegate") {
     const normalized = /^(?:宏觀資料說明|宏观资料说明)\s*文字$/i.test(command)
       ? command.replace(/\s*文字$/i, "") : query.normalized;

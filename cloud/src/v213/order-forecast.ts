@@ -17,7 +17,7 @@ export type ForecastReason = "NOT_DISCLOSED_HORIZON" | "PERIOD_MISMATCH" | "INPU
   | "NO_REALIZATION_SCHEDULE" | "CONFLICTING_DISCLOSURES" | "EVIDENCE_LIMIT" | "UNQUANTIFIED_STOCK" | "UNRESOLVED_REVISION"
   | "NO_REVENUE_HISTORY" | "NO_REVENUE_BASIS" | "WITHDRAWN" | "FRESHNESS_UNVERIFIED" | "QUARTER_END_EXCEEDED_70D" | "SAMPLE_INSUFFICIENT";
 export interface ForecastScenario { status: "AVAILABLE" | "INSUFFICIENT_COVERAGE" | "NO_BASIS"; coverage?: number; change?: number;
-  reason?: "NO_ORDER_BASIS" | "SCOPE_PARTIAL" | "NO_MATCHING_REVENUE" | "NO_REVENUE_HISTORY" | "NO_REVENUE_BASIS" | "INVALID_BASELINE" }
+  reason?: "NO_ORDER_BASIS" | "SCOPE_PARTIAL" | "NO_MATCHING_REVENUE" | "NO_REVENUE_HISTORY" | "NO_REVENUE_BASIS" | "INVALID_BASELINE" | "WITHDRAWN_PX" }
 export interface ForecastHorizon {
   status: "AVAILABLE" | "UNAVAILABLE"; reason?: ForecastReason;
   basis?: "RECOGNITION" | "STOCK_EXTRAPOLATION" | "COMPANY_GUIDANCE" | "CONSENSUS";
@@ -255,7 +255,15 @@ function topReason(m6: any, m12: any): string | null {
 
 /** The validated forecast for `issuer`; an older sealed document without one reads as unavailable (never the old analyst
  * tiles), and a record for another issuer, with an inconsistent status or mixed evidence, as invalid. */
-export function parseOrderForecast(raw: unknown, reportDay: string, issuer: string, generatedAt?: string): OrderForecast {
+/** v3.5.4: the order-linked 12M price point figure is withdrawn on every path (the order amounts stay): every parsed horizon carries a scenario of reason WITHDRAWN_PX, so no renderer has a figure to print.
+ * shortcut: the sealed forecast keeps its scenario (the strict v1-v3 validators of the older Workers need it, so the publisher cannot null it without losing the order amount); re-enable only after a cross-sectional calibration passes. */
+const withdrawHorizon = (h: ForecastHorizon): ForecastHorizon => h.scenario.status === "AVAILABLE" ? { ...h, scenario: { status: "NO_BASIS", reason: "WITHDRAWN_PX" } } : h;   // only a figure goes: a coverage shortfall or a reason is not one
+const withdrawScenarios = (f: OrderForecast): OrderForecast => ({ ...f, m6: withdrawHorizon(f.m6), m12: withdrawHorizon(f.m12) });
+export const parseOrderForecast = (...a: Parameters<typeof parseOrderForecastRaw>) => withdrawScenarios(parseOrderForecastRaw(...a));
+export const parseOrderForecastV3 = (...a: Parameters<typeof parseOrderForecastV3Raw>) => withdrawScenarios(parseOrderForecastV3Raw(...a));
+export const parseOrderForecastV3Machine = (...a: Parameters<typeof parseOrderForecastV3MachineRaw>) => withdrawScenarios(parseOrderForecastV3MachineRaw(...a));
+/** The unwithdrawn parse: the tests of the scenario arithmetic use it; no renderer does. */
+export function parseOrderForecastRaw(raw: unknown, reportDay: string, issuer: string, generatedAt?: string): OrderForecast {
   const legacy = normalized(1, unavailable("LEGACY"), unavailable("LEGACY"));
   const invalid = normalized(1, unavailable("INVALID"), unavailable("INVALID"));
   if (!raw || typeof raw !== "object") return legacy;
@@ -2600,7 +2608,7 @@ function parseV3(value: any, reportDay: string, issuer: string, generatedAt: str
   }
 }
 
-export function parseOrderForecastV3(raw: unknown, reportDay: string, issuer: string, generatedAt?: string, outerV2?: unknown): OrderForecast {
+function parseOrderForecastV3Raw(raw: unknown, reportDay: string, issuer: string, generatedAt?: string, outerV2?: unknown): OrderForecast {
   const invalidV3 = normalized(3, unavailable("INVALID"), unavailable("INVALID"));
   if (!raw || typeof raw !== "object") return invalidV3;
   const value = raw as any;
@@ -2619,7 +2627,7 @@ function machineUnavailable(outerV2: unknown, reportDay: string, issuer: string,
     revenueDiagnostic: "MACHINE_INPUTS_UNAVAILABLE", machineAdmitted: false};
 }
 
-export function parseOrderForecastV3Machine(raw: unknown, reportDay: string, issuer: string, generatedAt?: string,
+function parseOrderForecastV3MachineRaw(raw: unknown, reportDay: string, issuer: string, generatedAt?: string,
   outerV2?: unknown, expected?: MachineBindings): OrderForecast {
   const context = validateMachineEnvelope(raw, expected, issuer, generatedAt, {
     digest: sha256Hex, receiptDigest: computeReceiptDigest,
@@ -2759,6 +2767,7 @@ function priceRow(forecast: OrderForecast, key: Key): string {
   const head = `若${LABEL[key]}內實現訂單 → `;
   if (h.status === "AVAILABLE") {
     const s = h.scenario;
+    if (s.reason === "WITHDRAWN_PX") return `${head}暫停試算（模型試算未通過校準）`;
     if (s.status === "AVAILABLE") return `${head}股價預估 ${signedPct(s.change!)}`;
     if (s.status === "INSUFFICIENT_COVERAGE") return `${head}無法估價（訂單僅覆蓋同期營收 ${coveragePct(s.coverage!)}）`;
     return `${head}無法估價（${s.reason === "NO_MATCHING_REVENUE" ? "缺同期營收" : "缺認列時程"}）`;
@@ -2912,6 +2921,7 @@ function priceRowV3(forecast: OrderForecast, key: Key): string {
   // The price scenarios of the consensus basis carry its short label (operator 2026-10-13).
   const subject = h.basis === "CONSENSUS" ? `${hLabel}達成${CONSENSUS_PRICE_LABEL}營收推估` : `${hLabel}達成營收推估`;
   const s = h.scenario;
+  if (s.reason === "WITHDRAWN_PX") return `若${subject} → 股價情境暫停試算（模型試算未通過校準）`;
   if (s.status === "AVAILABLE" && s.change !== undefined) {
     return `若${subject} → 股價情境 ${signedPct(s.change)}`;
   }

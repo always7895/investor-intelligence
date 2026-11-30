@@ -34,7 +34,7 @@ describe("card body visuals", () => {
 
   it("TOP5 overview ranks with score meters, cards disclose sample growth, confidence and catalyst horizons", () => {
     const messages = buildMacroTop5OverviewFlex({ title: "TOP5產業總覽", generated_at: "2026-09-25T12:00:00Z", horizon: "12-36M",
-      qualified_count: 5, shortfall: 0, status: "ADMITTED_TOP5", industries: [1, 2, 3, 4, 5].map(rank => card(rank)) });
+      qualified_count: 5, shortfall: 0, status: "ADMITTED_TOP5", industries: [1, 2, 3, 4, 5].map(rank => card(rank)) }, false);   // false = the score layout, which no Worker path uses since v3.5.4 (builder option kept for this component test)
     assertLineMessages(messages);
     const overview = (messages[0] as any).contents.contents[0];
     const widths = nodes(overview.body, "box").map(box => box.width).filter((w: unknown) => typeof w === "string" && /%$/.test(w as string));

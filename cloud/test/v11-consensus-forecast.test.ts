@@ -381,4 +381,4 @@ describe("analyst-consensus revenue route through the real LINE callers", () => 
 });
 
 /** sha256 of the rendering of every earlier sealed outlook by the reader at cb48779 (before the consensus route was turned on). */
-const BASELINE_RENDERING_SHA256 = "8a4ca1e8f51e2e03edbbf56f95b518aa61c4995af2f054a62d138db9eb97ab6e";
+const BASELINE_RENDERING_SHA256 = "25735e1895bb8534beb6489e02a04b7421eb2012e1fe9b3eaa5f0aac96646769";

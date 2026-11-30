@@ -73,7 +73,7 @@ def _why(before: dict[str, Any] | None, after: dict[str, Any] | None, qualified:
             return unpriced
         return "本身各項分數與上次相同，名次來自其他產業的變動"
     _, key, label, rb, ra, delta = max(moved, key=lambda m: m[0])
-    return f"最大變動：{label} {_fmt(key, rb)}→{_fmt(key, ra)}（機會分 {delta:+.1f}）"
+    return f"最大變動：{label} {_fmt(key, rb)}→{_fmt(key, ra)}"   # v3.5.4: no points delta (a score); the figure move stays. Older stored events keep theirs and the Worker strips it
 
 
 def advance(prev: dict[str, Any] | None, top5: list[dict[str, str]], industries: list[dict[str, Any]], day: str,
