@@ -67,8 +67,9 @@ def _fy(r: dict[str, Any]) -> bool:
     return 350 <= (_day(r["end"]) - _day(r["start"])).days <= 380
 
 
-def _ttm(rows: list[dict[str, Any]]) -> tuple[float, str, str] | None:
-    """(value, period end, filed) of the trailing twelve months, or None when the year-ago pieces are not all there."""
+def _ttm(rows: list[dict[str, Any]], upto: str | None = None) -> tuple[float, str, str] | None:
+    """(value, period end, filed) of the trailing twelve months (ending on or before `upto` when given), or None when the year-ago pieces are not all there."""
+    rows = [r for r in rows if upto is None or r["end"] <= upto]
     if not rows:
         return None
     last = max(rows, key=lambda r: (r["end"], (_day(r["end"]) - _day(r["start"])).days))
@@ -86,9 +87,9 @@ def _at(facts: dict[str, Any], key: str, day: str) -> float | None:
     return next((r["val"] for rows in _cands(facts, key, False) for r in rows if r["end"] == day), None)
 
 
-def _ttm_of(facts: dict[str, Any], key: str, day: str) -> tuple[float, str, str] | None:
+def _ttm_of(facts: dict[str, Any], key: str, day: str, upto: str | None = None) -> tuple[float, str, str] | None:
     """The first tag whose TTM can be built AND ends near the balance date `day`: an older tag that stopped years ago never feeds a current figure."""
-    return next((t for rows in _cands(facts, key, True) if (t := _ttm(rows)) is not None and abs((_day(t[1]) - _day(day)).days) <= TTM_ALIGN_DAYS), None)
+    return next((t for rows in _cands(facts, key, True) if (t := _ttm(rows, upto)) is not None and abs((_day(t[1]) - _day(day)).days) <= TTM_ALIGN_DAYS), None)
 
 
 def _fy_pair(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]] | None:
@@ -175,7 +176,10 @@ def compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, toda
     pair = next((p for p in pairs if (today - _day(p[0]["end"])).days <= STALE_DAYS), None)
     out["rc"] = ("REVENUE_FY_STALE" if pairs else "REVENUE_HISTORY_UNDER_2Y") if pair is None else "REVENUE_NONPOSITIVE" if pair[0]["val"] <= 0 or pair[1]["val"] <= 0 \
         else [round(((pair[0]["val"] / pair[1]["val"]) ** 0.5 - 1) * 100, 1), pair[0]["end"], str(pair[0].get("filed"))]
-    out["pc"] = "NO_PREPAYMENTS" if not prepay else "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if not _same(prepay["as_of"], ttm["rev"][1]) else [round(prepay["amount"] / rev * 100, 1), prepay["as_of"], filed]
+    # v3.5.6 K1: the revenue TTM ending at the deposit date (a fiscal-quarter offset to the balance date); a deposit older than TTM_ALIGN_DAYS before the balance date is stale
+    rev_pc = None if not prepay or (_day(day) - _day(prepay["as_of"])).days > TTM_ALIGN_DAYS else _ttm_of(facts, "rev", prepay["as_of"], prepay["as_of"])
+    out["pc"] = ("NO_PREPAYMENTS" if not prepay else "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if rev_pc is None or not _same(prepay["as_of"], rev_pc[1])
+                 else "NO_REVENUE_TTM" if rev_pc[0] <= 0 else [round(prepay["amount"] / rev_pc[0] * 100, 1), prepay["as_of"], rev_pc[2]])
     gp_k = "gp" if val("gp") is not None else "cor"   # v3.5.4: no GrossProfit tag -> revenue minus cost of revenue (same TTM and same-period rules)
     gross = val("gp") if gp_k == "gp" else None if val("cor") is None else (rev or 0) - val("cor")
     out["gm"] = ("NO_GROSS_PROFIT_TTM" if gross is None else "NO_REVENUE_TTM" if not rev or rev <= 0 else mismatch if not _same(ttm[gp_k][1], ttm["rev"][1])

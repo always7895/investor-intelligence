@@ -72,3 +72,34 @@ export const lookupMessages = (hit: LookupHit): LineOutboundMessage[] => [{ type
 export function unknownSymbolReason(typed: string): string | null {
   return /^[A-Z][A-Z0-9.-]{0,14}$/.test(typed) ? `查無「${typed}」：不在本輪 SEC 研究名單、已封存期權資料與非美股名錄（UNKNOWN_SYMBOL）；不以猜測補代碼。` : null;
 }
+
+/** v3.5.6 K3: the one fact line of a covered non-US company card. */
+export const NON_US_NOTE = "非美股：資料來源與期權涵蓋有限";
+/** v3.5.6 K2: preferred, notes, warrants and rights are not the issuer's common stock; the typed code shows the issuer card with this line. */
+export const SECONDARY_NOTE = "此代碼為優先股／票據，顯示發行公司";
+export const SECONDARY_UNSUPPORTED = "此代碼為優先股／票據／權證（非普通股），本輪查無對應發行公司普通股，不提供公司卡、價格與預測。";
+const SECONDARY_SHAPE = /^([A-Z]{1,5})-P[A-Z]?$/;
+const SECONDARY_CLASSES = new Set(["PREFERRED_STOCK", "WARRANT", "RIGHTS"])   // not UNIT: the identity class tags any name with "units" (MLP common units, trust units);
+const NOTE_TITLE = /\b(?:notes?|debentures?)\b.*\bdue\b|\bdue\s+(?:19|20)\d\d\b|\d(?:\.\d+)?%\s+(?:senior\s+|subordinated\s+)?notes?\b/i;
+/** null: an ordinary code. Else the issuer's common-stock ticker when the symbol shape names it (BAC-PL -> BAC; the US dash form only, never a dot suffix), or null issuer for a title-only match (notes). */
+export function secondaryKind(symbol: string, title?: string, secClass?: string): { issuer: string | null } | null {
+  const shaped = SECONDARY_SHAPE.exec(symbol.toUpperCase());
+  // a plain 1-5 letter ticker always keeps its normal card: the identity name regex tags a company named "Pro-Dex" as preferred
+  const titled = !/^[A-Z]{1,5}$/.test(symbol.toUpperCase()) && ((secClass !== undefined && SECONDARY_CLASSES.has(secClass)) || (title !== undefined && NOTE_TITLE.test(title)));
+  return shaped || titled ? { issuer: shaped ? shaped[1]! : null } : null;
+}
+
+/** v3.5.6: one fact line inside the first message (the top of its first bubble, or the head of a text), never a new message, so the 5-message LINE limit is untouched. */
+export function withNote(msgs: LineOutboundMessage[], line: string): LineOutboundMessage[] {
+  const [first, ...rest] = msgs;
+  if (!first) return msgs;
+  if (first.type === "text") return [{ ...first, text: `${line}
+${first.text}` }, ...rest];
+  const c = (first as { contents?: { type?: string; contents?: unknown[]; body?: { contents?: unknown[] } } }).contents;
+  const bubble = c?.type === "carousel" ? c.contents?.[0] as { body?: { contents?: unknown[] } } | undefined : c;
+  if (!bubble?.body?.contents) return msgs;
+  const note = { type: "text", text: line, size: "xs", color: "#4A5058", wrap: true };
+  const body = { ...bubble.body, contents: [note, ...bubble.body.contents] };
+  const next = c?.type === "carousel" ? { ...c, contents: [{ ...bubble, body }, ...c.contents!.slice(1)] } : { ...bubble, body };
+  return [{ ...first, contents: next } as LineOutboundMessage, ...rest];
+}

@@ -255,4 +255,25 @@ describe("IDIV2 caller: handleGlobalEquityLookup on sealed bytes", () => {
       expectNoFallback(out, feedId);
     }
   });
+
+  // v3.5.6 K2 gate: only a preferred / warrant / rights class is refused; "Common Units" (an MLP or trust, class UNIT) keeps its normal card.
+  const withRow = (name: string, cls: string) => { const sh = shardWithFeed("G", "nasdaq-listed", "https://example.invalid/x"); (sh as any).rows[0][4] = name; (sh as any).rows[0][6] = cls; return { [SYM + "G"]: sh }; };
+  it("an ET-like Common Units listing (class UNIT) gets its ordinary card, no secondary line", async () => {
+    for (const style of ["text", "flex"] as const) {
+      const out = await ask(style, "GOOD", withRow("Energy Transfer LP Common Units", "UNIT"));
+      expect(visible(out), style).toContain("Energy Transfer LP Common Units");
+      expect(visible(out), style).not.toContain("非普通股");
+    }
+  });
+  it("a plain ticker whose name the regex tags preferred (Pro-Dex) keeps its ordinary card", async () => {
+    const out = await ask("text", "GOOD", withRow("Pro-Dex Inc", "PREFERRED_STOCK"));
+    expect(out.text).toContain("Pro-Dex Inc");
+    expect(out.text).not.toContain("非普通股");
+  });
+  it("a preferred listing is refused with the not-supported line and no card", async () => {
+    const rows = withRow("Acme Corp 6.5% Series A Preferred", "PREFERRED_STOCK"); (rows[SYM + "G"] as any).rows[0][0] = "GOOD.PR";
+    const env = await environment("text", rows);
+    const out = await handleGlobalEquityLookup(env as never, parseQuery("GOOD.PR"));
+    expect(out).toContain("非普通股");
+  });
 });

@@ -24,6 +24,7 @@ import {
 import { loadIdentityCatalogForQuery } from "./identity-shards";
 import { loadDelayedQuote, loadListingPrice, observationSymbol, PRICE_SOURCE_LABEL } from "./market-observations";
 import { sourceZh } from "./source-labels";
+import { SECONDARY_UNSUPPORTED, secondaryKind } from "./v348-lookup";
 
 export type { SupportedMarket, GlobalIdentityRecord, GlobalIdentityResolution };
 
@@ -649,6 +650,8 @@ export async function handleGlobalEquityLookup(
 
   if (resolution.status === "RESOLVED") {
     const rec = resolution.record;
+    // v3.5.6 K2: a preferred / note / warrant / unit / rights listing is not the issuer's common stock: no card, no price (the v342 path shows the issuer card).
+    if (secondaryKind(rec.symbol, rec.security_name, rec.security_class)) return SECONDARY_UNSUPPORTED;
     // The latest known observation leads; unknown clocks and same-day date-only ties retain listing priority.
     // Independent providers remain cross-checks, each with its own observation and acquisition clocks.
     const { primary: quote, crossCheck } = combineQuotes(await loadListingPrice(view, rec), await loadDelayedQuote(view, observationSymbol(rec)));
