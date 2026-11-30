@@ -103,6 +103,17 @@ class Inputs(unittest.TestCase):
         self.assertIsNone(li.inventory_yoy(full, NOW.date(), "2026-06-30"))   # R47 F7: the balance date must sit at the revenue anchor it is compared with
         self.assertEqual(li.build_inputs(self.report, self.root, NOW)[US].get("inv_yoy"), None)   # the fixture facts carry no InventoryNet
 
+    def test_v354_inventory_anchor_follows_the_sealed_basis_quarter(self):   # R48 N1
+        f = facts()
+        f["facts"]["us-gaap"]["Revenues"]["units"]["USD"].pop()   # companyfacts revenue ends 2026-06-30; the sealed basis adds 2026-09-30
+        f["facts"]["us-gaap"]["InventoryNet"] = {"units": {"USD": [{"end": e, "val": v, "filed": "2026-10-20"} for e, v in (("2025-09-30", 100.0), ("2026-09-30", 160.0))]}}
+        path = offslot.companyfacts_cache_dir(self.root) / "ciks/CIK0000723125.json"
+        path.write_text(json.dumps(f), encoding="utf-8")
+        q = {**li.build_inputs(self.report, self.root, NOW)[US]["quarters"][-1], "end": "2026-09-30"}
+        basis = {US: {"revenue_quarters": [q], "operands": [[{"unit": "USD"}]], "yoy": 0.1, "yoy_prev": 0.1}}
+        self.assertAlmostEqual(li.build_inputs({**self.report, "revenue_trend_basis": basis}, self.root, NOW)[US]["inv_yoy"], 0.6)
+        self.assertNotIn("inv_yoy", li.build_inputs(self.report, self.root, NOW)[US])   # without the basis the anchor is 2026-06-30, 92 days from the balance date
+
     def test_rpo_timing_from_the_order_timing_cache_gives_order_level_1(self):
         cache = self.root / "data/cache/v21/order_timing"
         cache.mkdir(parents=True)

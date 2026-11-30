@@ -170,8 +170,6 @@ def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: d
             facts = json.loads(path.read_text(encoding="utf-8")) if path and path.is_file() else None
             if facts:
                 inp.update(_revenue(facts, str(cik), as_of))
-                if (inv := inventory_yoy(facts, as_of, (inp.get("quarters") or [{}])[-1].get("end") or (inp.get("annual") or {}).get("end"))) is not None:
-                    inp["inv_yoy"] = inv
                 st = _stock(facts, "RevenueRemainingPerformanceObligation") if inp.get("rev_ccy") == "USD" else None
                 if st:
                     s12, s6 = _timing(root, cik)
@@ -194,6 +192,8 @@ def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: d
                 r = ranks[sym]
                 inp.update(annual={"end": r["period_end"], "revenue": r["annual_revenue_usd"], "prior": r["prior_annual_revenue_usd"]}, rev_ccy="USD")
                 inp.pop("why_no_data", None)
+            if facts and (inv := inventory_yoy(facts, as_of, (inp.get("quarters") or [{}])[-1].get("end") or (inp.get("annual") or {}).get("end"))) is not None:   # R48 N1: anchored on the final revenue period, after the sealed basis and the ranked annual fallback
+                inp["inv_yoy"] = inv
             if not inp.get("quarters") and not inp.get("annual"):
                 inp["why_no_data"] = cached_reasons.get(sym) or inp.get("why_no_data") or next((v for k, v in NO_SOURCE.items() if sym.endswith(k)), "NO_PERIODIC_REVENUE_SOURCE")
             hist = cons.get(sym)

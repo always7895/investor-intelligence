@@ -460,8 +460,9 @@ const ORD_TAG = ["", "RPO", "公司指引", "同層RPO", ORDER_FLOOR_LABEL, ORDE
 /** The one compact Top20 row line: 12M revenue and order estimates with their method tags (a withheld revenue estimate reads as its reported YoY fact), then the P/S percentile fact. */
 export function top20EstimateLine(e: Top20Estimate): string {
   const part = (t: readonly [number, string, number] | null, tags: string[]) => t ? `${amt(t[2], t[1])}（${tags[t[0]]}）` : "無預估";
-  const rev = !e.rev && e.fy ? factYoyText(e.fy) : `營收 ${part(e.rev, REV_TAG)}`;
-  return [`${e.rev || e.ord || !e.fy ? "12M預估｜" : ""}${rev}`, `訂單 ${part(e.ord, ORD_TAG)}`, ...(e.pp === undefined ? [] : [ppText(e.pp)])].join("｜");
+  const fact = !e.rev && e.fy, P = "12M預估｜";   // R48 N2: the forecast prefix sits only before a forecast part, never before the reported YoY fact
+  const rev = fact ? factYoyText(e.fy!) : `${P}營收 ${part(e.rev, REV_TAG)}`;
+  return [rev, `${fact && e.ord ? P : ""}訂單 ${part(e.ord, ORD_TAG)}`, ...(e.pp === undefined ? [] : [ppText(e.pp)])].join("｜");
 }
 
 /** v3.4.8 (8a): the quote lines of a row or card; the reason (or the old NO_QUOTE line) when nothing is sealed. */
