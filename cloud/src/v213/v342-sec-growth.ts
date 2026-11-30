@@ -18,7 +18,7 @@ import {
   buildCompanyCardFromViewModel, buildTop20FlexFromViewModel,
   loadSealedCompanyViewModelFor, loadSealedTop20ViewModel,
 } from "./v345-view-models";
-import { loadSealedLookup, lookupMessages, NON_US_NOTE, SECONDARY_NOTE, SECONDARY_UNSUPPORTED, secondaryKind, unknownSymbolReason, withNote } from "./v348-lookup";
+import { loadSealedLookup, lookupMessages, NON_US_NOTE, SECONDARY_NOTE, secondaryKind, unknownSymbolReason, withNote } from "./v348-lookup";
 import { loadIdentityCatalogForQuery } from "./identity-shards";
 import { resolveGlobalIdentity } from "./global-identity";
 export { V342_HELP_TEXT, V342_RICH_MENU_ACTIONS };
@@ -302,7 +302,7 @@ async function withNonUsNote(view:PublicSnapshotView,ticker:string,now:number,ca
  const hit=await loadSealedLookup(view,ticker,now).catch(()=>null);
  return hit&&hit.row.cv&&hit.row.s===ticker?withNote(card,NON_US_NOTE):card;
 }
-/** v3.5.6 K2: a preferred / note / warrant / unit / rights code answers with the issuer's common-stock card and one line, else a not-supported reply; null for an ordinary code. */
+/** v3.5.6 K2: a preferred / note / warrant / rights code answers with the issuer's common-stock card and one line; null for an ordinary code. */
 async function v342SecondaryAnswer(view:PublicSnapshotView,ticker:string,now:number):Promise<LineOutboundMessage[]|null>{
  let title:string|undefined,cls:string|undefined;
  try{
@@ -316,7 +316,7 @@ async function v342SecondaryAnswer(view:PublicSnapshotView,ticker:string,now:num
  const hit=kind.issuer?await loadSealedCompanyViewModelFor(view,kind.issuer,now).catch(()=>null):null;
  const card=hit&&kind.issuer?buildCompanyCardFromViewModel(hit.shard,kind.issuer):null;
  if(card)return withNote(card,SECONDARY_NOTE);
- return secondaryKind("",title,cls)?[{type:"text" as const,text:SECONDARY_UNSUPPORTED}]:null;   // a hyphen shape without the issuer card falls to the unknown reason
+ return null;   // no issuer card: the original unknown-symbol reason, never a preferred line
 }
 async function v342BareTickerAnswer(env:Env,ticker:string,typed:string):Promise<LineOutboundMessage[]|null>{
  const view=await pinPublicSnapshot(env);
