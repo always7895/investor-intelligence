@@ -350,10 +350,10 @@ def decide(res: dict[str, Any], proto: dict[str, Any], coverage: dict[str, Any],
             return "UNVALIDATED", early
     if not coverage[prim]["settle_complete"]:   # terminal lookups of the universe job still pending: failures may sit unclassified
         return "UNVALIDATED", ["TERMINAL_LOOKUPS_INCOMPLETE"]
+    if not coverage[prim]["research_complete"]:   # the research stage 1 (SEC lookups of the research-only members) is unfinished or some lookup keeps failing: those members are silently absent (checked before the PIT floor: an unfinished lookup is the named cause of the coverage hole)
+        return "UNVALIDATED", ["RESEARCH_LOOKUPS_INCOMPLETE"]
     if coverage[prim]["pit_coverage"] < PIT_COVERAGE_FLOOR:   # a half-filled PIT store is a survivor-biased sample
         return "UNVALIDATED", [f"PIT_COVERAGE:{coverage[prim]['pit_coverage']}<{PIT_COVERAGE_FLOOR}"]
-    if not coverage[prim]["research_complete"]:   # the research stage 1 (SEC lookups of the research-only members) is unfinished or some lookup keeps failing: those members are silently absent
-        return "UNVALIDATED", ["RESEARCH_LOOKUPS_INCOMPLETE"]
     if not coverage[prim]["ok"]:   # PRIMARY would silently equal SENSITIVITY in some window: the survivorship guard is not measured there, so no price verdict stands
         out = []
         for phase, w in coverage[prim]["windows"].items():
