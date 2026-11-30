@@ -141,7 +141,7 @@ def _price(row: dict[str, Any] | None, fx: dict[str, Any]) -> dict[str, Any] | N
             "is_ads": bool(row.get("adr_ratio")), "fx": fx}
 
 
-def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: dict[str, Any] | None = None, fund: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
     """{symbol: estimate_ladders input} for every ticker of the sealed report universe."""
     root, as_of = Path(root), now.date()
     layers = {c["symbol"]: lay["id"] for lay in json.loads((root / "config/bottleneck-layers-v3.json").read_text(encoding="utf-8"))["layers"]
@@ -193,6 +193,12 @@ def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: d
                 r = ranks[sym]
                 inp.update(annual={"end": r["period_end"], "revenue": r["annual_revenue_usd"], "prior": r["prior_annual_revenue_usd"]}, rev_ccy="USD")
                 inp.pop("why_no_data", None)
+            if not inp.get("quarters") and not inp.get("annual") and (fund or {}).get(sym):   # v3.5.7: a non-SEC name's quarters from the S25 Yahoo fundamentals cache
+                import nonsec_fundamentals as nsf
+                qs, ccy = nsf.quarters(fund[sym]), nsf.currency(fund[sym])
+                if len(qs) >= 4 and ccy:
+                    inp.update(quarters=qs, quarters_kind="FILING", rev_ccy=ccy)
+                    inp.pop("why_no_data", None)
             if facts and (inv := inventory_yoy(facts, as_of, (inp.get("quarters") or [{}])[-1].get("end") or (inp.get("annual") or {}).get("end"))) is not None:   # R48 N1: anchored on the final revenue period, after the sealed basis and the ranked annual fallback
                 inp["inv_yoy"] = inv
             if not inp.get("quarters") and not inp.get("annual"):

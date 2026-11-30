@@ -208,7 +208,7 @@ def _compute(facts: dict[str, Any] | None, price_row: dict[str, Any] | None, tod
     return {k: out[k] for k in KEYS}
 
 
-def build(universe: list[str], index: dict[str, tuple[str, Any]], prices: dict[str, Any] | None, today: date, load=None) -> dict[str, dict[str, Any]]:
+def build(universe: list[str], index: dict[str, tuple[str, Any]], prices: dict[str, Any] | None, today: date, load=None, fund: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
     """{TICKER: compute(...)} for every symbol; `index` is ladder_inputs.facts_index (ticker -> (cik, companyfacts path)). One unreadable file loses only its own row."""
     import json
 
@@ -226,4 +226,8 @@ def build(universe: list[str], index: dict[str, tuple[str, Any]], prices: dict[s
             out[sym] = compute(facts, ((prices or {}).get("symbols") or {}).get(sym), today, prepayments(facts, "USD") if facts else None)
         except Exception:   # a defect in one name never withholds the others
             out[sym] = {k: "METRIC_ERROR" for k in KEYS}
+        if fund is not None and out[sym].get("roic") in ("NO_FACTS_FILE", "NO_US_GAAP_FACTS"):   # v3.5.7: a non-SEC name reads the S25 Yahoo fundamentals cache (yoy and nim ride as extra keys)
+            import nonsec_fundamentals as nsf
+            got = nsf.metrics(fund.get(sym), today)
+            out[sym] = {**out[sym], **{k: got[k] for k in ("roic", "nde", "fcf", "fm", "pc", "gm")}, "yoy": got["yoy"], "nim": got["nim"]}
     return out

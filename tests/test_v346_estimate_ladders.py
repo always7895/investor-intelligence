@@ -236,7 +236,8 @@ class V354Honesty(unittest.TestCase):
     def test_order_estimates_that_do_not_come_from_revenue_survive_the_hold(self):
         o = run(one(layer="memory", orders={"kind": "RPO", "scope_kind": "COMPANY", "amount": 5e9, "as_of": "2026-09-30", "share12": 0.4}))["ord"]
         self.assertEqual((o["lv"], o["m12"]), (1, 2e9))
-        self.assertIsNone(run(one(layer="memory"))["ord"]["lv"])   # L5 would be the withheld revenue: it is withheld with it
+        held = run(one(layer="memory"))["ord"]   # fix round 1 (owner: no dash): L5 runs on the held growth and says which hold
+        self.assertEqual((held["lv"], held["cap"], held["hd"]), (5, True, "MEM"))
 
     def test_the_ps_percentile_is_the_share_of_weeks_not_dearer_than_today(self):
         with mock.patch.object(el, "ps_relative", return_value=[0.5, 0.8, 1.0, 1.2]):

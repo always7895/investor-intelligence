@@ -131,8 +131,8 @@ def card_block(block: dict[str, Any]) -> dict[str, Any]:
 
 
 def _pg_ok(pg: Any) -> bool:
-    return (isinstance(pg, list) and len(pg) == 4 and pg[0] in ("A", "B") and _num(pg[1]) and -100 < pg[1] < 100_000
-            and all(x is None or (_num(x) and -100 < x < 100_000) for x in pg[2:]) and (pg[2] is None) == (pg[3] is None) and (pg[2] is None or pg[2] <= pg[1] <= pg[3]))
+    return (isinstance(pg, list) and len(pg) in (4, 5) and pg[0] in ("A", "B") and _num(pg[1]) and -100 < pg[1] < 100_000 and (len(pg) == 4 or pg[4] == "V")
+            and all(x is None or (_num(x) and -100 < x < 100_000) for x in pg[2:4]) and (pg[2] is None) == (pg[3] is None) and (pg[2] is None or pg[2] <= pg[1] <= pg[3]))
 
 
 def compact_estimate(block: dict[str, Any]) -> dict[str, Any]:
@@ -153,11 +153,11 @@ def compact_estimate(block: dict[str, Any]) -> dict[str, Any]:
             # v3.5.4 additive facts: fy = reported YoY [percent, "T" or "Q", why the estimate is withheld], pp = P/S percentile in its own 2y (0-100)
             **({"fy": [fy[0], fy[1], fy[2]]} if not rev.get("lv") and isinstance(fy, list) and len(fy) == 3 and _num(fy[0]) and abs(fy[0]) < 100_000 and fy[1] in ("T", "Q", "Y") and fy[2] in ("CAP", "INV", "MEM", "STALE") else {}),
             **({"pp": pp[0]} if isinstance(pp, list) and len(pp) == 2 and _num(pp[0]) and 0 <= pp[0] <= 100 else {}),
-            # v3.5.7 additive keys (older readers ignore them): pw = weeks behind pp, pg = [method "A"|"B", base %, low %, high %] (股價成長預估 12M), pt = [level, trend] (成長潛力 from the pool), oc = 1 when the order L5 ran on the capped growth
+            # v3.5.7 additive keys (older readers ignore them): pw = weeks behind pp, pg = [method "A"|"B", base %, low %, high %] (股價成長預估 12M), pt = [level, trend] (成長潛力 from the pool), oc = 1/2/3 when the order L5 ran on the held growth (CAP, INV, MEM)
             **({"pw": pp[1]} if isinstance(pp, list) and len(pp) == 2 and isinstance(pp[1], int) and not isinstance(pp[1], bool) and 1 <= pp[1] < 100 else {}),
-            **({"pg": [pg[0], pg[1], pg[2], pg[3]]} if _pg_ok(pg) else {}),
+            **({"pg": list(pg)} if _pg_ok(pg) else {}),
             **({"pt": [pot[0], pot[1]]} if isinstance(pot, list) and len(pot) == 2 and all(isinstance(x, str) for x in pot) else {}),
-            **({"oc": 1} if order.get("cap") is True and order.get("lv") else {}),
+            **({"oc": {"CAP": 1, "INV": 2, "MEM": 3}[order["hd"]]} if order.get("cap") is True and order.get("lv") and order.get("hd") in ("CAP", "INV", "MEM") else {}),
         }
     except (KeyError, IndexError, TypeError):
         return None   # one malformed block loses only its own row estimate, never the whole view model (R1-F13)

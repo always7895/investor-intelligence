@@ -140,9 +140,16 @@ def ladder_blocks(report,now,prices=None):
         import estimate_ladders as ladders
         import ladder_inputs
         import estimate_scorecard
-        return estimate_scorecard.attach(ladders.build_all(ladder_inputs.build_inputs(report,SCRATCH,now,prices),now.date())["blocks"],SCRATCH,now)   # v3.5.0 T16: scored past estimates ride in the block (`sc`)
+        return estimate_scorecard.attach(ladders.build_all(ladder_inputs.build_inputs(report,SCRATCH,now,prices,fundamentals_cache(now)),now.date())["blocks"],SCRATCH,now)   # v3.5.0 T16: scored past estimates ride in the block (`sc`)
     except Exception:
         return {}
+def fundamentals_cache(now):
+    """v3.5.7: {symbol: Yahoo timeseries} of the non-SEC names from the stamped `nonsec_fundamentals` cache (S25), or None when it is absent or older than 4 days. Never raises."""
+    try:
+        doc=offslot.load_fresh_cache(SCRATCH,"nonsec_fundamentals",now,max_age_hours=96.0)
+        return {str(s).upper():v for s,v in doc["payload"]["symbols"].items()} if doc else None
+    except Exception:
+        return None
 def metric_blocks(report,now,prices):
     """v3.5.1 (M1): {ticker: mx} from the companyfacts cache and the fresh T05 price row (v351_metrics, read only), or None when V351_SEAL_METRICS=0 or it fails. Never raises."""
     try:
@@ -150,7 +157,7 @@ def metric_blocks(report,now,prices):
         import ladder_inputs
         import v351_metrics
         fresh=prices if vm_builder.quote_map(prices,[],now) is not None else None   # the same age limit as the sealed quotes
-        return v351_metrics.build([str(row["ticker"]) for row in report["universe"]],ladder_inputs.facts_index(SCRATCH,now),fresh,now.date()) or None
+        return v351_metrics.build([str(row["ticker"]) for row in report["universe"]],ladder_inputs.facts_index(SCRATCH,now),fresh,now.date(),fund=fundamentals_cache(now)) or None
     except Exception:
         return None
 def nonus_lookup(report):

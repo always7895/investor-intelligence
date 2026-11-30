@@ -133,6 +133,23 @@ class PriceGrowth(unittest.TestCase):
         self.assertAlmostEqual(b["pg"][1], 100.0, delta=1.0)   # the clamp (GROWTH_CAP = +100 %), not the +150 % of the filing
         self.assertFalse([k for part in ("rev", "ord", "px") for k in b[part] if k.startswith("_")])
 
+    def test_band_falls_back_to_one_year_volatility(self):
+        closes = [[(LAST - timedelta(days=7 * (59 - k))).isoformat(), 100 * (1.03 if k % 2 else 0.97) ** 1] for k in range(60)]
+        b = run(one(price={"last": 100.0, "ccy": "USD", "closes": closes, "shares_common": 1e9}))
+        pg = b["pg"]
+        if pg[0] == "B":   # (a revenue band exists in this fixture only when the backtest has history)
+            self.assertTrue(len(pg) == 4 or pg[4] == "V")
+        vol = el._vol_1y(one(price={"closes": closes}))
+        self.assertAlmostEqual(vol, 100 * 0.0606 * 52 ** 0.5, delta=12)
+        r = el.price_estimate(one(price={"last": 100.0, "ccy": "USD", "closes": closes}), {"_f": [1.2] * 4, "_base": [1.0] * 4, "band": {"pct": None}}, {"v": None})
+        self.assertEqual((r[0], r[4]), ("B", "V"))
+        self.assertAlmostEqual(r[3] - r[1], r[1] - r[2], delta=0.2)
+        self.assertGreater(r[2], -100)
+        self.assertEqual(el.price_estimate(one(), {"_f": [1.2] * 4, "_base": [1.0] * 4, "band": {"pct": None}}, {"v": None})[2:], [None, None])   # no closes: base only
+        ok = {"rev": {"lv": None, "reason": "x"}, "ord": {"lv": None, "reason": "x"}, "px": {"v": None, "reason": "y"}}
+        self.assertEqual(vm.compact_estimate({**ok, "pg": ["B", 5.0, -10.0, 20.0, "V"]})["pg"], ["B", 5.0, -10.0, 20.0, "V"])
+        self.assertNotIn("pg", vm.compact_estimate({**ok, "pg": ["B", 5.0, -10.0, 20.0, "X"]}))
+
     def test_n3_no_revenue_base_has_no_figure(self):
         self.assertNotIn("pg", run({"symbol": "T1", "layer": "L", "rev_ccy": "USD", "why_no_data": "NO_PERIODIC_REVENUE_SOURCE"}))
 
@@ -153,8 +170,10 @@ class Orders(unittest.TestCase):
         self.assertEqual(vm.compact_estimate(b)["oc"], 1)
         self.assertNotIn("cap", run(one())["ord"])
 
-    def test_n4_a_cyclical_hold_does_not_get_an_order_estimate(self):
-        self.assertIsNone(run(one(layer="memory"))["ord"]["lv"])
+    def test_a_cyclical_hold_gets_l5_on_the_held_growth_with_its_reason(self):
+        o = run(one(layer="memory"))["ord"]
+        self.assertEqual((o["lv"], o["cap"], o["hd"]), (5, True, "MEM"))
+        self.assertEqual(vm.compact_estimate(run(one(layer="memory")))["oc"], 3)
 
 
 class PsFact(unittest.TestCase):
@@ -200,3 +219,37 @@ class StaleFact(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NonSec(unittest.TestCase):
+    FIX = ROOT / "tests/fixtures/nonsec-fundamentals-sample.json"
+
+    def series(self):
+        import json
+        return json.loads(self.FIX.read_text(encoding="utf-8"))["symbols"]["SIVE.ST"]
+
+    def test_metrics_from_the_recorded_yahoo_series(self):
+        import nonsec_fundamentals as nsf
+        got = nsf.metrics(self.series(), date(2026, 11, 30))
+        self.assertEqual(got["yoy"][:2], [50.0, "2026-09-30"])
+        self.assertEqual(got["gm"][0], round((44 + 48 + 52 + 60) / (110 + 120 + 130 + 150) * 100, 1))
+        self.assertEqual(got["nim"][0], round((-2 + 1 + 4 + 8) / 510 * 100, 1))
+        self.assertEqual(got["nde"][0], round(30 / 30, 2))
+        self.assertEqual(got["roic"][0], round((0 + 3 + 6 + 10) * 0.79 / (50 + 300 - 20) * 100, 1))
+        self.assertEqual(got["fcf"], "YAHOO_NO_ITEM")   # the fixture has no free-cash-flow item
+        self.assertEqual(got["pc"], "NON_SEC_NO_PREPAYMENT")
+        self.assertEqual(nsf.metrics(None, date(2026, 11, 30))["gm"], "NONSEC_CACHE_MISSING")
+
+    def test_build_reads_the_cache_only_for_names_without_sec_facts(self):
+        out = m.build(["SIVE.ST"], {}, None, TODAY, fund={"SIVE.ST": self.series()})["SIVE.ST"]
+        self.assertEqual(out["gm"][1], "2026-09-30")
+        self.assertEqual(out["yoy"][0], 50.0)
+        self.assertEqual(m.build(["SIVE.ST"], {}, None, TODAY)["SIVE.ST"]["roic"], "NO_FACTS_FILE")   # no cache: the old named reason
+
+    def test_quarters_feed_the_revenue_ladder_inputs(self):
+        import nonsec_fundamentals as nsf
+        qs = nsf.quarters(self.series())
+        self.assertEqual((len(qs), nsf.currency(self.series())), (5, "SEK"))
+        b = run(one(quarters=qs, rev_ccy="SEK"))
+        self.assertIn(b["rev"]["lv"], (3, None))
+        self.assertIn("pg", b)

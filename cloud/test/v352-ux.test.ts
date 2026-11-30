@@ -151,7 +151,7 @@ describe("flag ON: Top20 (phase A2: cover, five big cards, one list bubble)", ()
     for (const h of ["營收成長預估", "2Y 年化", "潛力"]) expect(texts(list.body), h).toContain(h);
     expect(texts(list.body)).not.toContain("試算 12M");
     const mtsi = texts(rows.find(r => r.action.text.endsWith("MTSI"))!);
-    expect(mtsi.filter(x => x === "—").length).toBeGreaterThanOrEqual(1);   // no quote: no 2Y figure
+    expect(mtsi.filter(x => x === "來源未提供").length).toBeGreaterThanOrEqual(1);   // fix round 1: a missing figure is a stated fact, never a dash
   });
 
   it("no score anywhere and no raw machine code; the old names are gone; the list keeps its order", async () => {
@@ -170,7 +170,7 @@ describe("flag ON: Top20 (phase A2: cover, five big cards, one list bubble)", ()
     const { top20, ux } = await uxWorld();
     const cards = bubblesOf(buildTop20FlexFromViewModel(top20, { ux })).slice(1, 6);
     const sei = texts(cards[4]!.body);
-    expect(sei).toContain("—");
+    expect(sei).not.toContain("—");
     expect(sei).toContain("股價歷史不足兩年");
     (top20.rows[0] as any).est = { ...(top20.rows[0] as any).est, rev: null };   // the sealed row carries no revenue estimate: the annual YoY, labelled
     const thin = bubblesOf(buildTop20FlexFromViewModel(top20, { ux: { news: ux.news, potential: ux.potential, oos: ux.oos } })).slice(1, 6);
@@ -219,7 +219,7 @@ describe("flag ON: company deep card", () => {
     expect(rows.length).toBe(5);   // 7 event types in the fixture, the cap is 5: the types in priority order
     expect(rows.map(r => texts(r)[0])).toEqual(expect.arrayContaining(["ATM", "利空", "訂單"]));
     expect(t.join("\n")).toContain("Serenity");
-    for (const kept of ["其他資料", "市值 US$ 172", "淨負債／EBITDA —", "自由現金流 US$ 59B", "原篩選層 memory", "瓶頸層", "公司行動", "ATM 規模", "每週期權", "財務比率：期末 2026-09-03｜申報 2026-10-09", "覆蓋 營收 40/61、訂單 22/61", "營收回測帶 ±14%"]) expect(t.join("\n"), kept).toContain(kept);
+    for (const kept of ["其他資料", "市值 US$ 172", "淨負債／EBITDA EBITDA 不為正", "自由現金流 US$ 59B", "原篩選層 memory", "瓶頸層", "公司行動", "ATM 規模", "每週期權", "財務比率：期末 2026-09-03｜申報 2026-10-09", "覆蓋 營收 40/61、訂單 22/61", "營收回測帶 ±14%"]) expect(t.join("\n"), kept).toContain(kept);
     expect(t.join("\n")).not.toMatch(/模型試算回測帶|股價 36\/61/);
     expect(t.join("\n")).not.toMatch(SCORE);
     expect(t.join("\n").match(RAW_CODE)).toBeNull();
@@ -237,7 +237,7 @@ describe("flag ON: company deep card", () => {
     const msgs = buildCompanyCardFromViewModel(shard, unbound.ticker, { ux })!;
     const t = texts(msgs);
     expect(t.some(x => x.startsWith("缺兩期年度財報"))).toBe(true);
-    expect(t).toContain("—");
+    expect(t).not.toContain("—");
     expect(t.filter(x => x.startsWith("10-K 申報"))).toHaveLength(0);
     expect([...hexes(msgs)].filter(h => !PALETTE.has(h))).toEqual([]);
     expect(contrastFailures(msgs)).toEqual([]);
@@ -399,7 +399,7 @@ describe("R39 fix round 2", () => {
     expect(t).not.toContain("本輪封存未含");
     shard.cards.NVDA = structuredClone(ux.cards!.NVDA!);
     delete (shard.cards.NVDA as any).mx.gm;
-    expect(texts(buildCompanyCardFromViewModel(shard, "NVDA", { ux })!)).toContain("本輪封存未含");   // a seal without the cell
+    expect(texts(buildCompanyCardFromViewModel(shard, "NVDA", { ux })!)).toContain("本輪封存未含此科目");   // a seal without the cell
     (shard.cards.NVDA as any).mx.gm = "NO_GROSS_PROFIT_TTM";
     expect(texts(buildCompanyCardFromViewModel(shard, "NVDA", { ux })!)).toContain("缺毛利科目");   // the sealed reason in Chinese
     // B4: without the r5 receipt there is no pill and no potential column in the list
@@ -440,7 +440,7 @@ describe("R41 H1: the deep card carries the sealed 12M estimates of its Top20 ro
     expect(withRow).toContain("US$ 6B");
     expect(withRow).toContain("12M 預估金額｜增速未提供｜趨勢");
     const without = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!);
-    expect(without.join("|")).toContain("營收成長預估|—|營收來源待補（尚無營收預估）");
+    expect(without.join("|")).toContain("營收成長預估|營收來源待補|來源：Yahoo fundamentals-timeseries 或 SEC，本輪不足 4 季");
   });
 });
 

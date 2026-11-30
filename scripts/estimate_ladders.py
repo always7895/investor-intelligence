@@ -388,7 +388,7 @@ def order_ladder(name: str, inp: Mapping[str, Any], rev: Mapping[str, Any], as_o
     if res is None:
         if rev.get("lv"):
             res = (5, rev["m12"], rev["m6"], "", rev["as_of"], "")
-        elif rev.get("_hold") == "CAP":   # v3.5.7 N4: L5 runs on the clamped growth; the part carries cap=True and the Worker words it 「推估需求量（封頂，非已簽約）」
+        elif rev.get("_hold") and rev.get("_f"):   # v3.5.7 N4 + fix round 1: L5 runs on the clamped growth of any held name (CAP, INV, MEM); the part carries cap=True and hd=the hold
             res, cap = (5, sig(sum(rev["_f"])), sig(rev["_f"][0] + rev["_f"][1]), "", rev["_asof"], ""), True
         else:
             tried.append("L5:NO_REVENUE_BASE")
@@ -396,7 +396,7 @@ def order_ladder(name: str, inp: Mapping[str, Any], rev: Mapping[str, Any], as_o
     lv, v12, v6, note, day, scope = res
     b = ({"pct": None, "n": 0, "scope": None, "h": "1Q", "why": "NO_ORDER_BACKTEST_HISTORY"} if lv < 4
          else {"pct": None, "n": 0, "scope": None, "h": "1Q", "why": "FLOOR_NOT_A_FORECAST"} if lv == 4 else rev["_band"] if cap else rev["band"])
-    return {"lv": lv, "label": ORD_LABELS[lv] + scope, "ccy": ccy, "m12": sig(v12), "m6": sig(v6), "m6_note": note or None, "as_of": day, "band": b, **({"cap": True} if cap else {})}
+    return {"lv": lv, "label": ORD_LABELS[lv] + scope, "ccy": ccy, "m12": sig(v12), "m6": sig(v6), "m6_note": note or None, "as_of": day, "band": b, **({"cap": True, "hd": rev["_hold"]} if cap else {})}
 
 
 # ------------------------------------------------------------------------------------------------ price growth
@@ -533,7 +533,18 @@ def price_estimate(inp: Mapping[str, Any], rev: Mapping[str, Any], px: Mapping[s
     pct = (rev.get("band") or rev.get("_band") or {}).get("pct")
     e = None if pct is None else pct / 100
     at = lambda m: sig((ratio * m * sr - 1) * 100)  # noqa: E731
-    return ["B", at(1.0), None if e is None else at(1 - e), None if e is None else at(1 + e)]
+    base_pct = at(1.0)
+    if e is not None:
+        return ["B", base_pct, at(1 - e), at(1 + e)]
+    vol = _vol_1y(inp)   # fix round 1: no ladder band and no revenue band -> base +- 1 sigma of the stock's own 1-year weekly volatility (percentage points), flagged "V"
+    return ["B", base_pct, None if vol is None else sig(max(-99.9, base_pct - vol)), None if vol is None else sig(base_pct + vol)] + (["V"] if vol is not None else [])
+
+
+def _vol_1y(inp: Mapping[str, Any]) -> float | None:
+    """1 sigma of the annualised 1-year realised volatility, in percent, from the sealed weekly closes (last 52 weekly log returns, >= 26 needed); None without them."""
+    closes = [c for _, c in _closes(inp)][-53:]
+    r = [math.log(b / a) for a, b in zip(closes, closes[1:])]
+    return None if len(r) < 26 else float(f"{statistics.stdev(r) * math.sqrt(52) * 100:.3g}")
 
 
 def potentials(inputs: Mapping[str, Mapping[str, Any]]) -> dict[str, list[str]]:

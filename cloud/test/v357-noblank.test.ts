@@ -82,7 +82,7 @@ describe("N2: 成長潛力 from the pool until the r5 receipt", () => {
     const { shard } = await shardOf("MU");
     shard.cards.MU = ux.cards!.MU;
     const d = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {}, row: undefined })!).join("|");
-    expect(d).toContain("成長潛力|—|無營收年增資料，無法分位");
+    expect(d).toContain("成長潛力|營收來源待補|無營收年增資料，無法排分位");
     expect(top20.rows.length).toBe(20);
   });
 });
@@ -106,7 +106,7 @@ describe("N3: 股價成長預估 12M", () => {
     (card.estimate_ladders as any).pg = ["B", 33, null, null];
     shard.cards.MU = card;
     const d = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!).join("|");
-    expect(d).toContain("股價成長預估 12M|+33.0%|B：營收增速×固定 P/S｜區間未定｜模型估、非目標價");
+    expect(d).toContain("股價成長預估 12M|+33.0%|B：營收增速×固定 P/S｜區間＝1 年波動 ±1σ（本檔無週收盤，只列基準值）｜模型估、非目標價");
   });
   it("a name without a revenue base shows 「—」 and the reason, never a blank", async () => {
     const { top20, ux } = await uxWorld();
@@ -117,12 +117,12 @@ describe("N3: 股價成長預估 12M", () => {
   it("validators: a bad pg, pt, pw or oc costs only itself", async () => {
     const { top20 } = await uxWorld();
     const sha = top20.report_sha256, base = JSON.parse(JSON.stringify(top20));
-    base.rows[0].est = { ...base.rows[0].est, pg: ["B", 5, 9, 1], pt: ["極高", "加速"], pw: 0, oc: 2, pp: 50 };
-    base.rows[1].est = { ...base.rows[1].est, pg: ["A", 5, 1, 9], pt: ["高", "單期"], pw: 40, oc: 1 };
+    base.rows[0].est = { ...base.rows[0].est, pg: ["B", 5, 9, 1], pt: ["極高", "加速"], pw: 0, oc: 4, pp: 50 };
+    base.rows[1].est = { ...base.rows[1].est, pg: ["A", 5, 1, 9], pt: ["高", "單期"], pw: 40, oc: 3 };
     const vm = parseV345Top20ViewModel(base, sha, Date.parse("2026-11-27T01:05:00Z"))!;
     expect(vm.rows[0]!.est).toMatchObject({ pp: 50 });
     for (const k of ["pg", "pt", "pw", "oc"]) expect((vm.rows[0]!.est as any)[k], k).toBeUndefined();
-    expect(vm.rows[1]!.est).toMatchObject({ pg: ["A", 5, 1, 9], pt: ["高", "單期"], pw: 40, oc: 1 });
+    expect(vm.rows[1]!.est).toMatchObject({ pg: ["A", 5, 1, 9], pt: ["高", "單期"], pw: 40, oc: 3 });
   });
   it("estimate_ladders keeps a valid pg, pot and cap and drops invalid ones", async () => {
     const { ux } = await uxWorld();
@@ -154,8 +154,8 @@ describe("N4, N5, N6, N8: order, prepayment, P/S weeks, stale fact", () => {
     none.estimate_ladders.ord = { lv: null, reason: "KR_DART_KEY_MISSING" };
     shard.cards.MU = none;
     const d = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!).join("|");
-    expect(d).toContain("訂單估|—|韓國財報來源尚未接上（同營收預估，無法推估需求量）");
-    expect(d).toContain("營收成長預估|—|韓國財報來源尚未接上（尚無營收預估）");
+    expect(d).toContain("訂單估|韓國財報來源待接入|同營收預估：無營收基礎，無法推估需求量");
+    expect(d).toContain("營收成長預估|韓國財報來源待接入|來源：Yahoo fundamentals-timeseries 或 SEC，本輪不足 4 季");
     expect(d).not.toContain("無預估");
   });
   it("a prepayment tag the filer stopped reporting is dated; no reason says 期間不同", async () => {
@@ -206,6 +206,42 @@ describe("N9: an undated marker sits on one row", () => {
     expect(marker.contents[0].layout).toBe("horizontal");
     expect(texts(marker.contents[0])).toEqual(["13F", "有已封存的申報或揭露，詳見完整報告"]);
     expect(marker.contents.length).toBe(2);
+  });
+});
+
+describe("fix round 1: no non-number", () => {
+  it("a non-SEC card reads the Yahoo fundamentals cells and says so; prepayments are a stated fact", async () => {
+    const { ux, shardOf } = await uxWorld();
+    const { shard } = await shardOf("MU");
+    const card = structuredClone(ux.cards!.MU!) as any;
+    card.state = "NOT_SEC_BOUND";
+    const D = ["2026-09-30", "2026-09-30"];
+    Object.assign(card.mx, { yoy: [50, ...D], nim: [1.6, ...D], gm: [41.2, ...D], roic: [3.1, ...D], fm: "YAHOO_NO_ITEM", fcf: "YAHOO_NO_ITEM", nde: [1, ...D], pc: "NON_SEC_NO_PREPAYMENT" });
+    delete card.q; card.nq = "OUTLIER_MOVE_GT_60PCT_NO_SPLIT";
+    shard.cards.MU = card;
+    const t = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!);
+    const j = t.join("|");
+    expect(j).toContain("營收 YoY|+50.0%");
+    expect(j).toContain("淨利率|1.6%");
+    expect(j).toContain("非 SEC 申報者：基本面來自 Yahoo fundamentals-timeseries");
+    expect(j).toContain("預收款覆蓋|非 SEC 申報者無此科目");
+    expect(j).toContain("FCF 率|Yahoo 無此科目");
+    expect(j).toContain("價格查核隔離（單日漲跌逾 60% 且無拆股紀錄）");
+    expect(j).not.toContain("缺兩期年度財報");
+    for (const bad of ["—", "無報價", "尚未", "無預估", "未定"]) expect(j, bad).not.toContain(bad);
+  });
+  it("a held name's order estimate names its hold; the volatility band says so", async () => {
+    const { ux, shardOf } = await uxWorld();
+    const { shard } = await shardOf("MU");
+    for (const [hd, note] of [["INV", "庫存增速高於營收"], ["MEM", "週期性記憶體"]] as const) {
+      const card = structuredClone(ux.cards!.MU!) as any;
+      card.estimate_ladders.ord = { ...card.estimate_ladders.ord, lv: 5, label: "營收推估需求量(非已簽約訂單)", cap: true, hd };
+      card.estimate_ladders.pg = ["B", 20, 0, 40, "V"];
+      shard.cards.MU = card;
+      const j = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!).join("|");
+      expect(j).toContain(note);
+      expect(j).toContain("區間＝1 年波動 ±1σ +0.0% ~ +40.0%");
+    }
   });
 });
 
