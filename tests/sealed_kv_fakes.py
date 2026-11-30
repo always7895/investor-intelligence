@@ -102,6 +102,12 @@ class KvTestCase(unittest.TestCase):
             patcher = mock.patch.object(subprocess, name, replacement)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # v3.4.2+: an unsigned normal-mode PUT needs ACTIVE_PUT_GATE; these G2-era suites test quota/readback, not the gate (tests/test_v342_put_ledger.py does).
+        import sync_sealed_snapshot_kv as sync
+        gate = mock.Mock(permit=lambda: True, now=lambda: sync.datetime.now(sync.timezone.utc))
+        patcher = mock.patch.object(sync, "ACTIVE_PUT_GATE", gate)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.assertEqual(GUARD_HITS, [], "a real subprocess was attempted")

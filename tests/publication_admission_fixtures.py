@@ -132,7 +132,9 @@ class AdmissionCase(KvTestCase):
                 "approved_r" if purpose == "ROLLOUT" else "approved_b": 1000,
                 "account_allowance": 1000, "partition_allowance": {"ranking": 400, "market": 600},
                 "objects_sha256": sha((directory / "objects.json").read_bytes()),
-                "pointer_sha256": sha((directory / "pointer.raw.json").read_bytes())}
+                "pointer_sha256": sha((directory / "pointer.raw.json").read_bytes()),
+                # v3.4.5+: an approved PUT needs the signed account counter.
+                "put_cap": {"schema": "G2_DAILY_PUT_CAP_V1", "utc_day": NOW.date().isoformat(), "baseline_u": 0, "ceiling": 950}}
 
     def verified_launch(self, ledger_dir):
         return VerifiedLaunch(SCHEDULE_NAME, self.schedule_trigger, self.schedule_launch,

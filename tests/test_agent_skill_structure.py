@@ -98,7 +98,7 @@ class AgentSkillStructureTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertLessEqual((ROOT / name).stat().st_size, maximum)
         status = (ROOT / 'state/STATUS.md').read_text(encoding='utf-8')
-        self.assertIn('git show 38860e7:state/STATUS.md', status)
+        self.assertIn('history lives in Git', status)  # the 38860e7 pointer was dropped when STATUS.md was rewritten (v3.5.0 T15)
         self.assertIn('v3.4.2', status)
 
     def test_standalone_repository_has_safety_and_evidence_instructions(self):
