@@ -85,7 +85,7 @@ describe("flag ON: Top20 (phase A2: cover, five big cards, one list bubble)", ()
     expect(bubbles.length).toBe(7);
     for (const m of msgs) expect(bytes(m)).toBeLessThanOrEqual(46_000 + LINE_CAROUSEL_FRAME_BYTES);
     for (const b of bubbles.slice(0, 6)) expect(bytes(b)).toBeLessThanOrEqual(7_000);   // v3.5.3 visual layer: hero tint, bars, event chip
-    expect(bytes(bubbles[6])).toBeLessThanOrEqual(26_000);   // the list of 15 rows with rank badge and mini bars
+    expect(bytes(bubbles[6])).toBeLessThanOrEqual(20_000);   // the list of 15 rows with rank badge
     expect(JSON.stringify(msgs)).not.toBe(JSON.stringify(buildTop20FlexFromViewModel(top20)));
   });
 
@@ -475,6 +475,38 @@ describe("phase B: real data behind the flag", () => {
     expect(texts(same[0]!).join("|")).toContain("+20.0%");   // the deep card shows the same growth through the same row
   });
 
+  it("v3.5.3 F1: the sealed row carries the band (pb, ph); the Top20 card and the list row apply the same rule on the Worker path; an older seal or a bad pair has no band and withholds", async () => {
+    const { parseV345Top20ViewModel, sha256Hex } = await import("../src/v213/v345-view-models");
+    const { pinPublicSnapshot } = await import("../src/v213/public-snapshot");
+    const { sealedEnvWithViewModels } = await import("./v345-vm-fixture");
+    const { world351 } = await import("./v352-world");
+    const base = (await world351()).top20;
+    const est: Record<string, unknown> = {};
+    base.rows.forEach((r, i) => {
+      est[r.ticker] = { rev: [3, "USD", 1.2e9], ord: null, px: ["QUOTED", 10], rg: 20, ...(i === 0 ? { pb: 60, ph: [-20, 40] } : i === 1 ? { pb: 101, ph: [-20, 40] } : i === 2 ? { pb: 60, ph: [20, 40] } : i === 5 ? { pb: 100, ph: [-20, 40] } : i === 6 ? { pb: 100.5, ph: [-20, 40] } : {}) };
+    });
+    const env = await sealedEnvWithViewModels({ extra: { est, split: true } as any });
+    const top = (await (await import("../src/v213/v342-sec-growth")).v342SecLineAnswer({ ...env, V352_UX: "1" } as any, { normalized: "Top20", raw: "Top20" } as any)) as any[];
+    const b = nodes(top, n => n.type === "bubble");
+    const t1 = texts(b[1]!.body);
+    expect(t1).toContain("模型試算報酬（12M）");
+    expect(t1).toContain("熊 -20.0% ／ 牛 +40.0%｜歷史倍數試算，非目標價");
+    expect(nodes(b[1]!.body, n => n.width === "4px" && n.height === "12px").length).toBe(1);
+    expect(texts(b[2]!.body)).toContain("試算報酬：回測誤差過大，不試算");   // 101 points
+    expect(texts(b[3]!.body)).toContain("無回測區間，不試算");   // a pair that does not bracket the base is dropped whole
+    expect(texts(b[4]!.body)).toContain("無回測區間，不試算");   // an older seal: no band, withheld
+    const rows = nodes(b[6]!.body, n => n.type === "box" && n.action?.type === "message");
+    expect(texts(rows[0]!)).toContain("+10.0%");   // rank 6, band 100: shown (px base 10)
+    expect(texts(rows[1]!)).toContain("不試算");
+    const view = (await pinPublicSnapshot(env)) as any;
+    const raw = JSON.parse(await view.text(["v213:vm:top20:v1"]));
+    const vm = parseV345Top20ViewModel(raw, await sha256Hex(await view.text(["v213:top20-report:latest"])), Date.parse("2026-11-27T01:05:00Z"))!;
+    expect(vm.rows[0]!.est).toMatchObject({ pb: 60, ph: [-20, 40], rev: [3, "USD", 1.2e9], px: ["QUOTED", 10] });
+    expect(vm.rows[2]!.est!.pb).toBeUndefined();
+    expect(vm.rows[2]!.est!.ph).toBeUndefined();
+    expect(vm.rows[2]!.est!.px).toEqual(["QUOTED", 10]);   // only the band goes, never the estimate
+  });
+
   it("B3: sealed 8-K items, radar heat and SEC events become tagged events with a date, a source and a link; unknown items and bad rows are dropped", async () => {
     const { cleanDeep } = await import("../src/v213/v349-deep");
     const holder: any = { dc: { k8: [["2026-11-20", "4.02", PATH], ["2026-11-18", "2.02", PATH]], hm: ["2026-11-26", 6, 3, 0] } };
@@ -713,14 +745,13 @@ describe("v3.5.3 card polish", () => {
     expect(rows.map(r => texts(r.contents[0])[0])).toEqual(expect.arrayContaining(["ATM", "訂單"]));
   });
 
-  it("U3: the list rows have a rank badge, alternating tint and a right-aligned 營收成長預估 with a mini bar", async () => {
+  it("U3: the list rows have a rank badge and a right-aligned 營收成長預估 (mini bars and alternating tints were cut to keep the list small)", async () => {
     const w = await uxWorld();
     const rows = nodes(big(w, 6).body, n => n.type === "box" && n.action?.type === "message");
-    expect(rows.map(r => r.backgroundColor)).toEqual(rows.map((_, i) => i % 2 ? T.quietTint : undefined));
     for (const r of rows) {
       expect(nodes(r, n => n.width === "22px" && n.cornerRadius === "xxl").length).toBe(1);
       expect(nodes(r, n => n.type === "text" && /^[+-]\d/.test(n.text) && n.align === "end").length).toBeGreaterThan(0);
-      expect(nodes(r, PCT).length).toBe(1);
+      expect(nodes(r, PCT).length).toBe(0);
     }
     expect(JSON.stringify(buildTop20FlexFromViewModel(w.top20, { ux: w.ux }))).not.toMatch(SCORE);
   });
@@ -736,6 +767,7 @@ describe("v3.5.3 card polish", () => {
     expect(top(msgs).length).toBeLessThanOrEqual(12);
     for (const m of msgs) expect(bytes(m)).toBeLessThan(50_000);
     for (const b of top(msgs)) expect(bytes(b)).toBeLessThan(30_000);
+    expect(bytes(top(msgs).at(-1))).toBeLessThanOrEqual(20_000);   // the list bubble, worst case (F3)
     const { shard } = await w.shardOf("MU"); shard.cards.MU = heavy.cards!.MU;
     const co = buildCompanyCardFromViewModel(shard, "MU", { ux: heavy })!;
     assertLineMessages(co);

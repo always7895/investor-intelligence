@@ -43,6 +43,17 @@ class RowEstimateGrowth(unittest.TestCase):
         self.assertIsNone(vm.compact_estimate({**block, "rev": {"lv": None, "g12": 5}})["rev"])
         self.assertNotIn("rg", vm.compact_estimate({**block, "rev": {"lv": None, "g12": 5}}))   # no estimate, no growth
 
+    def test_the_price_band_is_two_additive_keys_read_from_the_same_block_as_the_card(self):
+        px = {"v": "QUOTED", "h12": [-32, 18, 248.5], "band": {"pct": 60, "n": 10, "scope": "pool", "h": "12M"}}
+        block = {"rev": {"lv": 3, "ccy": "USD", "m12": 1.2e9, "g12": 12.3}, "ord": {}, "px": px}
+        got = vm.compact_estimate(block)
+        self.assertEqual((got["pb"], got["ph"], got["rev"], got["px"]), (px["band"]["pct"], [px["h12"][0], px["h12"][2]], [3, "USD", 1.2e9], ["QUOTED", 18]))   # rev and px keep their old shapes
+        for bad in (None, float("nan"), True, "9", -1, 1e9):   # no usable band: no pb and no ph (the Worker then withholds the model return)
+            got = vm.compact_estimate({**block, "px": {**px, "band": {**px["band"], "pct": bad}}})
+            self.assertNotIn("pb", got, bad); self.assertNotIn("ph", got, bad)
+        self.assertNotIn("pb", vm.compact_estimate({**block, "px": {"v": None}}))
+        self.assertNotIn("pb", vm.compact_estimate({**block, "px": {**px, "band": None}}))
+
 
 class GrossMargin(unittest.TestCase):
     GP = "GrossProfit"

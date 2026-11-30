@@ -137,7 +137,7 @@ function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel 
   const rp = lad?.rev.lv != null ? lad.rev : null, op = lad?.ord.lv != null ? lad.ord : null;
   const method = (v: string | null | undefined) => v === "QUOTED" ? "P/S 中位法" : "固定倍數法";
   const px = lad?.px.v ? { base: lad.px.h12![1], low: lad.px.h12![0], high: lad.px.h12![2], method: method(lad.px.v), band: lad.px.band?.pct ?? null }
-    : est?.px ? { base: est.px[1], low: null, high: null, method: method(est.px[0]), band: null } : null;   // a Top20 row carries no backtest band: only the joined company card does
+    : est?.px ? { base: est.px[1], low: est.ph?.[0] ?? null, high: est.ph?.[1] ?? null, method: method(est.px[0]), band: est.pb ?? null } : null;   // the sealed row carries the same band as the card (v3.5.3); an older seal has none
   const rev = rp ? { amt: amt(rp.m12!, rp.ccy!), g12: rp.g12 ?? null, method: rp.label ?? REV_NOTE[rp.lv!] ?? "", m12: rp.m12!, ccy: rp.ccy! }
     : est?.rev ? { amt: amt(est.rev[2], est.rev[1]), g12: est.rg ?? null, method: REV_NOTE[est.rev[0]] ?? "", m12: est.rev[2], ccy: est.rev[1] } : null;   // the row carries the ladder's own g12: the same figure as the company card
   const ord = op ? { amt: amt(op.m12!, op.ccy!), note: ORD_NOTE[op.lv!] ?? "" } : est?.ord ? { amt: amt(est.ord[2], est.ord[1]), note: ORD_NOTE[est.ord[0]] ?? "" } : null;
@@ -253,25 +253,24 @@ function topBubble(c: Co): unknown {
   };
 }
 
-/** Ranks 6-20 in ONE bubble, one compact row each: rank badge, ticker over short name, 營收成長預估 with a mini bar, 模型試算報酬 12M (only when some row shows one), 2Y 年化, potential pill; rows alternate a quiet tint.
+/** Ranks 6-20 in ONE bubble, one compact row each: rank badge, ticker over short name, right-aligned 營收成長預估, 模型試算報酬 12M (only when some row shows one), 2Y 年化, potential pill.
  * Tapping a row opens that company's deep card. Raw nodes keep it small. */
 function listBubble(cos: Co[], first: number): unknown {
   const hasPot = cos.some(c => c.potential);   // without the r5 receipt the column is not drawn at all
   const hasPx = cos.some(c => pxShown(c.px));   // U1: when every row withholds the model return, the column is not drawn either
   const val = (v: string | null, flex?: number) => ({ type: "text", text: v ?? DASH, size: "xs", weight: "bold", color: v === null ? T.subtle : signColor(v), align: "end", ...(flex ? { flex } : {}) });
-  const cell = (flex: number, contents: unknown[]) => ({ type: "box", layout: "vertical", flex, spacing: "xs", contents });
   const head = (t: string, extra: Record<string, unknown> = {}) => ({ type: "text", text: t, size: "xxs", color: T.subtle, wrap: true, ...extra });
   const SLOT = "58px";
   const pill = (p: UxPotential | undefined) => p
     ? { type: "box", layout: "vertical", width: SLOT, flex: 0, backgroundColor: TREND_FILL[p.trend], cornerRadius: "xxl", paddingAll: "xs", contents: [{ type: "text", text: potentialText(p), size: "xxs", weight: "bold", color: T.onInk, align: "center" }] }
     : { type: "box", layout: "vertical", width: SLOT, flex: 0, contents: [] };
-  const grow = (c: Co) => { const g = c.rev?.g12; return g === null || g === undefined ? val(null, 2) : cell(2, [val(sgnAuto(g)), bar(Math.min(Math.abs(g), 100) / 100, signColor(sgn(g)), "4px")]); };
+  const grow = (c: Co) => val(c.rev?.g12 == null ? null : sgnAuto(c.rev.g12), 2);   // F3: the list is the biggest bubble, so its decoration (mini bars, alternating tints) was cut before any information
   return {
     type: "bubble", size: "mega",
     header: uiBox([uiBox([chip(`#${first}–${first + cos.length - 1}`), uiText("其餘名單", "xs", T.headerMuted, { gravity: "center", flex: 1 })], { layout: "horizontal", spacing: "md" })], { ...headerStyle, paddingAll: "lg" }),
     body: uiBox([
       { type: "box", layout: "horizontal", spacing: "sm", contents: [{ type: "box", layout: "vertical", width: "22px", flex: 0, contents: [] }, head("公司", { flex: 3 }), head("營收成長預估", { flex: 2, align: "end" }), ...(hasPx ? [head("試算 12M", { flex: 2, align: "end" })] : []), head("2Y 年化", { flex: 2, align: "end" }), ...(hasPot ? [head("潛力", { width: SLOT, flex: 0, align: "center" })] : [])] },
-      ...cos.map((c, i) => ({ type: "box", layout: "horizontal", spacing: "sm", alignItems: "center", paddingAll: "xs", cornerRadius: "sm", ...(i % 2 ? { backgroundColor: T.quietTint } : {}), action: { type: "message", label: "完整報告", text: `Top20 公司 ${c.ticker}` }, contents: [
+      ...cos.map(c => ({ type: "box", layout: "horizontal", spacing: "sm", alignItems: "center", paddingAll: "xs", action: { type: "message", label: "完整報告", text: `Top20 公司 ${c.ticker}` }, contents: [
         { type: "box", layout: "vertical", width: "22px", height: "22px", flex: 0, justifyContent: "center", backgroundColor: T.accentTint, cornerRadius: "xxl", contents: [{ type: "text", text: String(c.rank), size: "xxs", weight: "bold", color: T.accent, align: "center" }] },
         { type: "text", size: "xs", color: T.ink, flex: 3, wrap: true, contents: [{ type: "span", text: `${c.ticker}
 `, weight: "bold" }, { type: "span", text: clampText(c.zh ?? DASH, 6), size: "xxs", color: T.subtle }] },

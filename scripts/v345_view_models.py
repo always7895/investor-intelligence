@@ -88,16 +88,23 @@ def _clean_zh(entry: Any) -> list[str] | None:
     return None
 
 
+def _num(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
+
+
 def compact_estimate(block: dict[str, Any]) -> dict[str, Any]:
     """The one-line Top20 form of an estimate_ladders block: [level, ccy, 12M] for revenue and orders, [variant, base 12M %] for price (None = no estimate).
     Plus `rg` = the revenue ladder's own g12, as the ladder has it (the Worker formats it for the Top20 card and the company card alike). It is a separate key on purpose:
-    the v3.5.1 reader validates the shape of `rev` and drops the whole row estimate when it is not exactly three elements, but it ignores a key it does not know."""
+    the v3.5.1 reader validates the shape of `rev` and drops the whole row estimate when it is not exactly three elements, but it ignores a key it does not know.
+    v3.5.3: `pb` = the price ladder's backtest band half-width in points and `ph` = [bear, bull] 12M return, both read from the same block the company card shows (no second computation);
+    absent when the band is not a number. Also additive keys, so the v3.5.1 and v3.5.2 readers ignore them."""
     rev, order, px = block.get("rev") or {}, block.get("ord") or {}, block.get("px") or {}
     try:
         return {
             "rev": [rev["lv"], rev["ccy"], rev["m12"]] if rev.get("lv") else None,
             "ord": [order["lv"], order["ccy"], order["m12"]] if order.get("lv") else None,
             "px": [px["v"], px["h12"][1]] if px.get("v") else None,
+            **({"pb": px["band"]["pct"], "ph": [px["h12"][0], px["h12"][2]]} if px.get("v") and _num((px.get("band") or {}).get("pct")) and 0 <= px["band"]["pct"] < 100_000 and _num(px["h12"][0]) and _num(px["h12"][2]) else {}),
             **({"rg": rev["g12"]} if rev.get("lv") and isinstance(rev.get("g12"), (int, float)) and not isinstance(rev.get("g12"), bool) and abs(rev["g12"]) < 100_000 else {}),
         }
     except (KeyError, IndexError, TypeError):

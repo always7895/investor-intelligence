@@ -86,6 +86,8 @@ export interface Top20Estimate {
   /** v3.5.2: the revenue ladder's own g12 (percent), the figure the company card shows. A key of its own, NOT a fourth element of `rev`: the v3.5.1 reader drops a row estimate whose `rev`
    * is not exactly three elements, but ignores a key it does not know (tests/v352-old-worker-contract). Absent on an older seal. */
   rg?: number;
+  /** v3.5.3: the price ladder's backtest band half-width (points) and its [bear, bull] 12M return, the same values the company card shows. Additive keys (old readers ignore them); absent on an older seal = no band = the model return is withheld. */
+  pb?: number; ph?: [number, number];
 }
 
 /** v3.5.2 (B4): the r5 receipt's Top20 display block: the rule set's out-of-sample annualised return [pct, periods] and the potential [level, trend] per name. Absent until the receipt exists. */
@@ -276,6 +278,10 @@ export function parseV345Top20ViewModel(
     // an invalid estimate is dropped, never fatal: the sealed SEC row stays readable
     if (row.est !== undefined && !validTop20Est(row.est)) delete row.est;
     else if (isObj(row.est) && row.est.rg !== undefined && !(isFiniteNum(row.est.rg) && Math.abs(row.est.rg) < 100_000)) delete row.est.rg;   // a bad growth costs only itself
+    if (isObj(row.est) && (row.est.pb !== undefined || row.est.ph !== undefined)) {   // the band travels as a pair: a bad half drops both, never the row
+      const e = row.est, px = row.est.px as [string, number] | null | undefined, ok = isFiniteNum(e.pb) && e.pb >= 0 && e.pb < 100_000 && Array.isArray(e.ph) && e.ph.length === 2 && e.ph.every(x => isFiniteNum(x) && x > -100 && x < 100_000) && !!px && e.ph[0] <= px[1] && px[1] <= e.ph[1];
+      if (!ok) { delete e.pb; delete e.ph; }
+    }
     cleanQuote(row);
     cleanBadges(row);
     cleanRowMx(row);

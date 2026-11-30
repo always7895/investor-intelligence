@@ -19,26 +19,29 @@ vi.mock("../src/v213/public-options-admission", async importOriginal => {
 
 const PATH = "1633978/000119312526442758/d163169dex991.htm";
 const REPO = resolve(__dirname, "../..").replace(/\\/g, "/");
-let dir = "";
-let old: any;
+let dir = "", dir2 = "";
+let old: any, old2: any;   // old = the 3.5.1 reader (3a6ded9), old2 = the live 3.5.2 reader (14bfc4d)
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "reader-3a6ded9-")).replace(/\\/g, "/");
   const tar = execFileSync("git", ["-C", REPO, "archive", "--format=tar", "3a6ded9", "cloud/src", "config"], { maxBuffer: 1 << 28 });
   execFileSync("tar", ["-x", "-C", dir], { input: tar });
   old = await import(/* @vite-ignore */ pathToFileURL(join(dir, "cloud/src/v213/v345-view-models.ts")).href);
+  dir2 = mkdtempSync(join(tmpdir(), "reader-14bfc4d-")).replace(/\\/g, "/");
+  execFileSync("tar", ["-x", "-C", dir2], { input: execFileSync("git", ["-C", REPO, "archive", "--format=tar", "14bfc4d", "cloud/src", "config"], { maxBuffer: 1 << 28 }) });
+  old2 = await import(/* @vite-ignore */ pathToFileURL(join(dir2, "cloud/src/v213/v345-view-models.ts")).href);
 }, 120_000);
-afterAll(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+afterAll(() => { for (const d of [dir, dir2]) if (d) rmSync(d, { recursive: true, force: true }); });
 
 const texts = (v: unknown): string[] => !v || typeof v !== "object" ? [] : Array.isArray(v) ? v.flatMap(texts)
   : [...(typeof (v as any).text === "string" ? [(v as any).text as string] : []), ...Object.values(v).flatMap(texts)];
 
 /** One sealed world; `fresh` = the v3.5.2 additions on top of the v3.5.1 content (same report, same rows). */
-async function seal(fresh: boolean) {
+async function seal(fresh: boolean, band = fresh) {
   const base = (await world351()).top20;
   const est: Record<string, unknown> = {}, rowMx: Record<string, unknown> = {}, mx: Record<string, unknown> = {};
   base.rows.forEach((r, i) => {
-    est[r.ticker] = { rev: [3, "USD", 1.2e9], ord: i % 2 ? null : [2, "USD", 5e8], px: ["QUOTED", 18], ...(fresh ? { rg: 12.3 + i } : {}) };
+    est[r.ticker] = { rev: [3, "USD", 1.2e9], ord: i % 2 ? null : [2, "USD", 5e8], px: ["QUOTED", 18], ...(fresh ? { rg: 12.3 + i } : {}), ...(band ? { pb: 60, ph: [-5, 40] } : {}) };
     rowMx[r.ticker] = { roic: 22.1 + i, dr: 29.4, fm: 44.3, r2: 57.4, pc: 8.1 };
     mx[r.ticker] = { roic: [80.5, "2026-09-03", "2026-10-09"], roe: [61.4, "2026-09-03", "2026-10-09"], dr: [29.4, "2026-09-03", "2026-10-09"], nde: "EBITDA_NONPOSITIVE",
       fcf: [5.9e10, "2026-09-03", "2026-10-09"], fm: [-44.3, "2026-09-03", "2026-10-09"], rc: [130.3, "2026-09-03", "2026-10-09"], r2: [-8.2, "2026-11-27", "2026-11-27"], pc: "NO_PREPAYMENTS",
@@ -60,7 +63,7 @@ async function seal(fresh: boolean) {
 }
 
 /** What the live v3.5.1 Worker renders from one seal: the Top20 messages and the company cards of three names (deep blob joined as v345 does). */
-function renderWithOld(s: Awaited<ReturnType<typeof seal>>) {
+function renderWithOld(s: Awaited<ReturnType<typeof seal>>, old: any = olds()[0]) {
   const vm = old.parseV345Top20ViewModel(structuredClone(s.top), s.sha, NOW);
   const shard = old.parseV345CompanyViewModel(structuredClone(s.company), s.sha, NOW);
   const dcs = old.parseV351CompanyDeep(structuredClone(s.deep), NOW);
@@ -73,17 +76,22 @@ function renderWithOld(s: Awaited<ReturnType<typeof seal>>) {
   return { top20: old.buildTop20FlexFromViewModel(vm), cards, vm };
 }
 
-describe("rollback safety: the 3a6ded9 reader on a v3.5.2 seal", () => {
+const olds = () => [old, old2];
+describe("rollback safety: the 3a6ded9 and the 14bfc4d readers on a v3.5.2 / v3.5.3 seal", () => {
   it("renders every Top20 message and company card exactly as it renders the equivalent v3.5.1 seal, and keeps every 12M estimate line", async () => {
     const [oldSeal, newSeal] = [await seal(false), await seal(true)];
     expect(JSON.stringify(newSeal.top)).not.toBe(JSON.stringify(oldSeal.top));   // the seals really differ
     expect(JSON.stringify(newSeal.company)).not.toBe(JSON.stringify(oldSeal.company));
-    const [before, after] = [renderWithOld(oldSeal), renderWithOld(newSeal)];
-    expect(JSON.stringify(after.top20)).toBe(JSON.stringify(before.top20));
-    expect(JSON.stringify(after.cards)).toBe(JSON.stringify(before.cards));
-    // the line the first draft of phase B made the old reader drop (a 4-element revenue tuple failed its validator)
-    expect(texts(after.top20).filter(t => t.startsWith("12M預估｜營收")).length).toBe(20);
-    for (const row of after.vm.rows) expect(row.est, row.ticker).toBeDefined();
+    expect(JSON.stringify(newSeal.top)).toContain('"pb":60');   // v3.5.3: the band keys are in the new seal
+    // each live reader: its output on the 3.5.3 seal equals its output on the seal it was built for (3a6ded9: the 3.5.1 seal; 14bfc4d: the 3.5.2 seal, which differs from 3.5.3 only by pb / ph)
+    for (const [reader, prior] of [[old, oldSeal], [old2, await seal(true, false)]] as const) {
+      const [before, after] = [renderWithOld(prior, reader), renderWithOld(newSeal, reader)];
+      expect(JSON.stringify(after.top20)).toBe(JSON.stringify(before.top20));
+      expect(JSON.stringify(after.cards)).toBe(JSON.stringify(before.cards));
+      // the line the first draft of phase B made the old reader drop (a 4-element revenue tuple failed its validator)
+      expect(texts(after.top20).filter(t => t.startsWith("12M預估｜營收")).length).toBe(20);
+      for (const row of after.vm.rows) expect(row.est, row.ticker).toBeDefined();
+    }
   });
 
   it("the new fields are ignored by the old validators, not rejected: rows keep their estimate, cards keep their metrics, a card with only new deep keys shows no deep block", async () => {
