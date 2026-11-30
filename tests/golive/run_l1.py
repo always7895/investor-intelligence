@@ -851,8 +851,13 @@ def c09_cap_minus_one_then_stop():
     reseed()
     fresh_slot(base)
     lp = base / "V342State" / "put-ledger.json"
-    sys.path.insert(0, str(HERE.parents[1] / "scripts"))
-    from v342_cadence import PUT_DAILY_LIMIT as LIMIT   # the limit reserve() enforces (549 since v3.5.4); the ledger file keeps cap 600
+    # The limit reserve() enforces (549 since v3.5.4), read from the installed package under test, not repo scripts/; sys.path is restored.
+    saved = list(sys.path)
+    sys.path.insert(0, str(base / "V213Runtime" / "scripts"))
+    try:
+        from v342_cadence import PUT_DAILY_LIMIT as LIMIT
+    finally:
+        sys.path[:] = saved
     lp.write_text(json.dumps({"cap": LEDGER_V345_CAP, "schema": "V342_UTC_DAY_PUT_LEDGER_V1", "used": LIMIT - 1, "utc_day": D1.isoformat()}, sort_keys=True, separators=(",", ":")), encoding="ascii")
     r = cycle(base, clk(D1, "17:02"))
     check("cap1_cycle_fails_closed", r["rc"] != 0 and r["status"] == "FAILED", (r["rc"], r["status"]))
