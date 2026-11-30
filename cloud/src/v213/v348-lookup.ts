@@ -72,3 +72,18 @@ export const lookupMessages = (hit: LookupHit): LineOutboundMessage[] => [{ type
 export function unknownSymbolReason(typed: string): string | null {
   return /^[A-Z][A-Z0-9.-]{0,14}$/.test(typed) ? `查無「${typed}」：不在本輪 SEC 研究名單、已封存期權資料與非美股名錄（UNKNOWN_SYMBOL）；不以猜測補代碼。` : null;
 }
+
+/** v3.5.6 K3: the one fact line of a covered non-US company card. */
+export const NON_US_NOTE = "非美股：資料來源與期權涵蓋有限";
+/** v3.5.6 K2: preferred, notes, warrants, units and rights are not the issuer's common stock; the typed code shows the issuer card with this line. */
+export const SECONDARY_NOTE = "此代碼為優先股／票據，顯示發行公司";
+export const SECONDARY_UNSUPPORTED = "此代碼為優先股／票據／權證（非普通股），本輪查無對應發行公司普通股，不提供公司卡、價格與預測。";
+const SECONDARY_SHAPE = /^([A-Z]{1,5})[-.](?:P[A-Z]?|PR[A-Z]?|WS[A-Z]?|WT[A-Z]?|W|U|UN|R|RT)$/;
+const SECONDARY_CLASSES = new Set(["PREFERRED_STOCK", "WARRANT", "UNIT", "RIGHTS"]);
+const NOTE_TITLE = /\b(?:notes?|debentures?)\b.*\bdue\b|\bdue\s+(?:19|20)\d\d\b|\d(?:\.\d+)?%\s+(?:senior\s+|subordinated\s+)?notes?\b/i;
+/** null: an ordinary code. Else the issuer's common-stock ticker when the symbol shape names it (BAC-PL -> BAC), or null issuer for a title-only match (notes). */
+export function secondaryKind(symbol: string, title?: string, secClass?: string): { issuer: string | null } | null {
+  const shaped = SECONDARY_SHAPE.exec(symbol.toUpperCase());
+  const titled = (secClass !== undefined && SECONDARY_CLASSES.has(secClass)) || (title !== undefined && NOTE_TITLE.test(title));
+  return shaped || titled ? { issuer: shaped ? shaped[1]! : null } : null;
+}

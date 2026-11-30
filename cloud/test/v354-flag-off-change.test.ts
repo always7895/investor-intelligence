@@ -7,6 +7,7 @@
 //   FIX 1  the macro cards print no 機會分 / 分數 (both flag states) and the order-linked 「股價預估」 figure is withdrawn on every path (order-forecast parse; see v213-order-forecast-v3 and v213-bottleneck-v3 tests)
 //   v3.5.5 (S19)  the word 目標價 is gone from every disclaimer: 「不提供目標價或預測」 reads 「不提供價格預測」 and 「非實績，不提供目標價」 reads 「非實績，不提供價格預測」 (Top20 rows and rank cards, company card, legacy card, both text answers); the same word goes from the menu text and the free-text refusal 「不提供即時股價與目標價」 (hash fixture FreeText; v352-free-text.test.ts)
 //   T5  the Top20 title says the pool: 「SEC 財報成長 Top20（觀察池 N 檔）」 on the cover, the alt text, the text answer and the legacy card (N = the sealed candidate count)
+//   v3.5.6 (S22)  K3: a covered non-US company card leads with one text 「非美股：資料來源與期權涵蓋有限」; K2: a preferred / note code (formerly UNKNOWN_SYMBOL) shows its issuer card with one line. Neither touches the cards compared below (v356-carry.test.ts)
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

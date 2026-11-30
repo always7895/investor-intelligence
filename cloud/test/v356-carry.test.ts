@@ -1,0 +1,47 @@
+// v3.5.6 (S22) K2 / K3: a preferred / note code shows the issuer's common-stock card with one line; a covered non-US card carries one fact line.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseQuery } from "../src/core";
+import { NON_US_NOTE, SECONDARY_NOTE, secondaryKind } from "../src/v213/v348-lookup";
+import { v342SecLineAnswer } from "../src/v213/v342-sec-growth";
+import { GENERATED, sealedEnvWithViewModels } from "./v345-vm-fixture";
+
+const LK = JSON.parse(readFileSync(resolve(__dirname, "../../tests/fixtures/v348-lookup-lk.json"), "utf-8"));
+afterEach(() => { vi.useRealTimers(); });
+async function ask(env: unknown, query: string): Promise<string | null> {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.parse(GENERATED) + 3600_000);
+  const out = await v342SecLineAnswer(env as never, parseQuery(query));
+  return out === null ? null : typeof out === "string" ? out : JSON.stringify(out);
+}
+const count = (s: string, w: string) => s.split(w).length - 1;
+
+describe("K2 security type", () => {
+  it("classifies by symbol shape, SEC class or note title; an ordinary code is null", () => {
+    expect(secondaryKind("MU-PA")).toEqual({ issuer: "MU" });
+    expect(secondaryKind("ABC.WS")).toEqual({ issuer: "ABC" });
+    expect(secondaryKind("XYZN", "Acme Corp 6.5% Senior Notes due 2030")).toEqual({ issuer: null });
+    expect(secondaryKind("XYZP", "Acme Series A", "PREFERRED_STOCK")).toEqual({ issuer: null });
+    expect(secondaryKind("MU", "Micron Technology Inc Common Stock", "COMMON_STOCK")).toBeNull();
+    expect(secondaryKind("HPS-A")).toBeNull();
+  });
+  it("a preferred code shows the issuer card with one line; an issuer outside the seal falls to the named unknown reason", async () => {
+    const env = await sealedEnvWithViewModels({ lk: LK });
+    const out = (await ask(env, "MU-PA"))!;
+    expect(count(out, SECONDARY_NOTE)).toBe(1);
+    expect(out).toContain("SEC 公司分析");
+    expect(await ask(env, "ZZZZ-PA")).toContain("UNKNOWN_SYMBOL");
+    expect(await ask(env, "SOI.PA")).toContain("SOI.PA");   // a Paris listing is still the lookup row, not a preferred
+    expect(await ask(env, "SOI.PA")).not.toContain(SECONDARY_NOTE);
+  });
+});
+
+describe("K3 non-US card line", () => {
+  it("a covered non-US company card carries the fact line once; a US card does not", async () => {
+    const env = await sealedEnvWithViewModels({ lk: LK });
+    for (const q of ["SAMSUNG", "SIVE.ST", "IBIDEN"]) expect(count((await ask(env, q))!, NON_US_NOTE), q).toBe(1);
+    expect(await ask(env, "MU")).not.toContain(NON_US_NOTE);
+    expect(await ask(env, "IQE.L")).not.toContain(NON_US_NOTE);   // identity-only row: its own text already says so
+  });
+});

@@ -18,7 +18,9 @@ import {
   buildCompanyCardFromViewModel, buildTop20FlexFromViewModel,
   loadSealedCompanyViewModelFor, loadSealedTop20ViewModel,
 } from "./v345-view-models";
-import { loadSealedLookup, lookupMessages, unknownSymbolReason } from "./v348-lookup";
+import { loadSealedLookup, lookupMessages, NON_US_NOTE, SECONDARY_NOTE, SECONDARY_UNSUPPORTED, secondaryKind, unknownSymbolReason } from "./v348-lookup";
+import { loadIdentityCatalogForQuery } from "./identity-shards";
+import { resolveGlobalIdentity } from "./global-identity";
 export { V342_HELP_TEXT, V342_RICH_MENU_ACTIONS };
 
 export type V342UniverseState =
@@ -290,9 +292,30 @@ async function v342LookupAnswer(view:PublicSnapshotView,token:string,now:number)
  if(hit.row.cv){
   const card=await loadSealedCompanyViewModelFor(view,hit.row.s,now).catch(()=>null);
   const built=card?buildCompanyCardFromViewModel(card.shard,hit.row.s):null;
-  if(built)return built;
+  if(built)return [{type:"text" as const,text:NON_US_NOTE},...built].slice(0,5);   // v3.5.6 K3
  }
  return lookupMessages(hit);
+}
+/** v3.5.6 K3: a covered non-US card (a sealed lookup row of that exact symbol; every such symbol holds a dot) leads with one fact line. */
+async function withNonUsNote(view:PublicSnapshotView,ticker:string,now:number,card:LineOutboundMessage[]|null):Promise<LineOutboundMessage[]|null>{
+ if(!card||!ticker.includes("."))return card;
+ const hit=await loadSealedLookup(view,ticker,now).catch(()=>null);
+ return hit&&hit.row.cv&&hit.row.s===ticker?[{type:"text" as const,text:NON_US_NOTE},...card].slice(0,5):card;
+}
+/** v3.5.6 K2: a preferred / note / warrant / unit / rights code answers with the issuer's common-stock card and one line, else a not-supported reply; null for an ordinary code. */
+async function v342SecondaryAnswer(view:PublicSnapshotView,ticker:string,now:number):Promise<LineOutboundMessage[]|null>{
+ let title:string|undefined,cls:string|undefined;
+ try{
+  const cat=await loadIdentityCatalogForQuery(view,ticker);
+  const res=cat?resolveGlobalIdentity(cat,ticker):null;
+  if(res?.status==="RESOLVED"&&res.record.market==="US"){title=res.record.security_name;cls=res.record.security_class;}
+ }catch{/* identity shards are optional here: the symbol shape still classifies */}
+ const kind=secondaryKind(ticker,title,cls);
+ if(!kind)return null;
+ const hit=kind.issuer?await loadSealedCompanyViewModelFor(view,kind.issuer,now).catch(()=>null):null;
+ const card=hit&&kind.issuer?buildCompanyCardFromViewModel(hit.shard,kind.issuer):null;
+ if(card)return [{type:"text" as const,text:SECONDARY_NOTE},...card].slice(0,5);
+ return secondaryKind("",title,cls)?[{type:"text" as const,text:SECONDARY_UNSUPPORTED}]:null;   // a shape alone (SOI.PA is Paris) never answers without the issuer card
 }
 async function v342BareTickerAnswer(env:Env,ticker:string,typed:string):Promise<LineOutboundMessage[]|null>{
  const view=await pinPublicSnapshot(env);
@@ -301,7 +324,7 @@ async function v342BareTickerAnswer(env:Env,ticker:string,typed:string):Promise<
  let options:LineOutboundMessage[]|null=null;
  try{options=await v342OptionCardFor(env,ticker);}catch{options=null;}
  if(vmHit){
-  const company=buildCompanyCardFromViewModel(vmHit.shard,ticker,{hasOptionCard:options!=null,...await uxRowFor(env,view,ticker)});
+  const company=await withNonUsNote(view,ticker,now,buildCompanyCardFromViewModel(vmHit.shard,ticker,{hasOptionCard:options!=null,...await uxRowFor(env,view,ticker)}));
   let notCovered:LineOutboundMessage|null=null;
   if(!options){try{notCovered=await v342OptionNotCoveredMessage(env,ticker);}catch{notCovered=null;}}
   const messages=[...(company??[]),...(options??[]),...(notCovered?[notCovered]:[])];
@@ -312,7 +335,7 @@ async function v342BareTickerAnswer(env:Env,ticker:string,typed:string):Promise<
  const doc=await readV342Sealed(env);
  const fresh=doc!=null&&Date.parse(doc.generated_at)<=now+300000&&Date.parse(doc.generated_at)>=now-14*3600000;
  const inUniverse=fresh&&doc!.universe.some(x=>x.ticker===ticker);
- if(!inUniverse&&!options){const reason=unknownSymbolReason(typed);return reason?[{type:"text",text:reason}]:null;}
+ if(!inUniverse&&!options){const secondary=await v342SecondaryAnswer(view,ticker,now);if(secondary)return secondary;const reason=unknownSymbolReason(typed);return reason?[{type:"text",text:reason}]:null;}
  const company=inUniverse?(uxOn(env)?[{type:"text",text:formatV342Company(doc!,ticker,true)} as LineOutboundMessage]:buildV342CompanyMessages(doc!,ticker,{hasOptionCard:options!=null})):null;
  let notCovered:LineOutboundMessage|null=null;
  if(inUniverse&&!options){try{notCovered=await v342OptionNotCoveredMessage(env,ticker);}catch{notCovered=null;}}
@@ -368,7 +391,7 @@ export async function v342SecLineAnswer(env:Env,query:ParsedQuery):Promise<LineO
   const vmHit=await loadSealedCompanyViewModelFor(view,action.ticker!,Date.now()).catch(()=>null);
   if(vmHit){
    const options=await v342OptionCardFor(env,action.ticker!).catch(()=>null);
-   const built=buildCompanyCardFromViewModel(vmHit.shard,action.ticker!,{hasOptionCard:options!=null,...await uxRowFor(env,view,action.ticker!)});
+   const built=await withNonUsNote(view,action.ticker!,Date.now(),buildCompanyCardFromViewModel(vmHit.shard,action.ticker!,{hasOptionCard:options!=null,...await uxRowFor(env,view,action.ticker!)}));
    if(built)return built;
   }
   const looked=await v342LookupAnswer(view,action.ticker!,Date.now());
