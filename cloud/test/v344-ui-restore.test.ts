@@ -158,7 +158,7 @@ describe("v3.5.2 T3: no raw status code on any user text path", () => {
     const w = await world();
     const env = await envWith({ macroBody: macroBodyFor(GENERATED, "2026-10-18") });
     const t = report().ranks[0].ticker as string;
-    const STATUS = { version: "3.5.5", secStatus: "OK", secGeneratedAt: GENERATED, macroStatus: "OK", macroAsOf: GENERATED, optionsStatus: "OK", optionsAsOf: null };
+    const STATUS = { version: "3.5.6", secStatus: "OK", secGeneratedAt: GENERATED, macroStatus: "OK", macroAsOf: GENERATED, optionsStatus: "OK", optionsAsOf: null };
     const seen: string[] = [w.sec.V342_HELP_TEXT, w.sec.V342_NO_FREE_FORM_REPLY, w.menu.V342_COMPANY_USAGE_TEXT,
       String(w.sec.formatV342Company(report() as any, t)), flat(w.menu.buildV342MenuMessages(false)), flat(w.menu.buildV342MenuMessages(true)),
       flat(w.menu.buildV342SystemStatusMessages(STATUS, false)), flat(w.menu.buildV342SystemStatusMessages(STATUS, true))];
@@ -367,24 +367,24 @@ describe("V3.4.4 Rich-menu & Amendment A1 table test through processAuthorizedLi
 });
 
 describe("V3.4.4 /health product_version and dynamic sweden flag", () => {
-  it("reports 3.5.5 and reflects sealed options instead of hardcoded PAUSED", async () => {
+  it("reports 3.5.6 and reflects sealed options instead of hardcoded PAUSED", async () => {
     const w = await world();
     const withStockholm = await envWith({ optionsAt: GENERATED });
     const r1 = await w.prod.fetch(new Request("https://unit.test.invalid/health"), withStockholm, {} as ExecutionContext);
     const h1 = await r1.json() as any;
-    expect(h1.product_version).toBe("3.5.5");
+    expect(h1.product_version).toBe("3.5.6");
     expect(h1.sweden).toBe("OPTIONS_SEALED_QUOTES_PAUSED");
 
     const usOnly = await envWith({ optionsAt: GENERATED, optionsMap: { SYNTHUS00: optFixture.both.options.SYNTHUS00 } });
     const r2 = await w.prod.fetch(new Request("https://unit.test.invalid/health"), usOnly, {} as ExecutionContext);
     const h2 = await r2.json() as any;
-    expect(h2.product_version).toBe("3.5.5");
+    expect(h2.product_version).toBe("3.5.6");
     expect(h2.sweden).toBe("OPTIONS_SEALED_NO_SWEDEN_ROWS");
 
     const withoutOptions = await envWith({ optionsAt: null });
     const r3 = await w.prod.fetch(new Request("https://unit.test.invalid/health"), withoutOptions, {} as ExecutionContext);
     const h3 = await r3.json() as any;
-    expect(h3.product_version).toBe("3.5.5");
+    expect(h3.product_version).toBe("3.5.6");
     expect(h3.sweden).toBe("PAUSED");
   });
 });

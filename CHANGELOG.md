@@ -2,6 +2,10 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v3.5.6 (v3.5.5 + PIT quarantine, carry fixes, green baseline) — candidate, not released
+
+- Merges v3.5.6-pit (point-in-time quarantine in the collector), v3.5.6-carry (lookup and metrics carry fixes) and v3.5.6-base (stale tests fixed, tests only). `/health` reports `product_version: "3.5.6"`; package and installer names move to `3.5.6`. `V352_UX` is still set in no shipped config (default OFF).
+
 ## v3.5.5 (v3.5.4 + withdrawn forecast prices) — candidate, not released
 
 - Analyst target prices, EPS scenarios, 爆發力 and every forecast price or score figure are withdrawn on every path (revenue and order facts stay). `/health` reports `product_version: "3.5.5"`; package and installer names move to `3.5.5`. `V352_UX` is still set in no shipped config (default OFF).
