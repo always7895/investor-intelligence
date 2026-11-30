@@ -84,7 +84,8 @@ const NOTE_TITLE = /\b(?:notes?|debentures?)\b.*\bdue\b|\bdue\s+(?:19|20)\d\d\b|
 /** null: an ordinary code. Else the issuer's common-stock ticker when the symbol shape names it (BAC-PL -> BAC; the US dash form only, never a dot suffix), or null issuer for a title-only match (notes). */
 export function secondaryKind(symbol: string, title?: string, secClass?: string): { issuer: string | null } | null {
   const shaped = SECONDARY_SHAPE.exec(symbol.toUpperCase());
-  const titled = (secClass !== undefined && SECONDARY_CLASSES.has(secClass)) || (title !== undefined && NOTE_TITLE.test(title));
+  // a plain 1-5 letter ticker always keeps its normal card: the identity name regex tags a company named "Pro-Dex" as preferred
+  const titled = !/^[A-Z]{1,5}$/.test(symbol.toUpperCase()) && ((secClass !== undefined && SECONDARY_CLASSES.has(secClass)) || (title !== undefined && NOTE_TITLE.test(title)));
   return shaped || titled ? { issuer: shaped ? shaped[1]! : null } : null;
 }
 

@@ -24,8 +24,10 @@ describe("K2 security type", () => {
     for (const dotted of ["AI.PA", "X.PR", "Y.UN", "Y.U", "ABC.WS"]) expect(secondaryKind(dotted), dotted).toBeNull();
     expect(secondaryKind("BRK-B")).toBeNull();
     expect(secondaryKind("ET", "Energy Transfer LP Common Units", "UNIT")).toBeNull();   // MLP / trust common units are their own company
-    expect(secondaryKind("XYZN", "Acme Corp 6.5% Senior Notes due 2030")).toEqual({ issuer: null });
-    expect(secondaryKind("XYZP", "Acme Series A", "PREFERRED_STOCK")).toEqual({ issuer: null });
+    expect(secondaryKind("XYZ-NT", "Acme Corp 6.5% Senior Notes due 2030")).toEqual({ issuer: null });
+    expect(secondaryKind("XYZ/P", "Acme Series A", "PREFERRED_STOCK")).toEqual({ issuer: null });
+    expect(secondaryKind("PDEX", "Pro-Dex Inc", "PREFERRED_STOCK")).toBeNull();   // plain ticker: the name regex mislabels it
+    expect(secondaryKind("BAC-PL", "Bank of America 5.5% Preferred", "PREFERRED_STOCK")).toEqual({ issuer: "BAC" });
     expect(secondaryKind("MU", "Micron Technology Inc Common Stock", "COMMON_STOCK")).toBeNull();
     expect(secondaryKind("HPS-A")).toBeNull();
   });

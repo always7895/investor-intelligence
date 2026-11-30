@@ -265,9 +265,15 @@ describe("IDIV2 caller: handleGlobalEquityLookup on sealed bytes", () => {
       expect(visible(out), style).not.toContain("非普通股");
     }
   });
+  it("a plain ticker whose name the regex tags preferred (Pro-Dex) keeps its ordinary card", async () => {
+    const out = await ask("text", "GOOD", withRow("Pro-Dex Inc", "PREFERRED_STOCK"));
+    expect(out.text).toContain("Pro-Dex Inc");
+    expect(out.text).not.toContain("非普通股");
+  });
   it("a preferred listing is refused with the not-supported line and no card", async () => {
-    const env = await environment("text", withRow("Acme Corp 6.5% Series A Preferred", "PREFERRED_STOCK"));
-    const out = await handleGlobalEquityLookup(env as never, parseQuery("GOOD"));
+    const rows = withRow("Acme Corp 6.5% Series A Preferred", "PREFERRED_STOCK"); (rows[SYM + "G"] as any).rows[0][0] = "GOOD.PR";
+    const env = await environment("text", rows);
+    const out = await handleGlobalEquityLookup(env as never, parseQuery("GOOD.PR"));
     expect(out).toContain("非普通股");
   });
 });
