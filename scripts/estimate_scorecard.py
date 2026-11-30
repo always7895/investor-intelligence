@@ -165,7 +165,7 @@ def run(root: Path, now: datetime) -> dict[str, Any]:
             out["added"] = append(root, [r for t, b in blocks.items() for r in rows_from_block(t, b, run_id)])
         except (OSError, ValueError, KeyError, TypeError):
             out["added"] = 0
-        rows = load_ledger(root)
+        rows = [r for r in load_ledger(root) if r.get("m") != "px"]   # v3.5.4: the 12M model price return is withdrawn (v345_view_models.card_block), so its past rows are neither scored nor shown
         if not rows:
             return {**out, "status": "EMPTY_LEDGER"}
         import ladder_inputs

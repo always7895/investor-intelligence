@@ -92,20 +92,38 @@ def _num(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
 
 
+PX_WITHDRAWN = "模型試算暫停：未通過橫斷面校準"   # the reason an old Worker prints in place of the 12M model return (<= 60 chars)
+
+
+def card_block(block: dict[str, Any]) -> dict[str, Any]:
+    """v3.5.4: the card-facing form of an estimate_ladders block. The 12M model price return is withdrawn here, so EVERY reader (this round's and the 3.5.1 to 3.5.3 Workers) gets a named
+    reason and no figure: px keeps its computation in estimate_ladders but is never sealed.
+    shortcut: unvalidated point return (P/S mean reversion x capped growth, under 20 independent backtest windows); re-enable only after a cross-sectional calibration passes."""
+    if not isinstance(block, dict) or not isinstance(block.get("px"), dict):
+        return block
+    cov = block.get("cov")
+    return {**block, "px": {"v": None, "reason": PX_WITHDRAWN},
+            **({"cov": {**cov, "px": [0, cov["px"][1]]}} if isinstance(cov, dict) and isinstance(cov.get("px"), list) and len(cov["px"]) == 2 else {})}
+
+
 def compact_estimate(block: dict[str, Any]) -> dict[str, Any]:
-    """The one-line Top20 form of an estimate_ladders block: [level, ccy, 12M] for revenue and orders, [variant, base 12M %] for price (None = no estimate).
+    """The one-line Top20 form of an estimate_ladders block: [level, ccy, 12M] for revenue and orders (price is always None since v3.5.4).
     Plus `rg` = the revenue ladder's own g12, as the ladder has it (the Worker formats it for the Top20 card and the company card alike). It is a separate key on purpose:
     the v3.5.1 reader validates the shape of `rev` and drops the whole row estimate when it is not exactly three elements, but it ignores a key it does not know.
-    v3.5.3: `pb` = the price ladder's backtest band half-width in points and `ph` = [bear, bull] 12M return, both read from the same block the company card shows (no second computation);
-    absent when the band is not a number. Also additive keys, so the v3.5.1 and v3.5.2 readers ignore them."""
-    rev, order, px = block.get("rev") or {}, block.get("ord") or {}, block.get("px") or {}
+    v3.5.4: `px` is always None (the model return is withdrawn, see card_block; `pb` and `ph` of v3.5.3 are gone with it). Additive keys the older readers ignore: `fy` = [reported revenue YoY %, "T" or "Q", why
+    the estimate is withheld] when the revenue estimate is withheld as capped or cyclical, and `pp` = the P/S percentile (0-100) within the name's own two years."""
+    block = card_block(block)
+    rev, order = block.get("rev") or {}, block.get("ord") or {}
+    fy, pp = rev.get("fy"), block.get("pp")
     try:
         return {
             "rev": [rev["lv"], rev["ccy"], rev["m12"]] if rev.get("lv") else None,
             "ord": [order["lv"], order["ccy"], order["m12"]] if order.get("lv") else None,
-            "px": [px["v"], px["h12"][1]] if px.get("v") else None,
-            **({"pb": px["band"]["pct"], "ph": [px["h12"][0], px["h12"][2]]} if px.get("v") and _num((px.get("band") or {}).get("pct")) and 0 <= px["band"]["pct"] < 100_000 and _num(px["h12"][0]) and _num(px["h12"][2]) else {}),
+            "px": None,   # v3.5.4: the 12M model return is withdrawn (card_block); pb and ph left with it
             **({"rg": rev["g12"]} if rev.get("lv") and isinstance(rev.get("g12"), (int, float)) and not isinstance(rev.get("g12"), bool) and abs(rev["g12"]) < 100_000 else {}),
+            # v3.5.4 additive facts: fy = reported YoY [percent, "T" or "Q", why the estimate is withheld], pp = P/S percentile in its own 2y (0-100)
+            **({"fy": [fy[0], fy[1], fy[2]]} if not rev.get("lv") and isinstance(fy, list) and len(fy) == 3 and _num(fy[0]) and abs(fy[0]) < 100_000 and fy[1] in ("T", "Q") and fy[2] in ("CAP", "INV", "MEM") else {}),
+            **({"pp": pp[0]} if isinstance(pp, list) and len(pp) == 2 and _num(pp[0]) and 0 <= pp[0] <= 100 else {}),
         }
     except (KeyError, IndexError, TypeError):
         return None   # one malformed block loses only its own row estimate, never the whole view model (R1-F13)
@@ -312,7 +330,7 @@ def _company_blobs(
     }
     for ticker, block in (ladders or {}).items():
         if ticker.upper() in all_cards and isinstance(block, dict):
-            all_cards[ticker.upper()]["estimate_ladders"] = block
+            all_cards[ticker.upper()]["estimate_ladders"] = card_block(block)
     for ticker, dc in (deep or {}).items():
         if ticker.upper() in all_cards and isinstance(dc, dict) and dc:
             all_cards[ticker.upper()]["dc"] = dc

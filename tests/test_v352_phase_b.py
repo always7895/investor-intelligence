@@ -35,7 +35,7 @@ class RowEstimateGrowth(unittest.TestCase):
     def test_the_growth_is_its_own_key_and_every_old_shape_is_unchanged(self):
         block = {"rev": {"lv": 3, "ccy": "USD", "m12": 1.2e9, "g12": 12.345}, "ord": {"lv": 2, "ccy": "USD", "m12": 5e8}, "px": {"v": "QUOTED", "h12": [-1, 18, 30]}}
         got = vm.compact_estimate(block)
-        self.assertEqual(got, {"rev": [3, "USD", 1.2e9], "ord": [2, "USD", 5e8], "px": ["QUOTED", 18], "rg": 12.345})   # rev stays a 3-tuple (the v3.5.1 validator needs exactly 3); rg as the ladder has it
+        self.assertEqual(got, {"rev": [3, "USD", 1.2e9], "ord": [2, "USD", 5e8], "px": None, "rg": 12.345})   # v3.5.4: px is always None   # rev stays a 3-tuple (the v3.5.1 validator needs exactly 3); rg as the ladder has it
         self.assertEqual(len(got["rev"]), 3)
         for g in (None, float("nan"), True, "12", 1e9):   # a ladder without a usable growth gives no rg at all
             self.assertNotIn("rg", vm.compact_estimate({**block, "rev": {**block["rev"], "g12": g}}), g)
@@ -43,16 +43,27 @@ class RowEstimateGrowth(unittest.TestCase):
         self.assertIsNone(vm.compact_estimate({**block, "rev": {"lv": None, "g12": 5}})["rev"])
         self.assertNotIn("rg", vm.compact_estimate({**block, "rev": {"lv": None, "g12": 5}}))   # no estimate, no growth
 
-    def test_the_price_band_is_two_additive_keys_read_from_the_same_block_as_the_card(self):
+    def test_v354_the_model_return_is_withdrawn_for_every_reader(self):
         px = {"v": "QUOTED", "h12": [-32, 18, 248.5], "band": {"pct": 60, "n": 10, "scope": "pool", "h": "12M"}}
-        block = {"rev": {"lv": 3, "ccy": "USD", "m12": 1.2e9, "g12": 12.3}, "ord": {}, "px": px}
+        block = {"rev": {"lv": 3, "ccy": "USD", "m12": 1.2e9, "g12": 12.3}, "ord": {}, "px": px, "cov": {"rev": [1, 2], "ord": [0, 2], "px": [1, 2]}}
         got = vm.compact_estimate(block)
-        self.assertEqual((got["pb"], got["ph"], got["rev"], got["px"]), (px["band"]["pct"], [px["h12"][0], px["h12"][2]], [3, "USD", 1.2e9], ["QUOTED", 18]))   # rev and px keep their old shapes
-        for bad in (None, float("nan"), True, "9", -1, 1e9):   # no usable band: no pb and no ph (the Worker then withholds the model return)
-            got = vm.compact_estimate({**block, "px": {**px, "band": {**px["band"], "pct": bad}}})
-            self.assertNotIn("pb", got, bad); self.assertNotIn("ph", got, bad)
-        self.assertNotIn("pb", vm.compact_estimate({**block, "px": {"v": None}}))
-        self.assertNotIn("pb", vm.compact_estimate({**block, "px": {**px, "band": None}}))
+        self.assertEqual((got["px"], got["rev"]), (None, [3, "USD", 1.2e9]))
+        self.assertNotIn("pb", got); self.assertNotIn("ph", got)   # the v3.5.3 band pair left with the figure
+        card = vm.card_block(block)   # the company card block: a named reason (what a 3.5.1-3.5.3 Worker prints), no figure, coverage 0
+        self.assertEqual(card["px"], {"v": None, "reason": vm.PX_WITHDRAWN})
+        self.assertEqual((card["cov"]["px"], card["cov"]["rev"], len(vm.PX_WITHDRAWN) <= 60), ([0, 2], [1, 2], True))
+        self.assertEqual(block["px"], px)   # the ladder itself is untouched (computation kept)
+        self.assertEqual(vm.card_block({"pad": 1}), {"pad": 1})
+
+    def test_v354_withheld_revenue_carries_its_fact_and_the_ps_percentile_rides_along(self):
+        held = {"lv": None, "reason": "不外推：年增過高或屬週期性", "fy": [256.3, "T", "CAP"]}
+        block = {"rev": held, "ord": {"lv": None, "reason": "x"}, "px": {"v": None, "reason": "y"}, "pp": [85, 104]}
+        self.assertEqual(vm.compact_estimate(block), {"rev": None, "ord": None, "px": None, "fy": [256.3, "T", "CAP"], "pp": 85})
+        for bad in ([256.3, "X", "CAP"], [256.3, "T", "no"], [float("nan"), "T", "CAP"], [1e9, "T", "CAP"], [1, "T"], "256"):   # one bad fact costs only itself
+            self.assertNotIn("fy", vm.compact_estimate({**block, "rev": {**held, "fy": bad}}), bad)
+        for bad in ([101, 50], [-1, 50], [True, 5], "85", [85]):
+            self.assertNotIn("pp", vm.compact_estimate({**block, "pp": bad}), bad)
+        self.assertNotIn("fy", vm.compact_estimate({**block, "rev": {"lv": 3, "ccy": "USD", "m12": 1.0, "fy": [1.0, "T", "CAP"]}}))   # a shown estimate never carries a fact beside it
 
 
 class GrossMargin(unittest.TestCase):
@@ -64,6 +75,17 @@ class GrossMargin(unittest.TestCase):
         got = m.compute(facts(flows(**{self.GP: {self.FY25: 600.0, self.YTD26: 520.0, self.YTD25: 400.0}}), STOCKS), None, M_TODAY)
         self.assertEqual(got["gm"], [round(720 / 1640 * 100, 1), "2026-09-30", "2026-10-30"])
         self.assertEqual(list(got)[-1], "gm")
+
+    def test_v354_a_filer_without_gross_profit_uses_revenue_minus_cost_of_revenue(self):
+        # COHR-like: no GrossProfit tag, CostOfRevenue 700 + 600 - 500 = 800 against revenue 1640 -> 840 / 1640
+        cohr = flows(CostOfRevenue={self.FY25: 700.0, self.YTD26: 600.0, self.YTD25: 500.0})
+        self.assertEqual(m.compute(facts(cohr, STOCKS), None, M_TODAY)["gm"], [round(840 / 1640 * 100, 1), "2026-09-30", "2026-10-30"])
+        alt = flows(CostOfGoodsAndServicesSold={self.FY25: 700.0, self.YTD26: 600.0, self.YTD25: 500.0})
+        self.assertEqual(m.compute(facts(alt, STOCKS), None, M_TODAY)["gm"][0], round(840 / 1640 * 100, 1))
+        both = flows(GrossProfit={self.FY25: 600.0, self.YTD26: 520.0, self.YTD25: 400.0}, CostOfRevenue={self.FY25: 700.0, self.YTD26: 600.0, self.YTD25: 500.0})
+        self.assertEqual(m.compute(facts(both, STOCKS), None, M_TODAY)["gm"][0], round(720 / 1640 * 100, 1))   # GrossProfit wins when it is there
+        mismatch = flows(CostOfRevenue={("2025-04-01", "2026-03-31"): 700.0})
+        self.assertEqual(m.compute(facts(mismatch, STOCKS), None, M_TODAY)["gm"], "NO_GROSS_PROFIT_TTM")   # a stale cost tag never feeds a current figure
 
     def test_every_missing_input_is_a_named_reason_never_a_blank(self):
         self.assertEqual(m.compute(facts(flows(), STOCKS), None, M_TODAY)["gm"], "NO_GROSS_PROFIT_TTM")   # most filers do not tag it
@@ -89,9 +111,9 @@ class GrossMargin(unittest.TestCase):
 
 class EightKItems(unittest.TestCase):
     def test_the_table_is_the_plan_list_and_only_bad_news_items_are_tagged_bad(self):
-        self.assertEqual(set(CFG["items"]), {"1.01", "1.02", "2.02", "2.05", "2.06", "3.01", "4.02", "5.02"})
+        self.assertEqual(set(CFG["items"]), {"1.01", "1.02", "1.03", "2.02", "2.04", "2.05", "2.06", "3.01", "4.01", "4.02", "5.01", "5.02"})
         self.assertEqual({k: v["tag"] for k, v in CFG["items"].items()},   # master decision: the full table is pinned
-                         {"1.01": "中性", "1.02": "中性", "2.02": "中性", "2.05": "中性", "2.06": "利空", "3.01": "利空", "4.02": "利空", "5.02": "中性"})
+                         {"1.01": "中性", "1.02": "中性", "1.03": "利空", "2.02": "中性", "2.04": "利空", "2.05": "中性", "2.06": "利空", "3.01": "利空", "4.01": "利空", "4.02": "利空", "5.01": "中性", "5.02": "中性"})
         self.assertEqual({v["tag"] for v in CFG["items"].values()} - {"利空", "中性"}, set())   # no 利多 is inferred from an item code
         self.assertTrue(all(v["zh"] for v in CFG["items"].values()))
 

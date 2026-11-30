@@ -78,6 +78,9 @@ class Inputs(unittest.TestCase):
         self.assertEqual(mu["contract_liability"]["amount"], 6e8)
         self.assertEqual(mu["shares"], {"basic_now": 1.1e9, "diluted_latest": 1.12e9})
         self.assertEqual(len(mu["price"]["closes"]), 104)
+        held = el.build_all(inputs, NOW.date())["blocks"][US]["rev"]   # MU is a memory-layer name: since v3.5.4 its estimate is withheld and the reported growth is kept as a fact
+        self.assertEqual((held["lv"], held["reason"], held["fy"][1:]), (None, el.REV_HOLD, ["T", "MEM"]))
+        inputs[US]["layer"] = "compute"   # the rest of the chain is checked on a layer that is not withheld
         blocks = el.build_all(inputs, NOW.date())
         self.assertEqual(blocks["blocks"][US]["rev"]["lv"], 3)
         self.assertEqual(blocks["blocks"][US]["px"]["v"], "QUOTED")  # 14 quarters give the P/S history
@@ -88,6 +91,14 @@ class Inputs(unittest.TestCase):
         for key in ("rev", "ord", "px"):
             self.assertEqual(cov[key]["n"] + sum(cov[key].get("reasons", {}).values()), 3)
         self.assertEqual(cov["rev"]["n"], 1)
+
+    def test_v354_inventory_yoy_compares_the_same_balance_date_a_year_apart(self):
+        inv = lambda *rows: {"facts": {"us-gaap": {"InventoryNet": {"units": {"USD": [{"end": e, "val": v, "filed": "2026-10-20"} for e, v in rows]}}}}}  # noqa: E731
+        self.assertAlmostEqual(li.inventory_yoy(inv(("2025-09-30", 100.0), ("2026-06-30", 150.0), ("2026-09-30", 160.0)), NOW.date()), 0.6)
+        self.assertIsNone(li.inventory_yoy(inv(("2026-06-30", 150.0), ("2026-09-30", 160.0)), NOW.date()))   # no year-ago date
+        self.assertIsNone(li.inventory_yoy(inv(("2025-03-31", 100.0), ("2026-03-31", 160.0)), NOW.date()))   # the newest balance is older than the anchor limit
+        self.assertIsNone(li.inventory_yoy({"facts": {"us-gaap": {}}}, NOW.date()))
+        self.assertEqual(li.build_inputs(self.report, self.root, NOW)[US].get("inv_yoy"), None)   # the fixture facts carry no InventoryNet
 
     def test_rpo_timing_from_the_order_timing_cache_gives_order_level_1(self):
         cache = self.root / "data/cache/v21/order_timing"
@@ -102,6 +113,7 @@ class Inputs(unittest.TestCase):
         inp = li.build_inputs(report, self.root, NOW)[KR]
         self.assertEqual(inp["annual"]["revenue"], 4e9)
         self.assertNotIn("why_no_data", inp)
+        inp["layer"] = "compute"   # KR is a memory-layer name, whose revenue estimate is withheld since v3.5.4; the fallback chain is checked on another layer
         self.assertEqual(el.build_all({KR: inp}, NOW.date())["blocks"][KR]["rev"]["lv"], 4)
 
     def test_missing_or_stale_pieces_fall_down_with_named_reasons_and_never_raise(self):
