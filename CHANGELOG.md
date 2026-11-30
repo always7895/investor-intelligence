@@ -2,6 +2,10 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v3.5.5 (v3.5.4 + withdrawn forecast prices) — candidate, not released
+
+- Analyst target prices, EPS scenarios, 爆發力 and every forecast price or score figure are withdrawn on every path (revenue and order facts stay). `/health` reports `product_version: "3.5.5"`; package and installer names move to `3.5.5`. `V352_UX` is still set in no shipped config (default OFF).
+
 ## v3.5.4 (v3.5.3 + investor-facing correctness) — candidate, not released
 
 - The 12M model price return is withdrawn everywhere (publisher `card_block`: `est.px` is null, `est.pb`/`est.ph` are gone, the company block carries a named reason; the old Workers print no figure). Replaced by the fact `估值位置：P/S 在自身兩年 N% 分位` (`pp`). No score text on any flag-OFF card or text. A capped (+100% clamp) or cyclical (inventory growth above revenue growth, or the memory layer) revenue estimate is not extrapolated: the card shows `近 12 月營收年增 +N%（不外推）` (`fy`). 8-K tags add 1.03, 2.04, 4.01 (利空) and 5.01 (中性). Top20 title `SEC 財報成長 Top20（觀察池 N 檔）`. Gross margin falls back to (revenue - cost of revenue) / revenue.

@@ -1,6 +1,6 @@
 {
   "schema": "V342_SEC_CORE_SCOPE_V3",
-  "product_version": "3.5.4",
+  "product_version": "3.5.5",
   "phase": "INSTALLABLE_SOURCE_CANDIDATE_INDEPENDENT_REVIEW_PENDING",
   "production_runtime_root": "%LOCALAPPDATA%/InvestorIntelligence/V213Runtime",
   "production_entry": "scripts/run_v342_scheduled_publication.ps1",
