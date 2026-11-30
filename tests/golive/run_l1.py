@@ -851,13 +851,15 @@ def c09_cap_minus_one_then_stop():
     reseed()
     fresh_slot(base)
     lp = base / "V342State" / "put-ledger.json"
-    lp.write_text(json.dumps({"cap": LEDGER_V345_CAP, "schema": "V342_UTC_DAY_PUT_LEDGER_V1", "used": LEDGER_V345_CAP - 1, "utc_day": D1.isoformat()}, sort_keys=True, separators=(",", ":")), encoding="ascii")
+    sys.path.insert(0, str(HERE.parents[1] / "scripts"))
+    from v342_cadence import PUT_DAILY_LIMIT as LIMIT   # the limit reserve() enforces (549 since v3.5.4); the ledger file keeps cap 600
+    lp.write_text(json.dumps({"cap": LEDGER_V345_CAP, "schema": "V342_UTC_DAY_PUT_LEDGER_V1", "used": LIMIT - 1, "utc_day": D1.isoformat()}, sort_keys=True, separators=(",", ":")), encoding="ascii")
     r = cycle(base, clk(D1, "17:02"))
     check("cap1_cycle_fails_closed", r["rc"] != 0 and r["status"] == "FAILED", (r["rc"], r["status"]))
     check("cap1_exactly_one_put_launched", len(r["puts"]) == 1, len(r["puts"]))
     check("cap1_pointer_not_advanced", pointer_run(kv) == X["prior_run"] and not any(e["key"] == "snapshot:current" for e in r["puts"]))
     lg = ledger(base)
-    check("cap1_ledger_at_cap_not_over", lg["used"] == LEDGER_V345_CAP and lg["cap"] == LEDGER_V345_CAP, lg)
+    check("cap1_ledger_at_limit_not_over", lg["used"] == LIMIT and lg["cap"] == LEDGER_V345_CAP, lg)
     X["run_after_cap"] = pointer_run(kv)
 
 
