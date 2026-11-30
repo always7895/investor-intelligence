@@ -141,6 +141,8 @@ class AdmissionCase(KvTestCase):
                               self.proof_path, sha(self.proof_path.read_bytes()))
 
     def write_approval(self, *, sync_slot=True):
+        if "put_cap" in self.approval:
+            self.approval["put_cap"]["utc_day"] = self.approval["utc_day"]  # the signed cap must name the approval day
         if sync_slot and self.approval["purpose"] == "ROLLOUT":
             self.approval["schedule_slot"]["trigger_utc"] = self.approval["valid_from"]
         self.allowance.write_bytes(raw(self.approval))
@@ -167,7 +169,14 @@ class AdmissionCase(KvTestCase):
     def counts(self):
         objects = json.loads((self.candidate / "objects.json").read_bytes())
         pointer = json.loads((self.candidate / "pointer.raw.json").read_bytes())
-        return products.write_plan(objects, pointer, {}, NOW, sync.ATTEMPTS, sync.BLOB_REUSE_SECONDS)["counts"]
+        plan = products.write_plan(objects, pointer, {}, NOW, sync.ATTEMPTS, sync.BLOB_REUSE_SECONDS)
+        # Allowance mode reserves one PUT per non-reused object and the pointer plus two shared retries per active partition (sync_run).
+        counts = {"ranking": 0, "market": 0}
+        for key in objects:
+            if key not in plan["reused"]:
+                counts[plan["assignment"][key]] += 1
+        counts[plan["assignment"]["snapshot:current"]] += 1
+        return {part: total + (2 if total else 0) for part, total in counts.items()}
 
     def assert_refused(self, reason, **kwargs):
         before = dict(self.kv.store)
