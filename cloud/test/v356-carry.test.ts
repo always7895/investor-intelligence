@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseQuery } from "../src/core";
-import { NON_US_NOTE, SECONDARY_NOTE, secondaryKind } from "../src/v213/v348-lookup";
+import { assertLineMessages } from "../src/line-messages";
+import { NON_US_NOTE, SECONDARY_NOTE, secondaryKind, withNote } from "../src/v213/v348-lookup";
 import { v342SecLineAnswer } from "../src/v213/v342-sec-growth";
 import { GENERATED, sealedEnvWithViewModels } from "./v345-vm-fixture";
 
@@ -47,5 +48,20 @@ describe("K3 non-US card line", () => {
     for (const q of ["SAMSUNG", "SIVE.ST", "IBIDEN"]) expect(count((await ask(env, q))!, NON_US_NOTE), q).toBe(1);
     expect(await ask(env, "MU")).not.toContain(NON_US_NOTE);
     expect(await ask(env, "IQE.L")).not.toContain(NON_US_NOTE);   // identity-only row: its own text already says so
+  });
+});
+
+describe("the note never adds a message", () => {
+  it("a card at the 5-message maximum keeps its last (options-uncovered) message and stays valid LINE", async () => {
+    const env = await sealedEnvWithViewModels({ lk: LK });
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.parse(GENERATED) + 3600_000);
+    const card = (await v342SecLineAnswer(env as never, parseQuery("SAMSUNG"))) as any[];
+    const five = [...card, ...[1, 2, 3].map(i => ({ type: "text", text: `option ${i}` })), { type: "text", text: "OPTIONS_UNCOVERED" }].slice(0, 5);
+    const out = withNote(five as never, NON_US_NOTE) as any[];
+    expect(out).toHaveLength(five.length);
+    expect(out.at(-1).text).toBe("OPTIONS_UNCOVERED");
+    expect(JSON.stringify(out[0])).toContain(NON_US_NOTE);
+    assertLineMessages(out.filter(m => m.type === "flex") as never);
+    expect(card).toHaveLength(1);   // the live answer itself: one card message, the line inside its bubble
   });
 });

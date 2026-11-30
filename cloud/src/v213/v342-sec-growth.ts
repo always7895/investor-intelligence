@@ -18,7 +18,7 @@ import {
   buildCompanyCardFromViewModel, buildTop20FlexFromViewModel,
   loadSealedCompanyViewModelFor, loadSealedTop20ViewModel,
 } from "./v345-view-models";
-import { loadSealedLookup, lookupMessages, NON_US_NOTE, SECONDARY_NOTE, SECONDARY_UNSUPPORTED, secondaryKind, unknownSymbolReason } from "./v348-lookup";
+import { loadSealedLookup, lookupMessages, NON_US_NOTE, SECONDARY_NOTE, SECONDARY_UNSUPPORTED, secondaryKind, unknownSymbolReason, withNote } from "./v348-lookup";
 import { loadIdentityCatalogForQuery } from "./identity-shards";
 import { resolveGlobalIdentity } from "./global-identity";
 export { V342_HELP_TEXT, V342_RICH_MENU_ACTIONS };
@@ -292,7 +292,7 @@ async function v342LookupAnswer(view:PublicSnapshotView,token:string,now:number)
  if(hit.row.cv){
   const card=await loadSealedCompanyViewModelFor(view,hit.row.s,now).catch(()=>null);
   const built=card?buildCompanyCardFromViewModel(card.shard,hit.row.s):null;
-  if(built)return [{type:"text" as const,text:NON_US_NOTE},...built].slice(0,5);   // v3.5.6 K3
+  if(built)return withNote(built,NON_US_NOTE);   // v3.5.6 K3
  }
  return lookupMessages(hit);
 }
@@ -300,7 +300,7 @@ async function v342LookupAnswer(view:PublicSnapshotView,token:string,now:number)
 async function withNonUsNote(view:PublicSnapshotView,ticker:string,now:number,card:LineOutboundMessage[]|null):Promise<LineOutboundMessage[]|null>{
  if(!card||!ticker.includes("."))return card;
  const hit=await loadSealedLookup(view,ticker,now).catch(()=>null);
- return hit&&hit.row.cv&&hit.row.s===ticker?[{type:"text" as const,text:NON_US_NOTE},...card].slice(0,5):card;
+ return hit&&hit.row.cv&&hit.row.s===ticker?withNote(card,NON_US_NOTE):card;
 }
 /** v3.5.6 K2: a preferred / note / warrant / unit / rights code answers with the issuer's common-stock card and one line, else a not-supported reply; null for an ordinary code. */
 async function v342SecondaryAnswer(view:PublicSnapshotView,ticker:string,now:number):Promise<LineOutboundMessage[]|null>{
@@ -315,7 +315,7 @@ async function v342SecondaryAnswer(view:PublicSnapshotView,ticker:string,now:num
  if(!kind)return null;
  const hit=kind.issuer?await loadSealedCompanyViewModelFor(view,kind.issuer,now).catch(()=>null):null;
  const card=hit&&kind.issuer?buildCompanyCardFromViewModel(hit.shard,kind.issuer):null;
- if(card)return [{type:"text" as const,text:SECONDARY_NOTE},...card.slice(0,4)];
+ if(card)return withNote(card,SECONDARY_NOTE);
  return secondaryKind("",title,cls)?[{type:"text" as const,text:SECONDARY_UNSUPPORTED}]:null;   // a hyphen shape without the issuer card falls to the unknown reason
 }
 async function v342BareTickerAnswer(env:Env,ticker:string,typed:string):Promise<LineOutboundMessage[]|null>{

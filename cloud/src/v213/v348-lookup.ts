@@ -87,3 +87,18 @@ export function secondaryKind(symbol: string, title?: string, secClass?: string)
   const titled = (secClass !== undefined && SECONDARY_CLASSES.has(secClass)) || (title !== undefined && NOTE_TITLE.test(title));
   return shaped || titled ? { issuer: shaped ? shaped[1]! : null } : null;
 }
+
+/** v3.5.6: one fact line inside the first message (the top of its first bubble, or the head of a text), never a new message, so the 5-message LINE limit is untouched. */
+export function withNote(msgs: LineOutboundMessage[], line: string): LineOutboundMessage[] {
+  const [first, ...rest] = msgs;
+  if (!first) return msgs;
+  if (first.type === "text") return [{ ...first, text: `${line}
+${first.text}` }, ...rest];
+  const c = (first as { contents?: { type?: string; contents?: unknown[]; body?: { contents?: unknown[] } } }).contents;
+  const bubble = c?.type === "carousel" ? c.contents?.[0] as { body?: { contents?: unknown[] } } | undefined : c;
+  if (!bubble?.body?.contents) return msgs;
+  const note = { type: "text", text: line, size: "xs", color: "#4A5058", wrap: true };
+  const body = { ...bubble.body, contents: [note, ...bubble.body.contents] };
+  const next = c?.type === "carousel" ? { ...c, contents: [{ ...bubble, body }, ...c.contents!.slice(1)] } : { ...bubble, body };
+  return [{ ...first, contents: next } as LineOutboundMessage, ...rest];
+}
