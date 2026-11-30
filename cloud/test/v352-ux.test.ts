@@ -758,10 +758,26 @@ describe("v3.5.3 card polish", () => {
     const got = pickEvents([ev("2026-11-10", "425 申報", P(2758)), ev("2026-11-10", "425 申報", P(2759)), ev("2026-11-10", "424 申報", P(1)), ev("2026-11-09", "425 申報", P(2700))], 5);
     expect(got.map(e => `${e.date} ${e.text}`)).toEqual(["2026-11-10 425 申報", "2026-11-10 424 申報", "2026-11-09 425 申報"]);   // the 5 slots hold distinct events
     expect(got[0]!.url).toContain("442759");
+    expect(got[0]!.src).toBe("s｜同日 2 件");   // P3-1: a merged row says how many
+    expect(got[1]!.src).toBe("s");
+    const agents = pickEvents([ev("2026-11-10", "x", "1633978/000162828026000001/d.htm"), ev("2026-11-10", "x", "1633978/000119312526442758/d.htm")], 5);
+    expect(agents[0]!.url).toContain("000162828026000001");   // different filer agents: accessions are not comparable, the first seen stays
     const links = nodes(d, n => n.type === "text" && String(n.text).startsWith("登記來源"));
     expect(links.map(n => n.text)).toEqual(["登記來源｜點開看原文"]);
     expect(links[0]!.action.type).toBe("uri");
     expect(texts(d).some(t => t.includes("sec.gov/Archives"))).toBe(false);
+  });
+
+  it("P3-2/P3-3: a withheld card with an amount-only revenue figure draws it in ink, not the missing-grey; a negative band is withheld everywhere like the row rule", async () => {
+    const w = await uxWorld(); delete w.ux.cards!.MU;   // the row alone: no growth rate, only the 12M amount
+    const hero = big(w).body.contents[0];
+    const amount = nodes(hero, n => n.type === "text" && n.text === "US$ 6B")[0]!;
+    expect(amount.color).toBe(T.ink);
+    for (const x of [await world(-5), await world(-0.1)]) {
+      expect(texts(big(x).body)).toContain("無回測區間，不試算");
+      expect(texts(await deep(x))).toContain("無回測區間，不試算");
+      expect(nodes(big(x).body, MARKER).length).toBe(0);
+    }
   });
 
   it("U3: the list rows have a rank badge and a right-aligned 營收成長預估 (mini bars and alternating tints were cut to keep the list small)", async () => {

@@ -103,9 +103,16 @@ export const eventsFromMarkers = (bd: readonly string[] | undefined, have: reado
 /** The newest event of every type first, the types in priority order (an older ATM or M&A filing is never pushed out by newer news, and a cap keeps the important types), then the rest by date up to the cap; shown newest first. */
 export function pickEvents(events: readonly UxEvent[], max: number): UxEvent[] {
   // the same type, date and title is one event (two filings of one day): keep the newest accession link, so the slots carry distinct events
-  const one = new Map<string, UxEvent>();
-  for (const e of events) { const k = `${e.tag}|${e.date}|${e.text}`, o = one.get(k); if (!o || (e.url ?? "") > (o.url ?? "")) one.set(k, e); }
-  const byDate = [...one.values()].sort((a, b) => b.date.localeCompare(a.date));
+  // accession = the 18 digits of the second path part: its first 10 are the filer agent, so two accessions compare only when the agent matches, else the first seen stays; a merged row says how many
+  const acc = (u?: string) => /\/(\d{10})(\d{8})\//.exec(u ?? "")?.slice(1, 3);
+  const one = new Map<string, { e: UxEvent; n: number }>();
+  for (const e of events) {
+    const k = `${e.tag}|${e.date}|${e.text}`, o = one.get(k);
+    if (!o) { one.set(k, { e, n: 1 }); continue; }
+    const [a, b] = [acc(e.url), acc(o.e.url)];
+    one.set(k, { e: a && b && a[0] === b[0] && a[1]! > b[1]! ? e : o.e, n: o.n + 1 });
+  }
+  const byDate = [...one.values()].map(({ e, n }) => n > 1 ? { ...e, src: `${e.src}｜同日 ${n} 件` } : e).sort((a, b) => b.date.localeCompare(a.date));
   const chosen = new Set<UxEvent>();
   for (const tag of PRIORITY) { const e = byDate.find(x => x.tag === tag); if (e && chosen.size < max) chosen.add(e); }
   for (const e of byDate) if (chosen.size < max) chosen.add(e);
@@ -199,9 +206,9 @@ const big = (v: string | null, color: string) => uiText(v ?? DASH, v === null ||
 /** U1: the 12M model return is shown only when its backtest band exists and is at most this many percentage points wide each way; a wider band means the model's own error is larger than the figure, so it is withheld. */
 export const PX_BAND_MAX = 100;
 type Px = NonNullable<Co["px"]>;
-export const pxShown = (px: Co["px"]): px is Px => px !== null && px.band !== null && px.band <= PX_BAND_MAX;
+export const pxShown = (px: Co["px"]): px is Px => px !== null && px.band !== null && px.band >= 0 && px.band <= PX_BAND_MAX;
 /** The one grey line that replaces a withheld model return (one helper for the Top20 card, the list and the deep card). */
-const pxWhy = (px: Co["px"], deep: boolean) => px === null || px.band === null ? "無回測區間，不試算" : deep ? `回測誤差 ±${px.band}%，不試算` : "試算報酬：回測誤差過大，不試算";
+const pxWhy = (px: Co["px"], deep: boolean) => px === null || px.band === null || px.band < 0 ? "無回測區間，不試算" : deep ? `回測誤差 ±${px.band}%，不試算` : "試算報酬：回測誤差過大，不試算";
 /** "熊 x% ／ 牛 y%｜歷史倍數試算，非目標價": the band under the model figure. */
 const bandLine = (px: Px, method?: boolean) => `${px.low !== null ? `熊 ${sgnAuto(px.low)} ／ 牛 ${sgnAuto(px.high!)}` : "區間未提供"}｜歷史倍數試算，非目標價${method ? `｜${px.method}` : ""}`;
 /** Range bar of a shown model return: grey track from 熊 to 牛 with a marker at the base, the two end values in tiny grey text under it; the text line keeps all three numbers. */
@@ -219,8 +226,8 @@ const revBars = (r: Co["rev"]): unknown[] => {
   return [uiBox([line("近 12M", ttm, T.muted), line("12M 預估", r.m12, signColor(sgn(r.g12)))], { spacing: "xs" })];
 };
 /** Hero block of a big card: tinted rounded box (tint follows the sign), label above, large number, optional bars, one caption below. */
-const hero = (label: string, value: string | null, caption: string, extra: unknown[] = []) => {
-  const color = value === null ? T.subtle : signColor(value), c = color === T.up ? TOKENS.upTint : color === T.down ? TOKENS.downTint : T.soft;
+const hero = (label: string, value: string | null, caption: string, extra: unknown[] = [], ink?: string) => {
+  const color = value === null ? T.subtle : ink ?? signColor(value), c = color === T.up ? TOKENS.upTint : color === T.down ? TOKENS.downTint : T.soft;
   return uiBox([uiText(label, "xs", T.ink, { weight: "bold" }), uiText(value ?? DASH, value !== null && value.length > 8 ? "xl" : "xxl", color, { weight: "bold" }), ...extra, uiText(caption, "xxs", T.subtle)],
     { spacing: "xs", backgroundColor: c, cornerRadius: "md", paddingAll: "md" });
 };
@@ -249,7 +256,7 @@ function topBubble(c: Co): unknown {
     body: uiBox([
       // U1: a withheld model return hands the hero slot to the revenue growth estimate, with one grey line saying why
       ...(px ? [hero("模型試算報酬（12M）", sgnAuto(px.base), bandLine(px), rangeBar(px)), rev, ...revBars(c.rev)]
-        : [hero("營收成長預估（12M）", revValue, revNote, revBars(c.rev)), uiText(pxWhy(c.px, false), "xxs", T.subtle)]),
+        : [hero("營收成長預估（12M）", revValue, revNote, revBars(c.rev), g !== null ? colorOf(revValue) : T.ink), uiText(pxWhy(c.px, false), "xxs", T.subtle)]),
       metric("2Y 年化報酬（日收盤）", c.mx.r2 === undefined ? "本輪未提供" : typeof c.mx.r2 === "string" ? reasonZh(c.mx.r2) : "近兩年，非預估", [big(r2, colorOf(r2))]),
       ...(ev ? [evRow(ev, 30, false)] : []),
     ], { paddingAll: "lg", spacing: "lg", backgroundColor: T.paper }),
