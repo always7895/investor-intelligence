@@ -43,7 +43,7 @@ describe("estimate_ladders block", () => {
     expect(text).not.toContain("proxy_L3");
     const withheld = clone(blocks.MU); withheld.px = { v: null, reason: "超出模型可信範圍:基準12M超出-80%至+300%" };
     expect(parseEstimateLadders(withheld)).not.toBeNull();
-    expect(JSON.stringify(estimateLines(withheld))).toContain("超出模型可信範圍");
+    expect(JSON.stringify(estimateLines(withheld))).not.toContain("超出模型可信範圍");   // v3.5.4: the price ladder is not rendered at all
     const shard: any = shardWith(blocks.MU); shard.cards.MU.state = "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS"; shard.cards.MU.rank = null;
     const card = JSON.stringify(buildCompanyCardFromViewModel(parseV345CompanyViewModel(shard, SHA, NOW)!, "MU")!);
     expect(card).not.toContain("不產生推測訂單或價格");
@@ -77,7 +77,8 @@ describe("estimate_ladders block", () => {
     const parsed = parseV345CompanyViewModel(shardWith(blocks.MU), SHA, NOW)!;
     expect(parsed.cards.MU!.estimate_ladders).toBeDefined();
     const text = JSON.stringify(estimateLines(parsed.cards.MU!.estimate_ladders!));
-    for (const word of ["營收預估", "訂單預估", "股價成長預估", "as of", "回測 n=", "覆蓋 58/61", "僅百分比"]) expect(text).toContain(word);
+    for (const word of ["營收預估", "訂單預估", "as of", "回測 n=", "覆蓋 58/61"]) expect(text).toContain(word);
+    for (const word of ["股價成長預估", "僅百分比", "熊/基/牛"]) expect(text).not.toContain(word);   // v3.5.4: the 12M model return is withdrawn on every card
     expect(text).not.toContain("$");
     const messages = buildCompanyCardFromViewModel(parsed, "MU")!;
     assertLineMessages(messages);
@@ -101,15 +102,26 @@ describe("estimate_ladders block", () => {
 
   it("shows the no-price variant and the reason of a name with no input", () => {
     const noPrice = Object.values(blocks).find(b => b.px.v === "無報價情境");
-    if (noPrice) expect(JSON.stringify(estimateLines(noPrice as any))).toContain("無報價情境");
+    if (noPrice) expect(JSON.stringify(estimateLines(noPrice as any))).not.toContain("無報價情境");   // v3.5.4: no price ladder text
     expect(JSON.stringify(estimateLines(blocks.POET as any))).toContain("無預估：");
   });
 
-  it("R1 F03: a quoted name with short P/S history says so instead of 無報價", () => {
+  it("v3.5.4: a price ladder an older seal still carries is never printed; the P/S percentile and a withheld revenue's reported YoY are facts with their own lines", () => {
     const b = clone(blocks.MU); b.px.v = "無報價情境"; b.px.why = "PS_HISTORY_SHORT"; b.px.label = "固定倍數";
     const text = JSON.stringify(estimateLines(b));
-    expect(text).toContain("有報價但P/S歷史不足");
-    expect(text).not.toContain("無報價情境");
+    for (const word of ["有報價但P/S歷史不足", "無報價情境", "股價成長預估", "固定倍數"]) expect(text).not.toContain(word);
+    const withFacts = clone(blocks.MU);
+    withFacts.pp = [85, 104]; withFacts.rev = { lv: null, reason: "不外推：年增過高或屬週期性", fy: [256.3, "T", "CAP"] };
+    expect(parseEstimateLadders(withFacts)).not.toBeNull();
+    const shown = JSON.stringify(estimateLines(withFacts));
+    expect(shown).toContain("估值位置：P/S 在自身兩年 85% 分位");
+    expect(shown).toContain("近 12 月營收年增 +256%（不外推）");
+    expect(shown).not.toContain("無預估：不外推");
+    expect(JSON.stringify(estimateLines(clone(blocks.MU)))).not.toContain("估值位置");
+    for (const bad of [[101, 5], [85], "85", [85, 0], [NaN, 5]]) { const x = clone(withFacts); x.pp = bad; expect(parseEstimateLadders(x)!.pp, JSON.stringify(bad)).toBeUndefined(); }
+    for (const bad of [[256.3, "X", "CAP"], [256.3, "T", "no"], [1e9, "T", "CAP"], "256"]) { const x = clone(withFacts); x.rev.fy = bad; expect(parseEstimateLadders(x)!.rev.fy, JSON.stringify(bad)).toBeUndefined(); }
+    const q = clone(withFacts); q.rev.fy = [-12.34, "Q", "MEM"];
+    expect(JSON.stringify(estimateLines(q))).toContain("最近一季營收年增 -12.3%（不外推）");
   });
 
   it("drops an invalid block instead of failing the card, and a v3.4.5 card without it is unchanged", () => {
@@ -144,7 +156,8 @@ describe("Top20 row estimate line and non-US cards", () => {
     const vm = parseV345Top20ViewModel(top20With(() => EST), SHA, NOW)!;
     expect(vm.rows.every(r => r.est)).toBe(true);
     const line = top20EstimateLine(EST as any);
-    for (const word of ["營收", "USD 12.3B", "（趨勢）", "訂單", "營收推估需求量(非已簽約訂單)", "股價成長", "+8.1%", "固定倍數"]) expect(line).toContain(word);
+    for (const word of ["營收", "USD 12.3B", "（趨勢）", "訂單", "營收推估需求量(非已簽約訂單)"]) expect(line).toContain(word);
+    for (const word of ["股價成長", "+8.1%", "固定倍數"]) expect(line).not.toContain(word);   // v3.5.4: no model return on any row line
     expect(line).not.toContain("$");
     const messages = buildTop20FlexFromViewModel(vm);
     assertLineMessages(messages);
@@ -156,11 +169,22 @@ describe("Top20 row estimate line and non-US cards", () => {
   });
 
   it("shows no-estimate wording for an absent level and drops an invalid est instead of failing", () => {
-    expect(top20EstimateLine({ rev: null, ord: null, px: null })).toBe("12M預估｜營收 無預估｜訂單 無預估｜股價成長 無預估");
+    expect(top20EstimateLine({ rev: null, ord: null, px: null })).toBe("營收 無預估｜訂單 無預估");
+    expect(top20EstimateLine({ rev: null, ord: null, px: null, fy: [256.3, "T", "CAP"], pp: 85 })).toBe("近 12 月營收年增 +256%（不外推）｜訂單 無預估｜估值位置：P/S 在自身兩年 85% 分位");
+    expect(top20EstimateLine({ rev: [3, "USD", 1.2e9], ord: null, px: null, pp: 0 })).toBe("12M預估｜營收 USD 1.2B（趨勢）｜訂單 無預估｜估值位置：P/S 在自身兩年 0% 分位");
     const vm = parseV345Top20ViewModel(top20With(i => (i === 0 ? { rev: [9, "usd", -1], ord: null, px: null } : EST)), SHA, NOW)!;
     expect(vm).not.toBeNull();
     expect(vm.rows[0]!.est).toBeUndefined();
     expect(vm.rows[1]!.est).toBeDefined();
+    const facts = parseV345Top20ViewModel(top20With(i => (i === 0 ? { ...EST, rev: null, fy: [256.3, "T", "CAP"], pp: 85 } : i === 1 ? { ...EST, fy: [1, "X", "CAP"], pp: 101 } : EST)), SHA, NOW)!;
+    expect(facts.rows[0]!.est).toMatchObject({ fy: [256.3, "T", "CAP"], pp: 85 });
+    expect(facts.rows[1]!.est).toBeDefined();   // a bad fact costs only itself
+    expect(facts.rows[1]!.est!.fy).toBeUndefined();
+    expect(facts.rows[1]!.est!.pp).toBeUndefined();
+    const text = JSON.stringify(buildTop20FlexFromViewModel(facts));
+    expect(text).toContain("近 12 月營收年增 +256%（不外推）");
+    expect(text).toContain("估值位置：P/S 在自身兩年 85% 分位");
+    expect(text).toContain("SEC 財報成長 Top20（觀察池 61 檔）");
   });
 
   it("a non-US capturer card (identity unverified, no SEC facts) shows the same estimate block through the company card path", () => {
@@ -170,6 +194,7 @@ describe("Top20 row estimate line and non-US cards", () => {
       filed: undefined, period_end: undefined, estimate_ladders: blocks.MU } };
     const parsed = parseV345CompanyViewModel(shard, SHA, NOW)!;
     const card = JSON.stringify(buildCompanyCardFromViewModel(parsed, "000660.KS")!);
-    for (const word of ["營收預估", "訂單預估", "股價成長預估", "覆蓋 58/61"]) expect(card).toContain(word);
+    for (const word of ["營收預估", "訂單預估", "覆蓋 58/61"]) expect(card).toContain(word);
+    expect(card).not.toContain("股價成長預估");
   });
 });

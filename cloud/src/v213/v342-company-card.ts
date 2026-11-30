@@ -40,7 +40,6 @@ export function buildV342CompanyMessages(report: V342GrowthReport, raw: string, 
     body.push(uiBox([
       kpiTile("年度營收 YoY", pct(row.revenue_yoy!)),
       kpiTile("淨利率", row.net_income_margin === null || row.net_income_margin === undefined ? "未取得" : pct(row.net_income_margin)),
-      ...(rank ? [kpiTile("SEC 成長分", rank.score.toFixed(2))] : []),
     ], { layout: "horizontal", spacing: "sm" }));
     if (row.net_income_margin === null || row.net_income_margin === undefined) body.push(footnote("毛利／淨利率資料：未取得相符 SEC 分子"));
     body.push(divider(),

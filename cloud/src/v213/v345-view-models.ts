@@ -17,7 +17,7 @@ import type { V342UniverseState } from "./v342-sec-growth";
 import { badgeText, cleanBadges, cleanDeep, deepLines, type V349Deep } from "./v349-deep";
 import { scoreLines, top20ScoreLine, validCardScore, validTop20Score, type CardScore, type Top20Score } from "./v350-scorecard";
 import { buildCompanyUxMessages, buildTop20UxMessages, type UxContext } from "./v352-ux";
-import { cleanCardMx, cleanRowMx, metricLines, top20Pills, top20RowLines, type Top20RowInput, type V351CardMetrics, type V351RowMetrics } from "./v351-metrics";
+import { cleanCardMx, cleanRowMx, factYoyText, metricLines, ppText, top20Pills, top20RowLines, top20Title, validRevFact, type RevFact, type Top20RowInput, type V351CardMetrics, type V351RowMetrics } from "./v351-metrics";
 
 export const VM_TOP20_KEY = "v213:vm:top20:v1";
 export const VM_COMPANY_KEY = "v213:vm:company:v1";
@@ -86,8 +86,9 @@ export interface Top20Estimate {
   /** v3.5.2: the revenue ladder's own g12 (percent), the figure the company card shows. A key of its own, NOT a fourth element of `rev`: the v3.5.1 reader drops a row estimate whose `rev`
    * is not exactly three elements, but ignores a key it does not know (tests/v352-old-worker-contract). Absent on an older seal. */
   rg?: number;
-  /** v3.5.3: the price ladder's backtest band half-width (points) and its [bear, bull] 12M return, the same values the company card shows. Additive keys (old readers ignore them); absent on an older seal = no band = the model return is withheld. */
-  pb?: number; ph?: [number, number];
+  /** v3.5.4: the 12M model return is withdrawn, so `px` is always null on a new seal (an older seal may still carry a figure; no renderer reads it) and the v3.5.3 band pair (pb, ph) is gone.
+   * Additive keys (old readers ignore them): `fy` = the reported revenue YoY when the revenue estimate is withheld as capped or cyclical, `pp` = the P/S percentile (0-100) within the name's own two years. */
+  fy?: RevFact; pp?: number;
 }
 
 /** v3.5.2 (B4): the r5 receipt's Top20 display block: the rule set's out-of-sample annualised return [pct, periods] and the potential [level, trend] per name. Absent until the receipt exists. */
@@ -152,6 +153,8 @@ export interface V345CompanyCardViewModel {
 
 export interface EstimateBand { pct: number | null; n: number; scope: string | null; h: string; why?: string }
 export interface EstimatePart {
+  /** v3.5.4: a withheld revenue estimate (lv null) may carry the reported YoY as a fact. */
+  fy?: RevFact;
   lv: number | null; reason?: string; label?: string; ccy?: string; m12?: number; m6?: number; g12?: number; m6_note?: string | null;
   as_of?: string; band?: EstimateBand;
 }
@@ -162,6 +165,8 @@ export interface EstimatePrice {
 export interface EstimateLadders {
   schema: "estimate-ladders-v1"; as_of: string; rev: EstimatePart; ord: EstimatePart; px: EstimatePrice;
   cov: { rev: [number, number]; ord: [number, number]; px: [number, number] };
+  /** v3.5.4: [P/S percentile within the name's own two years (0-100), weekly samples]; absent without a quote or a long enough history. */
+  pp?: [number, number];
   /** v3.5.0 (T16): scored past estimates of this name; absent on v3.4.9 seals. */
   sc?: CardScore;
 }
@@ -278,9 +283,9 @@ export function parseV345Top20ViewModel(
     // an invalid estimate is dropped, never fatal: the sealed SEC row stays readable
     if (row.est !== undefined && !validTop20Est(row.est)) delete row.est;
     else if (isObj(row.est) && row.est.rg !== undefined && !(isFiniteNum(row.est.rg) && Math.abs(row.est.rg) < 100_000)) delete row.est.rg;   // a bad growth costs only itself
-    if (isObj(row.est) && (row.est.pb !== undefined || row.est.ph !== undefined)) {   // the band travels as a pair: a bad half drops both, never the row
-      const e = row.est, px = row.est.px as [string, number] | null | undefined, ok = isFiniteNum(e.pb) && e.pb >= 0 && e.pb < 100_000 && Array.isArray(e.ph) && e.ph.length === 2 && e.ph.every(x => isFiniteNum(x) && x > -100 && x < 100_000) && !!px && e.ph[0] <= px[1] && px[1] <= e.ph[1];
-      if (!ok) { delete e.pb; delete e.ph; }
+    if (isObj(row.est)) {   // a bad fact costs only itself
+      if (row.est.fy !== undefined && !validRevFact(row.est.fy)) delete row.est.fy;
+      if (row.est.pp !== undefined && !(isFiniteNum(row.est.pp) && row.est.pp >= 0 && row.est.pp <= 100)) delete row.est.pp;
     }
     cleanQuote(row);
     cleanBadges(row);
@@ -415,6 +420,8 @@ export function parseEstimateLadders(b: unknown): EstimateLadders | null {
   else if ((px.v !== "QUOTED" && px.v !== "無報價情境") || !isTriple(px.h6) || !isTriple(px.h12) || typeof px.label !== "string"
     || !isDay(px.as_of) || !isBand(px.band)) return null;
   if (b.sc !== undefined && !validCardScore(b.sc)) delete b.sc;   // an invalid scorecard is dropped on its own
+  if (isObj(b.rev) && b.rev.fy !== undefined && !validRevFact(b.rev.fy)) delete b.rev.fy;
+  if (b.pp !== undefined && !(Array.isArray(b.pp) && b.pp.length === 2 && isFiniteNum(b.pp[0]) && b.pp[0] >= 0 && b.pp[0] <= 100 && Number.isSafeInteger(b.pp[1]) && b.pp[1] >= 1)) delete b.pp;
   return JSON.stringify(b).includes("$") ? null : (b as unknown as EstimateLadders);
 }
 
@@ -436,32 +443,25 @@ const methodName = (label: string) => label.replace(/\s*[A-Z][A-Z0-9]*(?:_[A-Z0-
 export function estimateLines(e: EstimateLadders): unknown[] {
   const out: unknown[] = [...sectionHead("預估（方法推估，非實績、非目標價）")];
   const part = (title: string, p: EstimatePart, cov: [number, number], growth: boolean) => {
-    if (p.lv === null) { out.push(labelValue(title, `無預估：${p.reason}（覆蓋 ${cov[0]}/${cov[1]}）`)); return; }
+    if (p.lv === null) { out.push(labelValue(title, p.fy ? factYoyText(p.fy) : `無預估：${p.reason}（覆蓋 ${cov[0]}/${cov[1]}）`, p.fy ? { weight: "bold" } : undefined)); return; }
     out.push(labelValue(title, `L${p.lv} ${methodName(p.label!)}`, { weight: "bold" }));
     out.push(footnote(`12M ${amt(p.m12!, p.ccy!)}${growth ? `（${pctS(p.g12!)}）` : ""}｜6M ${amt(p.m6!, p.ccy!)}${p.m6_note ? `（${p.m6_note}）` : ""}`));
     out.push(footnote(`as of ${p.as_of}｜${bandText(p.band!)}｜覆蓋 ${cov[0]}/${cov[1]}`));
   };
   part("營收預估", e.rev, e.cov.rev, true);
   part("訂單預估", e.ord, e.cov.ord, false);
-  const x = e.px;
-  if (x.v === null) out.push(labelValue("股價成長預估", `無預估：${x.reason}（覆蓋 ${e.cov.px[0]}/${e.cov.px[1]}）`));
-  else {
-    const tri = (t: number[]) => t.map(pctS).join(" / ");
-    out.push(labelValue("股價成長預估", x.v === "QUOTED" ? `${x.label}（熊/基/牛）` : x.why === "PS_HISTORY_SHORT" ? "固定倍數（有報價但P/S歷史不足；熊/基/牛為營收回測帶）" : "無報價情境（固定倍數；熊/基/牛為營收回測帶）", { weight: "bold" }));
-    out.push(footnote(`6M ${tri(x.h6!)}｜12M ${tri(x.h12!)}｜僅百分比`));
-    out.push(footnote(`as of ${x.as_of}｜${bandText(x.band!)}｜覆蓋 ${e.cov.px[0]}/${e.cov.px[1]}`));
-  }
+  if (e.pp) out.push(uiText(ppText(e.pp[0]), "sm", T.ink, { weight: "bold" }));   // v3.5.4: a fact about today's P/S, not a model return (that was withdrawn: the price ladder is no longer shown)
   if (e.sc) out.push(...scoreLines(e.sc, e.rev.ccy ?? ""));
   return out;
 }
 
 const REV_TAG = ["", "財測", "共識", "趨勢", "歷史年增", "同層中位"];
 const ORD_TAG = ["", "RPO", "公司指引", "同層RPO", ORDER_FLOOR_LABEL, ORDER_DEMAND_LABEL];
-/** The one compact Top20 row line: 12M revenue and order estimates with their method tags and the base 12M price growth (percent only). */
+/** The one compact Top20 row line: 12M revenue and order estimates with their method tags (a withheld revenue estimate reads as its reported YoY fact), then the P/S percentile fact. */
 export function top20EstimateLine(e: Top20Estimate): string {
   const part = (t: readonly [number, string, number] | null, tags: string[]) => t ? `${amt(t[2], t[1])}（${tags[t[0]]}）` : "無預估";
-  const px = e.px ? `${pctS(e.px[1])}（${e.px[0] === "QUOTED" ? "P/S中位" : "固定倍數"}）` : "無預估";
-  return `12M預估｜營收 ${part(e.rev, REV_TAG)}｜訂單 ${part(e.ord, ORD_TAG)}｜股價成長 ${px}`;
+  const rev = !e.rev && e.fy ? factYoyText(e.fy) : `營收 ${part(e.rev, REV_TAG)}`;
+  return [`${e.rev || e.ord ? "12M預估｜" : ""}${rev}`, `訂單 ${part(e.ord, ORD_TAG)}`, ...(e.pp === undefined ? [] : [ppText(e.pp)])].join("｜");
 }
 
 /** v3.4.8 (8a): the quote lines of a row or card; the reason (or the old NO_QUOTE line) when nothing is sealed. */
@@ -480,7 +480,7 @@ const MOVE_TEXT = (m: string) => m === "NEW" ? "新進" : m === "=" ? "持平" :
 /** The one rotation line of a Top20 row (rank in the quarterly all-SEC list, its move and the reason), or null when the name is not in that list. */
 export function rotationLine(rot: V345Rotation | undefined, ticker: string): string | null {
   const e = rot?.co.find(c => c[0] === ticker);
-  return !rot || !e ? null : `輪替榜 ${rot.q} #${e[1]}（${MOVE_TEXT(e[2])}）${e[3]}${rot.label ? `｜${rot.label}` : ""}`;
+  return !rot || !e ? null : `輪替榜 ${rot.q} #${e[1]}（${MOVE_TEXT(e[2])}）${e[3]}${rot.label ? `｜${rot.label}` : ""}`.replace(/評分|分數/g, "指標");   // v3.5.4: no score wording on a card (the sealed reason and label still say 評分 and 分數代理)
 }
 /** The lines under the macro Top5: the reason each overview industry holds or moved its rotation rank (nothing without a sealed rotation). */
 export function rotationIndustryLines(rot: V345Rotation | undefined, industries: ReadonlyArray<{ industry_id: string; industry_name: string }>): string[] {
@@ -497,10 +497,10 @@ const pctSigned = (v: number) => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%
 const pctPlain = (v: number) => (v * 100).toFixed(1) + "%";
 const usd = (v: number) => "US$" + Math.round(v).toLocaleString("en-US");
 
-/** One Top20 summary row (v3.5.1 M4): line 1 = SEC growth score, revenue YoY, base 12M price growth, 2Y annualised; line 2 = grey pills; missing = 「—」. */
+/** One Top20 summary row (v3.5.1 M4, v3.5.4: no score and no model price return): line 1 = revenue YoY, 2Y annualised; line 2 = grey pills; missing = 「—」. */
 const rowInput = (x: V345Top20ViewModelRow): Top20RowInput => ({
-  rank: x.rank, ticker: x.ticker, name: x.name_zh ? x.name_zh[0] : null, score: x.score, yoy: pctSigned(x.revenue_yoy),
-  px12: x.est?.px ? pctS(x.est.px[1]) : null, orders: x.est?.ord ? amt(x.est.ord[2], x.est.ord[1]) : null, mx: x.mx,
+  rank: x.rank, ticker: x.ticker, name: x.name_zh ? x.name_zh[0] : null, yoy: pctSigned(x.revenue_yoy),
+  orders: x.est?.ord ? amt(x.est.ord[2], x.est.ord[1]) : null, mx: x.mx,
   markers: badgeText(x.bd) ? badgeText(x.bd).split("｜") : [],
 });
 interface RowTrim { pills: number; nameMax: number }
@@ -570,7 +570,7 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel): unknown[] {
     header: uiBox([
       uiBox([chip("總覽"), uiText("SEC 財報成長｜已封存公開研究", "xs", T.headerMuted, { gravity: "center", flex: 1 })],
         { layout: "horizontal", spacing: "md" }),
-      uiText("SEC 財報成長 Top20", "xxl", T.headerText, { weight: "bold" }),
+      uiText(top20Title(c.screened_symbol_count), "xxl", T.headerText, { weight: "bold" }),
       uiText(`本輪計算 ${vm.generated_at}`, "xs", T.headerSubtle),
       uiText(dataTimeText(vm.generated_at), "xs", T.headerSubtle, { wrap: true }),
       uiText(anyQuote ? "價格：各列日收盤（非即時）｜非投資建議" : "價格 無報價｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
@@ -585,7 +585,7 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel): unknown[] {
       labelValue("財報所屬期末", c.latest_annual_period_end),
       footnote(`研究範圍：原 B8.2 ${c.frozen_industry_layer_count} 產業層，${c.screened_symbol_count} 候選；不代表整個美國股市。`),
       divider(),
-      railTitle("榜單一覽 1–10", "SEC 成長分｜營收 YoY｜12M 股價成長估｜2Y 年化；灰標＝訂單估、ROIC、負債比、FCF 率、預收款覆蓋、13F／ATM／併購／訂單消息；「—」＝無資料"),
+      railTitle("榜單一覽 1–10", "營收 YoY｜2Y 年化；灰標＝訂單估、ROIC、負債比、FCF 率、預收款覆蓋、13F／ATM／併購／訂單消息；「—」＝無資料"),
       ...vm.rows.slice(0, 10).flatMap((x, i) => summaryRow(x, trims[i]!)),
       ...(vm.sc ? [footnote(top20ScoreLine(vm.sc))] : []),
     ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
@@ -626,7 +626,6 @@ export function buildTop20Bubbles(vm: V345Top20ViewModel): unknown[] {
       ], { ...headerStyle, spacing: "md" }),
       body: uiBox([
         uiBox([
-          kpiTile("SEC 成長分", x.score.toFixed(2)),
           kpiTile("年度營收 YoY", pctSigned(x.revenue_yoy)),
           kpiTile("淨利率", x.net_income_margin === null ? "未提供" : pctSigned(x.net_income_margin)),
         ], { layout: "horizontal", spacing: "sm" }),
@@ -659,7 +658,7 @@ export function buildTop20FlexFromViewModel(vm: V345Top20ViewModel, options: { u
   if (options.ux) return buildTop20UxMessages(vm, options.ux);
   const priceTag = vm.rows.some(r => r.q !== undefined) ? "日收盤" : "無報價";
   const messages = packCarousels(buildTop20Bubbles(vm), (index) => index === 0
-    ? `SEC 財報成長 Top20 總覽｜${priceTag}｜非投資建議`
+    ? `${top20Title(vm.coverage.screened_symbol_count)}總覽｜${priceTag}｜非投資建議`
     : `SEC 財報成長 Top20 接續 ${index}｜${priceTag}｜非投資建議`, vm.generated_at);
   assertLineMessages(messages);
   return messages;
@@ -700,7 +699,6 @@ export function buildCompanyCardFromViewModel(
     body.push(uiBox([
       kpiTile("年度營收 YoY", pctPlain(card.revenue_yoy!)),
       kpiTile("淨利率", card.net_income_margin === null || card.net_income_margin === undefined ? "未取得" : pctPlain(card.net_income_margin)),
-      ...(card.score !== null ? [kpiTile("SEC 成長分", card.score.toFixed(2))] : []),
     ], { layout: "horizontal", spacing: "sm" }));
     if (card.net_income_margin === null || card.net_income_margin === undefined) {
       body.push(footnote("毛利／淨利率資料：未取得相符 SEC 分子"));

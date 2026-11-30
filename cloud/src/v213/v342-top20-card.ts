@@ -9,6 +9,7 @@ import { LINE_THEME as T, chip, detailsButton, disclosureLine, divider, footnote
   packCarousels, railTitle, uiBox, uiText } from "./line-theme";
 import { dataTimeText } from "./report-age";
 import type { V342GrowthReport, V342GrowthRow } from "./v342-sec-growth";
+import { top20Title } from "./v351-metrics";
 
 const pct = (v: number) => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
 const usd = (v: number) => "US$" + Math.round(v).toLocaleString("en-US");
@@ -21,7 +22,7 @@ function summaryBubble(report: V342GrowthReport) {
     header: uiBox([
       uiBox([chip("總覽"), uiText("SEC 財報成長｜已封存公開研究", "xs", T.headerMuted, { gravity: "center", flex: 1 })],
         { layout: "horizontal", spacing: "md" }),
-      uiText("SEC 財報成長 Top20", "xxl", T.headerText, { weight: "bold" }),
+      uiText(top20Title(c.screened_symbol_count), "xxl", T.headerText, { weight: "bold" }),
       uiText(`本輪計算 ${report.generated_at}`, "xs", T.headerSubtle),
       uiText(dataTimeText(report.generated_at), "xs", T.headerSubtle, { wrap: true }),
       uiText("價格 無報價｜非投資建議", "xxs", T.headerMuted, { weight: "bold" }),
@@ -36,8 +37,8 @@ function summaryBubble(report: V342GrowthReport) {
       labelValue("財報所屬期末", c.latest_annual_period_end),
       footnote(`研究範圍：原 B8.2 ${c.frozen_industry_layer_count} 產業層，${c.screened_symbol_count} 候選；不代表整個美國股市。`),
       divider(),
-      railTitle("榜單一覽", "排名｜SEC 成長分｜年度營收 YoY"),
-      ...report.ranks.map((x) => uiText(`${x.rank}. ${x.ticker}｜${x.score.toFixed(2)}｜${pct(x.revenue_yoy)}`, "xxs", T.muted)),
+      railTitle("榜單一覽", "排名｜年度營收 YoY"),
+      ...report.ranks.map((x) => uiText(`${x.rank}. ${x.ticker}｜${pct(x.revenue_yoy)}`, "xxs", T.muted)),
     ], { paddingAll: "lg", spacing: "md", backgroundColor: T.paper }),
     footer: uiBox([
       detailsButton("Top20 文字版", "Top20 文字"),
@@ -61,7 +62,6 @@ function rowBubble(report: V342GrowthReport, x: V342GrowthRow) {
     ], { ...headerStyle, spacing: "md" }),
     body: uiBox([
       uiBox([
-        kpiTile("SEC 成長分", x.score.toFixed(2)),
         kpiTile("年度營收 YoY", pct(x.revenue_yoy)),
         kpiTile("淨利率", margin === null || margin === undefined ? "未提供" : pct(margin)),
       ], { layout: "horizontal", spacing: "sm" }),
@@ -84,7 +84,7 @@ function rowBubble(report: V342GrowthReport, x: V342GrowthRow) {
 export function buildV342Top20FlexMessages(report: V342GrowthReport): LineOutboundMessage[] {
   const bubbles = [summaryBubble(report), ...report.ranks.map((x) => rowBubble(report, x))];
   const messages = packCarousels(bubbles, (index) => index === 0
-    ? "SEC 財報成長 Top20 總覽｜無報價｜非投資建議"
+    ? `${top20Title(report.coverage.screened_symbol_count)}總覽｜無報價｜非投資建議`
     : `SEC 財報成長 Top20 接續 ${index}｜無報價｜非投資建議`, report.generated_at);
   assertLineMessages(messages);
   return messages;
