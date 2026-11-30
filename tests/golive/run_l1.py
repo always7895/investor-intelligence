@@ -1610,6 +1610,9 @@ def c40_n_p1_2_rollback_disables_every_managed_task_before_the_swap():
     text = chr(10).join(l for l in out.splitlines() if l.startswith("V342GOLIVE"))
     OUTPUTS.append({"out": out, "err": err})
     after = tasks_dump(names)
+    X["collector_watch"] = True   # v3.5.4 O5: the popen path returns before wrapper()'s neutralization, so do it here (after the state snapshot above)
+    if trigger_enabled(T + "-collect") not in ("absent", "0"):
+        neutralize_trigger(T + "-collect")
     files_now = len(tree_paths(rt)) if rt.exists() else 0
     check("rr_simulated_trigger_fired_after_the_sealed_task_was_disabled", started, "the sealed task never showed Disabled while Rollback ran (too fast to observe)")
     check("rr_never_an_empty_runtime", files_now > 0, files_now)

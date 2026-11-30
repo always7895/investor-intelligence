@@ -306,7 +306,7 @@ def main(argv=None) -> int:
         else:
             doc = peek(ledger_path(root), now)      # read only: a legacy cap is reported, never migrated here
             print(json.dumps({"enabled": enabled(root), "utc_day": doc["utc_day"],
-                              "used": doc["used"], "cap": doc["cap"],
+                              "used": doc["used"], "cap": doc["cap"], "limit": DAY_LIMIT,
                               "cap_state": "CURRENT" if doc["cap"] == DAY_CAP else "LEGACY_CAP"}, sort_keys=True))
         return 0
     except (LedgerDenied, cadence.CadenceDenied, OSError, ValueError) as error:

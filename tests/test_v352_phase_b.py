@@ -172,7 +172,7 @@ def real_receipt(kept: bool = True) -> dict:
     """A receipt written by scripts/serenity_backtest_r5.py itself on its own synthetic test rows (survivors only = R01 is KEPT; the default sample keeps nothing)."""
     import serenity_backtest_r5 as bt5
     import test_v351_serenity_r5 as t5
-    return bt5.build_receipt(t5.synthetic_rows(survivors_only=kept), t5.VerdictTests().cfg(), {}, "2099-12-31", "x", t5.FAR)
+    return bt5.build_receipt(t5.synthetic_rows(survivors_only=kept), t5.VerdictTests().cfg(), t5.OK_META, "2099-12-31", "x", t5.FAR)
 
 
 class R5Display(unittest.TestCase):
