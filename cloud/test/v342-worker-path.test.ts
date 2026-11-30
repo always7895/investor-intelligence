@@ -1,13 +1,15 @@
 import { describe,it,expect,vi } from "vitest";
-import { readFileSync,readdirSync,writeFileSync } from "node:fs";
+import { existsSync,readFileSync,readdirSync,writeFileSync } from "node:fs";
 import { join,resolve } from "node:path";
 import { V342_SEC_CORE, V211_GENERAL_QA, processAuthorizedLineEvent, type V211Env } from "../src/v211/worker";
 import { v342SecLineAnswer } from "../src/v213/v342-sec-growth";
 const scratch=resolve(process.cwd(),"../..");
 const receipts=resolve(scratch,"receipts");
-const data=JSON.parse(readFileSync(join(receipts,"b37-e2e-cycle-2-kv.json"),"utf8")).objects as Record<string,string>;
+// Environment-only: the B37/B38 receipts live in the (absent) scratch folder two levels above cloud/; skip when missing.
+const HAS_RECEIPTS=existsSync(join(receipts,"b37-e2e-cycle-2-kv.json"));
+const data=(HAS_RECEIPTS?JSON.parse(readFileSync(join(receipts,"b37-e2e-cycle-2-kv.json"),"utf8")).objects:{"snapshot:current":"{}"}) as Record<string,string>;
 const pointer=JSON.parse(data["snapshot:current"]!);
-const doc=JSON.parse(data["snapshot:"+pointer.run_id+":v213:top20-report:latest"]!) as {
+const doc=(HAS_RECEIPTS?JSON.parse(data["snapshot:"+pointer.run_id+":v213:top20-report:latest"]!):{generated_at:"",ranks:[]}) as {
   generated_at:string;ranks:{ticker:string}[];
 };
 function fakeKv(initial:Record<string,string>={}){
@@ -21,7 +23,7 @@ function fakeKv(initial:Record<string,string>={}){
     delete:async(key:string)=>{state.delete(key);},
   };
 }
-describe("B37 actual v211 LINE event branch with offline stub-only replies",()=>{
+describe.skipIf(!HAS_RECEIPTS)("B37 actual v211 LINE event branch with offline stub-only replies",()=>{
   it("Top20 + company + arbitrary free-form never reach gateway/model nor a real LINE endpoint",async()=>{
     vi.useFakeTimers({toFake:["Date"]});vi.setSystemTime(new Date(doc.generated_at));
     const sent:string[]=[];let externalCalls=0;let modelCalls=0;

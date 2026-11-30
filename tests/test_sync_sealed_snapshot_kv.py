@@ -148,6 +148,7 @@ class KvGetFailureFormTests(unittest.TestCase):
 
 
 class FailureDetailTests(KvTestCase):
+    lenient_put_gate = True  # G2-era quota/readback suite; see KvTestCase
     def setUp(self):
         super().setUp()
         self.saved_detail = dict(sync.LAST_CALL_DETAIL)

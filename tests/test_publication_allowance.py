@@ -11,6 +11,7 @@ from tests.publication_admission_fixtures import AdmissionCase, Clock, NOW, POIN
 
 
 class PublicationAllowanceTests(AdmissionCase):
+    lenient_put_gate = True  # its normal-mode case PUTs without the v3.4.2 gate
     def test_rollout_missing_path_is_zero_put(self):
         self.assert_refused("ALLOWANCE_PATH_REQUIRED", path=None)
 

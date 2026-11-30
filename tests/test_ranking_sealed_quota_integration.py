@@ -38,6 +38,7 @@ def stamp(moment):
 
 
 class SealedQuotaIntegration(KvTestCase):
+    lenient_put_gate = True  # G2-era quota/readback suite; see KvTestCase
     def setUp(self):
         super().setUp()
         self.snapshots = self.tmp / "snapshots"

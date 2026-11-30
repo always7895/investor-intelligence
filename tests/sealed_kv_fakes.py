@@ -93,6 +93,7 @@ class Row(tuple):
 
 
 class KvTestCase(unittest.TestCase):
+    lenient_put_gate = False  # opt-in: G2-era quota/readback suites that never configure the v3.4.2 PUT gate
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="t13p1-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
@@ -100,6 +101,13 @@ class KvTestCase(unittest.TestCase):
         GUARD_HITS.clear()
         for name, replacement in (("run", guarded_run), ("Popen", guarded_popen)):
             patcher = mock.patch.object(subprocess, name, replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        if self.lenient_put_gate:
+            # v3.4.2+: an unsigned normal-mode PUT needs ACTIVE_PUT_GATE; these G2-era suites test quota/readback, not the gate (tests/test_v342_put_ledger.py does).
+            import sync_sealed_snapshot_kv as sync
+            gate = mock.Mock(permit=lambda: True, now=lambda: sync.datetime.now(sync.timezone.utc))
+            patcher = mock.patch.object(sync, "ACTIVE_PUT_GATE", gate)
             patcher.start()
             self.addCleanup(patcher.stop)
 

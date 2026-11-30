@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import unittest
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,6 +89,9 @@ def new_case(label):
         raise RuntimeError("FIXTURE_ABSOLUTE_LOCAL_ROOT_REQUIRED")
     if root == ROOT or root.is_relative_to(ROOT) or ROOT.is_relative_to(root):
         raise RuntimeError("FIXTURE_SOURCE_OVERLAP")
+    if not root.parent.is_dir():
+        # Environment-only: the default case root lives in the private audit-runtime folder next to the repo; gates set V213_INSTALLER_TEST_AUDIT_ROOT.
+        raise unittest.SkipTest("installer case root parent missing: " + root.parent.name)
     assert_plain_path(root.parent)
     root.mkdir(exist_ok=True)
     assert_plain_path(root)
