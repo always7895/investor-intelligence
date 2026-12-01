@@ -7,6 +7,7 @@ import sys
 import unittest
 import urllib.parse
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -50,7 +51,6 @@ class NasdaqHistoricalQueryTests(unittest.TestCase):
 
     def test_fidelity_sends_iso_dates(self):
         seen = []
-        original = fidelity.urllib.request.urlopen
 
         class Response:
             def __init__(self, body):
@@ -65,14 +65,15 @@ class NasdaqHistoricalQueryTests(unittest.TestCase):
             def __exit__(self, *args):
                 return False
 
-        def fake_urlopen(request, *args, **kwargs):
+        def fake_open_nasdaq(request, *args, **kwargs):
             seen.append(getattr(request, "full_url", request))
             return Response(payload())
-        fidelity.urllib.request.urlopen = fake_urlopen
-        try:
+
+        def no_real_request(*args, **kwargs):
+            raise AssertionError("real network request attempted")
+        # api.nasdaq.com goes through scripts/nasdaq_open.open_nasdaq (curl_cffi); both real transports fail the test.
+        with patch.object(fidelity.nasdaq_open, "open_nasdaq", fake_open_nasdaq),                 patch("curl_cffi.requests.get", no_real_request), patch("urllib.request.urlopen", no_real_request):
             fidelity.observe_nasdaq("NVDA")
-        finally:
-            fidelity.urllib.request.urlopen = original
         self.assertTrue(seen)
         self.check_query(seen[0])
 
