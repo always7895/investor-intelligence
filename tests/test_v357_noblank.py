@@ -253,3 +253,31 @@ class NonSec(unittest.TestCase):
         b = run(one(quarters=qs, rev_ccy="SEK"))
         self.assertIn(b["rev"]["lv"], (3, None))
         self.assertIn("pg", b)
+
+
+class AnnualBasis(unittest.TestCase):
+    @staticmethod
+    def ser(**kw):
+        def s(rows):
+            return [{"asOfDate": d, "currencyCode": "EUR", "reportedValue": {"raw": v}} for d, v in rows]
+        return {k: s(v) for k, v in kw.items()}
+
+    def test_annual_yoy_and_ttm_basis_when_there_are_no_four_quarters(self):
+        import nonsec_fundamentals as nsf
+        got = nsf.metrics(self.ser(annualTotalRevenue=[("2025-03-31", 200.0), ("2026-03-31", 150.0)], annualNetIncome=[("2026-03-31", 15.0)],
+                                   annualGrossProfit=[("2026-03-31", 60.0)]), date(2026, 12, 1))
+        self.assertEqual(got["yoy"][0], -25.0)
+        self.assertEqual(got["yb"][:2], [1, "2026-03-31"])   # the Worker words it 年度 YoY（FY2026）
+        self.assertEqual(got["tb"][:2], [1, "2026-03-31"])   # TTM = the annual value of that fiscal year
+        self.assertEqual((got["nim"][0], got["gm"][0]), (10.0, 40.0))
+        self.assertEqual(nsf.annual(self.ser(annualTotalRevenue=[("2025-03-31", 200.0), ("2026-03-31", 150.0)])), {"end": "2026-03-31", "revenue": 150.0, "prior": 200.0})
+
+    def test_four_quarters_and_one_year_have_no_year_ago_figure_and_say_so(self):
+        import nonsec_fundamentals as nsf
+        q = [("2025-12-31", 10.0), ("2026-03-31", 11.0), ("2026-06-30", 12.0), ("2026-09-30", 13.0)]
+        got = nsf.metrics(self.ser(quarterlyTotalRevenue=q, quarterlyNetIncome=q, annualTotalRevenue=[("2025-12-31", 40.0)]), date(2026, 12, 1))
+        self.assertEqual(got["yoy"], "YAHOO_ONE_YEAR_ONLY")
+        self.assertNotIn("tb", got)   # four consecutive quarters: the TTM is the quarters
+        self.assertEqual(got["nim"][0], 100.0)
+        qs = [("2025-06-30", 10.0), ("2025-12-31", 11.0), ("2026-03-31", 12.0), ("2026-06-30", 13.0)]   # a skipped quarter: the quarters are not consecutive
+        self.assertEqual(nsf.metrics(self.ser(quarterlyTotalRevenue=qs, quarterlyNetIncome=qs, annualTotalRevenue=[("2025-12-31", 40.0)], annualNetIncome=[("2025-12-31", 4.0)]), date(2026, 12, 1))["tb"][:2], [1, "2025-12-31"])

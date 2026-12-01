@@ -230,6 +230,21 @@ describe("fix round 1: no non-number", () => {
     expect(j).not.toContain("缺兩期年度財報");
     for (const bad of ["—", "無報價", "尚未", "無預估", "未定"]) expect(j, bad).not.toContain(bad);
   });
+  it("annual fallback: 年度 YoY (FY) and TTM＝FY年度值 are worded from yb and tb; a single year says so", async () => {
+    const { ux, shardOf } = await uxWorld();
+    const { shard } = await shardOf("MU");
+    const card = structuredClone(ux.cards!.MU!) as any;
+    card.state = "NOT_SEC_BOUND";
+    const D = "2026-03-31";
+    Object.assign(card.mx, { yoy: [-33.5, D, D], yb: [1, D, D], tb: [1, D, D], nim: [-37.1, D, D], pc: "NON_SEC_NO_PREPAYMENT" });
+    shard.cards.MU = card;
+    let j = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!).join("|");
+    expect(j).toContain("營收 YoY|-33.5%|年度 YoY（FY2026）");
+    expect(j).toContain("TTM＝FY2026 年度值");
+    card.mx.yoy = "YAHOO_ONE_YEAR_ONLY"; delete card.mx.yb;
+    j = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!).join("|");
+    expect(j).toContain("營收 YoY|Yahoo 僅提供 4 季與 1 個年度，無年增可比");
+  });
   it("a held name's order estimate names its hold; the volatility band says so", async () => {
     const { ux, shardOf } = await uxWorld();
     const { shard } = await shardOf("MU");

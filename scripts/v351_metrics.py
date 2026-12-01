@@ -229,5 +229,5 @@ def build(universe: list[str], index: dict[str, tuple[str, Any]], prices: dict[s
         if fund is not None and out[sym].get("roic") in ("NO_FACTS_FILE", "NO_US_GAAP_FACTS"):   # v3.5.7: a non-SEC name reads the S25 Yahoo fundamentals cache (yoy and nim ride as extra keys)
             import nonsec_fundamentals as nsf
             got = nsf.metrics(fund.get(sym), today)
-            out[sym] = {**out[sym], **{k: got[k] for k in ("roic", "nde", "fcf", "fm", "pc", "gm")}, "yoy": got["yoy"], "nim": got["nim"]}
+            out[sym] = {**out[sym], **{k: got[k] for k in ("roic", "nde", "fcf", "fm", "pc", "gm")}, "yoy": got["yoy"], "nim": got["nim"], **{k: got[k] for k in ("yb", "tb") if k in got}}
     return out

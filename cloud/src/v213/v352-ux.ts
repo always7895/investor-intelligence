@@ -143,7 +143,7 @@ interface Co {
   /** Fields of the v3.5.1 company card the sections above do not show: market cap, net debt / EBITDA, FCF, original screening layer and the deep keys that are not events (ROE, 負債比 and 2Y revenue CAGR left the card by owner decision). */
   more: string; rest?: V349Deep; mxAsOf: string | null; estNote: string | null;
   /** fix round 1: the stated fact when there is no quote, and the source line of a non-SEC name's fundamentals. */
-  qfact: string; nonSec: string | null;
+  qfact: string; nonSec: string | null; yoyNote: string | undefined;
 }
 const cellOf = (c: unknown): number | string | undefined => Array.isArray(c) ? c[0] as number : c as number | string | undefined;
 const ORD_NOTE = ["", "RPO（剩餘履約義務）", "公司指引", "同層 RPO 推估", "非實際訂單：預收款／合約負債", "營收推估需求量，非已簽約訂單"];
@@ -179,14 +179,15 @@ function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel 
   const deepEvents = [...(ux.news?.[ticker] ?? []), ...eventsFromDeep(card?.dc)];
   const allEvents = [...deepEvents, ...(card?.dc ? [] : eventsFromMarkers(row?.bd, deepEvents))];
   const xc = (k: "yoy" | "nim") => { const v = cellOf(card?.mx?.[k]); return typeof v === "number" ? v / 100 : null; };   // non-SEC names: Yahoo fundamentals-timeseries (S25 cache), percent
-  const altYoy = xc("yoy"), altNim = xc("nim"), bound = card ? card.state === "SEC_10K_TWO_YEAR_BOUND" : true;
-  const moreCcy = altYoy !== null || altNim !== null ? lad?.rev.ccy ?? q?.c ?? "USD" : "USD";
+  const altYoy = xc("yoy"), altNim = xc("nim"), nsx = card?.mx?.pc === "NON_SEC_NO_PREPAYMENT" || altYoy !== null || altNim !== null, bound = card ? card.state === "SEC_10K_TWO_YEAR_BOUND" : true;
+  const moreCcy = nsx ? lad?.rev.ccy ?? q?.c ?? "USD" : "USD";
   const rev$ = card?.annual_revenue_usd ?? row?.annual_revenue_usd ?? null, prior$ = card?.prior_annual_revenue_usd ?? row?.prior_annual_revenue_usd ?? null;
   const filed = card?.filed ?? row?.filed, end = card?.period_end ?? row?.period_end;
   return {
     ticker, rank: row?.rank ?? card?.rank ?? null, zh: (row?.name_zh ?? card?.name_zh)?.[0] ?? null, exchange: card?.exchange, q, d1: ux.d1?.[ticker],
-    yoy: bound ? (card?.revenue_yoy ?? row?.revenue_yoy ?? null) : altYoy, nim: bound ? (card?.net_income_margin ?? row?.net_income_margin ?? null) : altNim, gm: typeof mx.gm === "number" ? mx.gm : null, mx, unbound: !bound && altYoy === null,
-    qfact: quoteFact(card?.nq ?? row?.nq), nonSec: altYoy !== null || altNim !== null ? "非 SEC 申報者：基本面來自 Yahoo fundamentals-timeseries，ROIC 以 21% 稅率近似" : null,
+    yoy: bound ? (card?.revenue_yoy ?? row?.revenue_yoy ?? null) : altYoy, nim: bound ? (card?.net_income_margin ?? row?.net_income_margin ?? null) : altNim, gm: typeof mx.gm === "number" ? mx.gm : null, mx, unbound: !bound && !nsx,
+    qfact: quoteFact(card?.nq ?? row?.nq), nonSec: nsx ? `非 SEC 申報者：基本面來自 Yahoo fundamentals-timeseries，ROIC 以 21% 稅率近似${Array.isArray(card?.mx?.tb) ? `｜TTM＝FY${card.mx.tb[1].slice(0, 4)} 年度值` : ""}` : null,
+    yoyNote: Array.isArray(card?.mx?.yb) ? `年度 YoY（FY${card.mx.yb[1].slice(0, 4)}）` : typeof card?.mx?.yoy === "string" ? reasonZh(card.mx.yoy) : undefined,
     potential: ux.potential?.[ticker] ?? (pt ? { level: pt[0], trend: pt[1], src: "pool" } as UxPotential : undefined), pp, fy, rev, ord,
     ppw: lad?.pp?.[1] ?? est?.pw, r2s, pg: lad?.pg ?? est?.pg ?? null, pcNote, why: noBaseZh(lad?.ord.reason ?? lad?.rev.reason), ev: pickEvents(allEvents, events), hasOpt: card?.has_option_card ?? row?.has_option_card ?? false, asOf,
     more: [`市值 ${q?.mc === undefined ? quoteFact(card?.nq ?? row?.nq) : amt(q.mc, "USD")}`, `淨負債／EBITDA ${fig(mx.nde, v => `${v.toFixed(2)} 倍`) ?? (typeof mx.nde === "string" ? reasonZh(mx.nde) : NA)}`,
@@ -379,7 +380,7 @@ function deepBubble(c: Co): unknown {
       r2 === null && c.r2s ? tile(sinceLabel(c.r2s), sgnAuto(c.r2s.v), colorOf(sgnAuto(c.r2s.v)), "xl", sinceNote(c.r2s)) : tile("2Y 年化", r2, colorOf(r2), "xl", reasonOf(c.mx.r2) ?? (c.q ? undefined : c.qfact))]),
     uiText(c.q ? `收盤 ${c.q.d}（日收盤，非即時）｜2Y 為年化報酬` : c.qfact, "xxs", T.subtle, { wrap: true }),
     ...title("基本面"),
-    row3([tile("營收 YoY", yoy, colorOf(yoy), "md", miss), tile("淨利率", nim, T.ink, "md", miss ?? (c.nim === null ? (c.nonSec ? "Yahoo 無此科目" : "未取得相符 SEC 分子") : undefined), c.nim === null ? null : c.nim * 100),
+    row3([tile("營收 YoY", yoy, colorOf(yoy), "md", c.yoyNote ?? miss), tile("淨利率", nim, T.ink, "md", miss ?? (c.nim === null ? (c.nonSec ? "Yahoo 無此科目" : "未取得相符 SEC 分子") : undefined), c.nim === null ? null : c.nim * 100),
       tile("毛利率", pctOf(c.gm, plain), T.ink, "md", miss ?? (c.gm === null ? (typeof c.mx.gm === "string" ? reasonZh(c.mx.gm) : "本輪封存未含此科目") : undefined), c.gm)]),
     row3([tile("ROIC", fig(c.mx.roic, plain), T.ink, "md", reasonOf(c.mx.roic), typeof c.mx.roic === "number" ? c.mx.roic : null), tile("FCF 率", fig(c.mx.fm, v => sgn(v)), colorOf(fig(c.mx.fm, v => sgn(v))), "md", reasonOf(c.mx.fm), typeof c.mx.fm === "number" ? c.mx.fm : null),
       tile("預收款覆蓋", fig(c.mx.pc, plain), T.ink, "md", c.pcNote ?? reasonOf(c.mx.pc))]),

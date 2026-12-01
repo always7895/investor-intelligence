@@ -196,8 +196,9 @@ def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: d
             if not inp.get("quarters") and not inp.get("annual") and (fund or {}).get(sym):   # v3.5.7: a non-SEC name's quarters from the S25 Yahoo fundamentals cache
                 import nonsec_fundamentals as nsf
                 qs, ccy = nsf.quarters(fund[sym]), nsf.currency(fund[sym])
-                if len(qs) >= 4 and ccy:
-                    inp.update(quarters=qs, quarters_kind="FILING", rev_ccy=ccy)
+                ann = nsf.annual(fund[sym], False)
+                if ccy and (len(qs) >= 4 or ann):   # four quarters, and the annual figure as the base when Yahoo skipped a quarter (the contiguous run is then under four); annual-only names carry only that
+                    inp.update(rev_ccy=ccy, **({"quarters": qs, "quarters_kind": "FILING"} if len(qs) >= 4 else {}), **({"annual": ann} if ann else {}))
                     inp.pop("why_no_data", None)
             if facts and (inv := inventory_yoy(facts, as_of, (inp.get("quarters") or [{}])[-1].get("end") or (inp.get("annual") or {}).get("end"))) is not None:   # R48 N1: anchored on the final revenue period, after the sealed basis and the ranked annual fallback
                 inp["inv_yoy"] = inv
