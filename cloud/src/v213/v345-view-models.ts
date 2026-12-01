@@ -90,12 +90,15 @@ export interface Top20Estimate {
    * Additive keys (old readers ignore them): `fy` = the reported revenue YoY when the revenue estimate is withheld as capped or cyclical, `pp` = the P/S percentile (0-100) within the name's own two years. */
   fy?: RevFact; pp?: number;
   /** v3.5.7 (additive, older readers ignore them): pw = the weeks behind pp, pg = the 股價成長預估 12M, pt = the 成長潛力 from the pool (revenue YoY percentile and trend), oc = 1 when the order estimate ran on the capped growth. */
-  pw?: number; pg?: PxGrowth; pt?: [string, string]; oc?: 1 | 2 | 3;
+  pw?: number; pg?: PxGrowth; ph?: PxHold; pt?: [string, string]; oc?: 1 | 2 | 3;
 }
 /** v3.5.7 N3: [method "A" (P/S historical percentile band) | "B" (revenue growth x a constant P/S), base %, low %, high %]; low and high are null when the band is undefined. Percent only, never a target price. */
 export type PxGrowth = ["A" | "B", number, number | null, number | null] | ["A" | "B", number, number, number, "V"] | ["B", number, number, number, "V"];
 export const validPxGrowth = (v: unknown): v is PxGrowth => Array.isArray(v) && (v.length === 4 || (v.length === 5 && v[4] === "V")) && (v[0] === "A" || v[0] === "B") && isFiniteNum(v[1]) && v[1] > -100 && v[1] < 100_000
   && [v[2], v[3]].every(x => x === null || (isFiniteNum(x) && x > -100 && x < 100_000)) && (v[2] === null) === (v[3] === null) && (v[2] === null || (v[2] <= v[1] && v[1] <= (v[3] as number)));
+/** fix round 3: a held name's price growth rests on its clamped growth: [hold, that growth in percent]. */
+export type PxHold = ["CAP" | "INV" | "MEM", number];
+export const validPxHold = (v: unknown): v is PxHold => Array.isArray(v) && v.length === 2 && (v[0] === "CAP" || v[0] === "INV" || v[0] === "MEM") && isFiniteNum(v[1]) && v[1] > -100 && v[1] < 100_000;
 const validPot = (v: unknown): v is [string, string] => Array.isArray(v) && v.length === 2 && ["高", "中", "低"].includes(v[0] as string) && ["加速", "持平", "減速", "單期"].includes(v[1] as string);
 
 /** v3.5.2 (B4): the r5 receipt's Top20 display block: the rule set's out-of-sample annualised return [pct, periods] and the potential [level, trend] per name. Absent until the receipt exists. */
@@ -177,7 +180,7 @@ export interface EstimateLadders {
   /** v3.5.4: [P/S percentile within the name's own two years (0-100), weekly samples]; absent without a quote or a long enough history. */
   pp?: [number, number];
   /** v3.5.7: the 股價成長預估 12M (see PxGrowth) and the 成長潛力 [level, trend] from the pool. */
-  pg?: PxGrowth; pot?: [string, string];
+  pg?: PxGrowth; ph?: PxHold; pot?: [string, string];
   /** v3.5.0 (T16): scored past estimates of this name; absent on v3.4.9 seals. */
   sc?: CardScore;
 }
@@ -300,6 +303,7 @@ export function parseV345Top20ViewModel(
       if (row.est.pw !== undefined && !(Number.isSafeInteger(row.est.pw) && (row.est.pw as number) >= 1 && (row.est.pw as number) <= 1000)) delete row.est.pw;
       if (row.est.pg !== undefined && !validPxGrowth(row.est.pg)) delete row.est.pg;
       if (row.est.pt !== undefined && !validPot(row.est.pt)) delete row.est.pt;
+      if (row.est.ph !== undefined && !(validPxHold(row.est.ph) && row.est.pg !== undefined)) delete row.est.ph;
       if (row.est.oc !== undefined && row.est.oc !== 1 && row.est.oc !== 2 && row.est.oc !== 3) delete row.est.oc;
     }
     cleanQuote(row);
@@ -438,6 +442,7 @@ export function parseEstimateLadders(b: unknown): EstimateLadders | null {
   if (isObj(b.rev) && b.rev.fy !== undefined && !validRevFact(b.rev.fy)) delete b.rev.fy;
   if (b.pg !== undefined && !validPxGrowth(b.pg)) delete b.pg;
   if (b.pot !== undefined && !validPot(b.pot)) delete b.pot;
+  if (b.ph !== undefined && !(validPxHold(b.ph) && b.pg !== undefined)) delete b.ph;
   if (isObj(b.ord) && b.ord.cap !== undefined && b.ord.cap !== true) delete b.ord.cap;
   if (isObj(b.ord) && b.ord.hd !== undefined && b.ord.hd !== "CAP" && b.ord.hd !== "INV" && b.ord.hd !== "MEM") delete b.ord.hd;
   if (b.pp !== undefined && !(Array.isArray(b.pp) && b.pp.length === 2 && isFiniteNum(b.pp[0]) && b.pp[0] >= 0 && b.pp[0] <= 100 && Number.isSafeInteger(b.pp[1]) && b.pp[1] >= 1)) delete b.pp;

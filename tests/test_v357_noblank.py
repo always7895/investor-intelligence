@@ -235,14 +235,15 @@ class NonSec(unittest.TestCase):
         self.assertEqual(got["gm"][0], round((44 + 48 + 52 + 60) / (110 + 120 + 130 + 150) * 100, 1))
         self.assertEqual(got["nim"][0], round((-2 + 1 + 4 + 8) / 510 * 100, 1))
         self.assertEqual(got["nde"][0], round(30 / 30, 2))
-        self.assertEqual(got["roic"][0], round((0 + 3 + 6 + 10) * 0.79 / (50 + 300 - 20) * 100, 1))
+        self.assertEqual(got["roic"], "YAHOO_NO_ITEM")   # fix round 3: only the FY2025 balance sheet exists here, the operating-income TTM ends 2026-09: no same-period capital
         self.assertEqual(got["fcf"], "YAHOO_NO_ITEM")   # the fixture has no free-cash-flow item
         self.assertEqual(got["pc"], "NON_SEC_NO_PREPAYMENT")
         self.assertEqual(nsf.metrics(None, date(2026, 11, 30))["gm"], "NONSEC_CACHE_MISSING")
 
     def test_build_reads_the_cache_only_for_names_without_sec_facts(self):
         out = m.build(["SIVE.ST"], {}, None, TODAY, fund={"SIVE.ST": self.series()})["SIVE.ST"]
-        self.assertEqual(out["gm"][1], "2026-09-30")
+        self.assertEqual(out["xgm"][1], "2026-09-30")
+        self.assertEqual(out["roic"], "NO_FACTS_FILE")   # the SEC cells keep their reason codes
         self.assertEqual(out["yoy"][0], 50.0)
         self.assertEqual(m.build(["SIVE.ST"], {}, None, TODAY)["SIVE.ST"]["roic"], "NO_FACTS_FILE")   # no cache: the old named reason
 
@@ -281,3 +282,22 @@ class AnnualBasis(unittest.TestCase):
         self.assertEqual(got["nim"][0], 100.0)
         qs = [("2025-06-30", 10.0), ("2025-12-31", 11.0), ("2026-03-31", 12.0), ("2026-06-30", 13.0)]   # a skipped quarter: the quarters are not consecutive
         self.assertEqual(nsf.metrics(self.ser(quarterlyTotalRevenue=qs, quarterlyNetIncome=qs, annualTotalRevenue=[("2025-12-31", 40.0)], annualNetIncome=[("2025-12-31", 4.0)]), date(2026, 12, 1))["tb"][:2], [1, "2025-12-31"])
+
+
+class Round3(unittest.TestCase):
+    def test_roic_uses_the_balance_sheet_of_the_ttm_end(self):
+        import nonsec_fundamentals as nsf
+        q = ["2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30"]
+        s = lambda rows: [{"asOfDate": d, "currencyCode": "KRW", "reportedValue": {"raw": v}} for d, v in rows]  # noqa: E731
+        ser = {"quarterlyTotalRevenue": s(zip(q, [100.0] * 4)), "quarterlyOperatingIncome": s(zip(q, [25.0] * 4)),
+               "quarterlyTotalDebt": s([("2026-09-30", 100.0)]), "quarterlyCashAndCashEquivalents": s([("2026-09-30", 50.0)]), "quarterlyStockholdersEquity": s([("2026-09-30", 400.0)]),
+               "annualTotalDebt": s([("2025-12-31", 10.0)]), "annualCashAndCashEquivalents": s([("2025-12-31", 10.0)]), "annualStockholdersEquity": s([("2025-12-31", 90.0)])}
+        self.assertEqual(nsf.metrics(ser, date(2026, 12, 1))["roic"][0], round(100 * 0.79 / 450 * 100, 1))   # 17.6 %, not 100 x 0.79 / 90
+
+    def test_held_price_growth_carries_its_clamped_growth(self):
+        qs = [{"end": e, "revenue": 50.0} for e in ENDS[:8]] + [{"end": e, "revenue": 125.0} for e in ENDS[8:]]
+        b = run(one(quarters=qs))
+        self.assertEqual(b["ph"][0], "CAP")
+        self.assertAlmostEqual(b["ph"][1], 100.0, delta=0.5)
+        self.assertEqual(vm.compact_estimate(b)["ph"], b["ph"])
+        self.assertNotIn("ph", run(one()))   # a name with a shown estimate has no hold label

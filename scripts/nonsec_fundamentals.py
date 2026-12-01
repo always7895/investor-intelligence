@@ -95,6 +95,15 @@ def metrics(series: Any, today: date) -> dict[str, Any]:
     out["fm"] = ref(round(fcf[0] / rev[0] * 100, 1), fcf[1]) if rev and fcf and rev[0] > 0 else no
     debt, cash, eq, ebitda = _annual(series, "annualTotalDebt"), _annual(series, "annualCashAndCashEquivalents"), _annual(series, "annualStockholdersEquity"), _annual(series, "annualEBITDA")
     out["nde"] = ref(round((debt[0] - cash[0]) / ebitda[0], 2), debt[1]) if debt and cash and ebitda and ebitda[0] > 0 else no
-    ic = None if not (debt and cash and eq) else debt[0] + eq[0] - cash[0]
-    out["roic"] = ref(round(oi[0] * (1 - TAX) / ic * 100, 1), oi[1]) if oi and ic and ic > 0 else no
+    # fix round 3: invested capital from the balance sheet of the SAME period as the operating-income TTM (quarterly balance at that date; the annual one only when the TTM is annual too)
+    def bal(qk: str, ak: str) -> float | None:
+        at = oi[1] if oi else None
+        got = dict(_rows(series, qk)).get(at)
+        if got is not None:
+            return got
+        a = _annual(series, ak)
+        return a[0] if a and a[1] == at else None
+    d_, c_, e_ = bal("quarterlyTotalDebt", "annualTotalDebt"), bal("quarterlyCashAndCashEquivalents", "annualCashAndCashEquivalents"), bal("quarterlyStockholdersEquity", "annualStockholdersEquity")
+    ic = None if None in (d_, c_, e_) else d_ + e_ - c_
+    out["roic"] = ref(round(oi[0] * (1 - TAX) / ic * 100, 1), oi[1]) if oi and ic is not None and ic > 0 else no
     return out

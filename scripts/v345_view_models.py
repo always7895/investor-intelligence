@@ -122,7 +122,8 @@ PX_WITHDRAWN = "模型試算暫停：未通過橫斷面校準"   # the reason an
 def card_block(block: dict[str, Any]) -> dict[str, Any]:
     """v3.5.4: the card-facing form of an estimate_ladders block. The 12M model price return is withdrawn here, so EVERY reader (this round's and the 3.5.1 to 3.5.3 Workers) gets a named
     reason and no figure: px keeps its computation in estimate_ladders but is never sealed.
-    shortcut: unvalidated point return (P/S mean reversion x capped growth, under 20 independent backtest windows); re-enable only after a cross-sectional calibration passes."""
+    shortcut: unvalidated point return (P/S mean reversion x capped growth, under 20 independent backtest windows); re-enable only after a cross-sectional calibration passes.
+    Not a bug (owner Amendment U4, v3.5.7): the V352_UX path shows 股價成長預估 12M as the separate keys pg / ph (method A re-exposes the ladder's h12 inside pg); px itself stays withdrawn for every old reader."""
     if not isinstance(block, dict) or not isinstance(block.get("px"), dict):
         return block
     cov = block.get("cov")
@@ -143,7 +144,7 @@ def compact_estimate(block: dict[str, Any]) -> dict[str, Any]:
     the estimate is withheld] when the revenue estimate is withheld as capped or cyclical, and `pp` = the P/S percentile (0-100) within the name's own two years."""
     block = card_block(block)
     rev, order = block.get("rev") or {}, block.get("ord") or {}
-    fy, pp, pg, pot = rev.get("fy"), block.get("pp"), block.get("pg"), block.get("pot")
+    fy, pp, pg, pot, ph = rev.get("fy"), block.get("pp"), block.get("pg"), block.get("pot"), block.get("ph")
     try:
         return {
             "rev": [rev["lv"], rev["ccy"], rev["m12"]] if rev.get("lv") else None,
@@ -156,6 +157,7 @@ def compact_estimate(block: dict[str, Any]) -> dict[str, Any]:
             # v3.5.7 additive keys (older readers ignore them): pw = weeks behind pp, pg = [method "A"|"B", base %, low %, high %] (股價成長預估 12M), pt = [level, trend] (成長潛力 from the pool), oc = 1/2/3 when the order L5 ran on the held growth (CAP, INV, MEM)
             **({"pw": pp[1]} if isinstance(pp, list) and len(pp) == 2 and isinstance(pp[1], int) and not isinstance(pp[1], bool) and 1 <= pp[1] < 100 else {}),
             **({"pg": list(pg)} if _pg_ok(pg) else {}),
+            **({"ph": [ph[0], ph[1]]} if isinstance(ph, list) and len(ph) == 2 and ph[0] in ("CAP", "INV", "MEM") and _num(ph[1]) and -100 < ph[1] < 100_000 and _pg_ok(pg) else {}),
             **({"pt": [pot[0], pot[1]]} if isinstance(pot, list) and len(pot) == 2 and all(isinstance(x, str) for x in pot) else {}),
             **({"oc": {"CAP": 1, "INV": 2, "MEM": 3}[order["hd"]]} if order.get("cap") is True and order.get("lv") and order.get("hd") in ("CAP", "INV", "MEM") else {}),
         }

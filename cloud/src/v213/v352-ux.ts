@@ -14,7 +14,7 @@ import { TOKENS } from "./design-tokens";
 import { LINE_THEME as T, chip, clampText, detailsButton, disclosureLine, headerStyle, menuAction, packCarousels, signColor } from "./line-theme";
 import { dataTimeText } from "./report-age";
 import { humanizeStatusText } from "./status-labels";
-import type { PxGrowth, V345CompanyCardViewModel, V345Quote, V345Top20ViewModel, V345Top20ViewModelRow, V352R5 } from "./v345-view-models";
+import type { PxGrowth, PxHold, V345CompanyCardViewModel, V345Quote, V345Top20ViewModel, V345Top20ViewModelRow, V352R5 } from "./v345-view-models";
 import { customerLabel, deepLines, K8_ITEMS, type V349Deep } from "./v349-deep";
 import { factYoyText, ppText, reasonZhUx as reasonZh, top20Title, type MxKey, type RevFact } from "./v351-metrics";
 
@@ -144,6 +144,8 @@ interface Co {
   more: string; rest?: V349Deep; mxAsOf: string | null; estNote: string | null;
   /** fix round 1: the stated fact when there is no quote, and the source line of a non-SEC name's fundamentals. */
   qfact: string; nonSec: string | null; yoyNote: string | undefined;
+  /** fix round 3: ph = the clamped growth a held name's price growth rests on; revHeld = the revenue estimate is withheld (not missing); baseClass = the reason is a missing-base one; potWhy = why there is no 成長潛力. */
+  ph: PxHold | null; revHeld: boolean; baseClass: boolean; potWhy: string;
 }
 const cellOf = (c: unknown): number | string | undefined => Array.isArray(c) ? c[0] as number : c as number | string | undefined;
 const ORD_NOTE = ["", "RPO（剩餘履約義務）", "公司指引", "同層 RPO 推估", "非實際訂單：預收款／合約負債", "營收推估需求量，非已簽約訂單"];
@@ -153,7 +155,8 @@ const NO_BASE: Record<string, string> = {
   NO_REVENUE_BASE: "尚無營收來源", ANCHOR_STALE: "最新營收已逾期", NO_PERIODIC_REVENUE_SOURCE: "尚無定期營收來源", KR_DART_KEY_MISSING: "韓國財報來源待接入",
   JP_EDINET_KEY_MISSING: "日本財報來源待接入", TW_MONTHLY_HISTORY_INSUFFICIENT: "台灣月營收歷史不足", INPUT_ERROR: "營收資料讀取失敗", NO_COHORT: "同層無可比公司",
 };
-const noBaseZh = (reason: string | undefined) => reason === undefined ? "營收來源待補" : reason.startsWith("不外推") ? "營收年增過高或屬週期性，不外推" : NO_BASE[reason] ?? "營收來源待補";
+const noBaseZh = (reason: string | undefined) => (reason === undefined ? undefined : NO_BASE[reason]) ?? "營收來源待補";
+const HOLD_ZH = "營收年增過高或屬週期性，不外推";
 const DAYS = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
 const REV_NOTE = ["", "財測", "共識", "趨勢", "歷史年增", "同層中位"];
 
@@ -162,7 +165,11 @@ function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel 
   const ticker = (row?.ticker ?? card?.ticker)!;
   const q = card?.q ?? row?.q;
   const mx: Mx = {};
-  for (const k of ["roic", "nde", "fcf", "fm", "pc", "r2", "gm"] as const) { const v = cellOf(card?.mx?.[k]) ?? (k === "gm" ? undefined : row?.mx?.[k]); if (v !== undefined) mx[k] = v; }
+  const ns0 = card?.mx?.xpc !== undefined;   // a non-SEC card: the Yahoo figures (local currency) live under x* and replace the SEC cells for this renderer only
+  for (const k of ["roic", "nde", "fcf", "fm", "pc", "r2", "gm"] as const) {
+    const v = ns0 && k !== "r2" ? cellOf(card?.mx?.[`x${k}` as "xroic"]) : cellOf(card?.mx?.[k]) ?? (k === "gm" ? undefined : row?.mx?.[k]);
+    if (v !== undefined) mx[k] = v;
+  }
   const lad = card?.estimate_ladders, est = row?.est;
   const rp = lad?.rev.lv != null ? lad.rev : null, op = lad?.ord.lv != null ? lad.ord : null;
   const pp = lad?.pp?.[0] ?? est?.pp ?? null;   // the card and its Top20 row seal the same figure
@@ -179,7 +186,7 @@ function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel 
   const deepEvents = [...(ux.news?.[ticker] ?? []), ...eventsFromDeep(card?.dc)];
   const allEvents = [...deepEvents, ...(card?.dc ? [] : eventsFromMarkers(row?.bd, deepEvents))];
   const xc = (k: "yoy" | "nim") => { const v = cellOf(card?.mx?.[k]); return typeof v === "number" ? v / 100 : null; };   // non-SEC names: Yahoo fundamentals-timeseries (S25 cache), percent
-  const altYoy = xc("yoy"), altNim = xc("nim"), nsx = card?.mx?.pc === "NON_SEC_NO_PREPAYMENT" || altYoy !== null || altNim !== null, bound = card ? card.state === "SEC_10K_TWO_YEAR_BOUND" : true;
+  const altYoy = xc("yoy"), altNim = xc("nim"), nsx = ns0 || altYoy !== null || altNim !== null, bound = card ? card.state === "SEC_10K_TWO_YEAR_BOUND" : true;
   const moreCcy = nsx ? lad?.rev.ccy ?? q?.c ?? "USD" : "USD";
   const rev$ = card?.annual_revenue_usd ?? row?.annual_revenue_usd ?? null, prior$ = card?.prior_annual_revenue_usd ?? row?.prior_annual_revenue_usd ?? null;
   const filed = card?.filed ?? row?.filed, end = card?.period_end ?? row?.period_end;
@@ -187,7 +194,9 @@ function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel 
     ticker, rank: row?.rank ?? card?.rank ?? null, zh: (row?.name_zh ?? card?.name_zh)?.[0] ?? null, exchange: card?.exchange, q, d1: ux.d1?.[ticker],
     yoy: bound ? (card?.revenue_yoy ?? row?.revenue_yoy ?? null) : altYoy, nim: bound ? (card?.net_income_margin ?? row?.net_income_margin ?? null) : altNim, gm: typeof mx.gm === "number" ? mx.gm : null, mx, unbound: !bound && !nsx,
     qfact: quoteFact(card?.nq ?? row?.nq), nonSec: nsx ? `非 SEC 申報者：基本面來自 Yahoo fundamentals-timeseries，ROIC 以 21% 稅率近似${Array.isArray(card?.mx?.tb) ? `｜TTM＝FY${card.mx.tb[1].slice(0, 4)} 年度值` : ""}` : null,
-    yoyNote: Array.isArray(card?.mx?.yb) ? `年度 YoY（FY${card.mx.yb[1].slice(0, 4)}）` : typeof card?.mx?.yoy === "string" ? reasonZh(card.mx.yoy) : undefined,
+    yoyNote: Array.isArray(card?.mx?.yb) ? `年度 YoY（FY${card.mx.yb[1].slice(0, 4)}）` : typeof card?.mx?.yoy === "string" ? reasonZh(card.mx.yoy) : altYoy !== null ? "最近一季對去年同季" : undefined,
+    ph: lad?.ph ?? est?.ph ?? null, revHeld: (lad?.rev.reason ?? "").startsWith("不外推"), baseClass: lad?.rev.reason === undefined || lad.rev.reason in NO_BASE,
+    potWhy: typeof card?.mx?.yoy === "string" ? reasonZh(card.mx.yoy) : (lad?.rev.reason ?? "") in NO_BASE ? noBaseZh(lad?.rev.reason) : "本檔無年增資料可排分位",
     potential: ux.potential?.[ticker] ?? (pt ? { level: pt[0], trend: pt[1], src: "pool" } as UxPotential : undefined), pp, fy, rev, ord,
     ppw: lad?.pp?.[1] ?? est?.pw, r2s, pg: lad?.pg ?? est?.pg ?? null, pcNote, why: noBaseZh(lad?.ord.reason ?? lad?.rev.reason), ev: pickEvents(allEvents, events), hasOpt: card?.has_option_card ?? row?.has_option_card ?? false, asOf,
     more: [`市值 ${q?.mc === undefined ? quoteFact(card?.nq ?? row?.nq) : amt(q.mc, "USD")}`, `淨負債／EBITDA ${fig(mx.nde, v => `${v.toFixed(2)} 倍`) ?? (typeof mx.nde === "string" ? reasonZh(mx.nde) : NA)}`,
@@ -262,14 +271,16 @@ const sinceLabel = (s: { days: number }) => s.days >= 365 ? "自上市年化報�
 /** v3.5.7 N3: 股價成長預估 12M, percent only. */
 const PG_METHOD = { A: "A：P/S 歷史分位", B: "B：營收增速×固定 P/S" } as const;
 const pgBand = (g: PxGrowth) => g[2] === null ? "區間＝1 年波動 ±1σ（本檔無週收盤，只列基準值）" : `${g[4] === "V" ? "區間＝1 年波動 ±1σ" : "區間"} ${sgnAuto(g[2])} ~ ${sgnAuto(g[3]!)}`;
-const pgNote = (c: Co) => c.pg ? `${PG_METHOD[c.pg[0]]}｜${pgBand(c.pg)}｜模型估、非目標價` : `${c.why}，無法推估｜非目標價`;
+/** fix round 3: a held name says which growth the number rests on (label and number agree). */
+const pgHold = (c: Co) => c.ph ? c.ph[0] === "CAP" ? `依封頂成長 ${sgnAuto(c.ph[1])} 推估` : `依${c.ph[0] === "INV" ? "庫存" : "週期"}成長 ${sgnAuto(c.ph[1])} 推估（營收預估本身不外推）` : null;
+const pgNote = (c: Co) => c.pg ? `${PG_METHOD[c.pg[0]]}${pgHold(c) ? `｜${pgHold(c)}` : ""}｜${pgBand(c.pg)}｜模型估、非目標價` : `${c.why}，無法推估｜非目標價`;
 const pgValue = (c: Co) => c.pg ? sgnAuto(c.pg[1]) : null;
 
 /** A big Top20 card (ranks 1-5): the header with the potential pill, 營收成長預估 as the big number (or the reported YoY as a fact when the estimate is withheld), 估值位置, 2Y 年化 actual, and an event row only when there is an event. */
 function topBubble(c: Co): unknown {
   const g = c.rev?.g12 ?? null, yoy = pctOf(c.yoy, v => sgnAuto(v * 100));
   const revValue = g !== null ? sgnAuto(g) : c.rev ? c.rev.amt : null;   // no ladder, no growth rate: the sealed 12M amount is the figure, never 「無預估」
-  const revNote = c.rev ? (g !== null ? `${c.rev.amt}｜${c.rev.method}` : `12M 預估金額｜增速未提供｜${c.rev.method}`) : yoy !== null ? `無預估；改列年度營收 YoY ${yoy}（非預估）` : "無預估";
+  const revNote = c.rev ? (g !== null ? `${c.rev.amt}｜${c.rev.method}` : `12M 預估金額｜增速未提供｜${c.rev.method}`) : yoy !== null ? `營收預估缺；改列年度營收 YoY ${yoy}（非預估）` : `營收預估缺（${c.why}）`;
   const r2 = fig(c.mx.r2, sgnAuto), since = r2 === null ? c.r2s : null;   // v3.5.7 N1: the 2Y figure is empty only because the history is short
   const ev = topEvent(c.ev);
   return {
@@ -281,7 +292,7 @@ function topBubble(c: Co): unknown {
     body: uiBox([
       // v3.5.4: a capped or cyclical revenue growth is shown as the reported fact, never as an estimate
       c.fy ? hero("營收年增（已實現，非預估）", sgnAuto(c.fy[0]), factYoyText(c.fy), [], colorOf(sgnAuto(c.fy[0])))
-        : hero("營收成長預估（12M）", revValue ?? c.why, revNote, revBars(c.rev), g !== null ? colorOf(revValue) : T.ink),
+        : hero("營收成長預估（12M）", revValue ?? (c.revHeld ? HOLD_ZH : c.why), revNote, revBars(c.rev), g !== null ? colorOf(revValue) : T.ink),
       metric("股價成長預估 12M", pgNote(c), [big(pgValue(c), colorOf(pgValue(c)), c.why)]),
       ...(c.pp !== null ? [uiText(ppText(c.pp, c.ppw), "xs", T.ink)] : []),
       since ? metric(`${sinceLabel(since)}（日收盤）`, `${sinceNote(since)}，非預估`, [big(sgnAuto(since.v), colorOf(sgnAuto(since.v)))])
@@ -317,7 +328,7 @@ ${note}`, size: "xxs", color: T.subtle }] : [])] });
         { type: "box", layout: "vertical", width: "22px", height: "22px", flex: 0, justifyContent: "center", backgroundColor: T.accentTint, cornerRadius: "xxl", contents: [{ type: "text", text: String(c.rank), size: "xxs", weight: "bold", color: T.accent, align: "center" }] },
         { type: "text", size: "xs", color: T.ink, flex: 3, wrap: true, contents: [{ type: "span", text: `${c.ticker}
 `, weight: "bold" }, { type: "span", text: clampText(c.zh ?? "（無名稱）", 6), size: "xxs", color: T.subtle }] },
-        grow(c), stack(pgValue(c), c.pg ? c.pg[0] === "A" ? "A 分位" : "B 固定P/S" : "無營收基礎", 2),
+        grow(c), stack(pgValue(c), c.pg ? c.pg[0] === "A" ? "A 分位" : c.ph ? "B 依封頂成長" : "B 固定P/S" : "無營收基礎", 2),
         fig(c.mx.r2, sgnAuto) === null && c.r2s ? stack(sgnAuto(c.r2s.v), sinceNote(c.r2s), 2) : val(fig(c.mx.r2, sgnAuto), 2), ...(hasPot ? [pill(c.potential)] : []),
       ] })),
       ...(cos.some(c => c.potential?.src === "pool") ? [uiText(`潛力＝${POOL_LABEL}`, "xxs", T.subtle, { wrap: true })] : []),
@@ -376,10 +387,10 @@ function deepBubble(c: Co): unknown {
   const body: unknown[] = [
     ...(c.unbound ? [uiText("缺兩期年度財報（SEC）：下列欄位以原因文字標示，不代表零成長。", "xxs", T.caution, { weight: "bold", wrap: true })] : []),
     ...title("報酬"),
-    row3([tile("6M", ret(c.q?.r6), colorOf(ret(c.q?.r6)), "xl", c.q ? "此檔來源未提供 6M" : c.qfact), tile("1Y", ret(c.q?.r1), colorOf(ret(c.q?.r1)), "xl", c.q ? "此檔來源未提供 1Y" : c.qfact),
+    row3([tile("6M", ret(c.q?.r6), colorOf(ret(c.q?.r6)), "xl", c.q ? c.q.r6 === undefined ? "此檔來源未提供 6M" : undefined : c.qfact), tile("1Y", ret(c.q?.r1), colorOf(ret(c.q?.r1)), "xl", c.q ? c.q.r1 === undefined ? "此檔來源未提供 1Y" : undefined : c.qfact),
       r2 === null && c.r2s ? tile(sinceLabel(c.r2s), sgnAuto(c.r2s.v), colorOf(sgnAuto(c.r2s.v)), "xl", sinceNote(c.r2s)) : tile("2Y 年化", r2, colorOf(r2), "xl", reasonOf(c.mx.r2) ?? (c.q ? undefined : c.qfact))]),
     uiText(c.q ? `收盤 ${c.q.d}（日收盤，非即時）｜2Y 為年化報酬` : c.qfact, "xxs", T.subtle, { wrap: true }),
-    ...title("基本面"),
+    ...title(c.nonSec ? "Yahoo 財報（當地幣別）" : "基本面"),
     row3([tile("營收 YoY", yoy, colorOf(yoy), "md", c.yoyNote ?? miss), tile("淨利率", nim, T.ink, "md", miss ?? (c.nim === null ? (c.nonSec ? "Yahoo 無此科目" : "未取得相符 SEC 分子") : undefined), c.nim === null ? null : c.nim * 100),
       tile("毛利率", pctOf(c.gm, plain), T.ink, "md", miss ?? (c.gm === null ? (typeof c.mx.gm === "string" ? reasonZh(c.mx.gm) : "本輪封存未含此科目") : undefined), c.gm)]),
     row3([tile("ROIC", fig(c.mx.roic, plain), T.ink, "md", reasonOf(c.mx.roic), typeof c.mx.roic === "number" ? c.mx.roic : null), tile("FCF 率", fig(c.mx.fm, v => sgn(v)), colorOf(fig(c.mx.fm, v => sgn(v))), "md", reasonOf(c.mx.fm), typeof c.mx.fm === "number" ? c.mx.fm : null),
@@ -389,11 +400,11 @@ function deepBubble(c: Co): unknown {
     ...title("預估（12M）", `${MODEL}，非實績；股價成長為模型估、非目標價`),
     c.fy ? e("營收年增（已實現，非預估）", sgnAuto(c.fy[0]), factYoyText(c.fy), signColor(sgn(c.fy[0])))
       : c.rev?.g12 != null ? e("營收成長預估", sgnAuto(c.rev.g12), `${c.rev.amt}｜${c.rev.method}`, signColor(sgn(c.rev.g12)))
-      : c.rev ? e("營收成長預估", c.rev.amt, `12M 預估金額｜增速未提供｜${c.rev.method}`) : e("營收成長預估", c.why, "來源：Yahoo fundamentals-timeseries 或 SEC，本輪不足 4 季", T.ink),
+      : c.rev ? e("營收成長預估", c.rev.amt, `12M 預估金額｜增速未提供｜${c.rev.method}`) : e("營收成長預估", c.revHeld ? HOLD_ZH : c.why, c.revHeld ? "已實現年增見上方事實，估計不外推" : c.baseClass ? "來源：Yahoo fundamentals-timeseries 或 SEC，本輪不足 4 季" : "營收基礎本輪缺", T.ink),
     ...revBars(c.rev),
     e("股價成長預估 12M", pgValue(c) ?? c.why, pgNote(c), pgValue(c) === null ? T.ink : colorOf(pgValue(c))),
     c.pp !== null ? uiText(ppText(c.pp, c.ppw), "xs", T.ink, { wrap: true }) : e("估值位置", "P/S 歷史不足", "需 26 週以上 P/S 歷史與 4 季營收；本檔不足或價格來源本輪未提供", T.ink),
-    c.potential ? e("成長潛力", `${c.potential.level}｜${c.potential.trend}`, c.potential.src === "pool" ? POOL_LABEL : "r5 規則組分位＋營收趨勢（不含股價變動）", T.ink) : e("成長潛力", c.why, "無營收年增資料，無法排分位", T.ink),
+    c.potential ? e("成長潛力", `${c.potential.level}｜${c.potential.trend}`, c.potential.src === "pool" ? POOL_LABEL : "r5 規則組分位＋營收趨勢（不含股價變動）", T.ink) : e("成長潛力", c.potWhy, "無營收年增資料，無法排分位", T.ink),
     c.ord ? e("訂單估", c.ord.amt, c.ord.note || "方法推估") : e("訂單估", c.why, "同營收預估：無營收基礎，無法推估需求量", T.ink),
     ...(c.estNote ? [uiText(c.estNote, "xxs", T.subtle, { wrap: true })] : []),
     ...title("其他資料", "市值、淨負債、現金流、篩選層、期權與公司行動"),

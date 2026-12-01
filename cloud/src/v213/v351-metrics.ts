@@ -7,7 +7,7 @@ import { LINE_THEME as T, labelValue, pillRows, sectionHead, signColor, statLine
 
 export const MX_KEYS = ["roic", "roe", "dr", "nde", "fcf", "fm", "rc", "r2", "pc"] as const;
 /** v3.5.2: sealed and validated like the others, but only the flag-ON deep card prints it (the v3.5.1 card lists MX_KEYS only). */
-export const MX_EXTRA = ["gm", "r2s", "yoy", "nim", "yb", "tb"] as const;   // yoy and nim: a non-SEC name's revenue YoY and net margin from the Yahoo fundamentals cache   // v3.5.7 N1: r2s = the price move since the first close, sealed only when the history is under two years
+export const MX_EXTRA = ["gm", "r2s", "yoy", "nim", "yb", "tb", "xroic", "xnde", "xfcf", "xfm", "xgm", "xpc"] as const;   // x* = the non-SEC Yahoo figures in local currency, read only by the V352_UX card   // yoy and nim: a non-SEC name's revenue YoY and net margin from the Yahoo fundamentals cache   // v3.5.7 N1: r2s = the price move since the first close, sealed only when the history is under two years
 export type MxExtraKey = typeof MX_EXTRA[number];
 export type MxKey = typeof MX_KEYS[number];
 export type MxCardCell = [number, string, string] | string;
@@ -19,7 +19,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const REASON = /^[A-Z][A-Z0-9_]{2,39}$/;
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const isDay = (v: unknown): v is string => typeof v === "string" && DAY.test(v) && new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
-const LIMIT: Record<MxKey | MxExtraKey, number> = { roic: 1e6, roe: 1e6, dr: 1e6, nde: 1e4, fcf: 1e14, fm: 1e6, rc: 1e6, r2: 1e6, pc: 1e6, gm: 1e3, r2s: 1e6, yoy: 1e6, nim: 1e6, yb: 2, tb: 2 };
+const LIMIT: Record<MxKey | MxExtraKey, number> = { roic: 1e6, roe: 1e6, dr: 1e6, nde: 1e4, fcf: 1e14, fm: 1e6, rc: 1e6, r2: 1e6, pc: 1e6, gm: 1e3, r2s: 1e6, yoy: 1e6, nim: 1e6, yb: 2, tb: 2, xroic: 1e6, xnde: 1e4, xfcf: 1e18, xfm: 1e6, xgm: 1e3, xpc: 1e6 };
 const okNum = (key: MxKey | MxExtraKey, v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < LIMIT[key];
 const okReason = (v: unknown): v is string => typeof v === "string" && REASON.test(v);
 

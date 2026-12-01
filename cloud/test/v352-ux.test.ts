@@ -174,7 +174,7 @@ describe("flag ON: Top20 (phase A2: cover, five big cards, one list bubble)", ()
     expect(sei).toContain("股價歷史不足兩年");
     (top20.rows[0] as any).est = { ...(top20.rows[0] as any).est, rev: null };   // the sealed row carries no revenue estimate: the annual YoY, labelled
     const thin = bubblesOf(buildTop20FlexFromViewModel(top20, { ux: { news: ux.news, potential: ux.potential, oos: ux.oos } })).slice(1, 6);
-    expect(texts(thin[0]!.body).join("|")).toMatch(/無預估；改列年度營收 YoY \+\d+%（非預估）/);
+    expect(texts(thin[0]!.body).join("|")).toMatch(/營收預估缺；改列年度營收 YoY \+\d+%（非預估）/);
     const noPot = bubblesOf(buildTop20FlexFromViewModel(top20, { ux: { ...ux, potential: undefined } }))[1]!;
     expect(texts(noPot.header).some(x => x.startsWith("成長潛力"))).toBe(false);   // B4: no receipt, no pill
   });
