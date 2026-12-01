@@ -29,6 +29,7 @@ import json
 import re
 import sys
 import urllib.request
+import nasdaq_open  # api.nasdaq.com 403s urllib; curl_cffi opener
 import urllib.error  # B30 typed HTTP403 source diagnostic only
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -133,7 +134,7 @@ def is_wire_title_possibly_relevant(title: str) -> bool:
 
 
 def _get_json(url: str, headers: Mapping[str, str]) -> Any:
-    with urllib.request.urlopen(urllib.request.Request(url, headers=dict(headers)), timeout=30) as response:
+    with nasdaq_open.opener_for(url)(urllib.request.Request(url, headers=dict(headers)), timeout=30) as response:
         return json.loads(response.read(8_000_000).decode("utf-8"))
 
 

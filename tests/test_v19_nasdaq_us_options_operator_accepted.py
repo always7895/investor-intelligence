@@ -470,7 +470,7 @@ class NasdaqFreshnessAndTransportTests(unittest.TestCase):
                 response.__enter__.return_value = response
                 response.read.side_effect = [body, b""]
                 builder.http_json = self.saved
-                with mock.patch("urllib.request.urlopen", return_value=response) as opened:
+                with mock.patch.object(builder, "_nasdaq_open", return_value=response) as opened:
                     out = builder.nasdaq_us_options("SYNTHNQ00", 100.0, self.RUN_DATE, self.STAMP)
                 self.assertEqual(opened.call_count, 1)  # no retry, no second route
                 for cycle in builder.CYCLES:

@@ -64,5 +64,5 @@ export function uncoveredReason(record: Pick<GlobalIdentityRecord, "symbol" | "m
   const reason = REVIEWED_MARKETS.has(record.market)
     ? "本服務尚無可免費自動公開散布的授權個股期權報價來源（該股也可能沒有掛牌期權）。"
     : "本服務尚未採用此市場的個股期權報價來源（該股也可能沒有掛牌期權）。";
-  return `${record.symbol} 在${market}（${record.venue}）掛牌；本服務的公開掛牌期權報價只涵蓋${Object.values(COVERED).join("與")}，${reason}${pointer}`;
+  return `${record.symbol} 在${market}（${record.venue}）掛牌；${record.venue}無免費延遲個股期權報價來源。本服務的公開掛牌期權報價只涵蓋${Object.values(COVERED).join("與")}，${reason}${pointer}`;
 }

@@ -279,11 +279,12 @@ class T05PricesFxTests(unittest.TestCase):
 
         # 5. Outlier quarantined (named) and missing symbol -> NO_QUOTE
         bad = doc["symbols"]["BAD1"]
-        self.assertEqual(bad["price_state"], "NO_QUOTE")
-        self.assertEqual(bad["status"], "QUARANTINED")
-        self.assertEqual(bad["reason"], "OUTLIER_MOVE_GT_60PCT_NO_SPLIT")
-        self.assertEqual(len(doc["quarantined"]), 1)
-        self.assertEqual(doc["quarantined"][0]["symbol"], "BAD1")
+        self.assertEqual(bad["price_state"], "QUOTED")  # v3.5.7: a last-bar jump (100 -> 175) is unconfirmed: previous close stays the price
+        self.assertEqual(bad["price"], 100.0)
+        self.assertIn("最新報價跳動未確認", bad["outlier_note"])
+        self.assertNotIn("已查核", bad["outlier_note"])
+        self.assertEqual(bad["outlier_jumps"][-1]["move_pct"], 75.0)
+        self.assertEqual(doc["quarantined"], [])
 
         miss = doc["symbols"]["MISS1"]
         self.assertEqual(miss["price_state"], "NO_QUOTE")
@@ -304,9 +305,9 @@ class T05PricesFxTests(unittest.TestCase):
                 self.assertEqual(len(row), 5, sym_key)
         us_shard = json.loads(shards["v213:prices:v1:US"])
         self.assertIn("NVDA", us_shard["rows"])
-        self.assertNotIn("BAD1", us_shard["rows"])
+        self.assertIn("BAD1", us_shard["rows"])  # v3.5.7: jump masks returns only, last close stays
         self.assertNotIn("MISS1", us_shard["rows"])
-        self.assertEqual(us_shard["metrics"]["BAD1"]["price_state"], "NO_QUOTE")
+        self.assertEqual(us_shard["metrics"]["BAD1"]["price_state"], "QUOTED")
         self.assertEqual(us_shard["metrics"]["MISS1"]["price_state"], "NO_QUOTE")
         self.assertIn("v213:prices:v1:CANADA", shards)
         ca_shard = json.loads(shards["v213:prices:v1:CANADA"])

@@ -33,6 +33,7 @@ import re
 import sys
 import time
 import urllib.request
+import nasdaq_open  # api.nasdaq.com 403s urllib; curl_cffi opener
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -107,7 +108,7 @@ def http_get(url: str) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json, text/csv, */*"})
     for attempt in range(3):  # TPEx sometimes closes a 4 MB response early
         try:
-            with urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310 - fixed public HTTPS feeds
+            with nasdaq_open.opener_for(url)(request, timeout=120) as response:  # noqa: S310 - fixed public HTTPS feeds
                 return response.read()
         except http.client.IncompleteRead:
             if attempt == 2:

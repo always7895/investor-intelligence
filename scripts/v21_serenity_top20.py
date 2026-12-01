@@ -193,6 +193,12 @@ def session() -> requests.Session:
     return value
 
 
+def nasdaq_session():
+    """api.nasdaq.com 403s the requests/urllib TLS fingerprint; a curl_cffi Session (chrome impersonation) has the same get/cookies interface."""
+    from curl_cffi import requests as curl_requests
+    return curl_requests.Session(impersonate="chrome", trust_env=False)
+
+
 def cached(path: Path, hours: int) -> Any | None:
     if not path.is_file():
         return None
@@ -754,7 +760,7 @@ def discover_candidates(policy: Mapping[str, Any]) -> list[dict[str, Any]]:
     elif not merged:
         # Second T3 seed source (V15): the Nasdaq US stock screener, tried only when every Yahoo screen gave nothing.
         try:
-            with session() as http:
+            with nasdaq_session() as http:
                 rows = nasdaq_screener_rows(http)
             merged = nasdaq_seed_candidates(policy, fallback, rows)
         except Exception as exc:

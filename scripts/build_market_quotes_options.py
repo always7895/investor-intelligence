@@ -79,6 +79,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+import nasdaq_open
 import option_recommendation_rules as rules
 import option_historical_volatility as history_vol
 import option_delta_model as delta_math
@@ -226,10 +227,15 @@ def _request_until() -> float:
     return until
 
 
+_nasdaq_open = nasdaq_open.open_nasdaq  # api.nasdaq.com 403s urllib's TLS fingerprint; size-capped curl_cffi read
+
+
 def _http_bytes(url: str, *, max_bytes: int | None = None, opener: Callable[..., Any] | None = None) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (InvestorIntelligence public observation)"})
     until = _request_until()
-    with (opener or urllib.request.urlopen)(request, timeout=until - time.monotonic()) as response:  # noqa: S310 - fixed public hosts
+    if opener is None:
+        opener = _nasdaq_open if urllib.parse.urlsplit(url).hostname == "api.nasdaq.com" else urllib.request.urlopen
+    with opener(request, timeout=until - time.monotonic()) as response:  # noqa: S310 - fixed public hosts
         body = bytearray()
         while chunk := response.read(65536):  # a body that trickles is cut at the request's end, not only per read
             body += chunk

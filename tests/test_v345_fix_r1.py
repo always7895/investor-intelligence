@@ -286,7 +286,7 @@ class F4CollectorSlotOverlapAndSharedLockTests(SandboxBase):
                 m.return_value = {"status": "OK"}
             res = offslot.run_all(self.root, now=self.at(3, 20))
             self.assertNotIn("skipped", res)
-            self.assertEqual(len(res["results"]), 12)
+            self.assertEqual(len(res["results"]), 13)
 
     def test_sec_companyfacts_returns_busy_and_fetches_nothing_while_the_shared_lock_is_held(self) -> None:
         calls: list[str] = []

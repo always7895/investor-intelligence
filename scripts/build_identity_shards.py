@@ -48,6 +48,7 @@ import re
 import sys
 import unicodedata
 import urllib.request
+import nasdaq_open  # api.nasdaq.com 403s urllib; curl_cffi opener
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -141,7 +142,7 @@ def http_get(url: str) -> bytes:
     if url.startswith(LSE_API):
         return lse_post(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
-    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - fixed public HTTPS feeds
+    with nasdaq_open.opener_for(url)(request, timeout=60) as response:  # noqa: S310 - fixed public HTTPS feeds
         return response.read()
 
 
