@@ -21,6 +21,19 @@ FIXTURE = (ROOT / "tests" / "fixtures" / "yahoo_timeseries_SIVE.ST.json").read_b
 NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
 
 
+class FakeResponse:
+    """The slice of a curl_cffi streaming Response that scripts/nasdaq_open.py reads."""
+    def __init__(self, status: int = 200, content: bytes = b"{}") -> None:
+        self.status_code, self.content = status, content
+
+    def iter_content(self, chunk_size: int = 65536):
+        for i in range(0, len(self.content), chunk_size):
+            yield self.content[i:i + chunk_size]
+
+    def close(self) -> None:
+        pass
+
+
 class JumpMaskTests(unittest.TestCase):
     START = date(2025, 1, 1)
 
@@ -86,18 +99,42 @@ class JumpMaskTests(unittest.TestCase):
 
 class NasdaqOpenerTests(unittest.TestCase):
     def test_api_nasdaq_goes_through_curl_cffi_and_others_through_urllib(self):
-        class Resp:
-            status_code, content = 200, b'{"data": 1}'
-        with patch("curl_cffi.requests.get", return_value=Resp()) as get:
+        with patch("curl_cffi.requests.get", return_value=FakeResponse(200, b'{"data": 1}')) as get:
             self.assertEqual(builder.http_json("https://api.nasdaq.com/api/nordic/search?searchText=SIVE"), {"data": 1})
         self.assertEqual(get.call_args.kwargs["impersonate"], "chrome")
-        with patch("curl_cffi.requests.get", return_value=type("R", (), {"status_code": 403, "content": b""})()):
+        with patch("curl_cffi.requests.get", return_value=FakeResponse(403, b"")):
             with self.assertRaises(OSError):
                 builder.http_json("https://api.nasdaq.com/api/nordic/search?searchText=SIVE")
         with patch("curl_cffi.requests.get") as get, patch("urllib.request.urlopen", side_effect=OSError("urllib used")):
             with self.assertRaises(OSError):
                 builder.http_json("https://example.com/x")
         get.assert_not_called()
+
+
+class NasdaqOpenTests(unittest.TestCase):
+    def test_body_is_cut_at_the_size_cap_and_other_hosts_keep_urllib(self):
+        import urllib.request
+        import nasdaq_open
+        req = urllib.request.Request("https://api.nasdaq.com/api/x")
+        with patch("curl_cffi.requests.get", return_value=FakeResponse(200, b"x" * 300)):
+            with self.assertRaises(ValueError):
+                nasdaq_open.open_nasdaq(req, timeout=5, max_bytes=100)
+            self.assertEqual(nasdaq_open.open_nasdaq(req, timeout=5).read(), b"x" * 300)
+        self.assertIs(nasdaq_open.opener_for("https://api.nasdaq.com/api/x"), nasdaq_open.open_nasdaq)
+        self.assertIs(nasdaq_open.opener_for("https://www.nasdaq.com/x"), urllib.request.urlopen)
+
+    def test_every_other_api_nasdaq_caller_reaches_curl_cffi_not_urllib(self):
+        import build_identity_shards
+        import build_price_shards
+        import bottleneck_top20_v3
+        import v213_multi_source_fidelity
+        url = "https://api.nasdaq.com/api/screener/stocks?tableonly=true&download=true"
+        with patch("curl_cffi.requests.get", return_value=FakeResponse(200, b'{"data": {"rows": []}}')) as get,                 patch("urllib.request.urlopen", side_effect=AssertionError("urllib used")):
+            self.assertEqual(build_identity_shards.http_get(url), b'{"data": {"rows": []}}')
+            self.assertEqual(build_price_shards.http_get(url), b'{"data": {"rows": []}}')
+            self.assertEqual(v213_multi_source_fidelity.request_text(url), '{"data": {"rows": []}}')
+            bottleneck_top20_v3.nasdaq_consensus("NVDA", None)  # swallows its own errors; the request must still reach curl_cffi
+        self.assertGreaterEqual(get.call_count, 4)
 
 
 class RecordedNasdaqFixtureTests(unittest.TestCase):
@@ -112,7 +149,7 @@ class RecordedNasdaqFixtureTests(unittest.TestCase):
         name = ("nordic_search_SIVE" if "/nordic/search" in url else "nordic_chain_SIVE" if "/nordic/instruments/" in url
                 else next("nasdaq_us_chain_" + s for s in self.US if f"/quote/{s.lower()}/" in url))
         self.calls.append(url)
-        return type("R", (), {"status_code": 200, "content": (self.F / (name + ".json")).read_bytes()})()
+        return FakeResponse(200, (self.F / (name + ".json")).read_bytes())
 
     def run_case(self, fn):
         self.calls: list[str] = []

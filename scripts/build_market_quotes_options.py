@@ -72,7 +72,6 @@ import re
 import sys
 import threading
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
@@ -80,6 +79,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+import nasdaq_open
 import option_recommendation_rules as rules
 import option_historical_volatility as history_vol
 import option_delta_model as delta_math
@@ -227,29 +227,7 @@ def _request_until() -> float:
     return until
 
 
-class _Body:
-    def __init__(self, data: bytes) -> None:
-        self._data = data
-
-    def __enter__(self) -> "_Body":
-        return self
-
-    def __exit__(self, *exc: Any) -> bool:
-        return False
-
-    def read(self, size: int = -1) -> bytes:
-        data, self._data = self._data, b""
-        return data
-
-
-def _nasdaq_open(request: urllib.request.Request, timeout: float | None = None) -> _Body:
-    """api.nasdaq.com answers 403 to urllib's TLS fingerprint; curl_cffi (a yfinance dependency) passes as chrome."""
-    from curl_cffi import requests as curl_requests
-    response = curl_requests.get(request.full_url, impersonate="chrome", timeout=timeout, allow_redirects=False,
-                                 headers={"User-Agent": request.get_header("User-agent") or ""})
-    if response.status_code >= 300:
-        raise urllib.error.HTTPError(request.full_url, response.status_code, "HTTP error", None, None)
-    return _Body(response.content)
+_nasdaq_open = nasdaq_open.open_nasdaq  # api.nasdaq.com 403s urllib's TLS fingerprint; size-capped curl_cffi read
 
 
 def _http_bytes(url: str, *, max_bytes: int | None = None, opener: Callable[..., Any] | None = None) -> bytes:

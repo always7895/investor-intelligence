@@ -23,6 +23,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import nasdaq_open  # api.nasdaq.com 403s urllib; curl_cffi opener
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -171,7 +172,7 @@ def request_text(url: str, timeout: int = 14) -> str:
             "Cache-Control": "no-cache",
         },
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with nasdaq_open.opener_for(url)(request, timeout=timeout) as response:
         payload = response.read()
     return payload.decode("utf-8-sig", errors="strict")
 

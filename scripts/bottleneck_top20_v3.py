@@ -37,6 +37,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+import nasdaq_open  # api.nasdaq.com 403s urllib; curl_cffi opener
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -478,7 +479,7 @@ def nasdaq_consensus(symbol: str, price: float | None, fetch_json: Callable[[str
             return fetch_json(url)
         request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (InvestorIntelligence public observation)",
                                                        "Accept": "application/json"})
-        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - fixed public host
+        with nasdaq_open.open_nasdaq(request, timeout=30) as response:  # noqa: S310 - fixed public host
             return json.loads(response.read().decode("utf-8"))
     out: dict[str, Any] = {"source": "Nasdaq.com analyst estimates", "asof": utc_now().date().isoformat(),
                            "source_url": f"https://www.nasdaq.com/market-activity/stocks/{symbol.replace('-', '.').lower()}/analyst-research"}
