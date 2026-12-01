@@ -194,7 +194,7 @@ def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: d
                 ts = yts.revenue_view(raw_ts)
                 if ts["quarters"]:
                     inp.update(quarters=[{"end": q["end"], "revenue": q["revenue"]} for q in ts["quarters"]], yoy=ts.get("yoy"))
-                elif ts["annual"] and ts["annual"]["prior"]:
+                if ts["annual"] and ts["annual"]["prior"]:   # also beside quarters: Yahoo often has no year-ago quarter, the annual pair gives the YoY
                     inp.update(annual=ts["annual"])
                 inp.update(rev_ccy=ts["currency"], gross_margin=ts.get("gross_margin"), ttm_revenue=ts.get("ttm"), ttm_basis=ts.get("ttm_basis"), ttm_end=ts.get("ttm_end"))
                 if inp.get("quarters") or inp.get("annual"):

@@ -22,17 +22,55 @@ NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
 
 
 class JumpMaskTests(unittest.TestCase):
+    START = date(2025, 1, 1)
+
+    def series(self, moves: dict[int, float], n: int = 800):
+        """Flat 100 with a multiplicative step at each given day index (same step on adj and raw close)."""
+        level, out = 100.0, []
+        for i in range(n):
+            level *= moves.get(i, 1.0)
+            out.append((self.START + timedelta(days=i), level, level))
+        return out
+
     def test_only_windows_containing_the_jump_are_masked(self):
-        start = date(2025, 1, 1)
-        bars = [(start + timedelta(days=i), 100.0, 100.0) for i in range(700)]
-        bars += [(start + timedelta(days=700 + i), 180.0, 180.0) for i in range(100)]  # +80% on day 700, then flat
-        jumps = t05.find_unexplained_jumps(bars, {})
-        self.assertEqual([j["date"] for j in jumps], [(start + timedelta(days=700)).isoformat()])
+        bars = self.series({700: 1.8})  # +80% on day 700, then flat
+        quarantine, jumps, _ = t05.assess_outliers(bars, {})
+        self.assertIsNone(quarantine)
+        self.assertEqual([j["date"] for j in jumps], [(self.START + timedelta(days=700)).isoformat()])
         m = t05.mask_jump_windows(t05.compute_returns_and_drawdown(bars), jumps)
         self.assertEqual(m["price"], 180.0)
-        self.assertIsNone(m["ret_6m"]) if m["ret_6m_start"] < jumps[0]["date"] else self.assertIsNotNone(m["ret_6m"])
-        self.assertIsNone(m["cagr_2y"]) if m["ret_2y"] is None else None
+        self.assertLess(m["ret_6m_start"], jumps[0]["date"])
+        self.assertIsNone(m["ret_6m"])
+        self.assertIsNone(m["ret_2y"])
+        self.assertIsNone(m["cagr_2y"])
         self.assertIn("單日 +80%，已查核", m["outlier_note"])
+
+    def test_an_unexplained_jump_then_an_unadjusted_split_still_quarantines(self):
+        bars = self.series({100: 1.8, 300: 0.25})  # reviewer case: +80% then a /4 the adjusted close missed
+        splits = {self.START + timedelta(days=300): {"date": (self.START + timedelta(days=300)).isoformat(), "ratio": "4:1"}}
+        quarantine, _, _ = t05.assess_outliers(bars, splits)
+        self.assertEqual(quarantine["reason"], "SPLIT_UNADJUSTED_OUTLIER")
+        self.assertEqual(quarantine["date"], (self.START + timedelta(days=300)).isoformat())
+
+    def test_a_split_factor_jump_without_a_listed_split_quarantines(self):
+        for step in (2.0, 0.25, 0.2, 0.1, 3.0):  # a 1/2 split is -50%, below the 60% guard: not seen here, as before
+            with self.subTest(step=step):
+                quarantine, _, _ = t05.assess_outliers(self.series({400: step}), {})
+                self.assertEqual(quarantine["reason"], "SPLIT_UNADJUSTED_OUTLIER")
+        self.assertIsNone(t05.assess_outliers(self.series({400: 1.738}), {})[0])  # SIVE.ST +73.8% is no split factor
+
+    def test_a_clean_split_is_verified_and_two_jumps_are_both_masked(self):
+        bars = self.series({100: 1.8, 400: 0.3})
+        quarantine, jumps, _ = t05.assess_outliers(bars, {})
+        self.assertIsNone(quarantine)
+        self.assertEqual(len(jumps), 2)
+
+    def test_a_jump_on_the_last_bar_keeps_the_previous_close(self):
+        end = date(2026, 11, 26)
+        bars = [(end - timedelta(days=799 - i), 100.0, 100.0) for i in range(799)] + [(end, 175.0, 175.0)]
+        quarantine, jumps, _ = t05.assess_outliers(bars, {})
+        self.assertIsNone(quarantine)
+        self.assertEqual(jumps[-1]["date"], end.isoformat())
 
     def test_a_jump_before_the_window_start_keeps_the_return(self):
         out = t05.mask_jump_windows({"ret_6m": 0.1, "ret_6m_start": "2026-06-01", "ret_1y": 0.5, "ret_1y_start": "2025-12-01",
@@ -67,11 +105,12 @@ class RecordedNasdaqFixtureTests(unittest.TestCase):
     urllib.request.urlopen is made to raise, so every read below provably goes through curl_cffi (_nasdaq_open)."""
     TODAY, STAMP = date(2026, 12, 1), "2026-12-01T14:00:00Z"
     F = ROOT / "tests" / "fixtures" / "v357"
+    US = {"FN": 325.79, "NVT": 112.61, "MTSI": 223.85, "ASX": 33.265, "GFS": 38.14, "LEU": 88.41, "MOD": 143.03, "PWR": 596.01, "SEI": 64.73}  # last trade of each recording
 
     def get(self, url, **kwargs):
         self.assertEqual(kwargs.get("impersonate"), "chrome")
         name = ("nordic_search_SIVE" if "/nordic/search" in url else "nordic_chain_SIVE" if "/nordic/instruments/" in url
-                else next("nasdaq_us_chain_" + s for s in ("FN", "NVT", "MTSI") if f"/quote/{s.lower()}/" in url))
+                else next("nasdaq_us_chain_" + s for s in self.US if f"/quote/{s.lower()}/" in url))
         self.calls.append(url)
         return type("R", (), {"status_code": 200, "content": (self.F / (name + ".json")).read_bytes()})()
 
@@ -89,11 +128,12 @@ class RecordedNasdaqFixtureTests(unittest.TestCase):
         self.assertEqual((monthly["status"], monthly["expiry"]), ("READ", "2026-12-18"))
         self.assertNotIn("unavailable", out["monthly"])
 
-    def test_us_weekly_names_parse_from_nasdaq(self):
-        for symbol, spot in (("FN", 325.79), ("NVT", 112.61), ("MTSI", 223.85)):
+    def test_all_nine_us_weekly_names_parse_and_state_the_no_weekly_fact(self):
+        for symbol, spot in self.US.items():
             with self.subTest(symbol=symbol):
                 out = self.run_case(lambda: builder.nasdaq_us_options(symbol, spot, self.TODAY, self.STAMP))
-                self.assertNotIn("READ_ERROR", {h["status"] for h in out.health})
+                self.assertEqual({h["cycle"]: h["status"] for h in out.health}, {"weekly": "NO_EXPIRY", "monthly": "READ"})
+                self.assertEqual(out["weekly"], {"unavailable": "Nasdaq 無本週或下週到期的上市期權"})  # the recorded 2026-12-01 chain lists no weekly expiry
                 self.assertNotIn("unavailable", out["monthly"])
 
 
@@ -140,6 +180,25 @@ class YahooTimeseriesTests(unittest.TestCase):
             self.assertEqual(payload["symbols"]["SIVE.ST"]["quarterlyNetIncome"][-1]["reportedValue"]["raw"], -115000000.0)
             self.assertEqual(payload["reasons"]["DDD.T"], "FEED_BREAKER_OR_DEADLINE")
             self.assertEqual(offslot.collect_nonsec_fundamentals(root, NOW, fetch=fetch)["status"], "SKIPPED_FRESH")
+
+
+class LadderReadsNonSecCacheTests(unittest.TestCase):
+    def test_quarters_and_annual_pair_both_reach_the_input(self):
+        import shutil
+        import ladder_inputs as li
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "config").mkdir()
+            shutil.copy(ROOT / "config" / "bottleneck-layers-v3.json", root / "config")
+            row = yts.parse(FIXTURE)
+            row["annualTotalRevenue"].insert(0, {"asOfDate": "2024-12-31", "currencyCode": "SEK", "reportedValue": {"raw": 250000000.0}})
+            offslot.write_stamped_cache(root, "nonsec_fundamentals", {"symbols": {"SIVE.ST": row}}, now=NOW, max_age_hours=96.0)
+            inp = li.build_inputs({"universe": [{"ticker": "SIVE.ST"}], "ranks": []}, root, NOW)["SIVE.ST"]
+        self.assertEqual(inp["rev_ccy"], "SEK")
+        self.assertEqual(inp["quarters"][-1], {"end": "2026-06-30", "revenue": 53800000.0})
+        self.assertEqual(inp["annual"], {"end": "2025-12-31", "revenue": 306557000.0, "prior": 250000000.0})  # beside the quarters, for annual YoY
+        self.assertEqual((inp["ttm_basis"], inp["ttm_end"]), ("ANNUAL", "2025-12-31"))
+        self.assertNotIn("why_no_data", inp)
 
 
 if __name__ == "__main__":

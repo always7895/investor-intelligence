@@ -1544,6 +1544,7 @@ def collect_nonsec_fundamentals(
     p2 = int(now.timestamp())
     p1 = p2 - 4 * 365 * 86400
     targets = [s for s in t05.load_capturer_symbols(Path(root) / "config" / "bottleneck-layers-v3.json") if s.endswith(yts.NON_SEC_SUFFIXES)]
+    symbols = {k: v for k, v in symbols.items() if k in targets}  # names that left the pool are pruned
     for sym in targets:
         if streak >= 3 or (deadline is not None and clock_fn() >= deadline):
             reasons[sym] = "FEED_BREAKER_OR_DEADLINE"

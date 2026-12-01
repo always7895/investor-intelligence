@@ -488,21 +488,48 @@ def check_quarantine(
     return None, verified_splits
 
 
-def find_unexplained_jumps(
+SPLIT_FACTORS = (2, 3, 4, 5, 10)
+
+
+def _near_split_factor(ratio: float, tol: float = 0.05) -> bool:
+    """A day ratio close to k or 1/k (k in 2,3,4,5,10) reads as an unadjusted split or reverse split."""
+    return any(abs(ratio / k - 1.0) <= tol or abs(ratio * k - 1.0) <= tol for k in SPLIT_FACTORS)
+
+
+def assess_outliers(
     bars: Sequence[tuple[date, float, float | None]],
     splits: Mapping[date, dict[str, Any]],
     *,
     threshold: float = OUTLIER_MOVE_THRESHOLD,
-) -> list[dict[str, Any]]:
-    """Every day whose move exceeds the threshold with no split within a day (the days check_quarantine would trip on)."""
-    out: list[dict[str, Any]] = []
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Scan ALL bars. Returns (quarantine or None, unexplained jumps, verified splits).
+    Quarantine (SPLIT_UNADJUSTED_OUTLIER) when any adj move > threshold sits next to a listed split, or an unexplained jump has
+    a split-factor ratio. Every other unexplained jump is returned for window masking."""
+    jumps: list[dict[str, Any]] = []
+    verified: list[dict[str, Any]] = []
     for i in range(1, len(bars)):
         (_, prev_adj, prev_raw), (day, adj, raw) = bars[i - 1], bars[i]
-        move = max(abs(adj / prev_adj - 1.0), abs(raw / prev_raw - 1.0) if (prev_raw and raw) else 0.0)
-        if move > threshold and not any(abs((day - sd).days) <= 1 for sd in splits):
-            signed = (raw / prev_raw - 1.0) if (prev_raw and raw and abs(raw / prev_raw - 1.0) >= abs(adj / prev_adj - 1.0)) else adj / prev_adj - 1.0
-            out.append({"date": day.isoformat(), "move_pct": round(signed * 100.0, 2)})
-    return out
+        adj_move = abs(adj / prev_adj - 1.0)
+        raw_move = abs(raw / prev_raw - 1.0) if (prev_raw and raw) else adj_move
+        split_ev = next((ev for sd, ev in splits.items() if abs((day - sd).days) <= 1), None)
+        if adj_move > threshold and split_ev:
+            return ({"reason": "SPLIT_UNADJUSTED_OUTLIER", "date": day.isoformat(), "adj_move_pct": round(adj_move * 100.0, 2),
+                     "raw_move_pct": round(raw_move * 100.0, 2), "split_event": split_ev}, jumps, verified)
+        if max(adj_move, raw_move) <= threshold:
+            continue
+        if raw_move > threshold and adj_move <= threshold and split_ev:
+            verified.append(split_ev)
+            continue
+        ratios = [adj / prev_adj] + ([raw / prev_raw] if (prev_raw and raw) else [])
+        if any(_near_split_factor(r) for r in ratios):
+            return ({"reason": "SPLIT_UNADJUSTED_OUTLIER", "date": day.isoformat(), "adj_move_pct": round(adj_move * 100.0, 2),
+                     "raw_move_pct": round(raw_move * 100.0, 2), "split_event": None}, jumps, verified)
+        signed = (raw / prev_raw - 1.0) if raw_move >= adj_move and prev_raw and raw else adj / prev_adj - 1.0
+        jumps.append({"date": day.isoformat(), "move_pct": round(signed * 100.0, 2)})
+    if bars:
+        seen = {v["date"] for v in verified}
+        verified += [ev for sd, ev in sorted(splits.items()) if bars[0][0] <= sd <= bars[-1][0] and ev["date"] not in seen]
+    return None, jumps, verified
 
 
 def mask_jump_windows(metrics: dict[str, Any], jumps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -792,10 +819,13 @@ def collect_prices_fx(
 
         quarantine, verified_splits = check_quarantine(bars, parsed["splits"])
         jumps: list[dict[str, Any]] = []
+        last_jump: dict[str, Any] | None = None
         if quarantine is not None and quarantine["reason"] == "OUTLIER_MOVE_GT_60PCT_NO_SPLIT":
             # Never drop the whole symbol for an unexplained jump: keep the last close, mask only the windows containing it.
-            jumps = find_unexplained_jumps(bars, parsed["splits"])
-            quarantine = None
+            quarantine, jumps, verified_splits = assess_outliers(bars, parsed["splits"])
+            if quarantine is None and jumps and jumps[-1]["date"] == bars[-1][0].isoformat():
+                last_jump = jumps.pop()   # a jump on the latest bar is unconfirmed: price stays the previous close
+                bars = bars[:-1]
         if quarantine is not None:
             return {
                 "symbol": sym, "market": market, "currency": ccy,
@@ -807,6 +837,8 @@ def collect_prices_fx(
         metrics = compute_returns_and_drawdown(bars, lineage=lineage_map.get(sym), requested_from=req_start)
         if jumps:
             metrics = mask_jump_windows(metrics, jumps)
+        if last_jump:
+            metrics["outlier_note"] = (metrics.get("outlier_note", "") + "；" if jumps else "") +                 f"最新報價跳動未確認（{last_jump['date']} 單日 {last_jump['move_pct']:+.0f}%，沿用前一日收盤）"
         if metrics["asof"] is None or metrics["price"] is None:
             return {
                 "symbol": sym, "market": market, "currency": ccy,
@@ -834,7 +866,7 @@ def collect_prices_fx(
             "bar_count": len(bars),
             "missing_bars": parsed["missing_bars"],
             "splits": verified_splits,
-            **({"outlier_jumps": jumps} if jumps else {}),
+            **({"outlier_jumps": jumps + ([last_jump] if last_jump else [])} if (jumps or last_jump) else {}),
             **metrics,
             "fx_usd_per_unit": fx_rate,
             "closes_w": [[d.isoformat(), round(a, 4)] for d, a, _ in bars[::-1][:5 * 156:5][::-1]],  # ~3y weekly, for the P/S band (last 2y) and the price backtest (not sealed)

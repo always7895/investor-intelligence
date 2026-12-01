@@ -279,11 +279,11 @@ class T05PricesFxTests(unittest.TestCase):
 
         # 5. Outlier quarantined (named) and missing symbol -> NO_QUOTE
         bad = doc["symbols"]["BAD1"]
-        self.assertEqual(bad["price_state"], "QUOTED")  # v3.5.7: keep the last close, mask only the windows with the jump
-        self.assertEqual(bad["price"], 175.0)
-        self.assertIsNone(bad["ret_6m"])
-        self.assertIsNone(bad["cagr_2y"])
-        self.assertRegex(bad["outlier_note"], r"含 \d{4}-\d{2}-\d{2} 單日 \+75%，已查核")
+        self.assertEqual(bad["price_state"], "QUOTED")  # v3.5.7: a last-bar jump (100 -> 175) is unconfirmed: previous close stays the price
+        self.assertEqual(bad["price"], 100.0)
+        self.assertIn("最新報價跳動未確認", bad["outlier_note"])
+        self.assertNotIn("已查核", bad["outlier_note"])
+        self.assertEqual(bad["outlier_jumps"][-1]["move_pct"], 75.0)
         self.assertEqual(doc["quarantined"], [])
 
         miss = doc["symbols"]["MISS1"]
