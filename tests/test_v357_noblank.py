@@ -242,9 +242,10 @@ class NonSec(unittest.TestCase):
 
     def test_build_reads_the_cache_only_for_names_without_sec_facts(self):
         out = m.build(["SIVE.ST"], {}, None, TODAY, fund={"SIVE.ST": self.series()})["SIVE.ST"]
-        self.assertEqual(out["xgm"], round((44 + 48 + 52 + 60) / 510 * 100, 1))   # a bare number: the period end is not repeated
+        xs = out["xs"]   # [roic, nde, fcf, fm, gm, yoy, nim], values only
+        self.assertEqual((xs[4], xs[5]), (round((44 + 48 + 52 + 60) / 510 * 100, 1), 50.0))
         self.assertEqual(out["roic"], "NO_FACTS_FILE")   # the SEC cells keep their reason codes
-        self.assertEqual(out["yoy"], 50.0)
+        self.assertNotIn("xgm", out)
         self.assertEqual(m.build(["SIVE.ST"], {}, None, TODAY)["SIVE.ST"]["roic"], "NO_FACTS_FILE")   # no cache: the old named reason
 
     def test_quarters_feed_the_revenue_ladder_inputs(self):
@@ -299,6 +300,10 @@ class Round3(unittest.TestCase):
         b = run(one(quarters=qs))
         self.assertEqual(b["ph"][0], "CAP")
         self.assertAlmostEqual(b["ph"][1], 100.0, delta=0.5)
+        self.assertEqual(b["ph"][1], b["pg"][1])   # one share basis for label and number
+        sh = run(one(qs=None, quarters=qs, shares={"basic_now": 90.0, "diluted_latest": 100.0}))
+        self.assertEqual(sh["ph"][1], sh["pg"][1])
+        self.assertLess(sh["pg"][1], b["pg"][1])   # the dilution-adjusted figure is the one printed
         self.assertEqual(vm.compact_estimate(b)["ph"], b["ph"])
         self.assertNotIn("ph", run(one()))   # a name with a shown estimate has no hold label
 
@@ -315,7 +320,7 @@ class CompanyBlobBudget(unittest.TestCase):
         tickers = [str(r["ticker"]).upper() for r in self.REPORT["universe"]]
         block = {**blocks["MU"], "pg": ["B", 49.2, 20.7, 77.7], "ph": ["MEM", 49.2], "pot": ["中", "單期"], "pp": [57, 90]}
         sec = {k: [12.3, "2026-09-03", "2026-10-09"] for k in ("roic", "roe", "dr", "nde", "fcf", "fm", "rc", "r2", "pc", "gm")}
-        nonsec = {**{k: "NO_FACTS_FILE" for k in sec}, "xroic": 55.0, "xnde": 0.15, "xfcf": 122290728000000.0, "xfm": 45.4, "xgm": 81.6, "xpc": "NON_SEC", "yoy": 23.0, "nim": 8.6,
+        nonsec = {**{k: "NO_FACTS_FILE" for k in sec}, "xs": [55.0, 0.15, 122290728000000.0, 45.4, 81.6, 23.0, 8.6],
                   "yb": [1, "2026-03-31", "2026-03-31"], "tb": [1, "2026-03-31", "2026-03-31"]}
         metrics = {t: dict(nonsec if i % 3 == 2 else sec) for i, t in enumerate(tickers)}   # a third of the pool non-SEC (the live pool has 21 of 61)
         rich = vm.build_company_view_models(self.REPORT, report_sha256="a" * 64, option_index={}, ladders={t: block for t in tickers}, metrics=metrics)
@@ -334,3 +339,19 @@ class CompanyBlobBudget(unittest.TestCase):
         self.assertEqual(len(cards), 61)
         self.assertTrue(all("estimate_ladders" in c for c in cards.values()))
         self.assertLessEqual(len(raw), self.CAP)
+
+
+class ScorecardLedger(unittest.TestCase):
+    def test_a_sealed_card_still_feeds_the_t16_ledger_with_the_same_rows(self):
+        import estimate_scorecard as sc
+        for kw in ({}, {"guidance": __import__("test_v346_estimate_ladders").guide()}):   # trend level and L1
+            block = run(one(**kw))
+            sealed = vm.card_block(block)
+            raw_rows, card_rows = sc.rows_from_block("T1", block, "r1"), sc.rows_from_block("T1", sealed, "r1")
+            self.assertTrue(card_rows)
+            self.assertEqual(card_rows, raw_rows)
+            tickers = [str(r["ticker"]).upper() for r in CompanyBlobBudget.REPORT["universe"]]
+            blobs = vm.build_company_view_models(CompanyBlobBudget.REPORT, report_sha256="a" * 64, option_index={}, ladders={t: block for t in tickers})
+            sealed_card = __import__("json").loads(blobs[vm.VM_COMPANY_KEY])["cards"][tickers[0]]["estimate_ladders"]   # a block as the seal-time scorecard reads it back
+            self.assertEqual(sc.rows_from_block("T1", sealed_card, "r1"), raw_rows)
+        self.assertIn("an", vm.card_block(run(one()))["rev"])   # the anchor stays in the sealed card (the ledger reads it)

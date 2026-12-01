@@ -120,10 +120,10 @@ PX_WITHDRAWN = "模型試算暫停：未通過橫斷面校準"   # the reason an
 
 
 def _slim(part: Any) -> Any:
-    """Size only: no reader of a sealed card uses `tried` (the ladder's own audit trail) or `an` (the scorecard's anchor), a null m6_note says nothing, and an integral float prints as an integer."""
+    """Size only: no reader of a sealed card uses `tried` (the ladder's own audit trail), `an` is kept (the T16 scorecard reads it), a null m6_note says nothing, and an integral float prints as an integer."""
     if not isinstance(part, dict):
         return part
-    out = {k: v for k, v in part.items() if k not in ("tried", "an") and not (k == "m6_note" and v is None)}
+    out = {k: v for k, v in part.items() if k != "tried" and not (k == "m6_note" and v is None)}   # `an` stays: estimate_scorecard.seal_blocks / rows_from_block read it
     return {k: int(v) if k in ("m12", "m6") and isinstance(v, float) and v.is_integer() and abs(v) < 1e15 else v for k, v in out.items()}
 
 

@@ -230,6 +230,7 @@ def build(universe: list[str], index: dict[str, tuple[str, Any]], prices: dict[s
             import nonsec_fundamentals as nsf
             got = nsf.metrics(fund.get(sym), today)
             # fix round 3: the Yahoo figures live under their own additive keys (x + the metric); the MX_KEYS cells keep their SEC reason codes, so the flag-OFF card and every deployed Worker are unchanged
-            plain = lambda v: v[0] if isinstance(v, list) else v  # noqa: E731  size: the x* figures, yoy and nim carry the value only (the period ends live in yb and tb)
-            out[sym] = {**out[sym], **{"x" + k: plain(got[k]) for k in ("roic", "nde", "fcf", "fm", "pc", "gm")}, "yoy": plain(got["yoy"]), "nim": plain(got["nim"]), **{k: got[k] for k in ("yb", "tb") if k in got}}
+            plain = lambda v: v[0] if isinstance(v, list) else v  # noqa: E731  size: values only (the period ends live in yb and tb)
+            # xs = [roic, nde, fcf, fm, gm, yoy, nim] of a name the cache covers (its presence marks a non-SEC card; the prepayment fact is constant text in the Worker)
+            out[sym] = {**out[sym], "xs": [plain(got[k]) for k in ("roic", "nde", "fcf", "fm", "gm", "yoy", "nim")], **{k: got[k] for k in ("yb", "tb") if k in got}}
     return out

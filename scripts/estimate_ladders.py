@@ -583,7 +583,7 @@ def build_all(inputs: Mapping[str, Mapping[str, Any]], as_of: date) -> dict[str,
         base = _base(inp, as_of)[0]
         pp = ps_percentile(inp, sum(base)) if base else None
         pg = price_estimate(inp, rev, px)
-        ph = [rev["_hold"], sig((sum(rev["_f"]) / sum(rev["_base"]) - 1) * 100)] if pg and pg[0] == "B" and rev.get("_hold") and rev.get("_f") and rev.get("_base") else None   # fix round 3: a held name's price growth says which clamped growth it rests on
+        ph = [rev["_hold"], pg[1]] if pg and pg[0] == "B" and rev.get("_hold") and rev.get("_f") and rev.get("_base") else None   # the same figure as the B base (share ratio included), so label and number cannot differ   # fix round 3: a held name's price growth says which clamped growth it rests on
         blocks[name] = {"schema": SCHEMA, "as_of": as_of.isoformat(), "rev": rev, "ord": orders, "px": px, **({"pp": pp} if pp else {}), **({"pg": pg} if pg else {}), **({"ph": ph} if ph else {}), **({"pot": pot[name]} if name in pot else {})}
         for key, part, lvl in (("rev", rev, rev.get("lv")), ("ord", orders, orders.get("lv")), ("px", px, px.get("v"))):
             bucket = cov[key].setdefault("by_level" if lvl else "reasons", {})

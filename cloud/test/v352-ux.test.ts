@@ -700,12 +700,14 @@ describe("v3.5.3 card polish", () => {
     (l.ux.cards![row7] as any).estimate_ladders.rev = { lv: null, reason: "不外推：年增過高或屬週期性", fy: [175.3, "T", "CAP"] };
     (l.top20.rows[6] as any).est = { ...(l.top20.rows[6] as any).est, rev: null };
     const listRows = nodes(big(l, 6).body, n => n.type === "box" && n.action?.type === "message");
-    const t7 = texts(listRows[1]!);
+    const t7 = [...texts(listRows[1]!), ...nodes(listRows[1]!, n => n.type === "span").map(n => n.text as string)];   // the figure and its note are spans of one text since v3.5.7 (list size)
     expect(t7).toContain("+175%");
-    expect(t7).toContain("近12月年增，不外推");
+    expect(t7.join("")).toContain("近12月年增，不外推");
     (l.top20.rows[6] as any).est = { rev: null, ord: null, px: null, fy: [-12.34, "Q", "MEM"] };
     delete l.ux.cards![row7];   // the Worker path: the row's own fy
-    expect(texts(nodes(big(l, 6).body, n => n.type === "box" && n.action?.type === "message")[1]!)).toEqual(expect.arrayContaining(["-12.3%", "最近一季年增，不外推"]));
+    const row2 = nodes(big(l, 6).body, n => n.type === "box" && n.action?.type === "message")[1]!, spans = nodes(row2, n => n.type === "span").map(n => n.text as string);
+    expect(spans).toContain("-12.3%");
+    expect(spans.join("")).toContain("最近一季年增，不外推");
     // a shown estimate never carries a fact beside it
     const g = await uxWorld();
     (g.ux.cards!.MU as any).estimate_ladders.rev.fy = [1, "T", "CAP"];

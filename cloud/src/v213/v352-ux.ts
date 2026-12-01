@@ -16,7 +16,7 @@ import { dataTimeText } from "./report-age";
 import { humanizeStatusText } from "./status-labels";
 import type { PxGrowth, PxHold, V345CompanyCardViewModel, V345Quote, V345Top20ViewModel, V345Top20ViewModelRow, V352R5 } from "./v345-view-models";
 import { customerLabel, deepLines, K8_ITEMS, type V349Deep } from "./v349-deep";
-import { factYoyText, ppText, reasonZhUx as reasonZh, top20Title, type MxKey, type RevFact } from "./v351-metrics";
+import { factYoyText, ppText, reasonZhUx as reasonZh, top20Title, XS, type MxKey, type RevFact } from "./v351-metrics";
 
 export type UxTag = "利多" | "利空" | "中性" | "ATM" | "併購" | "訂單" | "13F" | "Serenity";
 export interface UxEvent { date: string; tag: UxTag; text: string; src: string; url?: string }
@@ -165,9 +165,10 @@ function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel 
   const ticker = (row?.ticker ?? card?.ticker)!;
   const q = card?.q ?? row?.q;
   const mx: Mx = {};
-  const ns0 = card?.mx?.xpc !== undefined;   // a non-SEC card: the Yahoo figures (local currency) live under x* and replace the SEC cells for this renderer only
+  const xs = card?.mx?.xs, ns0 = xs !== undefined;   // a non-SEC card: the Yahoo figures (local currency) live in xs and replace the SEC cells for this renderer only
+  const xv = (k: typeof XS[number]) => xs?.[XS.indexOf(k)];
   for (const k of ["roic", "nde", "fcf", "fm", "pc", "r2", "gm"] as const) {
-    const v = ns0 && k !== "r2" ? cellOf(card?.mx?.[`x${k}` as "xroic"]) : cellOf(card?.mx?.[k]) ?? (k === "gm" ? undefined : row?.mx?.[k]);
+    const v = ns0 && k !== "r2" ? (k === "pc" ? "NON_SEC" : xv(k)) : cellOf(card?.mx?.[k]) ?? (k === "gm" ? undefined : row?.mx?.[k]);
     if (v !== undefined) mx[k] = v;
   }
   const lad = card?.estimate_ladders, est = row?.est;
@@ -185,7 +186,7 @@ function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel 
   const fy = rp || est?.rev ? null : lad?.rev.fy ?? est?.fy ?? null;   // a shown estimate never carries a fact beside it
   const deepEvents = [...(ux.news?.[ticker] ?? []), ...eventsFromDeep(card?.dc)];
   const allEvents = [...deepEvents, ...(card?.dc ? [] : eventsFromMarkers(row?.bd, deepEvents))];
-  const xc = (k: "yoy" | "nim") => { const v = cellOf(card?.mx?.[k]); return typeof v === "number" ? v / 100 : null; };   // non-SEC names: Yahoo fundamentals-timeseries (S25 cache), percent
+  const xc = (k: "yoy" | "nim") => { const v = xv(k); return typeof v === "number" ? v / 100 : null; };   // non-SEC names: Yahoo fundamentals-timeseries (S25 cache), percent
   const altYoy = xc("yoy"), altNim = xc("nim"), nsx = ns0 || altYoy !== null || altNim !== null, bound = card ? card.state === "SEC_10K_TWO_YEAR_BOUND" : true;
   const moreCcy = nsx ? lad?.rev.ccy ?? q?.c ?? "USD" : "USD";
   const rev$ = card?.annual_revenue_usd ?? row?.annual_revenue_usd ?? null, prior$ = card?.prior_annual_revenue_usd ?? row?.prior_annual_revenue_usd ?? null;
@@ -194,15 +195,15 @@ function coOf(row: V345Top20ViewModelRow | null, card: V345CompanyCardViewModel 
     ticker, rank: row?.rank ?? card?.rank ?? null, zh: (row?.name_zh ?? card?.name_zh)?.[0] ?? null, exchange: card?.exchange, q, d1: ux.d1?.[ticker],
     yoy: bound ? (card?.revenue_yoy ?? row?.revenue_yoy ?? null) : altYoy, nim: bound ? (card?.net_income_margin ?? row?.net_income_margin ?? null) : altNim, gm: typeof mx.gm === "number" ? mx.gm : null, mx, unbound: !bound && !nsx,
     qfact: quoteFact(card?.nq ?? row?.nq), nonSec: nsx ? `非 SEC 申報者：基本面來自 Yahoo fundamentals-timeseries，ROIC 以 21% 稅率近似${Array.isArray(card?.mx?.tb) ? `｜TTM＝FY${card.mx.tb[1].slice(0, 4)} 年度值` : ""}` : null,
-    yoyNote: Array.isArray(card?.mx?.yb) ? `年度 YoY（FY${card.mx.yb[1].slice(0, 4)}）` : typeof card?.mx?.yoy === "string" ? reasonZh(card.mx.yoy) : altYoy !== null ? "最近一季對去年同季" : undefined,
+    yoyNote: Array.isArray(card?.mx?.yb) ? `年度 YoY（FY${card.mx.yb[1].slice(0, 4)}）` : typeof xv("yoy") === "string" ? reasonZh(xv("yoy") as string) : altYoy !== null ? "最近一季對去年同季" : undefined,
     ph: lad?.ph ?? est?.ph ?? null, revHeld: (lad?.rev.reason ?? "").startsWith("不外推"), baseClass: lad?.rev.reason === undefined || lad.rev.reason in NO_BASE,
-    potWhy: typeof card?.mx?.yoy === "string" ? reasonZh(card.mx.yoy) : (lad?.rev.reason ?? "") in NO_BASE ? noBaseZh(lad?.rev.reason) : "本檔無年增資料可排分位",
+    potWhy: typeof xv("yoy") === "string" ? reasonZh(xv("yoy") as string) : (lad?.rev.reason ?? "") in NO_BASE ? noBaseZh(lad?.rev.reason) : "本檔無年增資料可排分位",
     potential: ux.potential?.[ticker] ?? (pt ? { level: pt[0], trend: pt[1], src: "pool" } as UxPotential : undefined), pp, fy, rev, ord,
     ppw: lad?.pp?.[1] ?? est?.pw, r2s, pg: lad?.pg ?? est?.pg ?? null, pcNote, why: noBaseZh(lad?.ord.reason ?? lad?.rev.reason), ev: pickEvents(allEvents, events), hasOpt: card?.has_option_card ?? row?.has_option_card ?? false, asOf,
     more: [`市值 ${q?.mc === undefined ? quoteFact(card?.nq ?? row?.nq) : amt(q.mc, "USD")}`, `淨負債／EBITDA ${fig(mx.nde, v => `${v.toFixed(2)} 倍`) ?? (typeof mx.nde === "string" ? reasonZh(mx.nde) : NA)}`,
       `自由現金流 ${fig(mx.fcf, v => amt(v, moreCcy)) ?? (typeof mx.fcf === "string" ? reasonZh(mx.fcf) : NA)}`, `原篩選層 ${card?.original_layer ?? row?.original_layer ?? "不在原篩選層"}`].join("｜"),
     mxAsOf: (() => { const c = Object.entries(card?.mx ?? {}).find(([k, v]) => k !== "r2" && k !== "r2s" && Array.isArray(v)); return c ? `財務比率：期末 ${(c[1] as string[])[1]}｜申報 ${(c[1] as string[])[2]}（SEC XBRL，近四季合計）` : null; })(),
-    estNote: lad ? [`as of ${lad.as_of}`, rp ? `營收回測帶 ${rp.band!.pct === null ? "未定" : `±${rp.band!.pct}%`}` : "",
+    estNote: lad ? [`as of ${lad.as_of}`, rp ? `營收回測帶 ${rp.band!.pct === null ? "回測樣本不足" : `±${rp.band!.pct}%`}` : "",
       `覆蓋 營收 ${lad.cov.rev.join("/")}、訂單 ${lad.cov.ord.join("/")}`].filter(Boolean).join("｜") : null,
     rest: card?.dc && (card.dc.ly || card.dc.ca || card.dc.op || card.dc.atm?.ab)
       ? { ...(card.dc.ly ? { ly: card.dc.ly } : {}), ...(card.dc.ca ? { ca: card.dc.ca } : {}), ...(card.dc.op ? { op: card.dc.op } : {}), ...(card.dc.atm?.ab ? { atm: { ab: card.dc.atm.ab } } : {}) } : undefined,
@@ -307,17 +308,17 @@ function topBubble(c: Co): unknown {
  * Tapping a row opens that company's deep card. Raw nodes keep it small. */
 function listBubble(cos: Co[], first: number): unknown {
   const hasPot = cos.some(c => c.potential);   // without the r5 receipt the column is not drawn at all
-  const val = (v: string | null, flex?: number) => ({ type: "text", text: v ?? NA, size: "xs", weight: "bold", color: v === null ? T.subtle : signColor(v), align: "end", wrap: true, ...(flex ? { flex } : {}) });
+  const val = (v: string | null, flex?: number) => ({ type: "text", text: v ?? NA, size: "xs", weight: "bold", color: v === null ? T.subtle : signColor(v), align: "end", ...(v === null ? { wrap: true } : {}), ...(flex ? { flex } : {}) });
   const head = (t: string, extra: Record<string, unknown> = {}) => ({ type: "text", text: t, size: "xxs", color: T.subtle, wrap: true, ...extra });
   const SLOT = "58px";
   // v3.5.7: the 股價成長預估 column (value over its method letter) and the 2Y column (value over the since-listing note when the history is short)
-  const stack = (v: string | null, note: string | null, flex: number) => ({ type: "text", size: "xs", align: "end", wrap: true, flex, contents: [{ type: "span", text: v ?? NA, weight: "bold", color: v === null ? T.subtle : signColor(v) }, ...(note ? [{ type: "span", text: `
+  const stack = (v: string | null, note: string | null, flex: number) => ({ type: "text", size: "xs", align: "end", ...(v === null || note ? { wrap: true } : {}), flex, contents: [{ type: "span", text: v ?? NA, weight: "bold", color: v === null ? T.subtle : signColor(v) }, ...(note ? [{ type: "span", text: `
 ${note}`, size: "xxs", color: T.subtle }] : [])] });
   const pill = (p: UxPotential | undefined) => p
     ? { type: "box", layout: "vertical", width: SLOT, flex: 0, backgroundColor: TREND_FILL[p.trend], cornerRadius: "xxl", paddingAll: "xs", contents: [{ type: "text", text: potentialText(p), size: "xxs", weight: "bold", color: T.onInk, align: "center" }] }
     : { type: "box", layout: "vertical", width: SLOT, flex: 0, contents: [] };
   // R47 P2-3: a withheld revenue estimate shows the reported YoY (the same fact as the Top20 card and the deep card) with a tiny note, never a bare dash
-  const grow = (c: Co) => c.fy ? { type: "box", layout: "vertical", flex: 2, contents: [val(sgnAuto(c.fy[0])), { type: "text", text: `${c.fy[1] === "T" ? "近12月" : c.fy[1] === "Y" ? "最近財年" : "最近一季"}年增，不外推`, size: "xxs", color: T.subtle, align: "end", wrap: true }] }
+  const grow = (c: Co) => c.fy ? stack(sgnAuto(c.fy[0]), `${c.fy[1] === "T" ? "近12月" : c.fy[1] === "Y" ? "最近財年" : "最近一季"}年增，不外推`, 2)
     : val(c.rev?.g12 == null ? null : sgnAuto(c.rev.g12), 2);   // F3: the list is the biggest bubble, so its decoration (mini bars, alternating tints) was cut before any information
   return {
     type: "bubble", size: "mega",

@@ -64,10 +64,11 @@ describe("N1: the 2Y figure of a short history", () => {
 });
 
 describe("size: bare non-SEC cells", () => {
-  it("x*, yoy and nim are bare numbers or reasons; yb and tb keep their dates; other bare numbers still fail", () => {
-    const card: Json = { mx: { xroic: 55, xfcf: 1.2e14, xpc: "NON_SEC", yoy: 23, nim: "YAHOO_NO_ITEM", yb: [1, "2026-03-31", "2026-03-31"], roic: 12, xgm: "bad" } };
+  it("xs is seven numbers or reasons; yb keeps its dates; a bare number elsewhere still fails", () => {
+    const card: Json = { mx: { xs: [55, 0.1, 1.2e14, "YAHOO_NO_ITEM", 40, 23, "YAHOO_ONE_YEAR_ONLY"], yb: [1, "2026-03-31", "2026-03-31"], roic: 12 } };
     cleanCardMx(card);
-    expect(Object.keys(card.mx).sort()).toEqual(["nim", "xfcf", "xpc", "xroic", "yb", "yoy"]);
+    expect(Object.keys(card.mx).sort()).toEqual(["xs", "yb"]);
+    for (const bad of [[1, 2], [1, 2, 3, 4, 5, 6, "bad"], [1, 2, 3, 4, 5, 6, NaN]]) { const c: Json = { mx: { xs: bad } }; cleanCardMx(c); expect(c.mx, JSON.stringify(bad)).toBeUndefined(); }
   });
 });
 
@@ -224,7 +225,7 @@ describe("fix round 1: no non-number", () => {
     const card = structuredClone(ux.cards!.MU!) as any;
     card.state = "NOT_SEC_BOUND";
     const D = ["2026-09-30", "2026-09-30"];
-    Object.assign(card.mx, { roic: "NO_FACTS_FILE", fm: "NO_FACTS_FILE", fcf: 1e12, pc: "NO_FACTS_FILE", yoy: [50, ...D], nim: [1.6, ...D], xgm: [41.2, ...D], xroic: [3.1, ...D], xfm: "YAHOO_NO_ITEM", xfcf: [1.15e12, ...D], xnde: [1, ...D], xpc: "NON_SEC" }); delete card.mx.gm;
+    Object.assign(card.mx, { roic: "NO_FACTS_FILE", fm: "NO_FACTS_FILE", fcf: 1e12, pc: "NO_FACTS_FILE", xs: [3.1, 1, 1.15e12, "YAHOO_NO_ITEM", 41.2, 50, 1.6] }); delete card.mx.gm;
     delete card.q; card.nq = "OUTLIER_MOVE_GT_60PCT_NO_SPLIT";
     shard.cards.MU = card;
     const t = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!);
@@ -247,12 +248,12 @@ describe("fix round 1: no non-number", () => {
     const card = structuredClone(ux.cards!.MU!) as any;
     card.state = "NOT_SEC_BOUND";
     const D = "2026-03-31";
-    Object.assign(card.mx, { yoy: [-33.5, D, D], yb: [1, D, D], tb: [1, D, D], nim: [-37.1, D, D], pc: "NON_SEC" });
+    Object.assign(card.mx, { xs: [1, 1, 1, 1, 1, -33.5, -37.1], yb: [1, D, D], tb: [1, D, D] });
     shard.cards.MU = card;
     let j = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!).join("|");
     expect(j).toContain("營收 YoY|-33.5%|年度 YoY（FY2026）");
     expect(j).toContain("TTM＝FY2026 年度值");
-    card.mx.yoy = "YAHOO_ONE_YEAR_ONLY"; delete card.mx.yb;
+    card.mx.xs[5] = "YAHOO_ONE_YEAR_ONLY"; delete card.mx.yb;
     j = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!).join("|");
     expect(j).toContain("營收 YoY|Yahoo 僅提供 4 季與 1 個年度，無年增可比");
   });
@@ -298,7 +299,12 @@ describe("real-data preview (read-only, offline)", () => {
     const vm = rd("v213_vm_top20_v1.json"), company = rd("v213_vm_company_v1.json"), deep = rd("deep.json");
     mkdirSync(out, { recursive: true });
     const put = (name: string, msgs: unknown) => writeFileSync(resolve(out, `${name}.json`), JSON.stringify(msgs) + "\n", "utf-8");
-    put("top20", buildTop20FlexFromViewModel(vm, { ux: {} }));
+    const top = buildTop20FlexFromViewModel(vm, { ux: {} });
+    put("top20", top);
+    const bubbles = nodes(top, n => n.type === "bubble"), size = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
+    expect(size(bubbles[6])).toBeLessThanOrEqual(24_000);   // the live list bubble, wire format (compact JSON), against the same cap the fixture test uses
+    for (const bb of bubbles) expect(size(bb)).toBeLessThan(30_000);
+    for (const m of top as unknown[]) expect(size(m)).toBeLessThan(50_000);
     for (const t of (process.env.V357_TICKERS ?? "MU").split(",")) {
       company.cards[t].dc = company.cards[t].dc ?? deep[t];
       put(`company-${t}`, buildCompanyCardFromViewModel(company, t, { ux: uxFromVm(vm), row: vm.rows.find((r: any) => r.ticker === t) }));
