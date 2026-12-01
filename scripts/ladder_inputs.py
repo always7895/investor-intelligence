@@ -21,7 +21,6 @@ import build_t05_prices_fx as t05  # noqa: E402
 import revenue_consensus_quarterly as consensus  # noqa: E402
 import sec_core_b33 as b33  # noqa: E402
 import v345_collect as offslot  # noqa: E402
-import yahoo_timeseries as yts  # noqa: E402
 
 NO_SOURCE = {".KS": "KR_DART_KEY_MISSING", ".KQ": "KR_DART_KEY_MISSING", ".T": "JP_EDINET_KEY_MISSING",
              ".TW": "TW_MONTHLY_HISTORY_INSUFFICIENT", ".TWO": "TW_MONTHLY_HISTORY_INSUFFICIENT"}
@@ -190,16 +189,6 @@ def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: d
                 inp.update(quarters=[have[k] for k in sorted(have)], quarters_kind="FILING", yoy=basis.get("yoy"), yoy_prev=basis.get("yoy_prev"),
                            rev_ccy=basis["operands"][0][0]["unit"])
                 inp.pop("why_no_data", None)
-            raw_ts = ((offslot.load_fresh_cache(root, "nonsec_fundamentals", now, max_age_hours=96.0) or {}).get("payload") or {}).get("symbols", {}).get(sym)
-            if raw_ts and not inp.get("quarters"):   # v3.5.7 C3: Yahoo vendor quarters (annual pair when Yahoo has no quarters), local currency
-                ts = yts.revenue_view(raw_ts)
-                if ts["quarters"]:
-                    inp.update(quarters=[{"end": q["end"], "revenue": q["revenue"]} for q in ts["quarters"]], yoy=ts.get("yoy"))
-                if ts["annual"] and ts["annual"]["prior"]:   # also beside quarters: Yahoo often has no year-ago quarter, the annual pair gives the YoY
-                    inp.update(annual=ts["annual"])
-                inp.update(rev_ccy=ts["currency"], gross_margin=ts.get("gross_margin"), ttm_revenue=ts.get("ttm"), ttm_basis=ts.get("ttm_basis"), ttm_end=ts.get("ttm_end"))
-                if inp.get("quarters") or inp.get("annual"):
-                    inp.pop("why_no_data", None)
             if not inp.get("quarters") and not inp.get("annual") and sym in ranks:
                 r = ranks[sym]
                 inp.update(annual={"end": r["period_end"], "revenue": r["annual_revenue_usd"], "prior": r["prior_annual_revenue_usd"]}, rev_ccy="USD")

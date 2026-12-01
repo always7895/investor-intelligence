@@ -229,12 +229,10 @@ class LadderReadsNonSecCacheTests(unittest.TestCase):
             shutil.copy(ROOT / "config" / "bottleneck-layers-v3.json", root / "config")
             row = yts.parse(FIXTURE)
             row["annualTotalRevenue"].insert(0, {"asOfDate": "2024-12-31", "currencyCode": "SEK", "reportedValue": {"raw": 250000000.0}})
-            offslot.write_stamped_cache(root, "nonsec_fundamentals", {"symbols": {"SIVE.ST": row}}, now=NOW, max_age_hours=96.0)
-            inp = li.build_inputs({"universe": [{"ticker": "SIVE.ST"}], "ranks": []}, root, NOW)["SIVE.ST"]
+            inp = li.build_inputs({"universe": [{"ticker": "SIVE.ST"}], "ranks": []}, root, NOW, fund={"SIVE.ST": row})["SIVE.ST"]   # the cache is read once by v342_sec_seal.fundamentals_cache and passed as fund
         self.assertEqual(inp["rev_ccy"], "SEK")
         self.assertEqual(inp["quarters"][-1], {"end": "2026-06-30", "revenue": 53800000.0})
         self.assertEqual(inp["annual"], {"end": "2025-12-31", "revenue": 306557000.0, "prior": 250000000.0})  # beside the quarters, for annual YoY
-        self.assertEqual((inp["ttm_basis"], inp["ttm_end"]), ("ANNUAL", "2025-12-31"))
         self.assertNotIn("why_no_data", inp)
 
 
