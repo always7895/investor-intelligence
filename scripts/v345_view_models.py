@@ -89,7 +89,7 @@ def _clean_zh(entry: Any) -> list[str] | None:
 
 
 def english_name_fallback(zh: dict[str, list[str]], tickers: list[str], identity: Any, key_of, lookup: Any = None) -> dict[str, list[str]]:
-    """v3.5.7 N7: a ticker with no Chinese name takes its English listing name in the name slot, source word 「英文名稱」: the identity shards first (the SEC company_tickers title and the exchange feeds'
+    """v3.5.7 N7: a ticker with no Chinese name takes its English listing name in the name slot, source word 「EN」: the identity shards first (the SEC company_tickers title and the exchange feeds'
     issuer names), then the T13 non-US lookup rows (`lookup` = {"rows": [{"s": symbol, "n": name}]}). `key_of` = build_zh_names.listing_key. Never raises; a name that is not 1-40 characters is not used."""
     out = dict(zh)
     ok = lambda n: isinstance(n, str) and 0 < len(n.strip()) <= 40  # noqa: E731
@@ -99,14 +99,14 @@ def english_name_fallback(zh: dict[str, list[str]], tickers: list[str], identity
             for row in shard["rows"]:
                 t = want.get(f"{row[2]}:{row[0]}")
                 if t and t not in out and ok(row[4]):
-                    out[t] = [row[4].strip(), "英文名稱"]
+                    out[t] = [row[4].strip(), "EN"]
     except (KeyError, TypeError, AttributeError, IndexError):
         pass
     try:
         for row in lookup["rows"]:
             t = str(row["s"]).upper()
             if t in {x.upper() for x in tickers} and t not in out and ok(row.get("n")):
-                out[t] = [row["n"].strip(), "英文名稱"]
+                out[t] = [row["n"].strip(), "EN"]
     except (KeyError, TypeError, AttributeError):
         pass
     return out
@@ -119,6 +119,14 @@ def _num(v: Any) -> bool:
 PX_WITHDRAWN = "模型試算暫停：未通過橫斷面校準"   # the reason an old Worker prints in place of the 12M model return (<= 60 chars)
 
 
+def _slim(part: Any) -> Any:
+    """Size only: no reader of a sealed card uses `tried` (the ladder's own audit trail) or `an` (the scorecard's anchor), a null m6_note says nothing, and an integral float prints as an integer."""
+    if not isinstance(part, dict):
+        return part
+    out = {k: v for k, v in part.items() if k not in ("tried", "an") and not (k == "m6_note" and v is None)}
+    return {k: int(v) if k in ("m12", "m6") and isinstance(v, float) and v.is_integer() and abs(v) < 1e15 else v for k, v in out.items()}
+
+
 def card_block(block: dict[str, Any]) -> dict[str, Any]:
     """v3.5.4: the card-facing form of an estimate_ladders block. The 12M model price return is withdrawn here, so EVERY reader (this round's and the 3.5.1 to 3.5.3 Workers) gets a named
     reason and no figure: px keeps its computation in estimate_ladders but is never sealed.
@@ -127,7 +135,7 @@ def card_block(block: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(block, dict) or not isinstance(block.get("px"), dict):
         return block
     cov = block.get("cov")
-    return {**block, "px": {"v": None, "reason": PX_WITHDRAWN},
+    return {**block, "rev": _slim(block.get("rev")), "ord": _slim(block.get("ord")), "px": {"v": None, "reason": PX_WITHDRAWN},
             **({"cov": {**cov, "px": [0, cov["px"][1]]}} if isinstance(cov, dict) and isinstance(cov.get("px"), list) and len(cov["px"]) == 2 else {})}
 
 

@@ -3,7 +3,7 @@
 Cache payload: {"symbols": {SYMBOL: {key: [{"asOfDate": "YYYY-MM-DD", "currencyCode": "SEK", "reportedValue": {"raw": number}}, ...]}}} with the keys Yahoo names them
 (quarterlyTotalRevenue, quarterlyGrossProfit, quarterlyNetIncome, quarterlyOperatingIncome, quarterlyFreeCashFlow, annualTotalDebt, annualCashAndCashEquivalents, annualStockholdersEquity, annualEBITDA).
 Output cells have the shape of v351_metrics ([value, period end, source day]); a metric without a Yahoo item is the named reason YAHOO_NO_ITEM, a name absent from the cache NONSEC_CACHE_MISSING,
-a prepayment metric NON_SEC_NO_PREPAYMENT (a non-SEC filer has no such tag). ROIC is an approximation (operating income x (1 - 21 %) over debt + equity - cash).
+a prepayment metric NON_SEC (a non-SEC filer has no such tag). ROIC is an approximation (operating income x (1 - 21 %) over debt + equity - cash).
 shortcut: no tax or fiscal-calendar adjustment; upgrade when S25 carries the filer's own tax line.
 """
 from __future__ import annotations
@@ -69,11 +69,11 @@ def _annual(series: Any, key: str) -> tuple[float, str] | None:
 def metrics(series: Any, today: date) -> dict[str, Any]:
     """{yoy, nim, gm, roic, fcf, fm, nde, pc}: [value, period end, period end] or a reason; {} values never blank."""
     if not series:
-        return {k: "NONSEC_CACHE_MISSING" for k in ("yoy", "nim", "gm", "roic", "fcf", "fm", "nde")} | {"pc": "NON_SEC_NO_PREPAYMENT"}
+        return {k: "NONSEC_CACHE_MISSING" for k in ("yoy", "nim", "gm", "roic", "fcf", "fm", "nde")} | {"pc": "NON_SEC"}
     no = "YAHOO_NO_ITEM"
     ref = lambda v, end: [v, end, end]  # noqa: E731
     rev = _ttm(series, "quarterlyTotalRevenue")
-    out: dict[str, Any] = {"pc": "NON_SEC_NO_PREPAYMENT"}
+    out: dict[str, Any] = {"pc": "NON_SEC"}
     q = _rows(series, "quarterlyTotalRevenue")
     out["yoy"] = ref(round((q[-1][1] / q[-5][1] - 1) * 100, 1), q[-1][0]) if len(q) >= 5 and q[-5][1] > 0 and 330 <= (date.fromisoformat(q[-1][0]) - date.fromisoformat(q[-5][0])).days <= 400 else no
     ann = annual(series)

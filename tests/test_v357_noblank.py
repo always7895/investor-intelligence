@@ -197,13 +197,13 @@ class Names(unittest.TestCase):
         import build_zh_names as zh
         got = vm.english_name_fallback({"MU": ["美光", "x"]}, ["MU", "FN", "SIVE.ST", "ZZZZ"], self.IDENT, zh.listing_key)
         self.assertEqual(got["MU"], ["美光", "x"])
-        self.assertEqual(got["FN"], ["Fabrinet", "英文名稱"])
-        self.assertEqual(got["SIVE.ST"], ["Sivers Semiconductors", "英文名稱"])
+        self.assertEqual(got["FN"], ["Fabrinet", "EN"])
+        self.assertEqual(got["SIVE.ST"], ["Sivers Semiconductors", "EN"])
         self.assertNotIn("ZZZZ", got)
         self.assertEqual(vm.english_name_fallback({}, ["FN"], None, zh.listing_key), {})   # a missing identity file never raises
         lk = {"v": 1, "rows": [{"s": "ENR.DE", "n": "Siemens Energy AG"}, {"s": "XFAB.PA", "n": None}, {"s": "OTHER.DE", "n": "Not In Universe"}]}
         got = vm.english_name_fallback({}, ["ENR.DE", "XFAB.PA", "SIVE.ST"], self.IDENT, zh.listing_key, lk)   # the T13 rows cover what the identity shards lack
-        self.assertEqual((got["ENR.DE"], got["SIVE.ST"][0]), (["Siemens Energy AG", "英文名稱"], "Sivers Semiconductors"))
+        self.assertEqual((got["ENR.DE"], got["SIVE.ST"][0]), (["Siemens Energy AG", "EN"], "Sivers Semiconductors"))
         self.assertNotIn("XFAB.PA", got)
         self.assertNotIn("OTHER.DE", got)
 
@@ -237,14 +237,14 @@ class NonSec(unittest.TestCase):
         self.assertEqual(got["nde"][0], round(30 / 30, 2))
         self.assertEqual(got["roic"], "YAHOO_NO_ITEM")   # fix round 3: only the FY2025 balance sheet exists here, the operating-income TTM ends 2026-09: no same-period capital
         self.assertEqual(got["fcf"], "YAHOO_NO_ITEM")   # the fixture has no free-cash-flow item
-        self.assertEqual(got["pc"], "NON_SEC_NO_PREPAYMENT")
+        self.assertEqual(got["pc"], "NON_SEC")
         self.assertEqual(nsf.metrics(None, date(2026, 11, 30))["gm"], "NONSEC_CACHE_MISSING")
 
     def test_build_reads_the_cache_only_for_names_without_sec_facts(self):
         out = m.build(["SIVE.ST"], {}, None, TODAY, fund={"SIVE.ST": self.series()})["SIVE.ST"]
-        self.assertEqual(out["xgm"][1], "2026-09-30")
+        self.assertEqual(out["xgm"], round((44 + 48 + 52 + 60) / 510 * 100, 1))   # a bare number: the period end is not repeated
         self.assertEqual(out["roic"], "NO_FACTS_FILE")   # the SEC cells keep their reason codes
-        self.assertEqual(out["yoy"][0], 50.0)
+        self.assertEqual(out["yoy"], 50.0)
         self.assertEqual(m.build(["SIVE.ST"], {}, None, TODAY)["SIVE.ST"]["roic"], "NO_FACTS_FILE")   # no cache: the old named reason
 
     def test_quarters_feed_the_revenue_ladder_inputs(self):
@@ -301,3 +301,36 @@ class Round3(unittest.TestCase):
         self.assertAlmostEqual(b["ph"][1], 100.0, delta=0.5)
         self.assertEqual(vm.compact_estimate(b)["ph"], b["ph"])
         self.assertNotIn("ph", run(one()))   # a name with a shown estimate has no hold label
+
+
+class CompanyBlobBudget(unittest.TestCase):
+    """The company view model must keep its ladders: the builder falls back to the plain cards when the rich ones do not fit, which would bring every blank back."""
+    REPORT = __import__("json").loads((ROOT / "tests/golive/fixtures/kv-prior/k013.bin").read_bytes())
+    CAP = 85_000
+
+    def test_the_builder_keeps_the_ladders_of_all_cards_with_every_new_key(self):
+        import json
+        from test_v346_estimate_ladders import FIXTURE
+        blocks = el.build_all(FIXTURE, AS_OF)["blocks"]
+        tickers = [str(r["ticker"]).upper() for r in self.REPORT["universe"]]
+        block = {**blocks["MU"], "pg": ["B", 49.2, 20.7, 77.7], "ph": ["MEM", 49.2], "pot": ["中", "單期"], "pp": [57, 90]}
+        sec = {k: [12.3, "2026-09-03", "2026-10-09"] for k in ("roic", "roe", "dr", "nde", "fcf", "fm", "rc", "r2", "pc", "gm")}
+        nonsec = {**{k: "NO_FACTS_FILE" for k in sec}, "xroic": 55.0, "xnde": 0.15, "xfcf": 122290728000000.0, "xfm": 45.4, "xgm": 81.6, "xpc": "NON_SEC", "yoy": 23.0, "nim": 8.6,
+                  "yb": [1, "2026-03-31", "2026-03-31"], "tb": [1, "2026-03-31", "2026-03-31"]}
+        metrics = {t: dict(nonsec if i % 3 == 2 else sec) for i, t in enumerate(tickers)}   # a third of the pool non-SEC (the live pool has 21 of 61)
+        rich = vm.build_company_view_models(self.REPORT, report_sha256="a" * 64, option_index={}, ladders={t: block for t in tickers}, metrics=metrics)
+        cards = json.loads(rich[vm.VM_COMPANY_KEY])["cards"]
+        self.assertEqual(len(rich), 1)
+        self.assertTrue(all("estimate_ladders" in c and "mx" in c for c in cards.values()), "the builder dropped the ladders or the metrics")
+        self.assertLessEqual(len(rich[vm.VM_COMPANY_KEY].encode()), self.CAP)
+
+    def test_the_replica_company_view_model_is_within_the_budget(self):
+        import json, os
+        path = os.environ.get("V357_REPLICA_VM")
+        if not path:
+            self.skipTest("V357_REPLICA_VM = the replica v213_vm_company_v1.json (live seal plus the v3.5.7 figures)")
+        raw = Path(path).read_bytes()
+        cards = json.loads(raw)["cards"]
+        self.assertEqual(len(cards), 61)
+        self.assertTrue(all("estimate_ladders" in c for c in cards.values()))
+        self.assertLessEqual(len(raw), self.CAP)

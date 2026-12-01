@@ -1,6 +1,6 @@
 // v3.5.7 (S24) no-blank fields on the V352_UX path: N1 since-listing 2Y, N2 pool potential, N3 股價成長預估, N4 capped order estimate, N5 prepayment note, N6 近 N 週, N8 stale fact, N9 marker row, and the validators of every new sealed key.
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { cleanRowMx } from "../src/v213/v351-metrics";
+import { cleanCardMx, cleanRowMx } from "../src/v213/v351-metrics";
 import { buildCompanyCardFromViewModel, buildTop20FlexFromViewModel, parseEstimateLadders, parseV345Top20ViewModel } from "../src/v213/v345-view-models";
 import { resetAdmissionToReal } from "./synthetic-option-admission";
 import { fakeNow } from "./v352-world";
@@ -60,6 +60,14 @@ describe("N1: the 2Y figure of a short history", () => {
     cleanRowMx(row);
     expect(row.mx.r2s).toEqual([12.5, 400]);
     for (const bad of [[1, 3], [1, 1.5], "X", [NaN, 400], [1, 400, 5]]) { const r: Json = { mx: { r2s: bad } }; cleanRowMx(r); expect(r.mx, JSON.stringify(bad)).toBeUndefined(); }
+  });
+});
+
+describe("size: bare non-SEC cells", () => {
+  it("x*, yoy and nim are bare numbers or reasons; yb and tb keep their dates; other bare numbers still fail", () => {
+    const card: Json = { mx: { xroic: 55, xfcf: 1.2e14, xpc: "NON_SEC", yoy: 23, nim: "YAHOO_NO_ITEM", yb: [1, "2026-03-31", "2026-03-31"], roic: 12, xgm: "bad" } };
+    cleanCardMx(card);
+    expect(Object.keys(card.mx).sort()).toEqual(["nim", "xfcf", "xpc", "xroic", "yb", "yoy"]);
   });
 });
 
@@ -216,7 +224,7 @@ describe("fix round 1: no non-number", () => {
     const card = structuredClone(ux.cards!.MU!) as any;
     card.state = "NOT_SEC_BOUND";
     const D = ["2026-09-30", "2026-09-30"];
-    Object.assign(card.mx, { roic: "NO_FACTS_FILE", fm: "NO_FACTS_FILE", fcf: 1e12, pc: "NO_FACTS_FILE", yoy: [50, ...D], nim: [1.6, ...D], xgm: [41.2, ...D], xroic: [3.1, ...D], xfm: "YAHOO_NO_ITEM", xfcf: [1.15e12, ...D], xnde: [1, ...D], xpc: "NON_SEC_NO_PREPAYMENT" }); delete card.mx.gm;
+    Object.assign(card.mx, { roic: "NO_FACTS_FILE", fm: "NO_FACTS_FILE", fcf: 1e12, pc: "NO_FACTS_FILE", yoy: [50, ...D], nim: [1.6, ...D], xgm: [41.2, ...D], xroic: [3.1, ...D], xfm: "YAHOO_NO_ITEM", xfcf: [1.15e12, ...D], xnde: [1, ...D], xpc: "NON_SEC" }); delete card.mx.gm;
     delete card.q; card.nq = "OUTLIER_MOVE_GT_60PCT_NO_SPLIT";
     shard.cards.MU = card;
     const t = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!);
@@ -239,7 +247,7 @@ describe("fix round 1: no non-number", () => {
     const card = structuredClone(ux.cards!.MU!) as any;
     card.state = "NOT_SEC_BOUND";
     const D = "2026-03-31";
-    Object.assign(card.mx, { yoy: [-33.5, D, D], yb: [1, D, D], tb: [1, D, D], nim: [-37.1, D, D], pc: "NON_SEC_NO_PREPAYMENT" });
+    Object.assign(card.mx, { yoy: [-33.5, D, D], yb: [1, D, D], tb: [1, D, D], nim: [-37.1, D, D], pc: "NON_SEC" });
     shard.cards.MU = card;
     let j = texts(buildCompanyCardFromViewModel(shard, "MU", { ux: {} })!).join("|");
     expect(j).toContain("營收 YoY|-33.5%|年度 YoY（FY2026）");

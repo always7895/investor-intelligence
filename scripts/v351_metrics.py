@@ -226,9 +226,10 @@ def build(universe: list[str], index: dict[str, tuple[str, Any]], prices: dict[s
             out[sym] = compute(facts, ((prices or {}).get("symbols") or {}).get(sym), today, prepayments(facts, "USD") if facts else None)
         except Exception:   # a defect in one name never withholds the others
             out[sym] = {k: "METRIC_ERROR" for k in KEYS}
-        if fund is not None and out[sym].get("roic") in ("NO_FACTS_FILE", "NO_US_GAAP_FACTS"):   # v3.5.7: a non-SEC name reads the S25 Yahoo fundamentals cache (yoy and nim ride as extra keys)
+        if fund is not None and fund.get(sym) and out[sym].get("roic") in ("NO_FACTS_FILE", "NO_US_GAAP_FACTS"):   # v3.5.7: a non-SEC name reads the S25 Yahoo fundamentals cache (yoy and nim ride as extra keys)
             import nonsec_fundamentals as nsf
             got = nsf.metrics(fund.get(sym), today)
             # fix round 3: the Yahoo figures live under their own additive keys (x + the metric); the MX_KEYS cells keep their SEC reason codes, so the flag-OFF card and every deployed Worker are unchanged
-            out[sym] = {**out[sym], **{"x" + k: got[k] for k in ("roic", "nde", "fcf", "fm", "pc", "gm")}, "yoy": got["yoy"], "nim": got["nim"], **{k: got[k] for k in ("yb", "tb") if k in got}}
+            plain = lambda v: v[0] if isinstance(v, list) else v  # noqa: E731  size: the x* figures, yoy and nim carry the value only (the period ends live in yb and tb)
+            out[sym] = {**out[sym], **{"x" + k: plain(got[k]) for k in ("roic", "nde", "fcf", "fm", "pc", "gm")}, "yoy": plain(got["yoy"]), "nim": plain(got["nim"]), **{k: got[k] for k in ("yb", "tb") if k in got}}
     return out
