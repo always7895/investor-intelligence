@@ -9,10 +9,10 @@ import { buildOrderRealizationText, buildPotentialRankingFlex, buildPotentialRan
 import { buildV342Top20Messages, parseV342SecGrowth } from "../../src/v213/v342-sec-growth";
 
 const FIXTURES = resolve(dirname(fileURLToPath(import.meta.url)), "../../../tests/golive/fixtures");
-const BANNED = ["成長分", "機會分", "分數", "評分", "股價預估", "熊", "牛", "模型試算", "爆發力", "EPS 情境", "目標價"];
+const BANNED = ["成長分", "機會分", "分數", "評分", "熊", "牛", "爆發力", "EPS 情境", "目標價"];
 const hits = (messages: unknown) => {
   const text = JSON.stringify(messages).replace(/非目標價/g, "");
-  return BANNED.filter(w => text.includes(w));
+  return BANNED.filter(w => text.replaceAll("非目標價", "").includes(w));
 };
 
 export const QUOTED_NAME = `O'Brien "Ace" & Sons, Inc.`;

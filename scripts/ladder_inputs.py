@@ -83,7 +83,7 @@ def prepayments(facts: dict[str, Any], unit: str) -> dict[str, Any] | None:
     counted once only when it uses the total tag; upgrade when a double-count case is found. The result is a floor, never an order book."""
     parts: dict[str, dict[str, Any]] = {}
     for tax, tags in (("us-gaap", ("ContractWithCustomerLiability", "ContractWithCustomerLiabilityCurrent", "ContractWithCustomerLiabilityNoncurrent",
-                                   "CustomerDepositsCurrent", "CustomerDepositsNoncurrent")), ("ifrs-full", ("ContractLiabilities",))):
+                                   "CustomerDepositsCurrent", "CustomerDepositsNoncurrent", "DeferredRevenue", "DeferredRevenueCurrent", "DeferredRevenueNoncurrent")), ("ifrs-full", ("ContractLiabilities",))):
         for tag in tags:
             row = _stock(facts, tag, unit, tax)
             if row:
@@ -93,8 +93,9 @@ def prepayments(facts: dict[str, Any], unit: str) -> dict[str, Any] | None:
     day = max(r["as_of"] for r in parts.values())
     at = {tag: r["amount"] for tag, r in parts.items() if r["as_of"] == day}
     total = at.get("ContractWithCustomerLiability") or at.get("ContractLiabilities")
+    total = total or at.get("DeferredRevenue")   # v3.5.7 N5: the older tag of the same item (a filer that never moved to ContractWithCustomerLiability)
     if total is None:
-        total = at.get("ContractWithCustomerLiabilityCurrent", 0) + at.get("ContractWithCustomerLiabilityNoncurrent", 0)
+        total = at.get("ContractWithCustomerLiabilityCurrent", 0) + at.get("ContractWithCustomerLiabilityNoncurrent", 0) or at.get("DeferredRevenueCurrent", 0) + at.get("DeferredRevenueNoncurrent", 0)
     deposits = at.get("CustomerDepositsCurrent", 0) + at.get("CustomerDepositsNoncurrent", 0)
     return {"amount": total + deposits, "as_of": day, "deposits": deposits} if total + deposits > 0 else None
 
@@ -140,7 +141,7 @@ def _price(row: dict[str, Any] | None, fx: dict[str, Any]) -> dict[str, Any] | N
             "is_ads": bool(row.get("adr_ratio")), "fx": fx}
 
 
-def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: dict[str, Any] | None = None, fund: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
     """{symbol: estimate_ladders input} for every ticker of the sealed report universe."""
     root, as_of = Path(root), now.date()
     layers = {c["symbol"]: lay["id"] for lay in json.loads((root / "config/bottleneck-layers-v3.json").read_text(encoding="utf-8"))["layers"]
@@ -192,6 +193,13 @@ def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: d
                 r = ranks[sym]
                 inp.update(annual={"end": r["period_end"], "revenue": r["annual_revenue_usd"], "prior": r["prior_annual_revenue_usd"]}, rev_ccy="USD")
                 inp.pop("why_no_data", None)
+            if not inp.get("quarters") and not inp.get("annual") and (fund or {}).get(sym):   # v3.5.7: a non-SEC name's quarters from the S25 Yahoo fundamentals cache
+                import nonsec_fundamentals as nsf
+                qs, ccy = nsf.quarters(fund[sym]), nsf.currency(fund[sym])
+                ann = nsf.annual(fund[sym], False)
+                if ccy and (len(qs) >= 4 or ann):   # four quarters, and the annual figure as the base when Yahoo skipped a quarter (the contiguous run is then under four); annual-only names carry only that
+                    inp.update(rev_ccy=ccy, **({"quarters": qs, "quarters_kind": "FILING"} if len(qs) >= 4 else {}), **({"annual": ann} if ann else {}))
+                    inp.pop("why_no_data", None)
             if facts and (inv := inventory_yoy(facts, as_of, (inp.get("quarters") or [{}])[-1].get("end") or (inp.get("annual") or {}).get("end"))) is not None:   # R48 N1: anchored on the final revenue period, after the sealed basis and the ranked annual fallback
                 inp["inv_yoy"] = inv
             if not inp.get("quarters") and not inp.get("annual"):

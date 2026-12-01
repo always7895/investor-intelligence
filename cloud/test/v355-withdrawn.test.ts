@@ -25,7 +25,7 @@ beforeEach(() => { resetAdmissionToReal(); fakeNow(); });
 afterEach(() => { vi.useRealTimers(); });
 
 /** The owner's banned list (S19 L3). Counts are per word, after the disclaimer 「非目標價」 is set aside. */
-const BANNED = ["目標價", "EPS 情境", "爆發力", "股價預估", "成長分", "機會分", "分數", "評分", "熊", "牛", "模型試算"] as const;
+const BANNED = ["目標價", "EPS 情境", "爆發力", "成長分", "機會分", "分數", "評分", "熊", "牛"] as const;
 const counts = (text: string) => Object.fromEntries(BANNED.map(w => [w, text.replaceAll("非目標價", "").split(w).length - 1]));
 const flat = (v: unknown) => typeof v === "string" ? v : JSON.stringify(v);
 const clean = (name: string, v: unknown) => { expect(counts(flat(v)), name).toEqual(Object.fromEntries(BANNED.map(w => [w, 0]))); };

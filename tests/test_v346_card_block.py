@@ -51,7 +51,7 @@ class CardEmbedding(unittest.TestCase):
         lazy = vm.build_view_model_lazy(self.REPORT, report_body=json.dumps(self.REPORT), ladders=ladders)
         top20 = json.loads(lazy[vm.VM_TOP20_KEY])
         row = top20["rows"][0]
-        self.assertEqual(set(row["est"]), {"rev", "ord", "px", "fy", "pp"})   # v3.5.4: MU is memory, so its revenue estimate is withheld (fy is the reported fact); pp = P/S percentile; px is always None
+        self.assertEqual(set(row["est"]), {"rev", "ord", "px", "fy", "pp", "pt", "pg", "ph"})   # v3.5.7 adds pt (成長潛力 from the pool) and pg (股價成長預估 12M); v3.5.4: MU is memory, so its revenue estimate is withheld (fy is the reported fact); pp = P/S percentile; px is always None
         self.assertIsNone(row["est"]["px"])
         self.assertEqual(row["est"], vm.compact_estimate(blocks["MU"]))
         self.assertLessEqual(len(lazy[vm.VM_TOP20_KEY].encode()), vm.VM_BLOB_MAX_BYTES)
