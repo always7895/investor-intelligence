@@ -7,6 +7,7 @@ Facts only; history lives in Git and receipts.
 - Branches: `v3.4.2` and `v3.4.3` (2aeb8db) are local, unpushed; `main` is still v3.3.0. Push/merge/tag/release wait for a passing owner LINE test.
 - Candidate: **v3.4.4** (T01 UI restore 1, scratch-V344, not deployed). Package `investor-intelligence-3.4.4.zip` sha256 in sibling `SHA256SUMS`.
 - Candidate: **v3.4.6** (T03-T08, T14: non-US and TW revenue ledgers, price/FX collector jobs, estimate ladders in the seal, collector task enabled by default, 93 tries per cycle; scratch-V346 R2, not deployed, L1 on the v3.4.6 package not yet run). Package `investor-intelligence-3.4.6.zip`.
+- Candidate: **v3.5.7** (v3.5.6 plus the v3.5.7-ux and v3.5.7-src branches merged; flag V352_UX default OFF; scratch-V347 worktree wt-v357 branch v3.5.7, local commits only, not deployed)
 - Candidate: **v3.5.6** (v3.5.5 plus the v3.5.6-pit, v3.5.6-carry and v3.5.6-base branches merged; flag V352_UX default OFF; scratch-V347 worktree wt-v356 branch v3.5.6, local commits only, not deployed)
 - Candidate: **v3.5.5** (v3.5.4 plus withdrawn analyst target prices, EPS scenarios, 爆發力 and forecast price/score figures; flag V352_UX default OFF; scratch-V347 worktree wt-v355 branch v3.5.5, local commits only, not deployed)
 - Candidate: **v3.5.4** (v3.5.3 plus the v3.5.4-ops and v3.5.4-truth branches merged, R48 N1/N2 fixed; flag V352_UX default OFF; scratch-V347 worktree wt-v354 branch v3.5.4, local commits only, not deployed)

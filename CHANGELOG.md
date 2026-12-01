@@ -2,6 +2,10 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v3.5.7 (v3.5.6 + UX view-model and source-coverage branches) — candidate, not released
+
+- Merges v3.5.7-ux (company view model within the 85 KB budget, no blank markers) and v3.5.7-src (Nasdaq fetchers through curl_cffi, non-SEC fundamentals collector, jump-masked outliers). `/health` reports `product_version: "3.5.7"`. Flag `V352_UX` stays OFF in every shipped config (live ON comes from the private config).
+
 ## v3.5.6 (v3.5.5 + PIT quarantine, carry fixes, green baseline) — candidate, not released
 
 - Merges v3.5.6-pit (point-in-time quarantine in the collector), v3.5.6-carry (lookup and metrics carry fixes) and v3.5.6-base (stale tests fixed, tests only). `/health` reports `product_version: "3.5.6"`; package and installer names move to `3.5.6`. `V352_UX` is still set in no shipped config (default OFF).
