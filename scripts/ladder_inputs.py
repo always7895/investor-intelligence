@@ -190,11 +190,15 @@ def build_inputs(report: dict[str, Any], root: Path, now: datetime, price_doc: d
                            rev_ccy=basis["operands"][0][0]["unit"])
                 inp.pop("why_no_data", None)
             raw_ts = ((offslot.load_fresh_cache(root, "nonsec_fundamentals", now, max_age_hours=96.0) or {}).get("payload") or {}).get("symbols", {}).get(sym)
-            if raw_ts and not inp.get("quarters"):   # v3.5.7 C3: Yahoo vendor quarters, local currency
+            if raw_ts and not inp.get("quarters"):   # v3.5.7 C3: Yahoo vendor quarters (annual pair when Yahoo has no quarters), local currency
                 ts = yts.revenue_view(raw_ts)
-                inp.update(quarters=[{"end": q["end"], "revenue": q["revenue"]} for q in ts["quarters"]], rev_ccy=ts["currency"], yoy=ts.get("yoy"),
-                           gross_margin=ts.get("gross_margin"), ttm_revenue=ts.get("ttm"))
-                inp.pop("why_no_data", None)
+                if ts["quarters"]:
+                    inp.update(quarters=[{"end": q["end"], "revenue": q["revenue"]} for q in ts["quarters"]], yoy=ts.get("yoy"))
+                elif ts["annual"] and ts["annual"]["prior"]:
+                    inp.update(annual=ts["annual"])
+                inp.update(rev_ccy=ts["currency"], gross_margin=ts.get("gross_margin"), ttm_revenue=ts.get("ttm"), ttm_basis=ts.get("ttm_basis"), ttm_end=ts.get("ttm_end"))
+                if inp.get("quarters") or inp.get("annual"):
+                    inp.pop("why_no_data", None)
             if not inp.get("quarters") and not inp.get("annual") and sym in ranks:
                 r = ranks[sym]
                 inp.update(annual={"end": r["period_end"], "revenue": r["annual_revenue_usd"], "prior": r["prior_annual_revenue_usd"]}, rev_ccy="USD")
