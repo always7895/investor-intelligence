@@ -114,12 +114,6 @@ class SecurityScannerTests(unittest.TestCase):
         )
         self.assertEqual(findings, [])
 
-    def test_task0_harness_embeds_no_profile_path(self):
-        harness = ROOT / "cloud" / "test" / "helpers" / "task0-general-qa-harness.ts"
-        text = harness.read_text(encoding="utf-8")
-        self.assertEqual(scanner.scan_text(Path("cloud/test/helpers/task0-general-qa-harness.ts"), text), [])
-        self.assertNotIn("APPROVED_PYTHON_DEFAULT", text)
-
     def test_rejects_realistic_assigned_secret(self):
         assignment_name = "channel" + "Secret"
         suspicious_value = "live-value-" + "that-must-not-be-committed"

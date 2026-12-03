@@ -1,0 +1,30 @@
+{
+  "schema": "V342_SEC_CORE_SCOPE_V3",
+  "product_version": "3.8.0",
+  "phase": "INSTALLABLE_SOURCE_CANDIDATE_INDEPENDENT_REVIEW_PENDING",
+  "production_runtime_root": "%LOCALAPPDATA%/InvestorIntelligence/V213Runtime",
+  "production_entry": "scripts/run_v342_scheduled_publication.ps1",
+  "installed_secure_controller": "scripts/v342_cycle.py",
+  "real_SEC_source": "scripts/run_v342_sec_refresh.ps1",
+  "original_signed_sync": "scripts/sync_sealed_snapshot_kv.py",
+  "strict_account_daily_ceiling": 950,
+  "deterministic_daily_worst": 840,
+  "spare_to_ceiling": 110,
+  "scheduled_UTC_hours": [
+    1,
+    9,
+    17
+  ],
+  "approved_recovery_per_day": 2,
+  "owner_only": true,
+  "free_form_AI_enabled": false,
+  "original_options_data_bytes_unchanged": true,
+  "options_source_stale_fail_closed": true,
+  "original_SEC_screened_research_cohort": 61,
+  "US_listing_coverage_disclosed_at_each_run": true,
+  "original_24_h_market_price_supported": false,
+  "official_signed_account_evidence": "MASTER_GOLIVE_NOT_GENERATED_BY_E25",
+  "rollout_status": "INDEPENDENT_REVIEW_PENDING",
+  "real_cloudflare_deploy_during_E25": false,
+  "real_LINE_sent_during_E25": false
+}

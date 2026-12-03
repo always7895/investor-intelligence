@@ -13,9 +13,15 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-INDEX = "docs/README.md"
+INDEX = "README.md"
 BUDGETS = {"AGENTS.md": 6000, "skills/serenity-public-research/SKILL.md": 4000,
-           "state/STATUS.md": 12000, "README.md": 9000, "README.zh-TW.md": 5000}
+           "state/STATUS.md": 6000, "README.md": 5000, "RUNBOOK.md": 40000}
+# The documentation set: these exist, and the retired ones never come back.
+REQUIRED = ("README.md", "RUNBOOK.md", "CHANGELOG.md", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "state/STATUS.md")
+RETIRED = ("RUNBOOK-V342.md", "README.zh-TW.md")
+# Legacy-term scan scope is exactly this allowlist (not every indexed doc); other documents are checked for links and budgets only. Documents a user or operator reads; CHANGELOG, AGENTS and the protected research files keep history and may name withdrawn terms.
+USER_DOCS = ("README.md", "RUNBOOK.md", "SECURITY.md", "state/STATUS.md")
+LEGACY_TERMS = re.compile(r"monopoly|2Y CAGR|(?<!非)目標價|成長分|機會分|評分|爆發力", re.I)
 EXCLUDED = {"_workspace", "_archive", ".git", "node_modules"}
 INLINE = re.compile(r'!?\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^\s)]+)(?:\s+"[^"\n]*")?\s*\)')
 REFERENCE = re.compile(r'^ {0,3}\[[^\]\n]+\]:\s*(<[^>\n]+>|\S+)', re.M)
@@ -111,6 +117,15 @@ def audit(root: Path = ROOT) -> tuple[list[str], dict[str, int]]:
             except ValueError:
                 # Do not echo credential-bearing or otherwise invalid URLs.
                 findings.append(f'{name}: unsafe/malformed link')
+    for name in REQUIRED:
+        if name not in documents:
+            findings.append(f'{name}: required document missing')
+    for name in RETIRED:
+        if name in documents or (root / name).exists():
+            findings.append(f'{name}: retired document present')
+    for name in USER_DOCS:
+        for term in sorted({m[0] for m in LEGACY_TERMS.finditer(documents.get(name, ''))}):
+            findings.append(f'{name}: legacy term {term!r}')
     if INDEX not in documents:
         findings.append(f'{INDEX}: documentation index missing')
     for name in sorted(set(documents) - indexed):

@@ -41,6 +41,14 @@ export function formatGrowthRate(growth: MacroGrowthRate | null): string {
   return `${pct}（${growth.period}｜${typeStr}｜${srcId}發布者：${growth.publisher}｜日期：${growth.date}）`;
 }
 
+/** Only the producer's explicit actual revenue lineage establishes the SEC issuer sample basis. */
+function growthLabel(growth: MacroGrowthRate | null): string {
+  if (growth?.source_id === "sec-xbrl-frames-revenue" && growth.type === "actual" && growth.units === "% YoY") {
+    return "申報企業樣本營收年增";
+  }
+  return growth ? "來源成長率（口徑未確認）" : "成長率（口徑未提供）";
+}
+
 /** "中文名稱 (English name)" -> [Chinese, English]; names without that shape stay whole. */
 function splitName(name: string): [string, string | null] {
   const match = /^(.*?[一-鿿].*?)\s*[（(]([A-Za-z][^（）()]*)[）)]\s*$/.exec(name);
@@ -83,7 +91,8 @@ export function phaseKnowledgeWithheldNotice(carrier?: unknown): string | null {
   }
 }
 
-export function buildMacroOverviewBubble(overview: MacroTop5Overview) {
+/** `noScore` (default true since v3.5.4, both flag states): the owner wants no score on the card; rank, names and the sort basis stay. */
+export function buildMacroOverviewBubble(overview: MacroTop5Overview, noScore = true) {
   const knowledgeNotice = phaseKnowledgeWithheldNotice(overview);
   const isShortfall = overview.status === "SHORTFALL_NOT_QUALIFIED" || overview.qualified_count < 5;
   const statusBadge = isShortfall
@@ -97,8 +106,8 @@ export function buildMacroOverviewBubble(overview: MacroTop5Overview) {
       uiBox([
         uiText(zh, "sm", T.ink, { weight: "bold" }),
         ...(en ? [uiText(en, "xxs", T.subtle)] : []),
-        uiBox([meter(ind.opportunity_score, 100, T.ink, true), uiText(`${ind.opportunity_score}`, "xs", T.ink, { weight: "bold", flex: 0 })],
-          { layout: "horizontal", spacing: "sm", alignItems: "center" }),
+        ...(noScore ? [] : [uiBox([meter(ind.opportunity_score, 100, T.ink, true), uiText(`${ind.opportunity_score}`, "xs", T.ink, { weight: "bold", flex: 0 })],
+          { layout: "horizontal", spacing: "sm", alignItems: "center" })]),
       ], { flex: 1, spacing: "xs" }),
     ], { layout: "horizontal", spacing: "md" });
   });
@@ -127,12 +136,11 @@ export function buildMacroOverviewBubble(overview: MacroTop5Overview) {
         ),
         ...(knowledgeNotice ? [uiText(knowledgeNotice, "xs", T.muted)] : []),
       ], { backgroundColor: isShortfall ? T.paleNegative : T.soft, paddingAll: "md", cornerRadius: "md", spacing: "sm" }),
-      railTitle("評選名單", "條長＝機會分數（0–100）"),
+      noScore ? railTitle("評選名單") : railTitle("評選名單", "條長＝機會分數（0–100）"),
       ...(rows.length > 0 ? rows : [uiText("（當前無合格准入產業）", "xs", T.muted)]),
       divider(),
-      railTitle("機會分數構成（System Operationalization）"),
-      stackedBar(SCORE_PARTS),
-      footnote("工程化排序指標，非投資成功機率。"),
+      ...(noScore ? [] : [railTitle("機會分數構成（System Operationalization）"), stackedBar(SCORE_PARTS)]),
+      footnote(noScore ? "依 BLS 與 SEC 資料排序，非投資成功機率。" : "工程化排序指標，非投資成功機率。"),
     ], { paddingAll: "lg", spacing: "lg", backgroundColor: T.paper }),
     footer: menuBox([
       ...actionButtons,
@@ -142,11 +150,11 @@ export function buildMacroOverviewBubble(overview: MacroTop5Overview) {
   };
 }
 
-export function buildMacroIndustryCardBubble(card: MacroIndustryCard) {
-  return fitted(rt => industryCardBubble(card, rt));
+export function buildMacroIndustryCardBubble(card: MacroIndustryCard, noScore = true) {
+  return fitted(rt => industryCardBubble(card, rt, noScore));
 }
 
-function industryCardBubble(card: MacroIndustryCard, rt: Rich) {
+function industryCardBubble(card: MacroIndustryCard, rt: Rich, noScore: boolean) {
   const growthText = formatGrowthRate(card.growth);
   const confidenceBadge = `資料完整度 ${card.confidence.data_completeness}%｜來源獨立性 ${card.confidence.source_independence}%｜核驗：${statusLabelZh(card.confidence.verification_status)}`;
   const rankLabel = card.rank !== null ? `第 ${card.rank} 名` : "未排定（未准入）";
@@ -163,16 +171,16 @@ function industryCardBubble(card: MacroIndustryCard, rt: Rich) {
         { layout: "horizontal", spacing: "md" }),
       { ...menuText(zh, "xl", T.headerText), weight: "bold" },
       ...(en ? [menuText(en, "xxs", T.headerSubtle)] : []),
-      menuText(`機會分數：${card.opportunity_score}/100（量化評分，非機率）`, "xs", T.headerSubtle),
+      menuText(noScore ? "依 BLS PPI 與 SEC 資料排序（非機率）" : `機會分數：${card.opportunity_score}/100（量化評分，非機率）`, "xs", T.headerSubtle),
     ], { ...headerStyle }),
     body: uiBox([
       uiBox([
-        statTile("市場成長率", growthValue, undefined, card.growth?.period),
+        statTile(growthLabel(card.growth), growthValue, undefined, card.growth?.period),
         statTile("資料完整度", `${card.confidence.data_completeness}%`, card.confidence.data_completeness),
         statTile("來源獨立性", `${card.confidence.source_independence}%`, card.confidence.source_independence),
       ], { layout: "horizontal", spacing: "sm" }),
       uiBox([railTitle("當前狀態與 12–36M 展望"), rt(`現況：${card.current_state}`), rt(`展望：${card.outlook_12_36m}`)]),
-      uiBox([railTitle("可查證市場成長率（RATE）"), uiText(growthText, "xxs", card.growth ? T.muted : T.negative)]),
+      uiBox([railTitle(`${growthLabel(card.growth)}（非總市場／TAM）`), uiText(growthText, "xxs", card.growth ? T.muted : T.negative)]),
       divider(),
       uiBox([railTitle("需求驅動與供給瓶頸（Chokepoint）"),
         tagged("需求", card.demand_drivers.join("；"), rt), tagged("瓶頸", card.supply_constraint_chokepoint, rt), tagged("定價", card.pricing, rt)]),
@@ -246,13 +254,13 @@ function deepAnalysisBubble(analysis: MacroDeepAnalysis, rt: Rich) {
   };
 }
 
-export function buildMacroTop5OverviewFlex(overview: MacroTop5Overview): LineOutboundMessage[] {
+export function buildMacroTop5OverviewFlex(overview: MacroTop5Overview, noScore = true): LineOutboundMessage[] {
   const validated = validateMacroTop5Overview(overview);
-  const overviewBubble = buildMacroOverviewBubble(validated);
+  const overviewBubble = buildMacroOverviewBubble(validated, noScore);
   // Carousel handles up to 5 bubbles per container per assertLineMessages
   // When >5 candidates, select top 5 ranked cards for primary display without losing overview disclosures
   const selectedCards = validated.industries.slice(0, 5);
-  const cardBubbles = selectedCards.map(card => buildMacroIndustryCardBubble(card));
+  const cardBubbles = selectedCards.map(card => buildMacroIndustryCardBubble(card, noScore));
 
   // At most five bubbles and 46 KB per carousel; the overview always opens the first one.
   const messages = packCarousels([overviewBubble, ...cardBubbles], (index) => index === 0
@@ -261,7 +269,7 @@ export function buildMacroTop5OverviewFlex(overview: MacroTop5Overview): LineOut
   return messages;
 }
 
-export function buildMacroTop5OverviewText(overview: MacroTop5Overview): LineOutboundMessage[] {
+export function buildMacroTop5OverviewText(overview: MacroTop5Overview, noScore = true): LineOutboundMessage[] {
   const validated = validateMacroTop5Overview(overview);
   const knowledgeNotice = phaseKnowledgeWithheldNotice(validated);
   const lines = [
@@ -282,10 +290,10 @@ export function buildMacroTop5OverviewText(overview: MacroTop5Overview): LineOut
       const g = formatGrowthRate(ind.growth);
       const rk = ind.rank !== null ? `第 ${ind.rank} 名` : "未定排名";
       return [
-        `── ${rk}：${ind.industry_name}（機會分：${ind.opportunity_score}）──`,
+        `── ${rk}：${ind.industry_name}${noScore ? "" : `（機會分：${ind.opportunity_score}）`}──`,
         `現況：${ind.current_state}`,
         `12-36M 展望：${ind.outlook_12_36m}`,
-        `市場成長率：${g}`,
+        `${growthLabel(ind.growth)}（非總市場／TAM）：${g}`,
         `需求驅動：${ind.demand_drivers.join("；")}`,
         `供給瓶頸：${ind.supply_constraint_chokepoint}`,
         `定價機制：${ind.pricing}`,
@@ -324,13 +332,13 @@ export function buildMacroTop5OverviewText(overview: MacroTop5Overview): LineOut
   return messages;
 }
 
-export function buildMacroIndustryCardFlex(card: MacroIndustryCard): LineOutboundMessage[] {
+export function buildMacroIndustryCardFlex(card: MacroIndustryCard, noScore = true): LineOutboundMessage[] {
   const validated = validateMacroIndustryCard(card);
-  const bubble = buildMacroIndustryCardBubble(validated);
+  const bubble = buildMacroIndustryCardBubble(validated, noScore);
   const rankLabel = validated.rank !== null ? `第${validated.rank}名` : "未定排名";
   const messages: LineOutboundMessage[] = [{
     type: "flex",
-    altText: altSummary({ topic: `宏觀產業卡片：${validated.industry_name}`, status: `${rankLabel}，機會分數 ${validated.opportunity_score}/100`, next: "點選查看 10 維深度化分析" }),
+    altText: altSummary({ topic: `宏觀產業卡片：${validated.industry_name}`, status: noScore ? rankLabel : `${rankLabel}，機會分數 ${validated.opportunity_score}/100`, next: "點選查看 10 維深度化分析" }),
     contents: {
       type: "carousel",
       contents: [bubble],
@@ -340,18 +348,18 @@ export function buildMacroIndustryCardFlex(card: MacroIndustryCard): LineOutboun
   return messages;
 }
 
-export function buildMacroIndustryCardText(card: MacroIndustryCard): LineOutboundMessage[] {
+export function buildMacroIndustryCardText(card: MacroIndustryCard, noScore = true): LineOutboundMessage[] {
   const validated = validateMacroIndustryCard(card);
   const growth = formatGrowthRate(validated.growth);
   const rankLabel = validated.rank !== null ? `第 ${validated.rank} 名` : "未定排名";
   const text = [
     `【宏觀產業卡片 · ${rankLabel}】${validated.industry_name}`,
-    `機會分數：${validated.opportunity_score}/100（System Operationalization 量化評分，非機率）`,
+    ...(noScore ? [] : [`機會分數：${validated.opportunity_score}/100（System Operationalization 量化評分，非機率）`]),
     `核驗狀態：${statusLabelZh(validated.confidence.verification_status)}（完整度 ${validated.confidence.data_completeness}%，獨立性 ${validated.confidence.source_independence}%）`,
     "",
     `當前現況：${validated.current_state}`,
     `12–36M 展望：${validated.outlook_12_36m}`,
-    `市場成長率：${humanizeStatusText(growth)}`,
+    `${growthLabel(validated.growth)}（非總市場／TAM）：${humanizeStatusText(growth)}`,
     `需求驅動：${validated.demand_drivers.join("；")}`,
     `供給瓶頸：${validated.supply_constraint_chokepoint}`,
     `定價能力：${validated.pricing}`,

@@ -1,0 +1,57 @@
+# DUMMY live config for the renderer tests: every value is fake except the public PUBLIC_CACHE namespace constant.
+name = "dummy-live-worker-qq91"
+main = "src/v213/production-worker.ts"
+compatibility_date = "2026-01-01"
+
+[vars]
+V213_LINE_ACCESS_MODE = "all_friends"
+V21_SCHEDULED_PUSH_ENABLED = "true"
+V21_OWNER_PAIRING_ENABLED = "DUMMYCARRY1"
+MAX_WEBHOOK_AGE_SECONDS = "777"
+MAX_REQUESTS_PER_MINUTE = "33"
+V213_FRIEND_QA_GLOBAL_INFLIGHT = "DUMMYCARRY4"
+V213_FRIEND_QA_QUEUE_MAX = "DUMMYCARRY5"
+V213_FRIEND_QA_ACQUIRE_WAIT_MS = "DUMMYCARRY6"
+V213_FRIEND_JOB_WRITES_PER_DAY = "DUMMYCARRY7"
+PUBLIC_DATA_MAX_AGE_SECONDS = "DUMMYCARRY8"
+OPTION_DATA_MAX_AGE_SECONDS = "DUMMYCARRY9"
+LOCAL_LLM_BASE_URL = "DUMMYLIVEONLY1"
+FREE_RELAY_MAX_TTL_SECONDS = "DUMMYLIVEONLY2"
+V213_BROADCAST_MODE = "DUMMYLIVEONLY3"
+GENERAL_QA_ENABLED = "true"
+
+[[kv_namespaces]]
+binding = "PUBLIC_CACHE"
+id = "96142af40b5d4213862d5483fe3a66da"
+
+[[kv_namespaces]]
+binding = "TENANT_PRIVATE_CACHE"
+id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaadummy1"
+
+[[kv_namespaces]]
+binding = "EPHEMERAL_SECURITY_CACHE"
+id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbdummy2"
+
+[[durable_objects.bindings]]
+name = "V213_BROADCAST_DEDUPE"
+class_name = "V213BroadcastDedupe"
+
+[[durable_objects.bindings]]
+name = "V213_FREE_RELAY_ROUTE"
+class_name = "V213FreeRelayRoute"
+
+[[durable_objects.bindings]]
+name = "V213_FRIEND_QA_GATE"
+class_name = "V213FriendQaGate"
+
+[[migrations]]
+tag = "v213-free-relay-route-v1"
+new_sqlite_classes = ["V213FreeRelayRoute"]
+
+[[migrations]]
+tag = "v213-r75-broadcast-dedupe-v1"
+new_sqlite_classes = ["V213BroadcastDedupe"]
+
+[[migrations]]
+tag = "v213-friend-qa-gate-v1"
+new_sqlite_classes = ["V213FriendQaGate"]

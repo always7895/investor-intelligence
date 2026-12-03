@@ -1,0 +1,201 @@
+{
+  "schema": "nonus-revenue-rights-v1",
+  "owner_decision": "OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126 (D3 non-US, D6 TWSE/TPEx)",
+  "reviewed_at": "2026-11-28",
+  "sources": [
+    {
+      "source_id": "sec_edgar_fpi_6k_20f_40f",
+      "display_name": "SEC EDGAR Foreign Private Issuer companyfacts (ifrs-full) & 6-K exhibits",
+      "allowed_hosts": ["data.sec.gov", "www.sec.gov"],
+      "endpoints": [
+        "https://data.sec.gov/api/xbrl/companyfacts/",
+        "https://data.sec.gov/submissions/",
+        "https://www.sec.gov/Archives/edgar/data/"
+      ],
+      "license": "US public regulatory filings (SEC EDGAR fair access <= 8 req/s, declared User-Agent contact)",
+      "trust_tier": "T0_PRIMARY_REGULATOR",
+      "terms_review_status": "approved",
+      "payment_required": false,
+      "attribution_required": true,
+      "scope": "NO_SERIES_IFRS_FPI_QUARTERLY_REVENUE"
+    },
+    {
+      "source_id": "twse_monthly_revenue_openapi",
+      "display_name": "TWSE OpenAPI listed company monthly revenue (t187ap05_L)",
+      "allowed_hosts": ["openapi.twse.com.tw"],
+      "endpoints": [
+        "https://openapi.twse.com.tw/v1/opendata/t187ap05_L"
+      ],
+      "license": "Taiwan Open Government Data License v1 (政府資料開放授權條款第1版)",
+      "trust_tier": "T1_PRIMARY_OFFICIAL",
+      "terms_review_status": "approved",
+      "payment_required": false,
+      "attribution_required": true,
+      "scope": "TWSE_MONTHLY_REVENUE_QUARTER_AGGREGATION"
+    },
+    {
+      "source_id": "tpex_monthly_revenue_openapi",
+      "display_name": "TPEx OpenAPI OTC company monthly revenue (mopsfin_t187ap05_O)",
+      "allowed_hosts": ["www.tpex.org.tw"],
+      "endpoints": [
+        "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O"
+      ],
+      "license": "Taiwan Open Government Data License v1 (政府資料開放授權條款第1版)",
+      "trust_tier": "T1_PRIMARY_OFFICIAL",
+      "terms_review_status": "approved",
+      "payment_required": false,
+      "attribution_required": true,
+      "scope": "TPEX_MONTHLY_REVENUE_QUARTER_AGGREGATION"
+    },
+    {
+      "source_id": "fss_dart_public_filings",
+      "module": "t04b",
+      "display_name": "Korea FSS DART OpenAPI statutory corporate financial statements (D3/T04b)",
+      "allowed_hosts": ["opendart.fss.or.kr"],
+      "endpoints": [
+        "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json",
+        "https://opendart.fss.or.kr/api/list.json"
+      ],
+      "license": "Korea Financial Supervisory Service OpenDART statutory public filings (free registered API key via DART_API_KEY, <= 2 req/s, attribution required)",
+      "trust_tier": "T0_PRIMARY_REGULATOR",
+      "terms_review_status": "approved",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "api_key_env": "DART_API_KEY",
+      "payment_required": false,
+      "attribution_required": true,
+      "scope": "KR_DART_QUARTERLY_REVENUE"
+    },
+    {
+      "source_id": "fsa_edinet_public_filings",
+      "module": "t04b",
+      "display_name": "Japan FSA EDINET API v2 statutory corporate disclosures (D3/T04b)",
+      "allowed_hosts": ["api.edinet-fsa.go.jp"],
+      "endpoints": [
+        "https://api.edinet-fsa.go.jp/api/v2/documents.json",
+        "https://api.edinet-fsa.go.jp/api/v2/documents/"
+      ],
+      "license": "Japan Financial Services Agency EDINET v2 statutory public disclosures (free subscription key via EDINET_API_KEY, <= 2 req/s, attribution required)",
+      "trust_tier": "T0_PRIMARY_REGULATOR",
+      "terms_review_status": "approved",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "api_key_env": "EDINET_API_KEY",
+      "payment_required": false,
+      "attribution_required": true,
+      "scope": "JP_EDINET_QUARTERLY_REVENUE"
+    },
+    {
+      "source_id": "ir_siemens_energy",
+      "module": "t04b",
+      "display_name": "Siemens Energy AG official IR earnings releases (ENR.DE)",
+      "allowed_hosts": ["www.siemens-energy.com", "www.omterra.com", "assets.omterra.com"],
+      "endpoints": [
+        "https://www.siemens-energy.com/global/en/home/press-releases/",
+        "https://www.omterra.com/global/en/home/press-releases/",
+        "https://assets.omterra.com/dam/"
+      ],
+      "license": "Official issuer investor-relations public financial disclosures (read-only <= 2 req/s, source attribution required)",
+      "trust_tier": "T1_PRIMARY_OFFICIAL",
+      "terms_review_status": "approved",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "payment_required": false,
+      "attribution_required": true,
+      "scope": "EU_IR_QUARTERLY_REVENUE"
+    },
+    {
+      "source_id": "ir_xfab",
+      "module": "t04b",
+      "display_name": "X-FAB Silicon Foundries SE official IR quarterly results & ESEF filings (XFAB.PA)",
+      "allowed_hosts": ["www.xfab.com"],
+      "endpoints": [
+        "https://www.xfab.com/investors/news",
+        "https://www.xfab.com/securedl/",
+        "https://www.xfab.com/fileadmin/X-FAB/Investor_Relations/"
+      ],
+      "license": "Official issuer investor-relations public financial disclosures (read-only <= 2 req/s, source attribution required)",
+      "trust_tier": "T1_PRIMARY_OFFICIAL",
+      "terms_review_status": "approved",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "payment_required": false,
+      "attribution_required": true,
+      "scope": "EU_IR_QUARTERLY_REVENUE"
+    },
+    {
+      "source_id": "ir_soitec",
+      "module": "t04b",
+      "display_name": "Soitec S.A. official IR regulated quarterly revenue releases & ESEF filings (SOI.PA)",
+      "allowed_hosts": ["www.soitec.com", "soitec.com"],
+      "endpoints": [
+        "https://www.soitec.com/home/investors/regulated-information/",
+        "https://www.soitec.com/docs/default-source/financial-documents/",
+        "https://soitec.com/docs/default-source/financial-documents/"
+      ],
+      "license": "Official issuer regulated public financial disclosures (read-only <= 2 req/s, source attribution required)",
+      "trust_tier": "T1_PRIMARY_OFFICIAL",
+      "terms_review_status": "approved",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "payment_required": false,
+      "attribution_required": true,
+      "scope": "EU_IR_QUARTERLY_REVENUE"
+    },
+    {
+      "source_id": "ir_lpkf",
+      "module": "t04b",
+      "display_name": "LPKF Laser & Electronics SE official IR quarterly & annual financial reports (LPK.DE)",
+      "allowed_hosts": ["www.lpkf.com"],
+      "endpoints": [
+        "https://www.lpkf.com/en/investor-relations/publications/financial-reports",
+        "https://www.lpkf.com/fileadmin/mediafiles/"
+      ],
+      "license": "Official issuer investor-relations public financial disclosures (read-only <= 2 req/s, source attribution required)",
+      "trust_tier": "T1_PRIMARY_OFFICIAL",
+      "terms_review_status": "approved",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "payment_required": false,
+      "attribution_required": true,
+      "scope": "EU_IR_QUARTERLY_REVENUE"
+    },
+    {
+      "source_id": "ir_sivers_cision",
+      "module": "t04b",
+      "display_name": "Sivers Semiconductors AB official Cision regulatory & IR interim reports (SIVE.ST)",
+      "allowed_hosts": ["news.cision.com", "mb.cision.com", "www.sivers-semiconductors.com"],
+      "endpoints": [
+        "https://news.cision.com/sivers-semiconductors/",
+        "https://mb.cision.com/Main/11695/",
+        "https://www.sivers-semiconductors.com/wp-content/uploads/"
+      ],
+      "license": "Official Nordic regulatory press releases and issuer interim financial reports (read-only <= 2 req/s, source attribution required)",
+      "trust_tier": "T1_PRIMARY_OFFICIAL",
+      "terms_review_status": "approved",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "payment_required": false,
+      "attribution_required": true,
+      "scope": "NORDIC_IR_QUARTERLY_REVENUE"
+    },
+    {
+      "source_id": "ir_hammond_power_solutions",
+      "module": "t04b",
+      "display_name": "Hammond Power Solutions Inc. official IR quarterly & annual reports (HPS-A.TO)",
+      "allowed_hosts": ["www.hammondpowersolutions.com"],
+      "endpoints": [
+        "https://www.hammondpowersolutions.com/investor-relations/annual-reports-and-financial-information",
+        "https://www.hammondpowersolutions.com/-/media/Project/HPS/shared/Investor-Relations/"
+      ],
+      "license": "Official issuer investor-relations public financial reports (read-only <= 2 req/s, source attribution required)",
+      "trust_tier": "T1_PRIMARY_OFFICIAL",
+      "terms_review_status": "approved",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "payment_required": false,
+      "attribution_required": true,
+      "scope": "CA_IR_QUARTERLY_REVENUE"
+    }
+  ]
+}

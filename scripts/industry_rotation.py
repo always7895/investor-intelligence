@@ -737,11 +737,15 @@ def main() -> int:
         if age_hours < args.if_older_than_hours:
             print(json.dumps({"status": "SKIPPED_FRESH", "age_hours": round(age_hours, 1)}))
             return 0
-    import company_business_profile as profile
+    import urllib.request
     from sec_contact_headers import sec_identity_headers
     try:
         import company_deep_report
-        fetch = profile.sec_fetcher(sec_identity_headers())
+        ua = sec_identity_headers()["User-Agent"]
+        def fetch(url: str) -> bytes:
+            req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.read()
         tickers: dict[int, str] = {}
         for ticker, cik in company_deep_report.ticker_ciks(fetch, today=date.today()).items():
             current = tickers.get(int(cik))

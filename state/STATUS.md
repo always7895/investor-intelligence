@@ -1,35 +1,19 @@
-# Current state / 目前狀態
+# Live receipt
 
-**As of 2026-11-08 (Asia/Taipei).** Release **`v3.3.0`** is the dual-accepted source snapshot **`8ff4b0722f71f983716b2accc1fadeb301e848e4`** (`feat/v33-options-trend`), merged to `main`. The commit that adds this page is documentation-only on top of that snapshot. The release is a source release; it is **not** the installed Worker version. This page records the project, not a task log.
+Facts only. Procedures: [RUNBOOK](../RUNBOOK.md). History: [CHANGELOG](../CHANGELOG.md) (history lives in Git; older status text: `git show 38860e7:state/STATUS.md` from the v3.4.2 era). The master updates this file at each cutover; a file in Git never proves a deployment.
 
-## Production and rollout
+| Field | Value |
+|---|---|
+| Live version | **v3.8.0**, Worker version `72e4bf0b` (`72e4bf0b-01c9-44d4-a6d6-64956826b0ed`) since `2026-12-03 10:26Z` (prior `80505edf` = v3.5.7); `/health` `product_version` `3.8.0` (`ok: true`, `line_access_mode: all_friends`, `ai_required: false`, `broadcast_enabled: false`) |
+| Release & Verification | Branch `v3.8.0-opt` / Draft PR #43 (`review/v3.8.0-opt`); deterministic `--twice` package SHA-256 `b86d3bfa5ad847cafdb21d1ecb65e05618cdd10f6bf87941b25cccf701511a79` (`3,642` members); L1 sandbox `43/43` cases (`326/326` checks PASS, `0` loopback probes, `3` host-task skips); Gemini Web (`4 Carbon` Ego Lite) R1 audit fixes & R2 `GO` sign-off (`0 BLOCKER / 0 MAJOR`); Windows backup `20261203T1021Z-v380` (`14,041` files), KV pre-image `20261203T1026Z-v380-kv` (`16` keys), post-cutover `Verify` `40/40`, `kv_snapshot livecheck` `all_readable: true`, `OfflineCheck` `V345_OFFSLOT_CHECK_OK` |
+| Flags | `V352_UX = "1"` live (`V352_UX` unset in shipped template; carried from owner live config), `R5_TOP20` moved to v4 research (D1), `V21_SCHEDULED_PUSH_ENABLED = "false"`, `V213_LINE_ACCESS_MODE = "all_friends"`, `V21_OWNER_PAIRING_ENABLED = "true"` |
+| Cadence | Slots UTC 01, 09, 17 (start minute < 10); hourly off-slot collector `InvestorIntelligenceOffslotCollect` enabled (`:20`); 4 crons deployed on Worker (`0 2`, `0 10`, `0 18`, `40 * * * *`) |
+| Last slot | Pre-cutover pointer `20261203T090449Z-845e2b2fbe46`, ledger `used` `30 / 600` (`Verify` at `10:27Z`); awaiting next scheduled slot (`17:00Z`) readback per RUNBOOK A7 / B1 |
+| KV PUT cap | 549 per UTC day enforced by ledger (file cap 600); 630 market/other partition limit (D2); 102 retry-inclusive tries per cycle across up to 3 company shards (`active_pool.json` Top20+10, <= 65 max) |
+| Rollback | never the Worker alone: RUNBOOK B3 order (Contain, KV restore from `20261203T1026Z-v380-kv` and verify, then Worker rollback to `80505edf-68a2-4bda-9870-01a1bb3593fd`, then runtime restore from `20261203T1021Z-v380`) |
 
-- **Live Worker (master-reported):** version `18c0a22d-4e06-4f76-b687-423e524dba32`; deployed **2026-11-05T00:54:48Z** from source **`0c33b33`**; LINE access mode **`owner_only`**. These are the accepted deployment identifiers supplied by the master, not a new live readback performed in this repository.
-- **Combined all-friends rollout: PAUSED by the operator on 2026-11-08.** Do not silently switch to `all_friends` or treat a source build as deployed. Any new rollout requires a new plan, **master GO**, and **explicit current-session operator authorization**.
-- CI, an offline test, or a successful build does not qualify fresh sealed market evidence, confirm the current model endpoint or authorize LINE/KV/Worker changes.
+## Owner decisions (PLAN-V42 D1–D5) & open gates
 
-## Integrated source and acceptance scope
-
-- **UI-R3:** reviewed LINE display design pass, with Chinese human-facing labels and raw-code safeguards; no claim that every source renderer is live in the installed Worker.
-- **GAP-C:** completed MOD → THRM distribution on 2026-10-01 (0.44619 THRM shares per MOD share). Because adjusted entitlement prices are not independently proven, historical returns crossing the distribution are withheld as **unknown, not zero**, and the positive long-term history gate excludes MOD from V3 Top20 until qualified.
-- **MIN-1:** documented minimization of obsolete paths, preserving required tests, install/release boundaries and source evidence.
-- **Official-guides documentation:** README, AGENTS/CLAUDE, GitHub community files, SKILL and topic documents follow the official guides; every Markdown file is linked from `docs/README.md`.
-- The public-data/IBKR separation, paid-fallback refusal, rights/admission gates, sealed-object digest, snapshot freshness and rollback requirements remain mandatory. Source acceptance is not Production acceptance: `publication_eligible` stays false until a new rollout produces its own live evidence.
-
-## Release acceptance (v3.3.0)
-
-- **Writer:** complete H5 gate `rel1-g2` on `8ff4b07`: 346 modules, 326 PASS, 20 BLOCKED as ruled before launch (host-bound modules), 0 FAIL; verdict PASS_AS_RULED.
-- **Independent reviewer:** separate ChatGPT review in its own clone: four gates, `cloud` typecheck and 2204 Vitest tests, release-scope Python modules all exit 0; no P0/P1. Receipts are kept in the local audit archive.
-
-## Next actions
-
-1. Propose a **new rollout plan** for the combined product. Do not activate any deployment, schedule or `all_friends` access without the **master's GO and the operator's current-session approval**.
-
-## Open follow-ups
-
-- **MOD:** obtain verifiable entitlement-adjusted historical returns before allowing a crossing-window CAGR to count.
-- **AGLT:** follow the listed-company lead, but respect the **365-day history admission gate**; listing is not immediate ranking eligibility.
-- **Aschenbrenner 13F:** verify the **Q3 2026 13F after 2026-11-16**, using filing date and reporting period; do not infer current positions from an earlier filing.
-- **LITE/MRVL:** next deal-state review `review_by=2026-12-07`; the merger remains a pending state until primary evidence changes it.
-
-**Boundaries:** no secret, owner/portfolio/IBKR-to-LINE data, Production mutation, paid fallback, automated trading or unauthorized rollout. Prior evidence remains in Git (`git show 38860e7:state/STATUS.md`), not as competing current-status prose.
+- D1: `R5_TOP20` deferred to v4 research (`delisting_coverage` 0.154 < 0.80); D2: market/other partition cap 600 -> 630; D3: Yahoo fundamentals-timeseries rights-gated (`operator_accepted_unlicensed`); D4/D5: whole-market Serenity r4 Top20 + 10 buffer (`active_pool.json`), quality gates only, no score printed; **v3.8.0** expands full-global daily Top 20 (`gt20`) & refreshed LINE Bot UX/text under strict 100x Serenity gates.
+- Cutover gate completed `2026-12-03 10:26Z` per [RUNBOOK](../RUNBOOK.md) A5–A7 / B2; verify first post-cutover slot (`17:00Z`) at `17:10Z` per A7 before any manual merge to `main`.
+- GitHub `main`, tag and release change only on an explicit operator decision.

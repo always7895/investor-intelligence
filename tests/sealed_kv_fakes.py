@@ -93,6 +93,7 @@ class Row(tuple):
 
 
 class KvTestCase(unittest.TestCase):
+    lenient_put_gate = False  # opt-in: G2-era quota/readback suites that never configure the v3.4.2 PUT gate
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="t13p1-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
@@ -100,6 +101,13 @@ class KvTestCase(unittest.TestCase):
         GUARD_HITS.clear()
         for name, replacement in (("run", guarded_run), ("Popen", guarded_popen)):
             patcher = mock.patch.object(subprocess, name, replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        if self.lenient_put_gate:
+            # v3.4.2+: an unsigned normal-mode PUT needs ACTIVE_PUT_GATE; these G2-era suites test quota/readback, not the gate (tests/test_v342_put_ledger.py does).
+            import sync_sealed_snapshot_kv as sync
+            gate = mock.Mock(permit=lambda: True, now=lambda: sync.datetime.now(sync.timezone.utc))
+            patcher = mock.patch.object(sync, "ACTIVE_PUT_GATE", gate)
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -385,6 +393,15 @@ def run_sy(sy, kv: FakeKV, run_dir: Path, ledger: Path, names: dict, *, seam: st
         stack.enter_context(mock.patch.object(sys, "argv", argv))
         stack.enter_context(mock.patch.object(sy, "LEDGER", ledger))
         stack.enter_context(mock.patch.object(sy.time, "sleep", sleeps.append))
+        try:
+            operands = json.loads((Path(run_dir) / "objects.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            operands = None  # SY.main still owns malformed/missing operand outcomes.
+        if isinstance(operands, dict) and not any(key.endswith(":v213:snapshot-seal:v1") for key in operands):
+            # Old transport-only fixtures have no seal/ranking. Explicitly
+            # model verified empty custody at that separate policy boundary;
+            # real sealed integration operands always exercise real discovery.
+            stack.enter_context(mock.patch.object(sy, "_discover_last_good", return_value=(None, True)))
         if seam == "A":
             stack.enter_context(mock.patch.object(sy, "client_put", kv.sy_put))
             stack.enter_context(mock.patch.object(sy, "client_get", kv.sy_get))

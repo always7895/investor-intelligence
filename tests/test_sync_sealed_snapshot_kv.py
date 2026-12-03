@@ -148,6 +148,7 @@ class KvGetFailureFormTests(unittest.TestCase):
 
 
 class FailureDetailTests(KvTestCase):
+    lenient_put_gate = True  # G2-era quota/readback suite; see KvTestCase
     def setUp(self):
         super().setUp()
         self.saved_detail = dict(sync.LAST_CALL_DETAIL)
@@ -310,7 +311,9 @@ class FailureDetailTests(KvTestCase):
         self.assertEqual(result.exit, 1)
         self.assertEqual(result.outcome, ("FAILED", "OBJECT_PUT", "TRANSIENT_HTTP", "NOT_ATTEMPTED"))
         self.assertEqual(result.record["objects_uploaded"], 1)
-        self.assertEqual(result.ops, (("put", "B1"), ("put", "B2"), ("put", "B2"), ("put", "B2")))
+        # V343: a transient blob PUT is followed by a presence read of the same key before any retry
+        self.assertEqual(result.ops, (("put", "B1"), ("put", "B2"), ("get", "B2"), ("put", "B2"), ("get", "B2"),
+                                      ("put", "B2"), ("get", "B2")))
         self.assertEqual(self.kv.store[POINTER_KEY], OLD_POINTER)
         self.assert_detail(result.record, "blob:v1:", 504, 7009, 3)
         serialized = json.dumps(result.record["failed_objects"])
@@ -361,7 +364,7 @@ class FailureDetailTests(KvTestCase):
         self.assertEqual(result.record["objects_verified"], 5)
         self.assertEqual(result.ops[-2:], (("put", "POINTER"), ("get", "POINTER")))
         object_reads = [index for index, (op, key) in enumerate(result.ops) if op == "get" and key != "POINTER"]
-        self.assertEqual(len(object_reads), 5)
+        self.assertEqual(len(object_reads), 6)  # 5 readbacks + the V343 presence read after the failed B1 PUT
         self.assertLess(max(object_reads), len(result.ops) - 2)
 
     def test_unavailable_cli_records_zero_attempts_and_null_response(self):

@@ -77,7 +77,7 @@ class CusipMapTests(unittest.TestCase):
             self.assertTrue(entry["issuer"] and entry["verification"] and "note" in entry, cusip)
             if entry["ticker"] is None:
                 self.assertTrue(entry["reason"], cusip)
-        self.assertEqual(len(cusip_map), 34)
+        self.assertEqual(len(cusip_map), 58)  # all eight 13F periods 2024-12-31 .. 2026-09-30 (v3.4.7 T10), not only the two fixtures
 
     def test_match_route(self):
         cusip_map = leopold.load_cusip_map()
@@ -129,7 +129,9 @@ class CurrencyTests(unittest.TestCase):
 
     def test_regime_config_shape(self):
         event = leopold.load_regime_events()[0]
-        self.assertEqual((event["factor"], event["date"], event["review_by"], event["primary_confirmation"]), (0.25, "2026-07-30", "2026-11-20", None))
+        self.assertEqual((event["factor"], event["date"], event["review_by"]), (0.25, "2026-07-30", "2026-11-20"))
+        self.assertEqual(event["primary_confirmation"]["accession"], "0000935836-26-000610")  # the 2026-09-30 13F closes the review
+        self.assertEqual(event["review"]["status"], "RESOLVED_BY_13F")
         self.assertEqual(event["lineage"], "PRESS_ONE_LINEAGE")
         self.assertEqual(len(event["re_reports"]), 2)
         self.assertEqual(len(event["originator_urls_not_read"]), 1)
@@ -199,11 +201,11 @@ class AmendmentTests(unittest.TestCase):
         only_mu = re.sub(rb"(?s)(<infoTable>(?:(?!</infoTable>).)*?SANDISK.*?</infoTable>)", b"", Q2.read_bytes())
         document = self.build_with(only_mu, (FIXTURES / "13f_amendment_primary_restatement.xml").read_bytes())
         self.assertNotIn("SNDK", by_ticker(document))
-        self.assertEqual(document["amendments"], [{"accession": ACC_A, "filed": "2026-08-20", "type": "RESTATEMENT"}])
+        self.assertEqual(document["amendments"], [{"accession": ACC_A, "filed": "2026-08-20", "period": "2026-06-30", "type": "RESTATEMENT"}])
         self.assertEqual(document["filing"]["accession"], ACC_A)
         self.assertEqual(document["filing"]["period"], "2026-06-30")
 
-    def test_new_holdings_join_as_union_amended_row_wins(self):
+    def test_new_holdings_adds_entries_without_erasing_existing_same_cusip(self):
         raw = Q2.read_bytes()
         mu = re.search(rb"(?s)<infoTable>(?:(?!</infoTable>).)*?MICRON.*?</infoTable>", raw).group(0)
         amended_mu = mu.replace(b"<sshPrnamt>4828786<", b"<sshPrnamt>1000<")
@@ -211,7 +213,7 @@ class AmendmentTests(unittest.TestCase):
         table = raw[:raw.index(b"<infoTable>")] + amended_mu + b"\n" + extra + b"\n</informationTable>\n"
         document = self.build_with(table, (FIXTURES / "13f_amendment_primary_new_holdings.xml").read_bytes())
         positions = by_ticker(document)
-        self.assertEqual(positions["MU"]["long_shares"], 1000.0)
+        self.assertEqual(positions["MU"]["long_shares"], 4828786.0 + 1000.0)
         self.assertIn("SNDK", positions)  # untouched rows stay
         self.assertEqual(positions["WDGT"]["match"], "NAME")
         self.assertEqual(document["amendments"][0]["type"], "NEW HOLDINGS")

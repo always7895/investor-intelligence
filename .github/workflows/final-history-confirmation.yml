@@ -1,9 +1,9 @@
 name: Final History and Support Purge Confirmation
 
+
+# Retired in v3.4.1: source history only; every job is unconditionally skipped.
 on:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,11 +14,7 @@ concurrency:
 
 jobs:
   confirm:
-    if: >-
-      github.repository == 'always7895/investor-intelligence' &&
-      github.actor == 'always7895' &&
-      github.ref == 'refs/heads/main' &&
-      github.event.head_commit.message == 'release: establish formal private v2.0.0'
+    if: ${{ false }}
     runs-on: [self-hosted, Windows, X64, investor-intelligence]
     timeout-minutes: 120
     env:

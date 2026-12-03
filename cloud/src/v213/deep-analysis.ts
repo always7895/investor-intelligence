@@ -3,6 +3,7 @@ import { formatVisibleMoment } from "./line-formatters";
 import { humanizeStatusText } from "./status-labels";
 import { requirePublicCitation as safeCitation } from "./public-citation";
 import { sourceZh } from "./source-labels";
+import { legacyCompanyNameLabel } from "./verified-legacy-company-names";
 import { parseV213Top20Report, type V213Top20Report } from "./top20-report";
 import { parseV213BottleneckReport, type V213BottleneckReport } from "./bottleneck-report";
 import { validateTwoYearReturnEvidence } from "./top20-return-evidence";
@@ -80,10 +81,10 @@ export function validateCompanyDataReport(raw: any, ticker: string): CompanyData
   }
 }
 
-function dataReportBlocks(report: { generated_at: string }, data: CompanyDataReport): string[] {
+function dataReportBlocks(report: { generated_at: string }, data: CompanyDataReport, nameZh?: string): string[] {
   const numerals = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"];
   return [
-    `【${data.ticker}｜公司深度報告 · 官方資料計算】\n原文公司名稱：${data.name}\n當輪快照產生：${formatVisibleMoment(report.generated_at)}\n` +
+    `【${data.ticker}｜公司深度報告 · 官方資料計算】\n原文公司名稱：${data.name}\n${nameZh ? `中文名稱：${nameZh}\n` : ""}當輪快照產生：${formatVisibleMoment(report.generated_at)}\n` +
       `資料計算日：${data.as_of}｜舊版准入狀態：${legacyGateLabel(data.phase)}｜下次檢查：${data.next_review_at ?? "下一份財報"}\n研究邊界：${data.boundary}`,
     ...data.sections.map((section, index) => `${numerals[index]}、${section.title}\n${section.text}`),
     `資料來源 / Sources\n` + data.source_references.map(ref => `• ${sourceZh(ref.source)}${ref.period ? `（${ref.period}）` : ""}：${ref.url}`).join("\n"),
@@ -104,7 +105,8 @@ export function buildTop20DeepAnalysisMessages(
   const row: any = validated?.records?.find((item: any) => item.ticker === ticker.toUpperCase());
   if (!validated || !row) throw new Error("REPORT_CONTEXT_INVALID");
 
-  if (dataReport && style === "flex") return buildCompanyDataReportFlex(dataReport, validated.generated_at, ["回 Top20", "Top20"]);
+  const nameZh = legacyCompanyNameLabel(row.ticker, row.name);
+  if (dataReport && style === "flex") return buildCompanyDataReportFlex(dataReport, validated.generated_at, ["回 Top20", "Top20"], nameZh);
 
   const currentUrls = [...new Set(((row.current_order_source_urls ?? []) as string[]).map(safeCitation))];
   const futureUrls = [...new Set(((row.future_order_source_urls ?? []) as string[]).map(safeCitation))];
@@ -116,11 +118,11 @@ export function buildTop20DeepAnalysisMessages(
 
   const percent = (value: number | null | undefined) => (value === null || value === undefined ? "未提供" : `${value >= 0 ? "+" : ""}${value.toFixed(1)}%`);
 
-  const blocks: string[] = dataReport ? dataReportBlocks(report, dataReport) : [
+  const blocks: string[] = dataReport ? dataReportBlocks(report, dataReport, nameZh) : [
     // Header & Meta
     `【${row.ticker}｜深度化分析 · 供應鏈瓶頸與價值鏈研究】\n` +
     `原文公司名稱：${row.name}\n` +
-    `中文名稱：未完成來源核對（不按股票代號猜譯）\n` +
+    `中文名稱：${nameZh}\n` +
     `當輪快照產生：${formatVisibleMoment(report.generated_at)}\n` +
     `資料取得時間：${formatVisibleMoment(row.retrieved_at)}\n` +
     `研究邊界：公開研究，非投資建議；歷史報酬非預測。`,
@@ -151,7 +153,7 @@ export function buildTop20DeepAnalysisMessages(
     `• 定價權判定（Pricing Power）：【WITHHELD / 扣留】\n` +
     `• 主張核對（Claim Audit）：\n` +
     `  - 毛利率高或改善不等於定價權（Margin isn't pricing power）。高毛利可能來自產品週期初期的暫時良率領先或折舊時程，非「漲價且客戶不流失」之結構性定價能力。\n` +
-    `  - [WITHHELD] 定價權因子在當輪評分架構中缺乏兩家以上一級來源交叉支持，予以扣留。\n` +
+    `  - [WITHHELD] 定價權因子在當輪排序架構中缺乏兩家以上一級來源交叉支持，予以扣留。\n` +
     `  - [研究待辦 / NOT_A_COMPANY_FINDING] 價格傳導與合約重議彈性：尚缺逐筆合約條款與供應鏈訪談驗證。`,
 
     // Section 4: 公司捕捉度與毛利槓桿
@@ -187,10 +189,10 @@ export function buildTop20DeepAnalysisMessages(
     `六、6個月／1年／2年催化劑與情境分析 / 6M / 1Y / 2Y Catalysts & Scenarios\n` +
     `• 6個月情境（短程營運與訂單認列）：\n` +
     `  - 催化劑：下季財報與指引修正、已公布固定訂單之履約交付。\n` +
-    `  - 估值狀態：【UNAVAILABLE】尚無合格逐筆訂單與現金流折現輸入，不給予目標價或漲跌幅預測。\n` +
+    `  - 估值狀態：【UNAVAILABLE】尚無合格逐筆訂單與現金流折現輸入，不給予價格預測或漲跌幅預測。\n` +
     `• 1年情境（產能開出與業務拓展）：\n` +
     `  - 催化劑：新增產能利用率驗證、新客戶資格認證完成。\n` +
-    `  - 估值狀態：【UNAVAILABLE】不以線性成長捏造目標價。\n` +
+    `  - 估值狀態：【UNAVAILABLE】不以線性成長捏造價格預測。\n` +
     `• 2年情境（技術演進與市場競爭態勢）：\n` +
     `  - 催化劑：產業規格全面導入、替代技術成熟度。\n` +
     `  - 估值狀態：【UNAVAILABLE】不提供未經核實之樂觀漲幅。\n` +
@@ -220,15 +222,15 @@ export function buildTop20DeepAnalysisMessages(
     `• 排位性質界線：\n` +
     `  - 當前序位 #${row.rank} 係沿用既有公開研究之「舊版候選展示序位（Legacy Candidate Display Position）」；\n` +
     `  - 嚴禁誤認：此序位【絕非】合格之系統瓶頸爆發排名（System Bottleneck Explosion Rank）！\n` +
-    `  - 系統瓶頸爆發分數（System Bottleneck Explosion Score）：【UNAVAILABLE / UNRANKED】（未評定 / 未經新政策與證據驗收）。\n` +
-    `  - 不得將舊版 serenity_score 或歷史 CAGR 年化報酬改名冒充為新版瓶頸爆發分數。\n` +
+    `  - 系統瓶頸爆發排名（System Bottleneck Explosion Rank）：【UNAVAILABLE / UNRANKED】（未評定 / 未經新政策與證據驗收）。\n` +
+    `  - 不得將舊版 serenity_score 或歷史 CAGR 年化報酬改名冒充為新版瓶頸爆發排名。\n` +
     `  - 新版排位理由在嚴格政策與獨立一級證據驗收前明確扣留（WITHHELD）。\n` +
     `  - 候選清單不代表永久白名單，亦無固化之特定板塊限制。`,
 
     // Section 10: 明確未明與待查事項
     `十、明確未明與待查事項 / Explicit Unknowns & Open Items\n` +
     `• 待補齊之關鍵缺口：\n` +
-    `  1. 中文名稱官方對照：未完成來源核對，不按股票代碼猜譯。\n` +
+    `  1. 中文名稱來源對照：${nameZh}。\n` +
     `  2. 兩年總報酬還原端點：${returnDisplay}\n` +
     `  3. 歷史報酬背景：近兩年年化 ${percent(row.long_term_return_pct)}，近六個月 ${percent(row.short_term_return_pct)}。歷史數據僅供風險脈絡參考，對評分與候選排序無任何影響力。\n` +
     `  4. 逐筆合約法律約束力：尚缺不可撤銷條款、價格重議機制與明確履約交期。\n` +
@@ -270,7 +272,7 @@ function kpiRows(kpis: readonly CompanyKpi[]) {
 
 /** Data report as a Flex carousel: overview (phase ladder, KPI tiles), numbered sections, sources. */
 export function buildCompanyDataReportFlex(data: CompanyDataReport, generatedAt: string,
-  back: readonly [string, string] = ["回功能選單", "選單"]): LineOutboundMessage[] {
+  back: readonly [string, string] = ["回功能選單", "選單"], nameZh?: string): LineOutboundMessage[] {
   const perBubble = 3;
   const sectionPages = Math.ceil(data.sections.length / perBubble);
   const total = sectionPages + 2;
@@ -282,6 +284,7 @@ export function buildCompanyDataReportFlex(data: CompanyDataReport, generatedAt:
         { layout: "horizontal", spacing: "md" }),
       uiText(data.ticker, "lg", T.headerText, { weight: "bold" }),
       uiText(data.name, "xs", T.headerMuted),
+      ...(nameZh ? [uiText(`中文名稱：${nameZh}`, "xs", T.headerMuted)] : []),
       uiText(`資料計算日 ${data.as_of}｜快照 ${formatVisibleMoment(generatedAt)}`, "xxs", T.headerSubtle),
     ], { ...headerStyle, spacing: "sm" }),
     body: uiBox([

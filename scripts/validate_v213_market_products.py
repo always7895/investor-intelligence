@@ -22,6 +22,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import option_recommendation_rules as rules
+import option_historical_volatility as history_vol
+import option_delta_side_model as side_math
 
 
 class MarketProductValidationError(Exception):
@@ -262,10 +264,10 @@ CARRIED_MAX_AGE_SECONDS = 4 * 86400  # four calendar days (a weekend or a holida
 # ---- V21 (operator 2026-10-19): the additive `strategies` object of a covered-call cycle -------------------------------------------------
 # Shape: strategies = {cc?: {unavailable}, csp: {suggestions[1..2], label} | {unavailable}, collar: {items[1..2], label} | {unavailable}}; the
 # label (rights_status, provider_id, quote_basis, timestamp) equals the cycle's own. cc appears only when the cycle has no covered call
-# (suggestions == []), and then only as {unavailable}. A cycle with no covered call needs at least one real csp or collar block.
+# (suggestions == []). Without a validated monthly quote observation, at least one real csp or collar block is required.
 STRATEGY_NAMES = ("cc", "csp", "collar")
 STRATEGY_LABEL_KEYS = ("rights_status", "provider_id", "quote_basis", "timestamp")
-STRATEGY_DELTA_BASES = (None, "QUOTED", "QUOTED_IV", "QUOTE_IMPLIED")
+STRATEGY_DELTA_BASES = (*rules.DELTA_MODEL_BASES, "QUOTED", "QUOTED_IV")
 STRATEGY_ROLES = (["CONSERVATIVE"], ["CONSERVATIVE", "BALANCED"])
 STRATEGY_UNAVAILABLE_MAX = 200
 
@@ -283,7 +285,10 @@ def _finite_number(value, name):
 
 
 def _agree(actual, expected, name, code):
-    if abs(_finite_number(actual, name) - expected) > max(1e-4, abs(expected) * 1e-3):
+    # Per-contract premiums are displayed in cents even when a bounded limit
+    # must retain an off-tick executable quote. Do not turn overflow into agreement.
+    absolute = 0.005 + 1e-9 if name == "premium_per_contract" else 1e-4
+    if not math.isfinite(expected) or abs(_finite_number(actual, name) - expected) > max(absolute, abs(expected) * 1e-3):
         raise MarketProductValidationError(f"{code}_DERIVED_MISMATCH: {name}")
 
 
@@ -293,21 +298,73 @@ STRATEGY_COLLAR_KEYS = frozenset({"role", "call", "net_premium_per_share", "max_
                                   "worst_case_net_per_share"})
 
 
-def _strategy_leg(leg, *, buy: bool, spot: float, put: bool, band: tuple[float, float], code: str, extra: frozenset = frozenset()) -> dict:
-    """One quoted leg (exact key set STRATEGY_LEG_KEYS plus `extra`): strike on the right side of the spot, a two-sided quote, the limit on
-    the right side of the mid (the mid is derived from bid and ask), an absolute delta inside the band and a known delta basis."""
-    if not isinstance(leg, dict) or set(leg) != STRATEGY_LEG_KEYS | extra:
-        raise MarketProductValidationError(f"{code}_SHAPE")
-    strike, bid, ask, limit = (_finite_number(leg.get(key), key) for key in ("strike", "bid", "ask", "limit_price"))
-    if not ((0 < strike < spot) if put else (strike > spot > 0)):
-        raise MarketProductValidationError(f"{code}_STRIKE_NOT_OUT_OF_THE_MONEY")
-    if not 0 < bid <= ask:
+def _execution_quote(leg: dict, *, buy: bool, code: str, model_based: bool = False) -> tuple:
+    """Both quote sides are required; retain the quote-bounded limit envelope."""
+    bid = None if leg.get("bid") is None else _finite_number(leg["bid"], "bid")
+    ask = None if leg.get("ask") is None else _finite_number(leg["ask"], "ask")
+    limit = _finite_number(leg.get("limit_price"), "limit_price")
+    if not {"bid", "ask"} <= set(leg) or any(side is not None and side <= 0 for side in (bid, ask)):
+        raise MarketProductValidationError(f"{code}_PRICES_INCONSISTENT")
+    if bid is None or ask is None:
+        raise MarketProductValidationError(f"{code}_TWO_SIDED_IV_BRACKET_REQUIRED")
+    if bid > ask or not bid <= limit <= ask:
         raise MarketProductValidationError(f"{code}_PRICES_INCONSISTENT")
     mid = (bid + ask) / 2
-    if buy and not mid - 1e-9 <= limit <= ask + 1e-9:
-        raise MarketProductValidationError(f"{code}_BUY_LIMIT_OUTSIDE_MID_ASK")
-    if not buy and not bid - 1e-9 <= limit <= mid + 1e-9:
+    if buy and ((model_based and limit > mid + 1e-9) or
+                (not model_based and limit < mid - 1e-9)):
+        raise MarketProductValidationError(f"{code}_BUY_LIMIT_OUTSIDE_MODEL_MID_BOUNDS")
+    if not buy and limit > mid + 1e-9:
         raise MarketProductValidationError(f"{code}_PRICES_INCONSISTENT")
+    return bid, ask, mid, limit
+
+
+def has_two_sided_recommendations(cycle: dict) -> bool:
+    """After cycle validation, every recommended leg must be two-sided to qualify as a prior-session capture."""
+    legs = list(cycle.get("suggestions", []))
+    if cycle.get("middle_suggestion") is not None:
+        legs.append(cycle["middle_suggestion"])
+    strategies = cycle.get("strategies", {})
+    csp, collar = strategies.get("csp", {}), strategies.get("collar", {})
+    legs.extend(csp.get("suggestions", []))
+    if "put" in collar:
+        legs.append(collar["put"])
+        legs.extend(item["call"] for item in collar["items"])
+    return bool(legs) and all(leg["bid"] is not None and leg["ask"] is not None for leg in legs)
+
+
+def _history_evidence_valid(cycle: dict) -> bool:
+    if "historical_volatility" not in cycle:
+        return False
+    try:
+        capture = rules.exchange_date(rules.parse_utc_instant(cycle.get("timestamp")),
+                                      "STOCKHOLM" if cycle.get("currency") == "SEK" else "US")
+        return history_vol.valid_historical_volatility(cycle["historical_volatility"], cycle.get("ticker"),
+                                                       cycle.get("currency"), capture)
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def _cycle_delta_model(cycle: dict) -> dict | None:
+    history = cycle.get("historical_volatility") if _history_evidence_valid(cycle) else None
+    model = cycle.get("delta_model")
+    # Stage1F binding m6: the rejected common-sigma dictionary is no longer
+    # admitted by any publisher, carry or coverage entrypoint.
+    return model if side_math.valid_side_model(model, history) else None
+
+
+def _strategy_leg(leg, *, buy: bool, spot: float, put: bool, band: tuple[float, float], code: str,
+                  dte: int, model: dict, history: dict | None = None,
+                  extra: frozenset = frozenset()) -> dict:
+    """Two-sided OTM leg, bounded tick limit and full-precision per-leg delta."""
+    if not isinstance(leg, dict) or set(leg) != STRATEGY_LEG_KEYS | extra:
+        raise MarketProductValidationError(f"{code}_SHAPE")
+    strike = _finite_number(leg.get("strike"), "strike")
+    model_based=side_math.is_side_model(model) and leg.get("delta_basis")=="HISTORICAL_VOL"
+    bid, ask, mid, limit = _execution_quote(leg, buy=buy, code=code, model_based=model_based)
+    if not ((0 < strike < spot) if put else (strike > spot > 0)):
+        raise MarketProductValidationError(f"{code}_STRIKE_NOT_OUT_OF_THE_MONEY")
+    if strike != round(strike, 2):
+        raise MarketProductValidationError(f"{code}_STRIKE_NOT_CENT_EXACT")
     delta = _finite_number(leg.get("delta"), "delta")
     if not 0 < delta <= 1:
         raise MarketProductValidationError("INVALID_DELTA_RANGE")
@@ -315,6 +372,9 @@ def _strategy_leg(leg, *, buy: bool, spot: float, put: bool, band: tuple[float, 
         raise MarketProductValidationError(f"{code}_DELTA_OUTSIDE_BAND")
     if leg.get("delta_basis") not in STRATEGY_DELTA_BASES or leg.get("delta_basis") is None:
         raise MarketProductValidationError("INVALID_DELTA_BASIS")
+    valid = side_math.model_leg_consistent(leg, model, history, spot, dte, put=put, buy=buy, band=band)
+    if not valid:
+        raise MarketProductValidationError(f"{code}_SIDE_DELTA_MODEL_INCONSISTENT")
     return {"strike": strike, "bid": bid, "ask": ask, "mid": mid, "limit": limit}
 
 
@@ -350,12 +410,17 @@ def validate_strategy_block(name: str, block, cycle: dict) -> None:
         raise MarketProductValidationError("INVALID_DTE")
     days = rules.effective_days(dte)
     band = rules.CONSERVATIVE_DELTA_BAND
+    model = _cycle_delta_model(cycle)
+    if model is None:
+        raise MarketProductValidationError("VALID_COMMON_DELTA_MODEL_REQUIRED")
+    history = cycle.get("historical_volatility") if _history_evidence_valid(cycle) else None
     if name == "csp":
         items = _strategy_label(block, cycle, "suggestions")
         for item in items:
             if set(item) != STRATEGY_CSP_KEYS:
                 raise MarketProductValidationError("CSP_SHAPE")
-            leg = _strategy_leg({key: item[key] for key in STRATEGY_LEG_KEYS}, buy=False, spot=spot, put=True, band=band, code="CSP")
+            leg = _strategy_leg({key: item[key] for key in STRATEGY_LEG_KEYS}, buy=False, spot=spot, put=True, band=band, code="CSP",
+                                dte=dte, model=model, history=history)
             strike, limit = leg["strike"], leg["limit"]
             expected = {"premium_per_contract": limit * 100, "cash_required": strike * 100, "annualized_yield": limit / strike * 365 / days,
                         "breakeven": strike - limit, "downside_buffer": 1 - strike / spot}
@@ -365,11 +430,13 @@ def validate_strategy_block(name: str, block, cycle: dict) -> None:
             raise MarketProductValidationError("CSP_BALANCED_NOT_HIGHER")
         return
     items = _strategy_label(block, cycle, "items", ("put",))
-    put = _strategy_leg(block["put"], buy=True, spot=spot, put=True, band=rules.PROTECTIVE_PUT_DELTA_BAND, code="COLLAR_PUT")
+    put = _strategy_leg(block["put"], buy=True, spot=spot, put=True, band=rules.PROTECTIVE_PUT_DELTA_BAND, code="COLLAR_PUT",
+                        dte=dte, model=model, history=history)
     for item in items:
         if set(item) != STRATEGY_COLLAR_KEYS:
             raise MarketProductValidationError("COLLAR_SHAPE")
-        call = _strategy_leg(item["call"], buy=False, spot=spot, put=False, band=band, code="COLLAR_CALL")
+        call = _strategy_leg(item["call"], buy=False, spot=spot, put=False, band=band, code="COLLAR_CALL",
+                             dte=dte, model=model, history=history)
         net = call["limit"] - put["limit"]
         expected = {"net_premium_per_share": net, "max_loss_per_share": spot - put["strike"] - net, "max_gain_per_share": call["strike"] - spot + net,
                     "break_even": spot - net, "worst_case_net_per_share": call["bid"] - put["ask"]}
@@ -391,7 +458,8 @@ def validate_strategies(cycle: dict) -> None:
         raise MarketProductValidationError("STRATEGY_CC_PRESENT_WITH_SUGGESTIONS")
     for name, block in strategies.items():
         validate_strategy_block(name, block, cycle)
-    if suggestions == [] and all("unavailable" in strategies.get(name, {"unavailable": ""}) for name in ("csp", "collar")):
+    if (suggestions == [] and cycle.get("quote_observation") is None
+            and all("unavailable" in strategies.get(name, {"unavailable": ""}) for name in ("csp", "collar"))):
         raise MarketProductValidationError("COVERED_CALL_SUGGESTION_COUNT")
 
 
@@ -429,7 +497,7 @@ def degrade_bad_strategy_blocks(cycle):
 def validate_covered_call_cycle(cycle: dict, evaluated_at: str | datetime | None = None, document_at: str | datetime | None = None,
                                 period: str | None = None, *, allow_previous_session: bool = False) -> None:
     """Covered-call sell suggestions for one underlying and cycle (scripts/build_market_quotes_options.py): out-of-the-money
-    strikes with two-sided quotes, a limit between bid and mid, and every derived figure consistent with the prices. The
+    strikes with executable bids, a bounded sell limit, and every derived figure consistent with the prices. The
     optional additive middle_suggestion (role MIDDLE, strictly between the two suggestions' strikes), asof_date (exchange-local
     YYYY-MM-DD) and weekly_week (CURRENT or NEXT) are validated strictly when present and never required (older sealed rows).
     The carried basis (previous_session_last) is refused unless allow_previous_session is true (the sealer opts in; coverage does not).
@@ -504,6 +572,30 @@ def validate_covered_call_cycle(cycle: dict, evaluated_at: str | datetime | None
             doc_dt = None
         if doc_dt and (dt - doc_dt).total_seconds() > 300:
             raise MarketProductValidationError("ROW_TIMESTAMP_LATER_THAN_DOCUMENT")
+    history_valid = _history_evidence_valid(cycle)
+    if "historical_volatility" in cycle and not history_valid:
+        raise MarketProductValidationError("INVALID_HISTORICAL_VOLATILITY_EVIDENCE")
+    model = _cycle_delta_model(cycle)
+    if "delta_model" in cycle and model is None:
+        raise MarketProductValidationError("INVALID_COMMON_DELTA_MODEL")
+
+
+    # Date-only source-page evidence, separate from acquisition and expiry-rule clocks.
+    # Compare to the capture (also for carry), never re-stamp an old observation.
+    if "source_quote_date" in cycle:
+        raw_day = cycle["source_quote_date"]
+        try:
+            source_day = datetime.strptime(raw_day, "%Y-%m-%d").date() if isinstance(raw_day, str) else None
+        except ValueError:
+            source_day = None
+        if source_day is None or source_day.isoformat() != raw_day:
+            raise MarketProductValidationError("INVALID_SOURCE_QUOTE_DATE")
+        venue = "STOCKHOLM" if cycle.get("currency") == "SEK" else "US"
+        capture_day = rules.exchange_date(dt, venue)
+        if source_day > capture_day or source_day > rules.exchange_date(eval_dt, venue):
+            raise MarketProductValidationError("FUTURE_SOURCE_QUOTE_DATE")
+        if (capture_day - source_day).days > 4:
+            raise MarketProductValidationError("STALE_SOURCE_QUOTE_DATE")
 
     dte = cycle.get("dte")
     if not isinstance(dte, int) or isinstance(dte, bool) or not 0 <= dte <= 60:  # 0 is the expiry day
@@ -545,6 +637,8 @@ def validate_covered_call_cycle(cycle: dict, evaluated_at: str | datetime | None
             raise MarketProductValidationError("ASOF_DTE_INCONSISTENT")
         if abs((asof - dt.date()).days) > 1:
             raise MarketProductValidationError("ASOF_DATE_NOT_NEAR_TIMESTAMP")
+        if "source_quote_date" in cycle and source_day > asof:
+            raise MarketProductValidationError("SOURCE_QUOTE_DATE_AFTER_ASOF")
         expected_week = rules.weekly_week_for(expiry.date(), asof)
         if period == "weekly" and expected_week is None:
             raise MarketProductValidationError("DTE_OUTSIDE_PERIOD_BUCKET")  # beyond next week's Sunday, or before the as-of date
@@ -565,8 +659,56 @@ def validate_covered_call_cycle(cycle: dict, evaluated_at: str | datetime | None
         if (not (on_friday or shifted) or (monthly_rule == rules.MONTHLY_RULE_THIRD_FRIDAY and not on_friday)
                 or (monthly_rule == rules.MONTHLY_RULE_HOLIDAY_SHIFT and not shifted)):
             raise MarketProductValidationError("MONTHLY_RULE_INCONSISTENT")
+    # Legacy weekly-in-monthly rows are rejected, never relabelled as observations.
+    if "monthly_nonstandard" in cycle:
+        raise MarketProductValidationError("MONTHLY_UNPROVEN_EXPIRY")
+    if period == "monthly":
+        friday = rules.third_friday(expiry.year, expiry.month)
+        standard = expiry.date() == friday or (
+            monthly_rule in (rules.MONTHLY_RULE_HOLIDAY_SHIFT, rules.MONTHLY_RULE_LATER_LISTED)
+            and friday - timedelta(days=4) <= expiry.date() < friday)
+        if not standard:
+            raise MarketProductValidationError("MONTHLY_UNPROVEN_EXPIRY")
     spot = finite(cycle.get("spot"), "spot")
     annual_days = rules.effective_days(dte)  # annualized over at least one day: a DTE-0 contract never divides by zero
+    # Optional observation-only month: explicitly not a covered-call strategy, with its own
+    # strict, independently checked evidence. No missing bid/ask can become executable.
+    observed = cycle.get("quote_observation", None)
+    if observed is not None:
+        if period != "monthly" or cycle.get("suggestions") != [] or "middle_suggestion" in cycle:
+            raise MarketProductValidationError("MONTHLY_OBSERVATION_NOT_A_STRATEGY")
+        keys = {"kind", "strike", "bid", "ask", "last", "annualized_yield", "oi", "volume"}
+        if not isinstance(observed, dict) or set(observed) != keys or observed["kind"] not in ("TWO_SIDED", "NO_TWO_SIDED"):
+            raise MarketProductValidationError("MONTHLY_OBSERVATION_SHAPE")
+        strike = finite(observed["strike"], "observation.strike")
+        if not strike > spot > 0 or strike != round(strike, 2) or dte < 0:
+            raise MarketProductValidationError("MONTHLY_OBSERVATION_STRIKE_DTE")
+        for name in ("oi", "volume"):
+            value = observed[name]
+            if value is not None and (type(value) is not int or value < 0):
+                raise MarketProductValidationError("MONTHLY_OBSERVATION_LIQUIDITY")
+        if observed["kind"] == "TWO_SIDED":
+            bid, ask = finite(observed["bid"], "observation.bid"), finite(observed["ask"], "observation.ask")
+            if not 0 < bid <= ask or observed["last"] is not None:
+                raise MarketProductValidationError("MONTHLY_OBSERVATION_TWO_SIDED")
+            price = bid
+        else:
+            if observed["bid"] is not None or observed["ask"] is not None:
+                raise MarketProductValidationError("MONTHLY_OBSERVATION_NOT_TWO_SIDED")
+            price = None if observed["last"] is None else finite(observed["last"], "observation.last")
+            if price is not None and price <= 0:
+                raise MarketProductValidationError("MONTHLY_OBSERVATION_LAST")
+        if price is None:
+            if observed["annualized_yield"] is not None:
+                raise MarketProductValidationError("MONTHLY_OBSERVATION_ANNUALIZED")
+        else:
+            annual = finite(observed["annualized_yield"], "observation.annualized_yield")
+            expected = price/spot*365/annual_days
+            if abs(annual-expected) > max(1e-4,abs(expected)*1e-3):
+                raise MarketProductValidationError("MONTHLY_OBSERVATION_ANNUALIZED")
+        if "strategies" in cycle:
+            validate_strategies(cycle)  # cc reason required; the validated observation permits all strategies to be unavailable
+        return
     suggestions = cycle.get("suggestions")
     # V21: no covered call (an empty list) is allowed only beside a `strategies` object that validates and holds a real csp or collar block.
     if not isinstance(suggestions, list) or not (1 <= len(suggestions) <= 2 or (not suggestions and "strategies" in cycle)):
@@ -577,23 +719,31 @@ def validate_covered_call_cycle(cycle: dict, evaluated_at: str | datetime | None
     if roles not in ([], ["HIGH_STRIKE"], ["HIGH_STRIKE", "BALANCED"]):
         raise MarketProductValidationError("COVERED_CALL_ROLES")
     def check_item(item: dict) -> float:
-        strike, bid, ask, mid, limit = (finite(item.get(key), key) for key in ("strike", "bid", "ask", "mid", "limit_price"))
+        strike = finite(item.get("strike"), "strike")
+        bid, ask, expected_mid, limit = _execution_quote(item, buy=False, code="COVERED_CALL")
         if not strike > spot > 0:
             raise MarketProductValidationError("COVERED_CALL_STRIKE_NOT_OUT_OF_THE_MONEY")
-        if not 0 < bid <= ask or abs(mid - (bid + ask) / 2) > 0.001 or not bid - 1e-9 <= limit <= mid + 1e-9:
+        if strike != round(strike, 2):
+            raise MarketProductValidationError("COVERED_CALL_STRIKE_NOT_CENT_EXACT")
+        if abs(finite(item.get("mid"), "mid") - expected_mid) > 0.001:
             raise MarketProductValidationError("COVERED_CALL_PRICES_INCONSISTENT")
         checks = {"premium_per_contract": limit * 100, "period_yield": limit / spot,
                   "annualized_yield": limit / spot * 365 / annual_days, "upside_to_strike": strike / spot - 1}
         for key, expected in checks.items():
-            if abs(finite(item.get(key), key) - expected) > max(1e-4, abs(expected) * 1e-3):
-                raise MarketProductValidationError(f"COVERED_CALL_DERIVED_MISMATCH: {key}")
+            _agree(item.get(key), expected, key, "COVERED_CALL")
         delta = item.get("delta")
         if delta is not None and not 0 <= finite(delta, "delta") <= 1:
             raise MarketProductValidationError("INVALID_DELTA_RANGE")
         if item.get("role") == "HIGH_STRIKE" and (delta is None or finite(delta, "delta") > MAX_HIGH_STRIKE_DELTA):
             raise MarketProductValidationError("COVERED_CALL_HIGH_STRIKE_DELTA_ABOVE_LIMIT")
-        if item.get("delta_basis") not in (None, "QUOTED", "QUOTED_IV", "QUOTE_IMPLIED"):
+        if item.get("delta_basis") not in STRATEGY_DELTA_BASES:
             raise MarketProductValidationError("INVALID_DELTA_BASIS")
+        band = (0.0, MAX_HIGH_STRIKE_DELTA) if item.get("role") == "HIGH_STRIKE" else None
+        consistent = (model is not None and side_math.model_leg_consistent(
+            item, model, cycle.get("historical_volatility") if history_valid else None,
+            spot, dte, put=False, band=band))
+        if not consistent:
+            raise MarketProductValidationError("COVERED_CALL_SIDE_DELTA_MODEL_INCONSISTENT")
         if item.get("iv") is not None and not finite(item["iv"], "iv") > 0:
             raise MarketProductValidationError("INVALID_IMPLIED_VOLATILITY")
         # Optional liquidity/spread fields, when supplied, must be a finite non-negative number (amendment-02): a
@@ -629,6 +779,8 @@ def validate_covered_call_cycle(cycle: dict, evaluated_at: str | datetime | None
         validate_strategies(cycle)
     elif not suggestions:
         raise MarketProductValidationError("COVERED_CALL_SUGGESTION_COUNT")
+    if carried and not has_two_sided_recommendations(cycle):
+        raise MarketProductValidationError("CARRIED_QUOTE_TWO_SIDED_REQUIRED")
 
 
 COVERAGE_SCHEMA = "v213-options-coverage-v1"
@@ -685,11 +837,17 @@ def validate_options_coverage_document(doc: dict) -> None:
     def instant(value):
         return coverage_instant(value)
 
-    exact(doc, ("schema", "generated_at", "purpose", "options_link", "catalog_summary", "providers", "jurisdictions", "local_capabilities",
-                "observed", "data_completeness", "notes"), "COVERAGE_SCHEMA_INVALID")
-    if (doc["schema"] != COVERAGE_SCHEMA or doc["purpose"] != COVERAGE_PURPOSE or doc["data_completeness"] != "NOT_REAUDITED"
+    base_keys = ("schema", "generated_at", "purpose", "options_link", "catalog_summary", "providers", "jurisdictions",
+                 "local_capabilities", "observed", "data_completeness", "notes")
+    versioned = doc.get("schema") == "v213-options-coverage-v2" if isinstance(doc,dict) else False
+    exact(doc, (*base_keys,"catalog_version") if versioned else base_keys, "COVERAGE_SCHEMA_INVALID")
+    if (doc["schema"] not in (COVERAGE_SCHEMA,"v213-options-coverage-v2")
+            or doc["purpose"] != COVERAGE_PURPOSE or doc["data_completeness"] != "NOT_REAUDITED"
             or not instant(doc["generated_at"])):
         fail("COVERAGE_HEADER_INVALID")
+    if versioned and (not isinstance(doc["catalog_version"],str)
+            or re.fullmatch(r"sha256:[0-9a-f]{64}",doc["catalog_version"]) is None):
+        fail("COVERAGE_CATALOG_VERSION_INVALID")
     link = doc["options_link"]
     if link is not None:
         exact(link, ("key", "sha256", "utf8_bytes"), "COVERAGE_LINK_INVALID")

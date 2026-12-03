@@ -1,5 +1,8 @@
 /** Alpha Vantage values are for the owner only (operator 2026-10-11, R/OPERATOR-DECISION-S1-AND-ALPHAVANTAGE-FRIENDS-20261011.txt, Q2).
  *
+ * v3.4.3 NOTE (operator 2026-11-26, D0 "所有好友"): the v3.4.3 publisher never seals v213:quotes:v1, so for its option cards the restricted
+ * key set below is empty and Alpha Vantage derived option spots reach friends by decision; this module only acts on seals that carry quotes:v1.
+ *
  * scripts/build_market_quotes_options.py writes a US spot from Alpha Vantage GLOBAL_QUOTE (source label below, source_url on
  * www.alphavantage.co) when Yahoo cannot quote the underlying. That spot reaches the Worker twice: as the row of the sealed quotes
  * object `v213:quotes:v1` (equity lookup) and, unlabelled, as `spot` and the yields of the cycles of the sealed options object
@@ -85,6 +88,8 @@ export function withAlphaVantageOwnerOnly(inner: PublicSnapshotView): PublicSnap
   if (inner.integrity === "invalid") return inner;
   return Object.freeze<PublicSnapshotView>({
     runId: inner.runId,
+    ...(inner.sealRunId === undefined ? {} : { sealRunId: inner.sealRunId }),
+    ...(inner.sealSha256 === undefined ? {} : { sealSha256: inner.sealSha256 }),
     kind: inner.kind,
     integrity: inner.integrity,
     ...(typeof inner.hasSealedObject === "function" ? { hasSealedObject: (key: string) => inner.hasSealedObject!(key) } : {}),

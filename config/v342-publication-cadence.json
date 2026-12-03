@@ -1,0 +1,39 @@
+{
+  "conservative_partition_total_upper_bound": 870,
+  "daily_ranking_max": 240,
+  "max_scheduled_publish_slots_per_utc_day": 3,
+  "max_signed_recovery_slots_per_utc_day": 2,
+  "minimum_margin": 80,
+  "named_other_partitions_daily_worst": {
+    "estimate_blobs": 195,
+    "identity_shards": 195,
+    "leopold_13f": 45,
+    "market_prices": 135,
+    "options": 60
+  },
+  "no_unapproved_auto_retries": true,
+  "original_market_identity_partition_limit": 600,
+  "original_ranking_partition_limit": 400,
+  "original_rollout_blackout_compatible": true,
+  "other_products_partition_limit": 630,
+  "other_products_partition_limit_owner_approval": "OWNER_APPROVED_D2_2026-12-01_600_TO_630",
+  "owner_accepted_release_required": true,
+  "preflight_only_default": false,
+  "publication_slot_window_minutes": 10,
+  "publication_utc_hours": [
+    1,
+    9,
+    17
+  ],
+  "recovery_mode_enabled": false,
+  "require_original_signed_allowance_for_recovery": true,
+  "requires_master_signed_account_day_receipt": false,
+  "retry_inclusive_puts_per_cycle": 102,
+  "schema": "V342_PUBLICATION_CADENCE_V1",
+  "signed_account_ledger_master_on_golive": false,
+  "source_refresh_interval_minutes": 60,
+  "status": "V342_INSTALLED_CADENCED_PUBLICATION_UNSIGNED_PUT_LEDGER",
+  "target_total_writes_ceiling": 950,
+  "utc_day_put_ledger_cap": 600,
+  "version": "3.8.0"
+}
