@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "mapping_version": "universe-layer-map-v1",
+  "authorship": "PROJECT_AUTHORED_INFERENCE: a deterministic proxy that assigns an SEC filer to one of the 13 layers of config/bottleneck-layers-v3.json. It is audited against the hand-listed capturers (receipt `anchor_audit`), never presented as a company fact.",
+  "method": "A filer is a candidate when its SEC SIC code is in the layer's `sic`. It is assigned when its latest 10-K Item 1 contains at least `min_hits` distinct `keywords` AND it passes the layer's gate (R&D intensity, gross margin or revenue floor from SEC XBRL). With no 10-K text but SIC + gate it is assigned with basis SIC_ONLY (lower confidence, shown as such). Ties go to the layer with more hits, then to the earlier layer in this file.",
+  "min_hits_default": 2,
+  "gates": {
+    "tech": {"any": [{"rd_ratio_min": 0.03}, {"gross_margin_min": 0.2}], "revenue_ttm_min": 1000000, "note": "chip, optics and component makers either invest in R&D or earn product margins"},
+    "infra": {"revenue_ttm_min": 10000000, "note": "power, grid, data center and cooling operators are judged on scale"},
+    "materials": {"revenue_ttm_min": 5000000, "note": "materials producers need real revenue"},
+    "robotics": {"any": [{"rd_ratio_min": 0.03}, {"revenue_ttm_min": 10000000}], "note": "robotics is judged on R&D or scale"}
+  },
+  "layers": {
+    "memory": {"gate": "tech", "sic": ["3674"], "keywords": ["dram", "nand", "high bandwidth memory", "hbm", "flash memory", "memory products", "memory chips"]},
+    "optics": {"gate": "tech", "sic": ["3674", "3661", "3669", "3679", "3827", "3576"], "keywords": ["optical transceiver", "optical components", "optical networking", "laser", "coherent optics", "photonic", "fiber optic", "optical modules"]},
+    "photonics_foundry": {"gate": "tech", "sic": ["3674", "3559"], "keywords": ["silicon photonics", "photonic integrated", "compound semiconductor", "indium phosphide", "gallium arsenide", "specialty foundry"]},
+    "network_silicon": {"gate": "tech", "sic": ["3674", "3576", "3661", "3663"], "keywords": ["ethernet switch", "interconnect", "network processor", "custom asic", "serdes", "data center networking", "network silicon", "connectivity solutions"]},
+    "packaging": {"gate": "tech", "sic": ["3674", "3559", "3672", "3679"], "keywords": ["advanced packaging", "wafer-level packaging", "flip chip", "chiplet", "substrate", "semiconductor packaging", "test and assembly"]},
+    "compute": {"gate": "tech", "sic": ["3674", "3571", "3572", "3576", "3577", "7372"], "keywords": ["gpu", "accelerated computing", "ai accelerator", "data center processors", "artificial intelligence processors", "ai training", "inference"]},
+    "power_generation": {"gate": "infra", "sic": ["4911", "4991", "3510", "3511", "3621", "3569", "1090", "1000", "4931"], "keywords": ["gas turbine", "nuclear", "fuel cell", "independent power producer", "power generation", "uranium", "small modular reactor", "baseload power"]},
+    "grid": {"gate": "infra", "sic": ["3612", "3613", "3620", "3690", "3640", "1623"], "keywords": ["transformer", "switchgear", "transmission and distribution", "electrical grid", "power grid", "grid infrastructure", "high-voltage"]},
+    "datacenter_capacity": {"gate": "infra", "sic": ["7370", "7374", "7389", "6798", "1731", "7373"], "keywords": ["data center", "colocation", "hyperscale", "gpu cloud", "ai cloud", "high-performance computing hosting", "ai infrastructure"]},
+    "cooling_power_train": {"gate": "infra", "sic": ["3585", "3620", "3612", "3613", "3822", "3823", "3590"], "keywords": ["liquid cooling", "thermal management", "power distribution", "uninterruptible power", "cooling systems", "data center cooling", "power conversion"]},
+    "passives": {"gate": "tech", "sic": ["3670", "3671", "3672", "3675", "3676", "3677", "3678", "3679"], "keywords": ["capacitor", "inductor", "resistor", "passive components", "mlcc", "magnetics", "electronic components"]},
+    "critical_materials": {"gate": "materials", "sic": ["1000", "1040", "1090", "1099", "3330", "3350", "2810", "2819", "3290"], "keywords": ["rare earth", "gallium", "germanium", "uranium", "copper", "lithium", "critical minerals", "polysilicon"]},
+    "physical_ai_robotics": {"gate": "robotics", "sic": ["3569", "3559", "3823", "3829", "3711", "3728"], "keywords": ["humanoid", "robotics", "robot", "autonomous", "industrial automation", "machine vision"]}
+  }
+}

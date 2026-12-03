@@ -1,0 +1,16 @@
+{
+  "schema": "denylist-v1",
+  "note": "One policy for the sealed KV views (tests/test_v360_denylist.py) and every Worker reply (cloud/test/v360-denylist.test.ts). Words are regular expressions matched against every string value; keys are matched against every JSON field name of a sealed view.",
+  "words": [
+    "成長分", "機會分", "評分", "分數", "爆發力", "(?<!非)目標價",
+    "EPS 情境", "EPS情境",
+    "[Mm]onopoly", "2Y CAGR", "(?<![A-Za-z_])[Ss]core(?![A-Za-z_])", "target price", "price target"
+  ],
+  "keys": [
+    "target_price", "price_target", "tp", "eps_scenario", "eps_scenarios", "growth_score", "opportunity_score", "burst", "burst_score", "pb"
+  ],
+  "null_only_keys": ["px"],
+  "wire_keys": {
+    "score": "required by every older Worker for sealed Top20 rows and company cards (rollback contract); only the ordering value, never printed"
+  }
+}

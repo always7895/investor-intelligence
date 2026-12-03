@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { buildSnapshotSeal, SNAPSHOT_OBJECT_KEYS } from "../src/v213/snapshot-seal";
 import { MACRO_PRODUCT_KEY } from "../src/v213/macro-industry-product";
-import { v213PublicLineAnswer } from "../src/v213/rich-menu";
+import { v213PublicLineAnswer } from "../src/v213/v342-public-answer";
 import { parseQuery } from "../src/core";
 import { asKv, MemoryKv } from "./fake-kv";
 import contract from "../../config/v213-r75-publication-mode-v2.json";

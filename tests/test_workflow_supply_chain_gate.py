@@ -44,6 +44,7 @@ concurrency:
 
 jobs:
   audit:
+    if: ${{{{ false }}}}
     runs-on: [self-hosted, Windows, X64, investor-intelligence]
     steps:
       - name: Checkout
@@ -166,6 +167,26 @@ class WorkflowSupplyChainGateTests(unittest.TestCase):
             "        env:\n          TITLE: ${{ github.event.pull_request.title }}\n        run: |",
         )
         self.assertEqual(self.audit(text), [])
+
+
+    def test_retired_job_cannot_be_reenabled_by_condition_or_step_only_guard(self):
+        good = workflow_text("Write-Host 'safe'")
+        for replacement in ("    if: ${{ true }}", "    if: false", "    if: ${{ false || true }}", "    # if: ${{ false }}"):
+            with self.subTest(condition=replacement):
+                self.assertTrue(any("unconditional job-level" in finding for finding in
+                                    self.audit(good.replace("    if: ${{ false }}", replacement))))
+        step_only = good.replace("    if: ${{ false }}\n", "").replace("      - name: Checkout", "      - name: Checkout\n        if: ${{ false }}")
+        self.assertTrue(any("unconditional job-level" in finding for finding in self.audit(step_only)))
+
+    def test_retired_jobs_forbid_automatic_triggers_and_dynamic_runner_fallback(self):
+        good = workflow_text("Write-Host 'safe'")
+        for trigger in ("push", "pull_request", "schedule", "workflow_run"):
+            text = good.replace("  workflow_dispatch:", "  workflow_dispatch:\n  " + trigger + ":")
+            self.assertTrue(any("manual-only" in finding for finding in self.audit(text)))
+        for runner in ("ubuntu-latest", "${{ inputs.runner }}", "[self-hosted, Windows, X64, other-project]"):
+            text = good.replace("[self-hosted, Windows, X64, investor-intelligence]", runner)
+            self.assertTrue(any("fallback is forbidden" in finding for finding in self.audit(text)))
+
 
     def test_repository_workflows_route_untrusted_values_through_env(self):
         findings = [finding for finding in gate.audit_workflows(ROOT) if "untrusted expression" in finding]

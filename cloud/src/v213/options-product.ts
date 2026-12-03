@@ -12,7 +12,7 @@
  */
 
 import { assertLineMessages, type LineOutboundMessage } from "../line-messages";
-import { LINE_THEME as T, altSummary, chip, disclosureLine, menuAction, menuBox, headerStyle, footerStyle, uiBox, uiText, noticeBanner } from "./line-theme";
+import { LINE_THEME as T, altSummary, chip, disclosureLine, menuAction, menuBox, menuText, headerStyle, footerStyle, uiBox, uiText, noticeBanner } from "./line-theme";
 import { formatCurrency, formatTaipeiTimestamp } from "./line-formatters";
 import { humanizeStatusText } from "./status-labels";
 import type { OptionContractQuote } from "./market-product-schema";
@@ -142,13 +142,31 @@ function clipDiagnostic(text: string, limit: number): string {
   return chars.length <= limit ? text : `${chars.slice(0, limit - 1).join("")}…`;
 }
 
+
+function compactUnavailableReport(ticker: string, periodLabel: string, reason: string, isText: boolean): LineOutboundMessage[] {
+  const shown = clipDiagnostic(humanizeStatusText(reason), 2000);
+  const headline = `${ticker} 目前沒有可顯示的公開${periodLabel}報價`;
+  const messages: LineOutboundMessage[] = isText
+    ? [{ type: "text", text: [`【期權｜${ticker}】${headline}`, `原因：${shown}`, "", "快捷指令：期權教學、選單"].join("\n") }]
+    : [{ type: "flex", altText: altSummary({ topic: `${ticker} ${periodLabel}`, status: "無公開期權報價", next: "查看原因" }),
+      contents: { type: "carousel", contents: [{ type: "bubble", size: "mega",
+        header: menuBox([menuText(`韭菜守護者 · ${periodLabel}`, "xs", T.headerMuted), { ...menuText(ticker, "xl", T.headerText), weight: "bold" }], { ...headerStyle }),
+        body: uiBox([uiText(headline, "sm", T.ink)], { paddingAll: "lg", backgroundColor: T.paper }),
+        footer: menuBox([uiText(`原因：${shown}`, "xxs", T.subtle), menuAction("期權策略教學", "期權教學"), menuAction("回功能選單", "選單")], { ...footerStyle }) }] } }];
+  assertLineMessages(messages);
+  return messages;
+}
+
 export function optionsUnavailableReport(
   ticker: string,
   period: "weekly" | "monthly" | null,
   reason: string,
   isText = false,
+  /** v3.5.2 (T3 M2): a market with no public option source (non-US) answers with one short line and the rights reason in the footer, not the error panel. */
+  compact = false,
 ): LineOutboundMessage[] {
   const periodLabel = period === "weekly" ? "每週期權" : period === "monthly" ? "每月期權" : "期權";
+  if (compact) return compactUnavailableReport(ticker, periodLabel, reason, isText);
   // Only explicit expiry diagnostics; a date/age elsewhere is not an expiry.
   const expiryContext = reason.includes("最近到期") ? reason.slice(reason.indexOf("最近到期"))
     : /本次回應有 \d{4}-\d{2}-\d{2}\s*[（(]\s*\d{1,4}\s*天\s*[）)](?:週選)?(?:上市)?買權/.exec(reason)?.[0] ?? "";

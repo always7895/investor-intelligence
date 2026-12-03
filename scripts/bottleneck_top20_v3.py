@@ -27,6 +27,7 @@ Usage: bottleneck_top20_v3.py [--if-older-than-hours H] [--output PATH] [--no-ne
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
 import math
@@ -36,10 +37,13 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+import nasdaq_open  # api.nasdaq.com 403s urllib; curl_cffi opener
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
+
+from serenity_signals import source_input_sha256 as serenity_source_sha256
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -47,6 +51,10 @@ import listing_lineage  # noqa: E402
 import official_quarterly_revenue  # noqa: E402
 import revenue_trend  # noqa: E402
 import corporate_actions  # noqa: E402
+import validated_rule_engine  # noqa: E402
+import ranking_write_policy  # noqa: E402
+import public_event_research  # noqa: E402
+import distribution_adjusted_returns  # noqa: E402
 
 LAYERS = ROOT / "config" / "bottleneck-layers-v3.json"
 KOREA_ORDERS = ROOT / "config" / "korea-ir-orders-v1.json"
@@ -57,6 +65,7 @@ TICKERS = ROOT / "data" / "cache" / "v21" / "company_tickers_exchange.json"
 CACHE = ROOT / "data" / "cache" / "v3"
 OUTPUT = ROOT / "data" / "cache" / "bottleneck_top20_v3.json"
 CISION_CACHE = ROOT / "data" / "cache" / "cision_interim_revenue.json"
+DISTRIBUTION_EVIDENCE = ROOT / "data" / "cache" / "distribution_return_evidence_latest.json"
 COMPANYFACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 EFTS = "https://efts.sec.gov/LATEST/search-index?q={query}&dateRange=custom&startdt={start}&enddt={end}"
 REVENUE_TAGS = [("us-gaap", "Revenues"), ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"),
@@ -174,11 +183,12 @@ def _quarter_series(facts: dict[str, Any], tags: list[tuple[str, str]]) -> tuple
     """Quarter-length duration facts (80-100 days, any fiscal calendar) of the tag with the most recent quarter,
     keyed by period end date; the latest filing wins for a restated period. SEC frames are not used because many
     recent fiscal quarters carry no frame."""
-    best: tuple[str, str | None, dict[str, dict[str, Any]]] = ("", None, {})
+    found: list[tuple[str, str, dict[str, dict[str, Any]]]] = []
     for taxonomy, tag in tags:
         units = facts.get("facts", {}).get(taxonomy, {}).get(tag, {}).get("units", {})
         for unit, rows in units.items():
             series: dict[str, dict[str, Any]] = {}
+            six_month: dict[tuple[str, str], dict[str, Any]] = {}
             nine_month: dict[tuple[str, str], dict[str, Any]] = {}
             annual: list[dict[str, Any]] = []
             conflicted_ends: set[str] = set()
@@ -196,6 +206,8 @@ def _quarter_series(facts: dict[str, Any], tags: list[tuple[str, str]]) -> tuple
                     previous = series.get(row["end"])
                     if previous is None or _fact_revision_key(row) > _fact_revision_key(previous):
                         series[row["end"]] = {**row, "unit": unit}
+                elif 170 <= days <= 195:
+                    six_month[(row["start"], row["end"])] = row
                 elif 260 <= days <= 285:
                     nine_month[(row["start"], row["end"])] = row
                 elif 350 <= days <= 380:
@@ -212,9 +224,42 @@ def _quarter_series(facts: dict[str, Any], tags: list[tuple[str, str]]) -> tuple
                     series[year["end"]] = {**year, "val": year["val"] - ytd["val"], "unit": unit, "derived": "annual_minus_9m",
                                            "start": (date.fromisoformat(ytd["end"]) + timedelta(days=1)).isoformat(),
                                            "filed": max(year["filed"], ytd["filed"]), "operands": [_fact_operand(year, unit), _fact_operand(ytd, unit)]}
-            if len(series) >= 5 and max(series) > best[0]:
-                best = (max(series), f"{taxonomy}:{tag}", series)
-    return best[1], best[2]
+            # Guarded Q1 fallback: 6M YTD minus Q2 when a filer omits standalone Q1.
+            lo, hi = revenue_trend.Q4_NEIGHBOUR_BOUNDS
+            for ytd6 in sorted(six_month.values(), key=_fact_revision_key):
+                q2 = series.get(ytd6["end"])
+                if not q2 or q2.get("derived"):
+                    continue
+                if not (80 <= (date.fromisoformat(q2["end"]) - date.fromisoformat(q2["start"])).days <= 100):
+                    continue
+                q1_end_dt = date.fromisoformat(q2["start"]) - timedelta(days=1)
+                if not (80 <= (q1_end_dt - date.fromisoformat(ytd6["start"])).days <= 100):
+                    continue
+                q1_end = q1_end_dt.isoformat()
+                if q1_end not in conflicted_ends and (q1_end not in series or series[q1_end].get("derived") == "6m_minus_q2"):
+                    val = ytd6["val"] - q2["val"]
+                    q1_row = {**ytd6, "end": q1_end, "filed": max(ytd6["filed"], q2["filed"]), "val": val}
+                    if val <= 0 or not _valid_filed_fact(q1_row):
+                        continue
+                    prev_row = _near(series, q1_end, 91)
+                    neighbours = [v for v in (prev_row["val"] if prev_row else None, q2["val"]) if v is not None and v > 0]
+                    if neighbours and all(not (lo * nb <= val <= hi * nb) for nb in neighbours):
+                        continue
+                    series[q1_end] = {**q1_row, "unit": unit, "derived": "6m_minus_q2", "operands": [_fact_operand(ytd6, unit), _fact_operand(q2, unit)]}
+            if len(series) >= 5:
+                found.append((f"{taxonomy}:{tag}", unit, series))
+    if not found:
+        return None, {}
+    # v3.8.0: the tag whose latest quarter is the most recent wins, preferring USD, a contiguous 4-quarter tail over a gapped tag (ONTO/VICR), and the largest TTM over sub-lines.
+    newest = max(max(series) for _, _, series in found)
+    floor = (date.fromisoformat(newest) - timedelta(days=100)).isoformat()
+    def ttm(series: dict[str, dict[str, Any]]) -> float:
+        return sum(series[e]["val"] for e in sorted(series)[-4:])
+    def contig4(series: dict[str, dict[str, Any]], unit: str) -> bool:
+        return bool(revenue_trend.quarters_of({e: r["val"] for e, r in series.items() if r.get("unit") == unit}, max(series)))
+    pool = [(name, unit, series) for name, unit, series in found if max(series) >= floor]
+    name, _, series = max(pool, key=lambda item: (item[1] == "USD", contig4(item[2], item[1]), ttm(item[2]), -found.index(item)))
+    return name, series
 
 
 def _near(series: dict[str, dict[str, Any]], end: str, days: int) -> dict[str, Any] | None:
@@ -469,7 +514,7 @@ def nasdaq_consensus(symbol: str, price: float | None, fetch_json: Callable[[str
             return fetch_json(url)
         request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (InvestorIntelligence public observation)",
                                                        "Accept": "application/json"})
-        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - fixed public host
+        with nasdaq_open.open_nasdaq(request, timeout=30) as response:  # noqa: S310 - fixed public host
             return json.loads(response.read().decode("utf-8"))
     out: dict[str, Any] = {"source": "Nasdaq.com analyst estimates", "asof": utc_now().date().isoformat(),
                            "source_url": f"https://www.nasdaq.com/market-activity/stocks/{symbol.replace('-', '.').lower()}/analyst-research"}
@@ -938,10 +983,7 @@ def cision_interim_revenue(symbols: Iterable[str], now: datetime, fetch_text: Ca
 
     def save() -> None:
         if output_store is not None:
-            import revenue_guidance_overlay
-            if type(output_store) is not revenue_guidance_overlay.B1Outputs:
-                raise ValueError("CISION_OUTPUT_OPERAND")
-            output_store.save_cision(json.dumps(cache, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+            raise ValueError("CISION_OUTPUT_OPERAND")
         elif cache_path:
             try:
                 cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1066,52 +1108,34 @@ def capture_score(fund: dict[str, Any] | None) -> tuple[float, dict[str, float]]
     return (30 * earned / available if available else 0.0), detail
 
 
-def suppress_unproven_distribution_returns(market: dict[str, Any],
-                                           distributions: list[dict[str, Any]]) -> dict[str, Any]:
-    """Fail closed for a corporate distribution not PROVEN adjusted in Yahoo's price series.
 
-    The live feed uses yfinance history(auto_adjust=True), captured mode uses chart.adjclose.
-    Neither feed's returned bars prove that the MOD/THRM RMT entitlement was included in
-    the adjustment factor, so a span crossing the event date must be unknown, not zero.
-    The exception path for proven adjustments is intentionally not implemented.
+
+def _b34_explicit_no_quote(market: dict[str, Any] | None) -> bool:
+    """Only the positively attested price adapter's NO_QUOTE mode may change B8.2.
+
+    A missing, zero, stale or unavailable price does NOT itself select this mode.
+    Any actually supplied price/market-cap/return input forces the exact original
+    priced path even if untrusted metadata contains an inconsistent NO_QUOTE label.
+    The B34 adapter independently rejects contradictory quotes before using it.
     """
-    if not distributions:
-        return market
-    result = dict(market)
-    reasons: dict[str, str] = dict(result.get("return_reasons") or {})
-    try:
-        asof = date.fromisoformat(result["asof"])
-    except (ValueError, TypeError, KeyError) as exc:
-        raise ValueError("DISTRIBUTION_MARKET_ASOF") from exc
-    for entry in distributions:
-        event = date.fromisoformat(entry["distribution_date"])
-        if event > asof:
-            continue
-        for key, window in (("ret_6m", 182), ("ret_1y", 365),
-                            ("cagr_2y", listing_lineage.TWO_YEARS_DAYS)):
-            # Inclusive endpoint is deliberately conservative on the event day.
-            if asof - timedelta(days=window) <= event and result.get(key) is not None:
-                result[key] = None
-                reasons[key] = "DISTRIBUTION_IN_WINDOW"
-                if key == "cagr_2y" and result.get("long_term_basis") == "TWO_YEAR":
-                    result["long_term_basis"] = "UNAVAILABLE"
-        if result.get("cagr_listed") is not None:
-            since = result.get("cagr_listed_start")
-            if since is None or date.fromisoformat(since) <= event:
-                result["cagr_listed"] = None
-                result["cagr_listed_start"] = None
-                result["cagr_listed_span_days"] = None
-                result["long_term_basis"] = "UNAVAILABLE"
-                reasons["cagr_listed"] = "DISTRIBUTION_IN_WINDOW"
-    if reasons:
-        result["return_reasons"] = reasons
-    return result
+    return (isinstance(market, dict)
+            and market.get("no_quote_branch_v1") is True
+            and market.get("price_state") == "NO_QUOTE"
+            and market.get("source_rights") == "SEC_ONLY_NO_APPROVED_PRICE"
+            and market.get("sec_accession_bound") is True
+            and all(market.get(key) is None for key in
+                    ("price", "last_price", "quote_date", "ret_6m", "ret_1y",
+                     "cagr_2y", "cagr_listed", "market_cap")))
 
 
 def long_term_gate(market: dict[str, Any] | None) -> tuple[float | None, list[str]]:
     """The long-term eligibility gate (not a score component): the two-year CAGR, else the verified since-regular-way
     figure; it must be positive. A missing figure is not a negative return: an unverified short history and a verified
     segment under one year are told apart."""
+    if _b34_explicit_no_quote(market):
+        # This is an alternative SEC-only eligibility product, never a positive return.
+        return None, []
+    # Everything below is the byte-identical B8.2 positive-price gate.
     long_term = (market or {}).get("cagr_2y")
     long_term = long_term if long_term is not None else (market or {}).get("cagr_listed")
     if long_term is None:
@@ -1197,17 +1221,19 @@ def fund_lead_part(w_eff: float) -> float:
 
 
 def serenity_mirror_factor(source: dict[str, Any] | None, now: datetime) -> float:
-    """1.0 while the mirror's newest post is at most 72 h old (or the field is absent or unreadable), 0.5 up to 14 days, else 0."""
+    """Fresh within 72h, discounted through 14d; absent, naive or future source times are unknown."""
     raw = (source or {}).get("latest_post_at")
     if not raw:
-        return 1.0
+        return 0.0  # missing mirror provenance must not silently count as fresh
     try:
         latest = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
         if latest.tzinfo is None:
-            latest = latest.replace(tzinfo=timezone.utc)
-    except ValueError:
-        return 1.0
+            return 0.0
+    except (ValueError, TypeError):
+        return 0.0
     age = now - latest
+    if age.total_seconds() < -300:
+        return 0.0  # future-dated mirrors must not silently produce full conviction
     if age <= timedelta(hours=MIRROR_FRESH_HOURS):
         return 1.0
     return 0.5 if age <= timedelta(days=MIRROR_STALE_DAYS) else 0.0
@@ -1280,9 +1306,19 @@ def build(fetch: Callable[[str], bytes] | None, now: datetime, with_news: bool =
                   if captured is not None else corporate_actions.load_actions(today=now.date()))
     # The protected host binds registry bytes to the same immutable capture catalog.
     pending_targets = corporate_actions.pending_targets(action_doc)
-    pending_acquirers = corporate_actions.pending_acquirers(action_doc)
+    action_notes = corporate_actions.public_notes(action_doc, asof=now.date())
     distributions = corporate_actions.completed_distributions(action_doc, asof=now.date())
+    entitlement_source = (captured.operand("entitlement_evidence")
+                          if captured is not None and "entitlement_evidence" in captured.manifest()
+                          else DISTRIBUTION_EVIDENCE if captured is None else None)
+    entitlement_evidence = distribution_adjusted_returns.load_evidence_document(entitlement_source)
+    import active_pool   # v3.5.9: the live universe is the dynamic pool; a captured (sealed) run keeps its own layers operand
     layers_doc = load_json(captured.operand("layers") if captured else LAYERS)
+    if not captured:
+        layers_doc = active_pool.apply_pool(LAYERS.parent.parent, layers_doc)
+    pool_rank = {} if captured else {m["symbol"].upper(): m["rank"] for m in (active_pool.load(LAYERS.parent.parent) or {"members": []})["members"]}
+    event_registry = load_json(captured.operand("reviewed_events") if captured is not None else
+                               ROOT / "config" / "public-reviewed-events-v1.json")
     layers = layers_doc["layers"]
     chain_weight_by = chain_weights(layers_doc)
     source_serenity = captured.operand("serenity") if captured else SERENITY
@@ -1290,12 +1326,53 @@ def build(fetch: Callable[[str], bytes] | None, now: datetime, with_news: bool =
     serenity = load_json(source_serenity) if source_serenity.exists() else {"signals": [], "source": None}
     leopold = load_json(source_leopold) if source_leopold.exists() else {"positions": [], "filing": None}
     serenity_by = {row["symbol"]: row for row in serenity["signals"]}
-    leopold_by = {row["ticker"]: row for row in leopold["positions"] if row.get("ticker")}
+    leopold_by = ({row["ticker"]: row for row in leopold["positions"] if row.get("ticker")}
+                  if leopold.get("refresh_status") != "PARTIAL" else {})
     ciks = cik_index(captured)
     members: dict[str, dict[str, Any]] = {}
     for layer in layers:
         for capturer in layer["capturers"]:
             members.setdefault(capturer["symbol"], {"layer": layer, "capturer": capturer})
+    # The new official event feed is collected before ranking, then either sealed
+    # in the protected capture or read as a versioned local public source. A
+    # free-form news headline never gains automatic score/admission authority.
+    reviewed_events = []
+    events_source = (captured.operand("event_feed")
+                     if captured is not None and "event_feed" in captured.manifest()
+                     else (ROOT / "data" / "cache" / "public_event_research_latest.json") if captured is None else None)
+    discovered_candidates = []
+    if events_source is not None and events_source.exists():
+        try:
+            public_doc = load_json(events_source)
+            if (public_doc.get("schema") != public_event_research.SCHEMA
+                    or public_doc.get("generated_for", "") > now.date().isoformat()
+                    or not isinstance(public_doc.get("events"), list)):
+                raise ValueError("PUBLIC_EVENT_FEED_INVALID")
+            reviewed_events = public_doc["events"]
+            discovered_candidates = public_event_research.open_discovery(
+                public_doc.get("discovered_candidates", []), cutoff=now.date())
+        except (OSError, ValueError, KeyError, AttributeError):
+            raise ValueError("PUBLIC_EVENT_FEED_INVALID") from None
+    # Reviewed new symbols may enter an *existing* scarce layer only after
+    # independent issuer/counterparty primary filings and SEC ticker admission.
+    # Their score is not guaranteed: the usual price-history, dilution,
+    # bearish, return and per-layer capacity gates still apply.
+    admitted_candidates = []
+    candidate_rows = load_json(captured.operand("open_candidates") if captured is not None else
+                               ROOT / "config" / "reviewed-open-candidates-v1.json")
+    admitted_candidates = public_event_research.admitted_candidate_rows(
+        candidate_rows, cutoff=now.date(), layer_ids={layer["id"] for layer in layers})
+    layer_by_id = {layer["id"]: layer for layer in layers}
+    for candidate in admitted_candidates:
+        symbol = candidate["symbol"]
+        if symbol in members or symbol not in ciks:
+            continue
+        members[symbol] = {"layer": layer_by_id[candidate["layer_id"]],
+                           "capturer": {
+                               "symbol": symbol, "role": candidate["role"],
+                               "role_zh": candidate["role_zh"],
+                               "source_url": candidate["source_url"],
+                               "source_date": candidate["source_date"]}}
     fx: dict[str, float | None] = {}
     companies: dict[str, dict[str, Any]] = {}
     if captured:
@@ -1323,8 +1400,14 @@ def build(fetch: Callable[[str], bytes] | None, now: datetime, with_news: bool =
             fund = {**fund, "cross_check": check}
         market = data.get("market")
         if market is not None and symbol in distributions:
-            market = suppress_unproven_distribution_returns(market, distributions[symbol])
-            data["market"] = market
+            if _b34_explicit_no_quote(market):
+                # No licensed price exists for this explicit SEC-only input;
+                # applying distribution-adjusted RETURNS would invent a return.
+                pass
+            else:
+                market = distribution_adjusted_returns.apply_qualified_market(
+                    market, distributions[symbol], entitlement_evidence.get(symbol))
+                data["market"] = market
         cap = market.get("market_cap") if market else None
         rate = (captured_usd_rate(market.get("currency") if market else None, captured, fx) if captured else
                 usd_rate(market.get("currency") if market else None, fx))
@@ -1337,10 +1420,14 @@ def build(fetch: Callable[[str], bytes] | None, now: datetime, with_news: bool =
                                                  captured=captured),
                              "fundamentals": fund, "market": market, "market_cap_usd": cap * rate if cap and rate else None,
                              "serenity": serenity_by.get(symbol), "leopold": leopold_by.get(symbol),
-                             **({"corporate_action": corporate_actions.distribution_note(distributions[symbol][-1])}
-                                if symbol in distributions else
-                                {"corporate_action": corporate_actions.acquirer_note(pending_acquirers[symbol])}
-                                if symbol in pending_acquirers else {})}
+                             "latest_event": public_event_research.latest_event(
+                                 reviewed_events, symbol=symbol, cutoff=now.date(),
+                                 reviewed_events=event_registry),
+                             **({"corporate_action": action_notes[symbol]} if symbol in action_notes else {})}
+    # Pure research-only rules for every candidate; never alter ranking scores or gates.
+    for company in companies.values():
+        company["screen_conditions"] = validated_rule_engine.evaluate(
+            company["fundamentals"], company["market"], cutoff=now.date(), symbol=company["symbol"])
     # Layer heat and the Leopold-led industry ranking.
     max_intensity = max((row["intensity"] for row in serenity["signals"]), default=1.0) or 1.0  # raw, not mirror-scaled
     mirror = serenity_mirror_factor(serenity.get("source"), now)
@@ -1373,48 +1460,123 @@ def build(fetch: Callable[[str], bytes] | None, now: datetime, with_news: bool =
     industry.sort(key=lambda row: -row["explosiveness"])
     for rank, row in enumerate(industry, start=1):
         row["rank"] = rank
+    # Rank-input provenance for *all* candidates, not only current Top20.
+    # Store only public-evidence hashes; private account/position data never enter this file.
+    def public_digest(value: Any) -> str:
+        raw = json.dumps(value, sort_keys=True, ensure_ascii=True, allow_nan=False, default=str,
+                         separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()
+    action_source = {**action_doc, "entries": [
+        {key: value for key, value in entry.items() if key != "flags"}
+        for entry in action_doc["entries"]]}
+    candidate_fingerprints = []
+    for name, value in sorted(companies.items()):
+        market = value.get("market")
+        market_source = ({key: item for key, item in market.items()
+                          if key not in {"history_request_start", "history_truncated"}}
+                         if isinstance(market, dict) else market)
+        position = value.get("leopold")
+        position_source = ({key: item for key, item in position.items() if key != "stale_quarter_factor"}
+                           if isinstance(position, dict) else position)
+        pending_source = pending_targets.get(name)
+        if pending_source is not None:
+            pending_source = {key: item for key, item in pending_source.items() if key != "flags"}
+        candidate_fingerprints.append({
+            "symbol": name,
+            "prices": public_digest(market_source),
+            "filings": public_digest(value.get("fundamentals")),
+            "serenity": serenity_source_sha256(value.get("serenity")),
+            "leopold": public_digest(position_source),
+            "events": public_digest({"reviewed": value.get("latest_event"),
+                                     "corporate": value.get("corporate_action"),
+                                     "pending_target": pending_source}),
+        })
+    # Invocation age/decay belongs to the observation clock, not to changed source evidence.
+    leopold_source = {key: value for key, value in leopold.items()
+                      if key not in {"generated_at", "stale_quarter", "freshness_status", "caveat",
+                                     "regime_review_overdue"}}
+    leopold_source["positions"] = [
+        {key: value for key, value in row.items() if key != "stale_quarter_factor"}
+        for row in leopold.get("positions", [])]
+    if isinstance(leopold_source.get("regime"), dict):
+        leopold_source["regime"] = {key: value for key, value in leopold_source["regime"].items()
+                                    if key != "review_overdue"}
     # Company scores and filters.
     scored, excluded = [], []
     for company in companies.values():
         pending = pending_targets.get(company["symbol"])
         if pending is not None:
             excluded.append({"symbol": company["symbol"], "reasons": ["DEAL_PENDING_TARGET"],
+                             "reason_zh": "併購待完成，暫不納入排行",
                              "acquirer": pending["acquirer_symbol"], "kind": pending["kind"],
                              "ratio": pending["exchange_ratio"], "expected_close": pending["expected_close"],
-                             "source_url": pending["source_url"]})
+                             "source_url": pending["source_url"],
+                             **({"corporate_action": company["corporate_action"]}
+                                if "corporate_action" in company else {})})
             continue
         market, fund, sig, pos = company["market"], company["fundamentals"], company["serenity"], company["leopold"]
         long_term, reasons = long_term_gate(market)
         if serenity_excluded(sig):
             reasons.append("SERENITY_BEARISH")
         if reasons:
-            excluded.append({"symbol": company["symbol"], "reasons": reasons})
+            excluded.append({"symbol": company["symbol"], "reasons": reasons,
+                             **({"corporate_action": company["corporate_action"]}
+                                if "corporate_action" in company else {})})
             continue
         capture, capture_detail = capture_score(fund)
-        archetype = "EXPLOSION" if company["market_cap_usd"] and company["market_cap_usd"] < EXPLOSION_CAP_USD else "COMPOUNDER"
-        weights = {"capture": 15, "lead": 30, "confirm": 20} if archetype == "EXPLOSION" else {"capture": 30, "lead": 20, "confirm": 15}
-        capture = capture * weights["capture"] / 30
-        lead = company_lead(sig, pos, max_intensity, mirror, archetype, filing, now)
-        confirm = weights["confirm"] * (0.55 * clip(market.get("ret_6m"), -0.2, 1.0) + 0.45 * clip(market.get("ret_1y"), 0.0, 2.0))
-        size = size_score(company["market_cap_usd"])
+        no_quote = _b34_explicit_no_quote(market)
+        if no_quote:
+            # Explicit NO_QUOTE product, SEC accession bound; never invent cap.
+            archetype = "SEC_NO_QUOTE_UNKNOWN_CAP"
+            weights = {"capture": 30, "lead": 20, "confirm": 15}
+            capture = capture * weights["capture"] / 30
+            lead = company_lead(sig, pos, max_intensity, mirror, archetype, filing, now)
+            confirm = None  # unavailable market confirmation, not zero return
+            size = None     # no verified market cap, not small/large-company proof
+        else:
+            archetype = "EXPLOSION" if company["market_cap_usd"] and company["market_cap_usd"] < EXPLOSION_CAP_USD else "COMPOUNDER"
+            weights = {"capture": 15, "lead": 30, "confirm": 20} if archetype == "EXPLOSION" else {"capture": 30, "lead": 20, "confirm": 15}
+            capture = capture * weights["capture"] / 30
+            lead = company_lead(sig, pos, max_intensity, mirror, archetype, filing, now)
+            confirm = weights["confirm"] * (0.55 * clip(market.get("ret_6m"), -0.2, 1.0) + 0.45 * clip(market.get("ret_1y"), 0.0, 2.0))
+            size = size_score(company["market_cap_usd"])
         penalty = 0.0
         shares_yoy = (fund or {}).get("shares_yoy")
         if shares_yoy is not None:
             penalty += 4 if shares_yoy > 0.15 else 2 if shares_yoy > 0.05 else 0
         if sig and sig.get("financing_concerns", 0) >= 3 and sig["financing_concerns"] >= 0.2 * sig.get("mentions", 1):
             penalty += 3
-        total = heat_by.get(company["layer"], 0) + capture + lead + confirm + size - penalty
+        if no_quote:
+            nonprice = heat_by.get(company["layer"], 0) + capture + lead - penalty
+            # Original weights sum to 100; 15 price confirmation + 10 cap-size
+            # are omitted, not silently zeroed. Normalization is 100/(100-15-10).
+            total = nonprice * 100.0 / (100.0 - weights["confirm"] - 10.0)
+        else:
+            total = heat_by.get(company["layer"], 0) + capture + lead + confirm + size - penalty
         company["long_term_return"] = long_term
         company["archetype"] = archetype
         company["direction_reason"] = direction_factor(pos)[1]
         company["score"] = round(max(0.0, total), 1)
-        company["score_parts"] = {"layer_heat": heat_by.get(company["layer"], 0), "capture": round(capture, 2), "capture_detail": capture_detail,
-                                  "lead": round(lead, 2), "confirmation": round(confirm, 2), "size": size, "penalty": penalty}
+        if no_quote:
+            company["score_parts"] = {
+                "layer_heat": heat_by.get(company["layer"], 0),
+                "capture": round(capture, 2), "capture_detail": capture_detail,
+                "lead": round(lead, 2), "confirmation": None,
+                "size": None, "penalty": penalty,
+                "no_quote_method": "B34_SEC_ONLY_EXPLICIT_NO_QUOTE_V1",
+                "renorm_denominator": 100.0 - weights["confirm"] - 10.0,
+            }
+        else:
+            company["score_parts"] = {"layer_heat": heat_by.get(company["layer"], 0), "capture": round(capture, 2), "capture_detail": capture_detail,
+                                      "lead": round(lead, 2), "confirmation": round(confirm, 2), "size": size, "penalty": penalty}
+
         scored.append(company)
-    scored.sort(key=lambda company: (-company["score"], company["symbol"]))
+    # With a dynamic pool the pool order is the rank (D4/D5: no layer filter, so no per-layer cap); without one the original score order and cap stand.
+    scored.sort(key=(lambda company: (pool_rank.get(company["symbol"].upper(), 10 ** 6), -company["score"], company["symbol"])) if pool_rank
+                else (lambda company: (-company["score"], company["symbol"])))
     top, per_layer, overflow = [], {}, []
     for company in scored:
-        if len(top) < TOP_N and per_layer.get(company["layer"], 0) < MAX_PER_LAYER:
+        if len(top) < TOP_N and (pool_rank or per_layer.get(company["layer"], 0) < MAX_PER_LAYER):
             top.append(company)
             per_layer[company["layer"]] = per_layer.get(company["layer"], 0) + 1
         else:
@@ -1426,53 +1588,24 @@ def build(fetch: Callable[[str], bytes] | None, now: datetime, with_news: bool =
             "layers_source": "config/bottleneck-layers-v3.json", "top": top, "industries": industry,
             "market_window": market_window_summary(scored),
             "watch": [{"symbol": c["symbol"], "score": c["score"], "layer": c["layer"]} for c in overflow[:10]],
+            "screener_shadow": [{"symbol": c["symbol"], "conditions": c["screen_conditions"]}
+                                for c in sorted(companies.values(), key=lambda item: item["symbol"])],
+            "candidate_fingerprints": candidate_fingerprints,
+            "discovered_candidates": discovered_candidates,  # research queue only, not admitted
+            "input_context": {
+                "prices": {row["symbol"]: row["prices"] for row in candidate_fingerprints},
+                "filings": {row["symbol"]: row["filings"] for row in candidate_fingerprints},
+                "serenity": serenity_source_sha256(serenity),
+                "leopold": public_digest(leopold_source),
+                "events": public_digest({"actions": action_source, "events": reviewed_events,
+                                         "reviewed_registry": event_registry, "candidates": candidate_rows}),
+                "context": {"layers": public_digest(layers_doc), "lineages": public_digest(lineages),
+                            "fx": public_digest(fx), "news": public_digest(
+                                {row["id"]: row["news"] for row in industry}),
+                            "serenity_source_provenance": (
+                                "ARCHIVE_ONLY_NOT_DIRECTLY_VERIFIED" if serenity.get("schema_version") == 4
+                                else "CAPTURED_OPERAND_UNVERIFIED")},
+            },
             "all_scores": [{"symbol": c["symbol"], "score": c["score"], "layer": c["layer"], "archetype": c["archetype"],
                             "parts": c["score_parts"]} for c in scored],
             "excluded": excluded}
-
-
-def main(argv: Iterable[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--if-older-than-hours", type=float, default=0.0)
-    parser.add_argument("--output", type=Path, default=OUTPUT)
-    parser.add_argument("--no-news", action="store_true")
-    args = parser.parse_args(list(argv) if argv is not None else None)
-    now = utc_now()
-    if args.if_older_than_hours > 0 and args.output.exists():
-        try:
-            previous = load_json(args.output)
-            age = (now - datetime.strptime(previous["generated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).total_seconds() / 3600
-            if age < args.if_older_than_hours:
-                print(json.dumps({"status": "SKIPPED_FRESH", "age_hours": round(age, 1)}))
-                return 0
-        except (OSError, ValueError, KeyError):
-            pass
-    try:
-        fetch = sec_fetch_factory()
-    except Exception:
-        fetch = None  # no SEC contact: cached companyfacts only, Yahoo fundamentals otherwise
-    try:
-        document = build(fetch, now, with_news=not args.no_news)
-    except Exception as error:  # keep the last good ranking
-        print(json.dumps({"status": "FAILED", "error": type(error).__name__, "detail": str(error)[:160]}))
-        return 1
-    if len(document["top"]) < 10:
-        print(json.dumps({"status": "FAILED", "error": "TOO_FEW_QUALIFIED", "qualified": len(document["top"])}))
-        return 1
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    temp = args.output.with_name(args.output.name + ".tmp")
-    try:
-        body = json.dumps(document, ensure_ascii=False, default=str, allow_nan=False)
-    except ValueError:  # a NaN from a provider would make the publisher drop v3 later; fail here with the reason
-        print(json.dumps({"status": "FAILED", "error": "NON_FINITE_VALUE"}))
-        return 1
-    temp.write_bytes(body.encode("utf-8"))
-    temp.replace(args.output)
-    print(json.dumps({"status": "OK", "top": [(c["rank"], c["symbol"], c["score"], c["layer"]) for c in document["top"]],
-                      "industries": [(i["rank"], i["id"], i["explosiveness"]) for i in document["industries"]],
-                      "excluded": len(document["excluded"])}, ensure_ascii=False))
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -1,0 +1,290 @@
+# RUNBOOK
+
+Install and operate Investor Intelligence on one Windows host. Every step has a command and a `Check:` line with the expected result. If a check does not match, stop and use section B6. Placeholders in angle brackets (`<ACCOUNT_ID>`, `<PUBLIC_CACHE_ID>`) are yours; never commit or paste them into logs.
+
+Conventions: Windows PowerShell 5.1 (`powershell.exe`, not `pwsh`) for every wrapper call; the wrapper is `tools\golive\v342.ps1` (modes `Quiesce`, `Install`, `Verify`, `Rollback`, `Uninstall`, `Contain`). The shell must not sit under `$Base` during Install or Rollback (the wrapper refuses with `V342W_CWD_INSIDE_INSTALL_ROOT`). Version history: [CHANGELOG](CHANGELOG.md). Live state: [STATUS](state/STATUS.md).
+
+```powershell
+$Base = Join-Path $env:LOCALAPPDATA 'InvestorIntelligence'   # install root
+$W    = '<clone>\tools\golive\v342.ps1'
+$Bk   = 'D:\golive-backup\<UTC stamp>'      # new folder, not under $Base
+$Snap = 'D:\golive-backup\<UTC stamp>-kv'   # new folder
+$Pkg  = '<release dir>\investor-intelligence-<version>.zip'
+$Cfg  = '<private dir outside $Base>\wrangler.rendered.toml'
+```
+
+## A. Install (zero to running)
+
+### A1 Host prerequisites
+
+```powershell
+git --version; python --version; node --version
+```
+Check: Python 3.12.x, Node 20 or newer, Git prints a version. Python and Node must be on the Machine or User PATH (the scheduled task merges only those; Verify checks both).
+
+```powershell
+powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE
+```
+Check: AC power setting index `0x00000000` (never sleep). If not: `powercfg /change standby-timeout-ac 0`. A sleeping host misses slots.
+
+```powershell
+Get-ExecutionPolicy -List
+```
+Check: no scope is `AllSigned` or `Restricted` for `CurrentUser`/`LocalMachine`. Each wrapper call below passes `-ExecutionPolicy Bypass` itself; nothing to change.
+
+```powershell
+[Environment]::GetEnvironmentVariable('SEC_CONTACT_EMAIL','User')
+```
+Check: prints an email-shaped value (SEC fair-access User-Agent contact). If empty: `[Environment]::SetEnvironmentVariable('SEC_CONTACT_EMAIL','<your contact email>','User')`. The scheduled task reads only the User and Machine environment (Verify checks User, then Machine), never your shell. This runbook uses `-LogonType Interactive`: the task runs only while you are logged on (a logoff misses slots). The wrapper default S4U needs an elevated shell and fails closed otherwise.
+
+```powershell
+Get-Content Env:CLOUDFLARE_API_BASE_URL -ErrorAction SilentlyContinue; [Environment]::GetEnvironmentVariable('V342_CLOCK_UTC','User')
+```
+Check: both print nothing (Verify refuses a base-URL or clock override).
+
+### A2 Code and package
+
+```powershell
+git clone <repo url> <clone>; Set-Location <clone>; git checkout <release branch or tag>
+python scripts/security_check.py; python scripts/documentation_structure_gate.py
+```
+Check: both exit 0 (the doc gate prints `DOCUMENTATION STRUCTURE PASSED`).
+
+```powershell
+python tools/golive/build_v342_package.py --repo <clone> --rev HEAD --vendor-zip <prior package zip> --vendor-zip-sha256 <prior sha> --out <release dir> --twice
+python scripts/release_package.py --output-dir <release dir> --version <version>
+Get-FileHash -Algorithm SHA256 <release dir>\investor-intelligence-<version>.zip
+```
+Check: `twice_identical` is `true` from `build_v342_package.py`, and the ZIP hash equals the line for that ZIP in `investor-intelligence-<version>.sha256` / `SHA256SUMS` (a ZIP cannot carry its own hash). Put that value in `$Sha`; the wrapper compares it again at Install.
+
+### A3 Cloudflare account, wrangler, KV
+
+Create (or pick) a Cloudflare account and note `<ACCOUNT_ID>` (dashboard, Workers & Pages). Install the pinned wrangler and log in:
+```powershell
+Set-Location <clone>\cloud; npm ci --ignore-scripts --no-audit --no-fund
+node node_modules\wrangler\bin\wrangler.js login
+node node_modules\wrangler\bin\wrangler.js whoami
+```
+Check: `whoami` lists your account (it may print account details; do not share the output). The task user needs this OAuth login; `tools\golive\kv_snapshot.py` uses `CLOUDFLARE_API_TOKEN` when set (a token with Workers KV Storage edit rights on that account), otherwise the wrangler OAuth token file.
+
+Create the three namespaces (public data, tenant-private, ephemeral security; they must be three different ids):
+```powershell
+foreach ($n in 'PUBLIC_CACHE','TENANT_PRIVATE_CACHE','EPHEMERAL_SECURITY_CACHE') { node node_modules\wrangler\bin\wrangler.js kv namespace create $n }
+node node_modules\wrangler\bin\wrangler.js kv namespace list
+```
+Check: three namespaces are listed; copy each id from the create output. Pass `--remote` to any `kv key get`/`put` you run by hand against production.
+
+Id wiring (the publisher is pinned to one public namespace id in code). Replace the existing id constant with `<PUBLIC_CACHE_ID>` in `scripts/sync_sealed_snapshot_kv.py` (`NS`), `tools/golive/kv_snapshot.py` (`DEFAULT_NS`), `tools/golive/v342.ps1` (`$NS_ID`), `scripts/fetch_live_public_snapshot.py`, `scripts/rollback_sealed_snapshot.py` and `scripts/deploy_production_gate.ps1`; commit that change on your release branch, then build the package (A2) from it.
+```powershell
+(Get-ChildItem scripts,tools -Recurse -File -Include *.py,*.ps1 | Select-String -SimpleMatch '<PUBLIC_CACHE_ID>' -List).Count
+```
+Check: `6`. The three ids must differ from each other.
+
+Worker rendering input. The renderer takes the worker name and the three KV ids from a private "live" config. On a first install write a minimal one outside the repo and `$Base`:
+```toml
+name = "<your worker name>"
+[vars]
+V213_LINE_ACCESS_MODE = "owner_only"
+V21_SCHEDULED_PUSH_ENABLED = "false"
+V21_OWNER_PAIRING_ENABLED = "true"
+[[kv_namespaces]]
+binding = "PUBLIC_CACHE"
+id = "<PUBLIC_CACHE_ID>"
+[[kv_namespaces]]
+binding = "TENANT_PRIVATE_CACHE"
+id = "<TENANT_PRIVATE_CACHE_ID>"
+[[kv_namespaces]]
+binding = "EPHEMERAL_SECURITY_CACHE"
+id = "<EPHEMERAL_SECURITY_CACHE_ID>"
+```
+```powershell
+$Live = '<private dir>\wrangler.live.toml'
+python <clone>\tools\golive\render_worker_config.py --template <clone>\cloud\wrangler.v342.production.template.toml --live $Live --out $Cfg
+python <clone>\tools\golive\worker_config_diff.py --a $Live --b $Cfg
+```
+Check: `RENDER_OK sha256=...` and exit 0; the diff prints key names only. The rendered config has 4 crons (`0 2`, `0 10`, `0 18`, `40 * * * *`). The free plan allows 5 cron triggers per account across all Workers: count the others first (dashboard, Workers & Pages, Triggers). To use three crons, delete the fourth cron from a copy of the template before rendering (the publisher accepts both lists).
+
+### A4 Quiesce (only when an older Investor Intelligence install exists)
+
+```powershell
+Get-ScheduledTask -TaskName 'InvestorIntelligence*' -ErrorAction SilentlyContinue | Select-Object TaskName,State
+```
+Check: empty on a clean host (skip A4). Otherwise, after the old hourly writer's run has ended:
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Quiesce -LogonType Interactive -InstallRoot $Base -BackupDir $Bk
+```
+Check: exit 0 and `quiesce\QUIESCE-COMPLETE.json` exists in `$Bk`. `V342W_QUIESCE_WRITER_RUNNING` means retry after the writer ends. The same `$Bk` is used by A5; Rollback restores the pre-quiesce task states from it.
+
+### A5 Dry run, Install, Worker deploy
+
+```powershell
+$Sha = '<sha256 from A2>'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Install -LogonType Interactive -InstallRoot $Base -BackupDir $Bk -PackageZip $Pkg -ExpectedSha256 $Sha -WorkerConfig $Cfg -DryRun
+```
+Check: no `V342W_*` error; it prints the four Worker commands and changes nothing (verifies the ZIP hash and entry names, the config binding check, no process under the runtime path).
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Install -LogonType Interactive -InstallRoot $Base -BackupDir $Bk -PackageZip $Pkg -ExpectedSha256 $Sha -WorkerConfig $Cfg
+```
+Check: ends without `INSTALL FAILED`, exit 0. It registers the hourly task `InvestorIntelligenceSealedFreshness` (one TimeTrigger, PT1H) and the collector task `InvestorIntelligenceOffslotCollect` (enabled unless `-KeepCollectorDisabled`), creates the PUT ledger and the enable file, and disables old writers. A failed Install rolls itself back and prints `ROLLBACK PASS`; nothing has been written to KV in that case.
+
+Capture the KV pre-image (GET only; needs the installed wrangler to refresh an expired OAuth token):
+```powershell
+$env:CLOUDFLARE_ACCOUNT_ID = '<ACCOUNT_ID>'
+python <clone>\tools\golive\kv_snapshot.py capture --dir $Snap --wrangler-cloud $Base\V213Runtime\cloud
+```
+Check: exit 0 and `$Snap` exists. On a first install the namespace has no pointer yet and `capture` fails with `KV_SNAPSHOT_POINTER_ABSENT`: that is expected, there is no pre-image to protect; skip it and skip step 7.2 of B3 later (the Worker rollback in B3 then has no older seal to protect either).
+
+Deploy the Worker from the installed copy, from inside `cloud\` (wrangler resolves `main` next to the config):
+```powershell
+Push-Location $Base\V213Runtime\cloud
+try {
+  node node_modules\wrangler\bin\wrangler.js deployments list -c wrangler.v342.production.toml     # note the prior version id (none on a first deploy)
+  node node_modules\wrangler\bin\wrangler.js deploy -c wrangler.v342.production.toml
+  node node_modules\wrangler\bin\wrangler.js deployments list -c wrangler.v342.production.toml
+} finally { Pop-Location }
+```
+Check: the newest deployment serves `100` percent. Worker gate: the new Worker must be deployed and read back at 100 percent at least 3 min before the next slot (UTC 01:00, 09:00 or 17:00). If it is not, run Contain (B3 7.1) at once so no new seal meets the old Worker (an old Worker rejects a newer seal, and Top20 is then unavailable). Install window: start Install after minute :10 of an hour and finish Install, capture and deploy well before the slot minus 3 min; never run it between :00 and :09 of a slot hour.
+
+### A6 LINE channel, secrets, webhook (after the Worker is deployed)
+
+1. In the LINE Developers console create a Messaging API channel. Turn auto-reply messages and greeting messages off in the LINE Official Account Manager (the Worker answers; a second auto-reply double-answers).
+2. Store the secrets in Cloudflare (hidden prompts; values never in files or logs). `TENANT_HASH_SECRET` is a long random string you generate once; `V21_OWNER_PAIRING_CODE_HASH` is the SHA-256 hex of a pairing code you choose (8 to 80 characters of `A-Za-z0-9_-`).
+```powershell
+Push-Location $Base\V213Runtime\cloud
+try {
+  foreach ($s in 'LINE_CHANNEL_SECRET','LINE_CHANNEL_ACCESS_TOKEN','TENANT_HASH_SECRET','V21_OWNER_PAIRING_CODE_HASH') {
+    node node_modules\wrangler\bin\wrangler.js secret put $s -c wrangler.v342.production.toml }
+  node node_modules\wrangler\bin\wrangler.js secret list -c wrangler.v342.production.toml
+} finally { Pop-Location }
+```
+Check: `secret list` shows the four names (names only).
+3. Set the channel webhook URL to `https://<worker name>.<workers subdomain>.workers.dev/webhook` and press Verify in the console.
+```powershell
+Invoke-RestMethod https://<worker name>.<workers subdomain>.workers.dev/health
+```
+Check: `ok` is `True`, `line_access_mode` is `owner_only`, `ai_required` is `False`, `product_version` is the release version.
+4. Pair the owner: from your LINE account send `pair <your code>` to the bot once. Check: the bot confirms the pairing (the code is single use; `取消配對` unpairs).
+5. Rich menu (optional): create it in the LINE Official Account Manager with three buttons that send the texts `TOP20`, `宏觀產業分析`, `期權` (the actions in `cloud/src/v213/v342-menu.ts`). Check: tapping each answers with a card.
+6. Friends: access stays `owner_only` until you set `V213_LINE_ACCESS_MODE` in the rendered config and redeploy. The scheduled push stays off (`V21_SCHEDULED_PUSH_ENABLED = "false"`).
+
+### A7 Verify and first slot
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Verify -LogonType Interactive -InstallRoot $Base -PackageZip $Pkg -ExpectedSha256 $Sha -WorkerConfig $Cfg
+```
+Check: `V342GOLIVE VERIFY PASS`. `V342GOLIVE VERIFY_FAILED <names>` lists failing checks (section B6).
+
+Read-only preflight of the live pointer (prints counts, never key names or values):
+```powershell
+python <clone>\tools\golive\kv_snapshot.py livecheck --wrangler-cloud $Base\V213Runtime\cloud
+```
+Check: one JSON line `{"all_readable": true, "pointer": "present", "run_id": "<UTC stamp>-<12 hex>", "run_keys": <1 or more>, "writes": 0}`, exit 0. Before the first slot there is no pointer and it fails with `KV_SNAPSHOT_POINTER_ABSENT`: run it again after the first slot.
+
+The task publishes at UTC 01:00, 09:00 and 17:00 (only start minute < 10; other hours are skipped). Wait for the next slot, then at slot +10 min:
+```powershell
+python <clone>\tools\golive\kv_snapshot.py pointer --wrangler-cloud $Base\V213Runtime\cloud
+python -B $Base\V213Runtime\scripts\v342_put_ledger.py status --runtime-root $Base\V213Runtime
+(Get-ScheduledTaskInfo -TaskName InvestorIntelligenceSealedFreshness).LastTaskResult
+```
+Check: pointer `run_id` is new (stamp at the slot), ledger `used` equals the PUT launches of the cycle (a clean cycle is about 16 to 21 launches across up to 3 company shards; never above the per-cycle budget in B1), `LastTaskResult` is `0`. Then send `Top20` from LINE. Check: a Top20 card answers.
+Do not open the PUT ledger or cadence files between :00 and :09 of a slot hour (the runner holds locks); read them from :10 on.
+
+### A8 Research receipt (r5, after the PIT store has filled, about 2 days)
+
+The collector fills the point-in-time store in the background. When it covers the research universe:
+```powershell
+python scripts/serenity_backtest_r5.py --root $Base\V213Runtime --pit-dir <research dir>\sec_pit --run-on <YYYY-MM-DD>
+```
+Check: one JSON line `"status": "OK"` with `rows`, `kept`, `dropped`, `unvalidated`; `NO_UNIVERSE_STATE` or `NO_PRICES` mean the collector has not finished (wait and rerun). Rules in `config/serenity-rules-r5-v1.json`; the receipt is `config/serenity-r5-receipt-v1.json`.
+
+## B. Operations
+
+### B1 Daily
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Verify -LogonType Interactive -InstallRoot $Base -WorkerConfig $Cfg
+python -B $Base\V213Runtime\scripts\v342_put_ledger.py status --runtime-root $Base\V213Runtime
+```
+Check: `VERIFY PASS`; ledger `day` is today UTC and `used` stays at or below the daily limit 549 (ledger file cap 600; market/other partition limit 630 under owner decision D2; the account's free KV write ceiling is 1000/day). Per-cycle PUT budget is 102 retry-inclusive tries (48 ranking + 4 options + 3 view models (up to 5 across up to 3 company shards <= 60 KB each) + 9 price shards, each x3); a clean cycle is about 16 to 21 launches. Cohort: `data/cache/active_pool.json` dynamically maintains Top20 + 10 buffer (30 cards, <= 65 universe max; `bottleneck-layers-v3.json` serves as label source and cold-start fallback). Data age: the Worker serves a seal up to 14 h old; slots are 8 h apart.
+
+A manual rerun of the runner inside the 6 h heartbeat exits 1 with 0 PUTs (`RETAINED_LAST_GOOD`); that is not a failure. A busy operation lock is a FAILED run: `LastTaskResult` 1, nothing written, slot unspent; rerun once with `Start-ScheduledTask -TaskName InvestorIntelligenceSealedFreshness` only while the clock minute is below 8.
+
+### B2 Release loop (new version)
+
+1. Build and check the package (A2) and render the config (A3); compare with `worker_config_diff.py`.
+2. Install from the new ZIP with a NEW `$Bk` (A5 dry run, then Install). Install replaces the runtime and keeps the PUT ledger.
+3. Capture a NEW `$Snap`, deploy the Worker alone (A5), read it back at 100 percent at least 3 min before the next slot (else Contain, B3 7.1), then run Verify. Install window as in A5.
+4. Read back the next slot (A7). Do this order every time: Worker first, then the seal; the previous Worker may reject a newer seal.
+5. Flag `V352_UX` (default OFF in every shipped config): set `V352_UX = "1"` under `[vars]` in the private rendered config, redeploy, read back, compare one Top20 and one company card. Revert by removing it and redeploying; no seal rewrite is needed.
+6. Push, merge, tag and release happen only on an explicit operator decision after the first good slot.
+
+### B3 Contain and rollback (order matters)
+
+Run these in this order, from `Set-Location <clone>` (not under `$Base`):
+```powershell
+# 7.1 Contain: removes the enable file and disables the slot task; zero PUTs afterwards
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Contain -InstallRoot $Base
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Verify -LogonType Interactive -InstallRoot $Base -WorkerConfig $Cfg -ExpectContained
+# 7.1b stop the slot task if Running, confirm no process under the runtime
+Stop-ScheduledTask -TaskName InvestorIntelligenceSealedFreshness
+(Get-ScheduledTask -TaskName InvestorIntelligenceSealedFreshness).State
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$Base\V213Runtime\*" } | Measure-Object | ForEach-Object Count
+# 7.2 KV back to the pre-image FIRST
+python <clone>\tools\golive\kv_snapshot.py restore --dir $Snap --wrangler-cloud $Base\V213Runtime\cloud
+python <clone>\tools\golive\kv_snapshot.py verify  --dir $Snap --wrangler-cloud $Base\V213Runtime\cloud
+Start-Sleep -Seconds 60
+python <clone>\tools\golive\kv_snapshot.py pointer --wrangler-cloud $Base\V213Runtime\cloud
+# 7.3 Worker back to the prior version AFTER 7.2 (wrangler asks twice: press Enter)
+Push-Location $Base\V213Runtime\cloud
+try {
+  node node_modules\wrangler\bin\wrangler.js rollback <prior version id> -y -m "rollback" -c wrangler.v342.production.toml
+  node node_modules\wrangler\bin\wrangler.js deployments list -c wrangler.v342.production.toml
+} finally { Pop-Location }
+# 7.4 runtime and tasks byte-exact from the backup
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Rollback -LogonType Interactive -InstallRoot $Base -BackupDir $Bk
+```
+Check per step: 7.1 `VERIFY PASS` contained; 7.1b state is not `Running` and the count is `0`; 7.2 `verify` reports no mismatch and the pointer names the pre-install seal; 7.3 the prior version serves `100` percent; 7.4 `ROLLBACK PASS`.
+
+Rules: never roll the Worker back alone and never run 7.3 before 7.2 passed. A seal that adds keys an older Worker does not know (for example the lazy key `v213:vm:company-deep:v1`, the `v213:options:v2:s1`/`:s2` shards, `v213:vm:*`, price shards) rejects the whole seal on that Worker, and every sealed answer then fails. Seals that only add fields inside existing blobs (contract tests: `cloud/test/v352-old-worker-contract.test.ts` and `cloud/test/v3*-payload-contract.test.ts`) are safe for a Worker-only rollback; when unsure use the full order. If the Worker deploy of A5 did not run, skip 7.3; if no `$Snap` was captured, skip 7.2. If Install already printed `ROLLBACK PASS`, run nothing else. After a Worker-only mistake the repair is a fast forward: deploy the newer Worker again, or restore the pointer (7.2).
+
+Before any retry after a rollback: the old writer's next run finished with `LastTaskResult` 0, no process runs under the runtime path, `$Base\V342State\publication-enabled.json` is absent, then use a NEW `$Bk` and a NEW `$Snap`. The wrapper downgrades the PUT ledger (cap 600 to 240) and lowers same-day cadence reservations (102 to 96 via `v342_rollback_state.py --target-scripts-dir` on v3.5.8+ -> v3.5.7 rollback) so an older runtime can read it; the ledger is otherwise never touched by Contain, Uninstall or a reinstall.
+
+### B4 Uninstall
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Uninstall -LogonType Interactive -InstallRoot $Base
+```
+Check: exit 0; `Get-ScheduledTask InvestorIntelligenceSealedFreshness` finds nothing. It removes only the task, the runtime, the install record and the `V342.*` copies; `UserData`, `V342State` (the ledger) and every other folder under `$Base` stay. To go back to an older version use Rollback (B3) and stop: never Rollback then Uninstall. Delete the Worker and KV namespaces in the Cloudflare dashboard only if you also want the cloud side gone.
+
+### B5 Off-slot collector
+
+`InvestorIntelligenceOffslotCollect` runs hourly, skips any run whose 45 min window touches a slot (slot minus 5 min to slot plus 55 min), takes the shared SEC fair-access lock and stops a run after 40 min. It writes only local caches under `<runtime>\data\cache` (revenue ledgers, prices, SEC PIT store, filings, news radar). Contain disables it; Rollback restores its prior state.
+```powershell
+Get-ScheduledTask -TaskName InvestorIntelligenceOffslotCollect | Get-ScheduledTaskInfo | Select-Object LastRunTime,LastTaskResult
+```
+Check: `LastTaskResult` 0 (or 267009 while running). A skipped window is normal. No harness or test process may be alive within 25 min of a slot.
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Base\V213Runtime\scripts\run_v345_offslot_collect.ps1 -OfflineCheck
+```
+Check: no `STALE` line (a `STALE sec_companyfacts` line means the SEC fill failed 3 runs in a row or stopped growing for 6 h). The L1 sandbox harness (`tests/golive/run_l1.py`) shares the SEC limit with the live collector, which fires at :20: start it only at minute 22 UTC (it refuses minutes outside 20 to 25 without `--force-time`).
+
+### B6 Troubleshooting
+
+| Code or sign | Meaning and action |
+|---|---|
+| `V342W_PACKAGE_SHA_MISMATCH` | Wrong ZIP; recompute the hash (A2). |
+| `V342W_BACKUP_DIR_EXISTS`, `_INSIDE_RUNTIME` | Choose a new `$Bk` outside `$Base`. |
+| `V342W_WORKER_CONFIG_INVALID` | The rendered config fails the binding check; re-render (A3). |
+| `V342W_CWD_INSIDE_INSTALL_ROOT` | Your shell is under `$Base`; `Set-Location <clone>` and rerun. |
+| `V342W_RUNTIME_IN_USE`, `_RUNTIME_PROCESS_ACTIVE` | A process holds the runtime; close it (or `Stop-ScheduledTask InvestorIntelligence-v213-FreeRelay`) and rerun the same command. Nothing was changed. |
+| `V342W_QUIESCE_WRITER_RUNNING`, `_DRIFT`, `_INCOMPLETE` | Retry after the writer ends; for DRIFT or INCOMPLETE run Rollback with the old `$Bk` first, then Quiesce into a new `$Bk`. |
+| `V342W_BACKUP_INCOMPLETE` | That `$Bk` holds no backup; nothing to restore from it. |
+| `V342W_UNINSTALL_NOT_V342`, `_REPARSE_REFUSED` | Uninstall refuses an install it did not make, or a junction inside what it would delete. |
+| `V342W_VERIFY_FAILED` | Read `VERIFY_FAILED <names>`: `sec_contact_*` fix A1; `node_on_*`/`python_on_*` fix PATH; `task_*` reinstall; `worker_config_*` copy the same rendered config. |
+| Pointer `run_id` not new at slot +15 min, task not running | First suspect a busy operation lock (`LastTaskResult` 1); then full rollback (B3). Task still running: wait until +30 min, then decide the same way. |
+| `V342_DEPLOYED_WORKER_BINDING_MISMATCH` | The deployed Worker config differs from the template shape (KV id not equal to the pinned id, crons not 3 or 4): re-render and redeploy. |
+| `kv_snapshot.py livecheck` not `all_readable` | A key of the named run is unreadable; do not start a cutover; use `verify`/`restore` (B3 7.2). |
+| Clock skew | `[math]::Round([math]::Abs(([DateTime]::UtcNow - [DateTimeOffset]::Parse((Invoke-WebRequest https://www.cloudflare.com/ -Method Head -UseBasicParsing).Headers['Date']).UtcDateTime).TotalSeconds),1)` must be 5 or less; run `w32tm /resync`. |
+
+Accepted host limits: a logged-on user is required (Interactive tasks); about 20 min of "no data" at a cutover; about 2 h after one missed slot; `<runtime>\PROGRESS.log` grows without bound (trim by hand).

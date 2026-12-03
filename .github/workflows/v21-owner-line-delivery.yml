@@ -1,22 +1,9 @@
 name: V2.1 Owner LINE Delivery Acceptance
 
+
+# Retired in v3.4.1: source history only; every job is unconditionally skipped.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - development/v2.1.0-serenity-top20-line
-    paths:
-      - "cloud/src/v21/**"
-      - "cloud/test/v21-owner-line.test.ts"
-      - "cloud/wrangler.v21.production.template.toml"
-      - "config/v21-owner-line-policy.json"
-      - "docs/V21_OWNER_LINE_DELIVERY.zh-TW.md"
-      - "scripts/build_v21_public_snapshot.py"
-      - "scripts/v21_owner_line_delivery_gate.py"
-      - "tests/test_v21_owner_line_delivery.py"
-      - "sync-v21-public-snapshot.ps1"
-      - "setup-v21-owner-line.ps1"
-      - ".github/workflows/v21-owner-line-delivery.yml"
 
 permissions:
   contents: read
@@ -27,10 +14,7 @@ concurrency:
 
 jobs:
   validate:
-    if: >-
-      github.repository == 'always7895/investor-intelligence' &&
-      github.actor == 'always7895' &&
-      github.ref == 'refs/heads/development/v2.1.0-serenity-top20-line'
+    if: ${{ false }}
     runs-on: [self-hosted, Windows, X64, investor-intelligence]
     timeout-minutes: 180
     env:

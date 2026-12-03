@@ -20,7 +20,7 @@ class DocumentationStructureTests(unittest.TestCase):
     def test_actual_repository_and_cli(self):
         findings, stats = gate.audit(ROOT)
         self.assertEqual(findings, [])
-        self.assertGreaterEqual(stats['markdown_files'], 80)
+        self.assertGreaterEqual(stats['markdown_files'], 15)
         result = subprocess.run([sys.executable, str(ROOT / 'scripts/documentation_structure_gate.py')],
                                 cwd=ROOT, text=True, capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -59,6 +59,43 @@ class DocumentationStructureTests(unittest.TestCase):
             self.assertTrue(any('missing local file' in item for item in findings))
             self.assertTrue(any('exceeds 5' in item for item in findings))
             self.assertTrue(any('new.md: not linked' in item for item in findings))
+
+    def _audit(self, root):
+        with patch.object(gate, 'BUDGETS', {}):
+            return gate.audit(root)[0]
+
+    def _doc_repo(self, directory, extra=None):
+        root = Path(directory)
+        subprocess.run(['git', 'init', '-q', str(root)], cwd=root, check=True)
+        docs = {name: '# ' + name + '\n' for name in gate.REQUIRED}
+        docs['README.md'] = '# R\n' + ' '.join(f'[{n}]({n})' for n in gate.REQUIRED if n != 'README.md') + '\n'
+        docs.update(extra or {})
+        for name, text in docs.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text, encoding='utf-8')
+        return root
+
+    def test_required_set_passes_and_each_gap_or_retired_file_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._doc_repo(directory)
+            self.assertEqual(self._audit(root), [])
+            (root / 'RUNBOOK.md').unlink()
+            self.assertTrue(any('RUNBOOK.md: required document missing' in f for f in self._audit(root)))
+        for retired in gate.RETIRED:
+            with self.subTest(retired=retired), tempfile.TemporaryDirectory() as directory:
+                root = self._doc_repo(directory, {retired: '# old\n'})
+                self.assertTrue(any(f'{retired}: retired document present' in f for f in self._audit(root)))
+
+    def test_legacy_terms_fail_in_user_docs_only(self):
+        for term in ('monopoly', '2Y CAGR', '目標價', '成長分', '機會分', '評分', '爆發力'):
+            with self.subTest(term=term), tempfile.TemporaryDirectory() as directory:
+                root = self._doc_repo(directory, {'RUNBOOK.md': f'# RUNBOOK\nthe {term} here\n'})
+                self.assertTrue(any('RUNBOOK.md: legacy term' in f for f in self._audit(root)), term)
+        with tempfile.TemporaryDirectory() as directory:
+            links = ' '.join(f'[{n}]({n})' for n in gate.REQUIRED if n != 'README.md')
+            root = self._doc_repo(directory, {'README.md': f'# R\n非目標價 {links}\n',
+                                              'CHANGELOG.md': '# C\n爆發力 monopoly 目標價 history\n'})
+            self.assertEqual(self._audit(root), [])
 
     def test_git_unavailable_never_falls_back_to_recursive_scan(self):
         with tempfile.TemporaryDirectory() as directory:

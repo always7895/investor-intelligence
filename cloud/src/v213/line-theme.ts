@@ -1,5 +1,6 @@
 import { assertLineMessages, LINE_CAROUSEL_FRAME_BYTES, plainBubbleArray, type LineOutboundMessage } from "../line-messages";
 import { formatDate } from "./line-formatters";
+import { TOKENS } from "./design-tokens";
 import { humanizeStatusText } from "./status-labels";
 
 /** Ink monochrome palette, matched to the bot's black-and-white line-art identity.
@@ -11,18 +12,20 @@ import { humanizeStatusText } from "./status-labels";
  * the lightest surface they are used on (gradient ends included); colour never
  * replaces the explicit +/- sign. Sizes are LINE keywords only (no px).
  */
-export const LINE_THEME = Object.freeze({ ink: "#111418", muted: "#4A5058", paper: "#FFFFFF",
-  border: "#E5E7EB", soft: "#F4F5F7", subtle: "#5F6670", frame: "#D5D9DF",
+export const LINE_THEME = Object.freeze({ ink: "#111418", muted: "#4A5058", paper: TOKENS.card,
+  border: "#E5E7EB", soft: "#F4F5F7", subtle: TOKENS.note, frame: "#D5D9DF",
   // Operator direction 2026-09-25: black gradient band, framed sections per level;
   // green accents read as off-brand next to the monochrome line-art (warm and plain rejected).
-  headerBackground: "#000000", headerGradientCenter: "#1E2228", headerGradientEnd: "#4A525E",
-  headerText: "#FFFFFF", headerMuted: "#E6E9ED", headerSubtle: "#C9CED6", headerAlert: "#FFB4AB",
+  headerBackground: TOKENS.headerDark, headerGradientCenter: "#1E2228", headerGradientEnd: "#4A525E",
+  headerText: "#FFFFFF", headerMuted: "#E6E9ED", headerSubtle: "#C9CED6", headerAlert: TOKENS.alertOnDark,
   strong: "#1D2127", strongEnd: "#3A414B", slateTint: "#ECEEF1", slateTitle: "#111418",
   quietTint: "#F7F8F9", quietTitle: "#4A5058",
   button: "#ECEEF1", onAccent: "#111418", onInk: "#FFFFFF",
   // Option cycle outside its DTE window: the original yellow pill (operator 2026-09-25: red read as an error).
   cycleCaution: "#FDE68A", cycleCautionText: "#78350F",
-  negative: "#B42318", paleNegative: "#FEF3F2", caution: "#9A3412", paleCaution: "#FFF7ED",
+  pill: TOKENS.pill, pillText: TOKENS.pillText,
+  up: TOKENS.up, down: TOKENS.down, flat: TOKENS.neutral,   // up/down value colours; `negative` below is the amber alert, not a price move
+  negative: TOKENS.alert, paleNegative: TOKENS.alertTint, caution: "#9A3412", paleCaution: "#FFF7ED",
   accent: "#344F70", accentTint: "#EEF3F8" });
 
 export const menuText = (text: string, size = "sm", color: string = LINE_THEME.ink) => ({ type: "text", text: humanizeStatusText(text), size, color, wrap: true });
@@ -59,11 +62,16 @@ export const headerStyle = Object.freeze({ backgroundColor: T.headerBackground, 
 /** Footer shared by product cards: white ground so the grey buttons read as buttons. */
 export const footerStyle = Object.freeze({ backgroundColor: T.paper, paddingAll: "md", spacing: "sm" });
 
-/** Value colour: accounting convention, negatives in red, everything else ink; the sign stays in the text. */
+/** A signed zero ("+0.0%", "-0.0%", "+0"): no move, so neutral grey and no arrow (紅漲綠跌 colours only a real change). */
+export const isZeroMove = (value: string) => /^[-−+]0(?:\.0+)?(?![\d.])/.test(value.trim());
+
+/** Value colour, Taiwan convention: a signed rise red, a signed fall green, an unsigned figure ink; the sign stays in the text. */
 export function signColor(value: string): string {
   const trimmed = value.trim();
-  if (/^[-−]\d/.test(trimmed)) return T.negative;
-  return /^[+\d]/.test(trimmed) ? T.ink : T.subtle;
+  if (isZeroMove(trimmed)) return T.flat;
+  if (/^[-−]\d/.test(trimmed)) return T.down;
+  if (/^\+\d/.test(trimmed)) return T.up;
+  return /^\d/.test(trimmed) ? T.ink : T.subtle;
 }
 
 export const uiText = (text: string, size = "sm", color: string = T.ink, extra: Record<string, unknown> = {}) =>
@@ -94,7 +102,7 @@ export const kpiTile = (label: string, value: string, color: string = signColor(
 
 /** Two-column cards use a cool slate tint; numeric contrast remains on the ink scale. */
 export const accentKpiTile = (label: string, value: string) => {
-  const color = /^≥[-−]\d/.test(value) ? T.negative : /^(?:≥[+\d]|(?:US)?[$€£]\d)/.test(value) ? T.ink : signColor(value);
+  const color = isZeroMove(value.replace(/^≥/, "")) ? T.flat : /^≥[-−]\d/.test(value) ? T.down : /^≥\+\d/.test(value) ? T.up : /^(?:≥\d|(?:US)?[$€£]\d)/.test(value) ? T.ink : signColor(value);
   const missing = ["未揭露", "需新訂單"].includes(value);
   return uiBox(missing ? [
     uiText(label, "xs", T.subtle),
@@ -145,6 +153,27 @@ export const panel = (contents: unknown[], tone: "soft" | "neutral" | "caution" 
 
 export const divider = () => ({ type: "separator", color: T.border, margin: "md" });
 
+/** Section title of a card body (v3.5.1 design system): a separator, then a bold heading and an optional grey note; spread it into the body. */
+export const sectionHead = (title: string, note?: string): unknown[] => [divider(), uiText(title, "xs", T.ink, { weight: "bold" }), ...(note ? [uiText(note, "xxs", T.subtle)] : [])];
+
+/** Pill badge: a small rounded grey chip for a marker or one labelled figure; `alert` uses the amber tokens (red stays "up"). */
+export const pill = (text: string, tone: "grey" | "alert" = "grey") => ({
+  type: "box", layout: "vertical", flex: 0, backgroundColor: tone === "alert" ? T.paleNegative : T.pill, cornerRadius: "xxl", paddingAll: "sm",
+  contents: [{ type: "text", text: humanizeStatusText(text), size: "xxs", color: tone === "alert" ? T.negative : T.pillText }],   // no spacing / wrap keys: 20 rows of pills must fit the carousel byte limit
+});
+
+/** Pills laid out in rows of at most `perRow` (a Flex row does not wrap); nothing when there are none. */
+export const pillRows = (texts: readonly string[], perRow = 4): unknown[] => Array.from({ length: Math.ceil(texts.length / perRow) }, (_, i) =>
+  uiBox(texts.slice(i * perRow, i * perRow + perRow).map(t => pill(t)), { layout: "horizontal", spacing: "xs" }));
+
+/** One wrapped line of "label value" pairs: grey label, bold value in the given colour (default sign colour); spans only, so the carousel stays small. */
+export const statLine = (parts: ReadonlyArray<{ label: string; value: string; color?: string }>, size = "xxs") => ({
+  type: "text", size, wrap: true, color: T.subtle, contents: parts.flatMap((p, i) => [   // labels inherit the grey of the text node, values override it
+    { type: "span", text: `${i === 0 ? "" : "｜"}${p.label} ` },
+    { type: "span", text: p.value, weight: "bold", color: p.color ?? signColor(p.value) },
+  ]),
+});
+
 /** Shared product header: eyebrow line and bold title on the dark identity band. */
 export const productHeader = (eyebrow: string, title: string, extra: unknown[] = []) => uiBox([
   uiText(eyebrow, "xs", T.headerMuted),
@@ -187,13 +216,13 @@ export const footnote = (text: string) => uiText(text, "xxs", T.subtle);
 /** Figures inside running text: signed changes, money and percentages (a hyphen inside a date is not a sign). */
 const FIGURE = /((?<![\w.$-])[+\-−]\d[\d,]*(?:\.\d+)?\s?(?:%|個百分點|pp)?(?![\d-])|US\$[\d,]+(?:\.\d+)?[BMK]?|(?<![\w.])\d[\d,]*(?:\.\d+)?%)/g;
 
-/** Wrapped text whose figures are bold (negatives red, by the accounting convention). With spans LINE ignores `text`,
+/** Wrapped text whose figures are bold (signed falls green, signed rises red). With spans LINE ignores `text`,
  * so it is omitted to keep carousels under the 50 KB cap; visible text is the spans joined. */
 export function richText(text: string, size = "xs", color: string = T.ink, extra: Record<string, unknown> = {}) {
   const parts = text.split(FIGURE).filter(part => part.length > 0);
   if (parts.length < 2 || parts.length > 60) return uiText(text, size, color, extra);
   const spans = parts.map(part => new RegExp(`^${FIGURE.source}$`).test(part)
-    ? { type: "span", text: part, weight: "bold", color: /^[-−]\d/.test(part) ? T.negative : T.ink }
+    ? { type: "span", text: part, weight: "bold", color: isZeroMove(part) ? T.flat : /^[-−]\d/.test(part) ? T.down : /^\+\d/.test(part) ? T.up : T.ink }
     : { type: "span", text: part, color });
   return { type: "text", size, color, wrap: true, contents: spans, ...extra };
 }

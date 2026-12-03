@@ -8,8 +8,46 @@ Only the **currently accepted and independently verified** release, if any, has 
 
 Use the repository's **private vulnerability reporting** workflow if it is enabled. Otherwise contact the repository maintainers using an existing approved private channel; there is **no verified public security mailbox in this repository**, so none is invented. Do **not** publish credentials, account identifiers, private portfolio/LINE details, exploitable secrets or full proof-of-concept payloads in a public GitHub issue.
 
-Provide the affected source revision, impact, minimal non-secret reproduction and mitigation recommendation. The maintainers review severity, scope and disclosure before remediation/release. Ordinary documentation or behavior questions belong in [SUPPORT](SUPPORT.md).
+Provide the affected source revision, impact, minimal non-secret reproduction and mitigation recommendation. The maintainers review severity, scope and disclosure before remediation/release.
 
 ## Non-negotiable boundaries
 
-LINE and Worker use public-only research data; IBKR is local read-only with no link to LINE, public KV or model context. There is no autonomous trading and no paid API fallback. Real credential changes, KV writes, production schedules, live LINE messages and deployments require **explicit current-session authorization**. Consult [security operations](docs/SECURITY.md) and [privacy policy](docs/PRIVACY_MULTI_TENANT_POLICY.md); this page is guidance, not an execution mandate.
+LINE and Worker use public-only research data; IBKR is local read-only with no link to LINE, public KV or model context. There is no autonomous trading and no paid API fallback. Real credential changes, KV writes, production schedules, live LINE messages and deployments require **explicit current-session authorization**. This page is guidance, not an execution mandate.
+
+## Normative boundary markers
+
+Checked by `scripts/documentation_boundary_gate.py`; removing one fails the gate.
+
+```text
+LINE_DATA_SCOPE=PUBLIC_ONLY
+LINE_IBKR_BRIDGE=FORBIDDEN
+LINE_PORTFOLIO_TOOLS=FORBIDDEN
+LINE_PRIVATE_SYNC=FORBIDDEN
+LINE_GROUP_ROOM=REJECTED
+LINE_OWNER_DATA=FORBIDDEN
+FREE_ONLY_MODE=FAIL_CLOSED
+LINE_OPTIONS_SCOPE=PUBLIC_QUOTE_OBSERVATION_ONLY
+LINE_POSITION_ELIGIBILITY=FORBIDDEN
+LOCAL_POSITION_ANALYSIS=LOCAL_ONLY
+IBKR_RUNTIME_SCOPE=LOCAL_READ_ONLY_ONLY
+IBKR_TO_LINE=FORBIDDEN
+IBKR_TO_WORKER=FORBIDDEN
+IBKR_TO_PUBLIC_KV=FORBIDDEN
+IBKR_TO_LINE_MODEL_CONTEXT=FORBIDDEN
+IBKR_WRITE_PATHS=FORBIDDEN
+CLOUD_INFERENCE=DISABLED
+PAID_FALLBACK=FORBIDDEN
+LINE_PUSH=DISABLED
+GITHUB_HOSTED_RUNNERS=FORBIDDEN
+```
+
+Secrets live only in protected machine environment variables or Cloudflare Worker Secrets, never in source, JSON/TOML, logs, issues, screenshots or release archives. Tenant ids are HMAC-derived; the public, tenant-private and ephemeral-security state use three independent KV bindings. Group and room events are rejected, first-person financial disclosures are rejected before any tool or memory use, and the Worker never reads a portfolio.
+
+## Public-options-only LINE architecture
+
+Only `disabled` and `allowlist` are supported admission modes. Events from a non-allowlisted source are silently ignored before any reply, tenant/event KV write or rate-limit write. Independent public snapshot artifacts feed the Worker. Legacy files such as `scores_latest.json` are not read. The freshness timestamp comes from `public_snapshot_metadata.json`. Public KV synchronization is validation-only by default. Each manifest entry contains the artifact byte count, source path and SHA-256. Public option chains are deterministic-tool-only. First-person financial disclosures are rejected before model use or memory storage. Local-model egress is exact-host allowlisted. The unauthenticated `/health` endpoint exposes only static safety posture.
+
+## Manual option calculator
+
+The ephemeral calculator accepts a closed `key=value` schema; the quote is not written to public KV and not sent to the local model. Every answer is marked USER_SUPPLIED_NOT_VERIFIED, and it does not fetch or verify a quote.
+

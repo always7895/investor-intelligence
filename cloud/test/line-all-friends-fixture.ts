@@ -3,7 +3,7 @@
 import { createHmac } from "node:crypto";
 import { vi } from "vitest";
 import approvedProfile from "../../config/v213-model-profile-v1.json";
-import productionWorker from "../src/v213/production-worker";
+import productionWorker from "../src/v213/v342-production-worker";
 import { V213FriendQaGate } from "../src/v213/friend-qa-gate";
 import { deriveTenantId } from "../src/security";
 import { storeOwnerPairing } from "../src/v21/owner-storage";
@@ -136,7 +136,7 @@ export async function lineFixture(options: FixtureOptions = {}) {
       return model.handler();
     }
     if (url.origin === "https://api.line.me" && url.pathname === "/v2/bot/message/reply") {
-      replies.push({ token: String(body.replyToken), text: (body.messages as Array<{ text: string }>).map((m) => m.text).join("\n") });
+      replies.push({ token: String(body.replyToken), text: (body.messages as Array<{ text?: string }>).map((m) => m.text ?? JSON.stringify(m)).join("\n") });
       return new Response("{}");
     }
     throw new Error("UNEXPECTED_SYNTHETIC_FRIEND_TRANSPORT");

@@ -226,11 +226,45 @@ def _audit_pull_request_guard(relative: Path, text: str) -> list[str]:
     ]
 
 
+
+def _audit_runner_retirement(relative: Path, text: str) -> list[str]:
+    """Source-retired workflows cannot enqueue a runner, even when dispatched.
+
+    Intentionally admit a small literal YAML shape, not arbitrary expressions,
+    aliases, reusable jobs or conditions guessed to be false. The historical
+    locked steps remain auditable, but only local receipts can attest a run.
+    """
+    findings: list[str] = []
+    if text.count("\non:\n") != 1 or text.count("\njobs:\n") != 1:
+        return [f"{relative}: retired workflow needs literal unique on/jobs mappings"]
+    header = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+    events = re.findall(r"^  ([A-Za-z_][A-Za-z0-9_-]*):", header, re.MULTILINE)
+    if events != ["workflow_dispatch"]:
+        findings.append(f"{relative}: retired workflow must be manual-only; automatic events are forbidden")
+    jobs = text.split("\njobs:\n", 1)[1]
+    if re.search(r"^[^ #\t\r\n]", jobs, re.MULTILINE):
+        findings.append(f"{relative}: retired workflow has an unsupported top-level mapping after jobs")
+    starts = list(re.finditer(r"^  ([A-Za-z_][A-Za-z0-9_-]*):\s*$", jobs, re.MULTILINE))
+    if not starts or len({match[1] for match in starts}) != len(starts):
+        findings.append(f"{relative}: retired workflow needs unique explicit jobs")
+    for index, match in enumerate(starts):
+        block = jobs[match.end():starts[index + 1].start() if index + 1 < len(starts) else len(jobs)]
+        conditions = re.findall(r"^    if:\s*([^\r\n]+)$", block, re.MULTILINE)
+        if conditions != ["${{ false }}"]:
+            findings.append(f"{relative}: each retired job needs unconditional job-level if: ${{{{ false }}}}")
+        runners = re.findall(r"^    runs-on:\s*([^\r\n]+)$", block, re.MULTILINE)
+        if (len(runners) != 1 or not re.fullmatch(r"\[self-hosted, Windows, X64, investor-intelligence(?:-reviewed)?\]", runners[0])
+                or re.search(r"^    uses:", block, re.MULTILINE)):
+            findings.append(f"{relative}: retired runner labels must stay literal; hosted/reusable/dynamic fallback is forbidden")
+    return findings
+
+
 def audit_workflows(root: Path = ROOT) -> list[str]:
     findings: list[str] = []
     for path in workflow_files(root):
         relative = path.relative_to(root)
         text = path.read_text(encoding="utf-8")
+        findings.extend(_audit_runner_retirement(relative, text))
         findings.extend(_audit_yaml_scalar_hazards(relative, text))
         findings.extend(_audit_run_expressions(relative, text))
         findings.extend(_audit_action_refs(relative, text))
@@ -250,7 +284,7 @@ def main() -> int:
         return 1
     print(
         "WORKFLOW SUPPLY-CHAIN GATE PASSED: valid run scalars, env-routed untrusted expressions, immutable checkout v6, "
-        "stable branch/PR concurrency, trusted self-hosted runners, read-only credentials, "
+        "manual-only retired jobs, local source-bound receipts, read-only credentials, "
         "isolated binary-only official-index hash locks with pip check, and lifecycle-script-free npm ci"
     )
     return 0

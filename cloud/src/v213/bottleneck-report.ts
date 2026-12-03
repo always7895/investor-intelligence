@@ -315,12 +315,11 @@ export function formatV213BottleneckReport(
   if (report.status === "INSUFFICIENT_EVIDENCE" || report.records.length === 0) {
     return INSUFFICIENT_EVIDENCE_MESSAGE;
   }
-  const headers = ["排名", "股票", "瓶頸角色", "爆發評分", "行業別", "現在訂單", "未來預估"];
+  const headers = ["排名", "股票", "瓶頸角色", "行業別", "現在訂單", "未來預估"];
   const rows = report.records.map(r => [
     `#${r.rank}`,
     r.ticker,
     r.bottleneck_role,
-    `${r.system_bottleneck_explosion_score.toFixed(1)}分`,
     r.industry,
     r.current_orders,
     r.future_orders_estimate,

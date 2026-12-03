@@ -21,7 +21,20 @@
         "https://www.cnbc.com/2026/07/30/leopold-aschenbrenners-hedge-fund-is-facing-steep-ai-losses.html"
       ],
       "originator_urls_not_read_reason": "HTTP 403 to an unauthenticated fetch; the claim rests on the re-reports and the 13D/A filings, not on this URL",
-      "primary_confirmation": null,
+      "primary_confirmation": {
+        "form": "13F-HR",
+        "accession": "0000935836-26-000610",
+        "period": "2026-09-30",
+        "filed": "2026-11-16",
+        "long_book_usd_prior": 20169035068,
+        "long_book_usd_latest": 532680878,
+        "basis": "Situational Awareness LP's own 13F-HR for 2026-09-30: the long book fell 97.4 % (9 positions, 23 rows) against the 2026-06-30 book of 24 positions. This is the primary document the press reports lacked."
+      },
+      "review": {
+        "status": "RESOLVED_BY_13F",
+        "resolved_on": "2026-11-28",
+        "note": "Overdue review (review_by 2026-11-20) closed by the 13F for 2026-09-30, filed 2026-11-16 (on time: the 45-day deadline fell on a Saturday). The event is superseded by that period; the regime factor no longer applies to any position."
+      },
       "consistent_primary": [
         {
           "form": "SCHEDULE 13D/A",

@@ -1,9 +1,5 @@
 # Public options provider rights review
 
-<!-- DOCS-R1 scope -->
-> **Scope:** Technical reference; verify executable behavior against code and current source-bound evidence. Current acceptance and unresolved issues: [STATUS](../state/STATUS.md). The document itself does not authorize Production changes.
-<!-- /DOCS-R1 scope -->
-
 _Last reviewed: 2026-08-25_
 
 Dating note (D1 closure): `Last reviewed` dates only the four reviewed provider decisions below. The sections L-RIGHTS, G1A and G1B were first committed in `52c7733` (2026-10-06) as source-only checkpoints and keep their original `tests NOT_RUN` wording as history. Measured at the D1 base (`9255297f`): L-RIGHTS is executed by `tests/test_public_options_provider_gate.py` (PASS in the complete Python gate of the accepted G7 snapshot, `R/g7-a43bef58/all/all-r1/summary.json`) and Worker tests such as `cloud/test/v213-options-caller-b2.test.ts`; G1B has the BATCH06 caller tests, accepted scoped O1/O9 (see [OPTIONS_SOURCE_REVIEW](OPTIONS_SOURCE_REVIEW.md)), which are not a rights decision; G1A is executed by `tests/test_options_coverage_body.py` (real builder on the canonical catalog, a synthetic admitted provider only inside the test) and `cloud/test/v213-options-coverage.test.ts` (real loader, renderer and rich-menu command on a sealed MemoryKv); `tests/test_publish_sealed_snapshot_keyset.py` still stubs the builder. Execution evidence is recorded in `state/STATUS.md` after the end-of-push gate; there is no Python-to-Worker byte-parity fixture. No whole-diff acceptance of these sections is claimed. Public option admission remains NONE and the catalog is unchanged (`state/STATUS.md`).
@@ -17,6 +13,10 @@ The reviewed Eurex, JPX/OSE, HKEX and ASX market-data candidates require a licen
 TAIFEX government dataset 11320 is free with attribution only for daily end-of-day observations; it is not a current or executable quote, and the candidate remains disabled for publication and LINE. The dated [TAIFEX single-stock option listing snapshot](../config/taifex-stock-option-underlyings-v1.json) supports Taiwan gap descriptions as of 2026-11-02, not an assertion about later listings. Yahoo, Nasdaq US and Nasdaq Nordic remain under their unchanged operator-accepted decisions; this review grants no licence.
 
 For the coverage-page transition, deploy the new Worker first, then synchronize the installed catalog and publish the next sealed snapshot. The new Worker accepts only the exact displayed projection of its current bundled catalog or the pinned `4065fbe` predecessor; observed quote admission remains governed by the current catalog. An old Worker with the new catalog is unsupported, so reversing this order can make the page unavailable. This ordering is a deployment requirement, not authorization to deploy.
+
+## 2026-11-26 v3.4.3: option sources restored for option cards only
+
+Operator decision `R/OPERATOR-DECISION-CARDS-V343-KEEP-V342-20261126.txt`: the three sources already admitted above (Yahoo Finance option chains, Nasdaq Nordic, Nasdaq US fallback) and the Alpha Vantage quote fallback of the builder run again in the 01/09/17Z publication run of v3.4.2/v3.4.3, only for the sealed option cards. Their catalog rows are unchanged (`operator_accepted_unlicensed`, no licence, no rights review claim); `v213:quotes:v1` stays unsealed and Top20 stays SEC-only with price NO_QUOTE. The Worker shows option cards up to 8 h 30 min after the observation.
 
 ## Mandatory admission conditions
 
@@ -209,3 +209,21 @@ Tests: `tests/test_v19_nasdaq_us_options_operator_accepted.py` (gate, pins, forg
 Amended 2026-10-13: the paragraph below describes the state before the operator decision of the previous section. Since that decision the catalog selects exactly one provider, the pinned operator-accepted `yahoo_finance_option_chain` (delayed Yahoo US option chains, shown on the operator's decision without a redistribution licence); amended 2026-10-17: and a second pinned operator-accepted provider, `nasdaq_nordic_option_chain` (delayed Nasdaq Nordic Stockholm option chains, same terms, section above); amended 2026-10-19: and a third, `nasdaq_public_option_chain` (delayed Nasdaq US option chains as the labelled Yahoo fallback, same terms, section above); every other statement below, including the four rejections and the pending candidates, still holds.
 
 No production public option BID/ASK provider is selected. The shared LINE Bot therefore remains fail-closed for live option quotes. The releasable zero-cost mode supports public contract education and a deterministic manual calculator only when the user supplies ticker, option type, expiration/DTE, strike, BID, ASK and spot; those values are labelled unverified and are never treated as fetched market data. Independently attested public snapshots may be enabled only after a future provider passes rights, redistribution and adapter review. The bot never falls back to IBKR, a brokerage account, private holdings or a paid service.
+
+## 2026-11-26 v3.4.5 (T02): Non-options public data sources (D1, D2, D3, D6)
+
+Operator decision `R/OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126.txt` (2026-11-26) and the T02 platform-capacity rights pins (`config/public-data-provider-rights-v1.json`, enforced fail-closed by `scripts/public_data_provider_gate.py` in the exact pinned style of `scripts/public_options_provider_gate.py`) govern the non-options public data sources below. As with options, `operator_accepted_unlicensed` is an operator decision, **not a rights review and never a vendor licence**; any forged status, altered decision, or unpinned scope voids the entire catalog.
+
+| Provider ID | Source | Rights Status | Automated Access | Adapter Status | Runtime / LINE | Decision / Basis | Review Valid Through |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `yahoo_finance_daily_quotes` | Yahoo Finance daily adjusted close & equity quotes | `operator_accepted_unlicensed` | `null` (no licence) | `candidate_implemented` | enabled (D1, all friends) | `OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126` (D1); unofficial/delayed disclosure required, never a `$` target price | `2027-11-26` |
+| `yahoo_finance_earnings_trend` | Yahoo Finance `earningsTrend` analyst consensus (`MIN_ANALYSTS=3`) | `operator_accepted_unlicensed` | `null` (no licence) | `candidate_implemented` | enabled (D2, all friends) | `OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126` (D2); estimate ladder L2 only, never labelled as observed revenue | `2027-11-26` |
+| `twse_openapi_public` | TWSE OpenAPI (`t187ap03_L`, `t187ap05_L`, `t187ap04_L`) | `reviewed_public_access` | `true` | `adapter_reviewed` | enabled (D6) | Taiwan OGDLv1 (`https://data.gov.tw/license`), attribution required | `2027-11-26` |
+| `tpex_openapi_public` | TPEx OpenAPI (`mopsfin_t187ap03_O`, `t187ap05_O`, `t187ap04_O`) | `reviewed_public_access` | `true` | `adapter_reviewed` | enabled (D6) | Taiwan OGDLv1 (`https://data.gov.tw/license`), attribution required | `2027-11-26` |
+| `fss_dart_public_filings` | Korea FSS DART statutory filings / Open DART & public RSS | `reviewed_public_access` | `true` | `candidate_implemented` | disabled until T04b | Statutory Korean corporate filings (D3); public RSS metadata only until T04b reviewed adapter | `2027-11-26` |
+| `fsa_edinet_public_filings` | Japan FSA EDINET v2 statutory filings | `reviewed_public_access` | `true` | `not_implemented` | disabled until T04b | Statutory Japanese corporate filings (D3); disabled until T04b adapter is implemented and reviewed | `2027-11-26` |
+| `wikidata_zh_labels` | Wikidata SPARQL & zh.wikipedia zh-tw displaytitle | `reviewed_public_access` | `true` | `adapter_reviewed` | enabled (D6) | Wikidata CC0 1.0 / Wikipedia CC BY-SA 4.0 with attribution; weekly off-slot refresh (`scripts/build_zh_names.py`) | `2027-11-26` |
+| `bls_public_data_ppi` | U.S. BLS Public Data API v2 (PPI timeseries) | `reviewed_public_access` | `true` | `adapter_reviewed` | enabled (D6) | U.S. Government public domain (17 U.S.C. 105); off-slot macro rotation (`scripts/industry_rotation.py`) | `2027-11-26` |
+
+How to revert any operator-accepted or reviewed source: set `runtime_enabled` and `line_display_eligible` to `false` atomically in `config/public-data-provider-rights-v1.json`; `scripts/public_data_provider_gate.py` immediately stops admitting claims for that provider.
+

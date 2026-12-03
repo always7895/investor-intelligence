@@ -90,7 +90,8 @@ class CatalogDerivedSectionsTests(unittest.TestCase):
 
     def test_declared_sections_equal_an_independent_derivation_from_the_canonical_catalog(self):
         document = self.document
-        self.assertEqual(document["schema"], "v213-options-coverage-v1")
+        self.assertEqual(document["schema"], "v213-options-coverage-v2")
+        self.assertEqual(document["catalog_version"], "sha256:" + hashlib.sha256(CATALOG_PATH.read_bytes()).hexdigest())
         self.assertEqual(document["purpose"], "SOURCE_COVERAGE_METADATA_ONLY")
         self.assertEqual(document["generated_at"], "2026-09-30T17:00:00Z")
         self.assertEqual(document["data_completeness"], "NOT_REAUDITED")
@@ -200,6 +201,13 @@ class ObservedRowsTests(unittest.TestCase):
         with mock.patch.object(option_rights, "load_public_option_policy", return_value=synthetic_policy()):
             observed = build(body_of(document))["observed"]
         self.assertEqual([(row["venue"], row["cycle_count"], row["ticker_key_count"]) for row in observed], [("SYNTHVENUE", 2, 2)])
+
+    def test_a_legacy_recommendation_without_its_common_model_is_not_counted(self):
+        document = admitted_options_document()
+        document["options"]["SYNTHUS00"]["weekly"].pop("delta_model")
+        with mock.patch.object(option_rights, "load_public_option_policy", return_value=synthetic_policy()):
+            observed = build(body_of(document))["observed"]
+        self.assertEqual([(row["cycle_count"], row["ticker_key_count"]) for row in observed], [(3, 2)])
 
     def test_an_unprovable_options_body_gives_an_empty_list_and_a_null_link(self):
         stale = admitted_options_document()

@@ -1,20 +1,8 @@
 name: V2.1 Final Distribution Acceptance
 
+
+# Retired in v3.4.1: source history only; every job is unconditionally skipped.
 on:
-  push:
-    branches:
-      - development/v2.1.0-serenity-top20-line
-    paths:
-      - "bootstrap.ps1"
-      - "install-final.ps1"
-      - "install.ps1"
-      - "run-local.ps1"
-      - "register-task.ps1"
-      - "launcher/InvestorIntelligenceLauncher.cs"
-      - "config/release-package-policy.json"
-      - "tests/test_final_distribution_scripts.py"
-      - "docs/V2_1_0_FINAL.zh-TW.md"
-      - ".github/workflows/v21-final-distribution.yml"
   workflow_dispatch:
 
 permissions:
@@ -26,10 +14,7 @@ concurrency:
 
 jobs:
   validate:
-    if: >-
-      github.repository == 'always7895/investor-intelligence' &&
-      github.actor == 'always7895' &&
-      github.ref == 'refs/heads/development/v2.1.0-serenity-top20-line'
+    if: ${{ false }}
     runs-on: [self-hosted, Windows, X64, investor-intelligence]
     timeout-minutes: 300
     env:

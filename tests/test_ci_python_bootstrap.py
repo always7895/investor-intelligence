@@ -5,7 +5,7 @@ import unittest
 import os
 import shutil
 import subprocess
-import tempfile
+from tests.runtime_test_directory import RuntimeTemporaryDirectory
 import zipfile
 from pathlib import Path
 
@@ -29,7 +29,7 @@ class CiPythonBootstrapPolicyTests(unittest.TestCase):
     def test_destinations_fail_closed_before_download_and_preserve_foreign_files(self):
         for executable in native_shells(self):
             shell = executable
-            with self.subTest(shell=shell), tempfile.TemporaryDirectory(prefix="ii-bootstrap-safety-") as temporary:
+            with self.subTest(shell=shell), RuntimeTemporaryDirectory(prefix="ii-bootstrap-safety-") as temporary:
                 root = Path(temporary)
                 foreign = root / "foreign"
                 foreign.mkdir()
@@ -81,7 +81,7 @@ Write-Output 'SAFE_DESTINATION_PASS'
     @unittest.skipUnless(os.name == "nt", "Windows PowerShell runtime contract")
     def test_unique_ci_caller_paths_allow_repeat_success_without_deleting_prior_runtime(self):
         shells = native_shells(self)
-        with tempfile.TemporaryDirectory(prefix="ii-bootstrap-repeat-") as temporary:
+        with RuntimeTemporaryDirectory(prefix="ii-bootstrap-repeat-") as temporary:
             root = Path(temporary)
             # Offline process stub: identity and download hashes are mocked explicitly;
             # this tests publication/retry filesystem behavior, not Python qualification.

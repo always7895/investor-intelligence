@@ -1,0 +1,496 @@
+{
+  "schema_version": 1,
+  "ruleset_version": "r5-frozen-v1",
+  "frozen_on": "2026-11-29",
+  "parent": {
+    "file": "config/serenity-rules-r4-v1.json",
+    "sha256": "f736b977e7cf0dff2a5aca041cf7c57c9e7744743a2764e3b6b88804b42b20d8",
+    "note": "rule definitions and thresholds are r4's, byte for byte in meaning; r5 changes the evidence, not the rules"
+  },
+  "authorship": "PROJECT_AUTHORED_INFERENCE: a frozen operationalisation of public Serenity-style bottleneck logic, not an official Serenity formula",
+  "inputs_policy": "SEC filings (compact PIT store, first-filed values) and admitted daily prices only. No Serenity post, no 13F position of any named person is an input to a rule.",
+  "rules": [
+    {
+      "id": "R01_REV_GROWTH_20",
+      "text_zh": "營收年增至少20%",
+      "family": "fundamentals",
+      "feature": "revenue_yoy",
+      "op": ">=",
+      "threshold": 0.2,
+      "status": "COMPUTABLE_SEC",
+      "input": "revenue_yoy",
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 21,
+          "note": "R3 hypothesis constants copied verbatim"
+        },
+        {
+          "kind": "PRIMARY_DATA",
+          "source": "SEC EDGAR XBRL companyfacts API (https://data.sec.gov/api/xbrl/companyfacts/): us-gaap/ifrs-full tags, each fact carries its filing date"
+        },
+        {
+          "kind": "METHOD",
+          "file": "skills/serenity-public-research/references/SERENITY_LOGIC.md",
+          "section": "5. Equity capture overrides the operating thesis"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "id": "R02_REV_ACCEL_10PP",
+      "text_zh": "營收年增加速至少10個百分點",
+      "family": "fundamentals",
+      "feature": "revenue_acceleration",
+      "op": ">=",
+      "threshold": 0.1,
+      "status": "COMPUTABLE_SEC",
+      "input": "revenue_acceleration",
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 22,
+          "note": "R3 hypothesis constants copied verbatim"
+        },
+        {
+          "kind": "PRIMARY_DATA",
+          "source": "SEC EDGAR XBRL companyfacts API (https://data.sec.gov/api/xbrl/companyfacts/): us-gaap/ifrs-full tags, each fact carries its filing date"
+        },
+        {
+          "kind": "METHOD",
+          "file": "skills/serenity-public-research/references/SERENITY_LOGIC.md",
+          "section": "5. Equity capture overrides the operating thesis"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "id": "R03_GM_EXPAND_2PP",
+      "text_zh": "毛利率年增至少2個百分點",
+      "family": "fundamentals",
+      "feature": "gross_margin_change",
+      "op": ">=",
+      "threshold": 0.02,
+      "status": "COMPUTABLE_SEC",
+      "input": "gross_margin_change",
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 23,
+          "note": "R3 hypothesis constants copied verbatim"
+        },
+        {
+          "kind": "PRIMARY_DATA",
+          "source": "SEC EDGAR XBRL companyfacts API (https://data.sec.gov/api/xbrl/companyfacts/): us-gaap/ifrs-full tags, each fact carries its filing date"
+        },
+        {
+          "kind": "METHOD",
+          "file": "skills/serenity-public-research/references/SERENITY_LOGIC.md",
+          "section": "5. Equity capture overrides the operating thesis"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "id": "R04_RPO_GROWTH_20",
+      "text_zh": "剩餘履約義務年增至少20%",
+      "family": "fundamentals",
+      "feature": "rpo_yoy",
+      "op": ">=",
+      "threshold": 0.2,
+      "status": "COMPUTABLE_SEC",
+      "input": "rpo_yoy",
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 24,
+          "note": "R3 hypothesis constants copied verbatim"
+        },
+        {
+          "kind": "PRIMARY_DATA",
+          "source": "SEC EDGAR XBRL companyfacts API (https://data.sec.gov/api/xbrl/companyfacts/): us-gaap/ifrs-full tags, each fact carries its filing date"
+        },
+        {
+          "kind": "METHOD",
+          "file": "skills/serenity-public-research/references/SERENITY_LOGIC.md",
+          "section": "5. Equity capture overrides the operating thesis"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "id": "R05_DILUTION_BELOW_5",
+      "text_zh": "同季可比股數年增不超過5%",
+      "family": "fundamentals",
+      "feature": "shares_yoy",
+      "op": "<=",
+      "threshold": 0.05,
+      "status": "COMPUTABLE_SEC",
+      "input": "shares_yoy",
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 25,
+          "note": "R3 hypothesis constants copied verbatim"
+        },
+        {
+          "kind": "PRIMARY_DATA",
+          "source": "SEC EDGAR XBRL companyfacts API (https://data.sec.gov/api/xbrl/companyfacts/): us-gaap/ifrs-full tags, each fact carries its filing date"
+        },
+        {
+          "kind": "PROJECT_THRESHOLD",
+          "file": "config/thesis-phase-policy-v1.json",
+          "key": "thresholds.dilution_overhang_pct",
+          "value": 5.0
+        }
+      ],
+      "note": ""
+    },
+    {
+      "id": "R06_REL_MOMENTUM_6M",
+      "text_zh": "近6個月報酬高於QQQ",
+      "family": "market",
+      "feature": "relative_qqq_6m",
+      "op": ">",
+      "threshold": 0.0,
+      "status": "COMPUTABLE_PRICE",
+      "input": "rel_qqq_6m",
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 26,
+          "note": "R3 hypothesis constants copied verbatim"
+        }
+      ],
+      "note": "price rule of r4 (R3 hypothesis constant), validated in r5 on the PIT price history of the whole universe (scripts/universe_prices.py bars)"
+    },
+    {
+      "id": "R07_PRICE_2Y_POSITIVE",
+      "text_zh": "近2年調整後價格報酬為正",
+      "family": "market",
+      "feature": "cagr_2y",
+      "op": ">",
+      "threshold": 0.0,
+      "status": "COMPUTABLE_PRICE",
+      "input": "cagr_2y",
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 27,
+          "note": "R3 hypothesis constants copied verbatim"
+        }
+      ],
+      "note": "price rule of r4 (R3 hypothesis constant), validated in r5 on the PIT price history of the whole universe (scripts/universe_prices.py bars)"
+    },
+    {
+      "id": "R08_REL_MOMENTUM_SOXX_6M",
+      "text_zh": "近6個月報酬高於SOXX",
+      "family": "market",
+      "feature": "relative_soxx_6m",
+      "op": ">",
+      "threshold": 0.0,
+      "status": "COMPUTABLE_PRICE_SEMI",
+      "input": "rel_soxx_6m",
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 28,
+          "note": "R3 hypothesis constants copied verbatim"
+        }
+      ],
+      "note": "applies to semiconductor names only (SIC 3674); every other name is NEUTRAL (not PASS, not FAIL, not a new rule). price rule of r4 (R3 hypothesis constant), validated in r5 on the PIT price history of the whole universe (scripts/universe_prices.py bars)"
+    },
+    {
+      "id": "R09_MAX_DRAWDOWN_12M",
+      "text_zh": "近1年最大回撤不超過35%",
+      "family": "market",
+      "feature": "max_drawdown_12m",
+      "op": ">=",
+      "threshold": -0.35,
+      "status": "COMPUTABLE_PRICE",
+      "input": "max_drawdown_12m",
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 29,
+          "note": "R3 hypothesis constants copied verbatim"
+        }
+      ],
+      "note": "price rule of r4 (R3 hypothesis constant), validated in r5 on the PIT price history of the whole universe (scripts/universe_prices.py bars)"
+    },
+    {
+      "id": "R10_ATM_MATERIAL_DILUTION",
+      "text_zh": "已查證有效ATM及重大稀釋條款",
+      "family": "documents",
+      "feature": "active_atm",
+      "op": ">",
+      "threshold": 0.0,
+      "status": "COMPUTABLE_SEC",
+      "input": "offerings_12m",
+      "expect": "lower",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 30,
+          "note": "R3 hypothesis constants copied verbatim"
+        },
+        {
+          "kind": "PRIMARY_DATA",
+          "source": "SEC EDGAR form index: 424B5 / S-3 filings (full-index master.idx); live runs read the prospectus text with scripts/serenity_data_t09a.py"
+        },
+        {
+          "kind": "PROJECT_THRESHOLD",
+          "file": "config/thesis-phase-policy-v1.json",
+          "key": "thresholds.atm_overhang_pct_of_market_cap",
+          "value": 5.0
+        }
+      ],
+      "note": "PASS means an offering filing exists in the last 12 months (a risk marker, so the expected outcome is LOWER); the backtest uses the filing-count proxy, the live card the parsed ATM text; needs the 424B5/S-3 filing dates (events file of the run), else UNKNOWN for every row and the rule is UNVALIDATED"
+    },
+    {
+      "id": "R11",
+      "text_zh": "未定義",
+      "family": "undefined",
+      "feature": null,
+      "op": null,
+      "threshold": null,
+      "status": "UNDEFINED",
+      "input": null,
+      "expect": null,
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 19,
+          "note": "R11/R12 have no definition in RULES-R3; not invented here"
+        }
+      ],
+      "note": "kept as a named placeholder"
+    },
+    {
+      "id": "R12",
+      "text_zh": "未定義",
+      "family": "undefined",
+      "feature": null,
+      "op": null,
+      "threshold": null,
+      "status": "UNDEFINED",
+      "input": null,
+      "expect": null,
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 19,
+          "note": "R11/R12 have no definition in RULES-R3; not invented here"
+        }
+      ],
+      "note": "kept as a named placeholder"
+    },
+    {
+      "id": "R13_INDEPENDENT_13F_POSITION_CHANGE",
+      "text_zh": "已查證獨立機構13F持股變化",
+      "family": "documents",
+      "feature": "independent_13f",
+      "op": ">",
+      "threshold": 0.0,
+      "status": "NEEDS_PANEL_HISTORY",
+      "input": null,
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 31,
+          "note": "R3 hypothesis constants copied verbatim"
+        },
+        {
+          "kind": "PRIMARY_DATA",
+          "source": "SEC Form 13F instructions (17 CFR 240.13f-1): quarter-end holdings filed within 45 days; panel in config/leopold-13f-panel-v1.json"
+        }
+      ],
+      "note": "phase 2 (plan A1): needs >= 8 quarters of 13F panel history; until then 13F is a tie-break in the score only, never a validated rule"
+    }
+  ],
+  "extra_lines": {
+    "CAPTURE_SCORE_TOP_QUINTILE": {
+      "expect": "higher",
+      "quantile": 0.8,
+      "note": "capture score >= the 80th percentile of the as-of quarter, taken over the WHOLE PIT universe of that quarter (r4: a seeded sample of 1,100 names) and > 0"
+    },
+    "H6_NO_THESIS_KILLER": {
+      "expect": "higher",
+      "note": "no NT 10-K / NT 10-Q late-filing notice in the 12 months before the as-of day (definition unchanged from r4); PASS = no killer; needs the events file of the run, else UNKNOWN and UNVALIDATED"
+    }
+  },
+  "semiconductor_sic": [
+    "3674"
+  ],
+  "benchmarks": {
+    "R06": "QQQ",
+    "R08": "SOXX",
+    "note": "the benchmark bars are read from the same bars directory; a missing benchmark makes the rule UNKNOWN for every row (UNVALIDATED), never a guess"
+  },
+  "protocol": {
+    "asof": "filing date + 1 business day (scripts/universe_pit.usable_day) of every 10-K/10-Q/20-F/40-F in the PIT filing index, one row per (CIK, quarter); a row is kept only if the latest filing visible that day is that filing",
+    "quarter_bucket": "calendar quarter end of the as-of day",
+    "windows": {
+      "REV4Q": {
+        "fit": [
+          "2023-12-31",
+          "2024-03-31"
+        ],
+        "test": [
+          "2024-09-30",
+          "2025-12-31"
+        ]
+      },
+      "EXC6M": {
+        "fit": [
+          "2023-12-31",
+          "2024-03-31"
+        ],
+        "test": [
+          "2024-09-30",
+          "2026-06-30"
+        ]
+      },
+      "EXC12M": {
+        "fit": [
+          "2023-12-31",
+          "2024-03-31"
+        ],
+        "test": [
+          "2024-09-30",
+          "2025-12-31"
+        ]
+      }
+    },
+    "backtest_member_floor_bucket": "2023-12-31",
+    "windows_research": {
+      "REV4Q": {
+        "fit": [
+          "2022-03-31",
+          "2024-03-31"
+        ],
+        "test": [
+          "2024-09-30",
+          "2025-12-31"
+        ]
+      },
+      "EXC6M": {
+        "fit": [
+          "2022-03-31",
+          "2024-03-31"
+        ],
+        "test": [
+          "2024-09-30",
+          "2026-06-30"
+        ]
+      },
+      "EXC12M": {
+        "fit": [
+          "2022-03-31",
+          "2024-03-31"
+        ],
+        "test": [
+          "2024-09-30",
+          "2025-12-31"
+        ]
+      }
+    },
+    "windows_research_note": "used when the research bars AND the research survivor list (universe_prices.py --research-years) exist: the fit starts at the first bucket the compact facts (6 years) give features for; embargo and test are unchanged",
+    "survivor_lag_days": 120,
+    "survivor_lag_note": "a periodic filer is in the full-index from its oldest quarter on, but a name alive at an as-of day last filed up to one filing cadence before it (quarterly = 120 days); annual 20-F / 40-F filers can be missed up to a year earlier (shortcut). A window that starts before quarter_end(index coverage start + 120 days) is UNVALIDATED (WINDOW_BEFORE_SURVIVOR_COVERAGE)",
+    "windows_note": "walk-forward: fit, then one quarter bucket of embargo (2024-06-30, in no window), then test; a fit-period outcome still runs into the embargo and the first test buckets (a 6M horizon one bucket, 12M and REV4Q up to four), which is why nothing is fitted and the embargo is only a gap, not a purge. Every window starts at the bucket in which the 3-year backtest-member floor (universe_pit.WINDOW_DAYS) and the 3-year price history begin (backtest_member_floor_bucket): earlier buckets lack the failed names of those years (survivor-only), so no statistic is published for them, REV4Q included. A rule whose input needs more history than a window has (R07: 2 years of prices; R06/R09 lose the first fit buckets) is UNVALIDATED, stated. These collector-run windows also start before the failed names of the 12-quarter full-index are complete (survivor_lag_days), so they are UNVALIDATED too: the research run (windows_research) is what can validate. The primary price outcome needs 8 test buckets, which the 3-year history allows only to rules with a fundamental input.",
+    "outcomes": {
+      "REV4Q": "(a row is in the sample when its forward report is on file; due = fiscal quarter end + 365 days + the form's deadline (10-Q 45, 10-K 90, 20-F / 40-F 120 days); due and still unfiled is counted; a failure inside the horizon is left out and counted, never -100 %) forward four-quarter revenue growth (TTM ending four quarters on, 344-384 days after the quarter end, over the TTM at the quarter end), first-filed values; rows of every PIT member",
+      "EXC6M": "6-month total price return (adjusted close, as-of close to as-of + 182 days) minus the equal-weight mean of the same quarter bucket over the ELIGIBLE rows; eligible = last close >= 1 USD and 60-day median dollar volume >= 0.5M USD at the as-of day",
+      "EXC12M": "same over 365 days"
+    },
+    "primary_price_outcome": "EXC6M",
+    "confirm_price_outcome": "EXC12M",
+    "treatments": {
+      "PRIMARY": "failure / delisting (BANKRUPTCY, DELISTED) inside the horizon = -100 %; merger (and DEREGISTERED, SPAC_SHELL) excluded",
+      "SENSITIVITY": "every terminal name excluded (optimistic bound)"
+    },
+    "winsor": [
+      -1.0,
+      3.0
+    ],
+    "min_pass_names_per_group": 30,
+    "failure_coverage_floor": 0.8,
+    "eligibility_proxy": {
+      "min_public_float_usd": 75000000,
+      "max_float_age_days": 456,
+      "note": "ONE eligibility definition for every row at its as-of day: price-eligible (last close >= 1 USD and 60-day median dollar volume >= 0.5M USD) when a price exists, the last liquid bar of an ended series for a failure whose line stopped before the as-of day, else the PROXY when NO price exists: (1) exchange-listing evidence from files already in hand: a current member (a non-OTC exchange line in the SEC ticker file), or a Form 25 / 25-NSE / 15-12B in its own filing history, or an 8-K item 3.01 (companyfacts has no exchange tag); (2) dei:EntityPublicFloat >= 75 million USD (constant) on the latest annual cover (10-K / 20-F / 40-F) filed by the as-of day, whose period end is at most 456 days (15 months) before it; (3) the as-of day is before the member's earliest 8-K item 3.01 or 1.03 day (stored as x301d / x103d), after which a priced name would fail the floors too. Survivors and failures without a price use the same rule; a proxy-eligible survivor has no price return and enters no price outcome, a failure gets -100 % (covered), a merger stays excluded. A KEPT must also hold, with its signs and FDR q, on the sample WITHOUT the proxy-admitted rows (rules.*.without_proxy shows both q). The receipt counts the rows admitted by each path for survivors and failures apart (eligibility_admission). RESIDUAL LIMITS: the evidence differs in kind (a Form 25 or 3.01 exists only for names that failed, survivors are certified by today's ticker file), so only failures can be admitted on a filing that appeared later; a current member classed FAIL whose bars start after the as-of day is admitted on today's ticker file; the float is measured at a fiscal Q2 end and can be about 15 months old; a going-concern warning has no 8-K item and is not seen; the real share of failures the proxy admits is not measured offline: read eligibility_admission and terminal_coverage before any price verdict."
+    },
+    "revenue_filing_deadlines": {
+      "10-Q": 45,
+      "10-K": 90,
+      "10-K405": 90,
+      "10-KT": 90,
+      "20-F": 120,
+      "40-F": 120
+    },
+    "failure_gate": {
+      "universe_names": 500,
+      "min_span_days": 730,
+      "min_failure_rows": 10
+    },
+    "min_pass_names_per_period": 30,
+    "min_test_quarters": {
+      "REV4Q": 6,
+      "EXC6M": 8,
+      "EXC12M": 6
+    },
+    "overlap_lags": {
+      "REV4Q": 4,
+      "EXC6M": 2,
+      "EXC12M": 4
+    },
+    "inference": "quarterly spread = mean winsorised outcome of the PASS group minus that of the FAIL group (r4: median, which hides a -100 % tail below half of a group); standard error of the mean of those quarterly spreads = the larger of the Newey-West (Bartlett) error with lag = the later quarter buckets a horizon overlaps (6M: 2, 12M and REV4Q: 4) and the iid error; one-sided Student-t p-value (df = quarters - 1) in the expected direction; a series with no variation is not testable (UNVALIDATED), never p = 0; a quarter needs >= 30 names in both groups",
+    "fdr": {
+      "method": "Benjamini-Hochberg",
+      "q": 0.1,
+      "family": "every (rule, outcome) test period p-value with enough data, over rules x outcomes"
+    },
+    "keep_rule": "KEPT = enough data, fit spread and test spread both have the expected sign on the primary price outcome under BOTH treatments, test FDR q <= 0.10 on the primary price outcome (PRIMARY treatment), the same sign on REV4Q (test), and no contradicting sign on the confirm price outcome when it has enough data. Not enough data = UNVALIDATED (reason stated). otherwise DROPPED = risk flag (shown, never scored). Survivor guard: the denominator is every terminal candidate of a completed horizon (failure rows, unclassified endings = price series, listing or filing stream ended with no known SEC reason, and ended names that cannot be dated); when the universe has more than failure_gate.universe_names names over at least min_span_days, fewer than min_failure_rows failure rows is not a pass but UNVALIDATED (NO_FAILURE_ROWS); when the terminal lookups of the universe job are incomplete every verdict is UNVALIDATED (TERMINAL_LOOKUPS_INCOMPLETE); when fewer than failure_coverage_floor (80 %) of the candidates could get -100 % (the rest had no price or liquidity at the as-of day; a series that ended before it counts through its last liquid bar), every verdict is UNVALIDATED with TERMINAL_PRICE_COVERAGE; the receipt reports the coverage per outcome and treatment.",
+    "weights": "equal; none fitted"
+  },
+  "changes_vs_r4": [
+    "outcome: r4 = forward four-quarter revenue growth only; r5 adds 6M and 12M excess total price return vs the equal-weight eligible universe and requires the price outcome to agree",
+    "universe: r4 = seeded sample (600 alive + 500 dead) from the full-index; r5 = every PIT member (current SEC list with an exchange line plus exchange-listed backtest-only members), no sampling",
+    "data: r4 = full companyfacts files and the master index; r5 = compact PIT store (first-filed values) so cache eviction cannot change the sample",
+    "terminal: r4 counted every terminal form as -100 % in the primary treatment; r5 separates failure/delisting (-100 %) from merger (excluded) and uses the SEC form logic of universe_prices.terminal_reason",
+    "inference: r4 = bootstrap CI over quarterly spreads (overlapping windows ignored); r5 = Newey-West errors and Benjamini-Hochberg FDR across rules x outcomes",
+    "R06-R09: r4 UNVALIDATED (no prices); r5 validates them on the admitted daily prices (3-year history, so a short test window: UNVALIDATED where the data is not enough, stated)",
+    "capture score and H6: recalibrated on the whole universe (cut = 80th percentile of every quarter over all PIT members, frozen per quarter in the receipt); definitions unchanged",
+    "R13 (13F): phase 2, UNVALIDATED until >= 8 quarters of panel history exist"
+  ],
+  "score": {
+    "shape": "equal-weight count of KEPT rule hits (rules with expect 'higher' and verdict PASS), gated by H6 (a killer excludes the name) and by CAPTURE top quintile where an AI value-chain layer exists; a name without a layer is scored on the fundamental rules only and labelled",
+    "tie_break": "13F panel value, then ticker",
+    "top_n": 20,
+    "recall_top_n": 200
+  }
+}

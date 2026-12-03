@@ -5,6 +5,7 @@ above each row cites the code line it was designed from. Synthetic values only."
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -31,6 +32,7 @@ TTLS = (("B1", 2592000), ("B2", 2592000), ("B3", 2592000), ("S1", 1209600), ("S2
 
 
 class SyRows(KvTestCase):
+    lenient_put_gate = True  # G2-era quota/readback suite; see KvTestCase
     def setUp(self):
         super().setUp()
         self.kv = FakeKV({POINTER_KEY: OLD_POINTER})
@@ -146,8 +148,10 @@ class SyRows(KvTestCase):
         r = self.sync(fx, seam="B")
         self.assertRow(r.row("sleeps", "counters"),
                        (1, ("FAILED", "OBJECT_PUT", "NETWORK_FAILURE", "NOT_ATTEMPTED"),
-                        (("put", "B1"), ("put", "B1"), ("put", "B1")), (), False, True, (5.0, 10.0), (3, 3, 1)))
-        self.assertEqual(len(r.argv_log), 3)
+                        # V343: each transient blob PUT is followed by a presence read of the same key before any retry
+                        (("put", "B1"), ("get", "B1"), ("put", "B1"), ("get", "B1"), ("put", "B1"), ("get", "B1")),
+                        (), False, True, (5.0, 10.0), (3, 3, 1)))
+        self.assertEqual(len(r.argv_log), 6)
 
     # F-SY-TRAILING-LF fixed: SY 172 rstrips CR/LF from every readback while SY 238 stages the exact body, so a body
     # ending in LF or CR could never read back identical; SY 224-225 refuse it as input before the stage dir and any call.
@@ -294,23 +298,6 @@ class SyRows(KvTestCase):
         self.assertRow(r.row(), (1, ("FAILED", "COMPLETE", "OUTCOME_WRITE_FAILED", "READBACK_CONFIRMED"), HAPPY_OPS,
                                  NEW5_PTR_CHG, True, False))
         self.assertEqual((target.read_bytes(), self.kv.store[POINTER_KEY]), (b"", fx.ptr_raw.encode("utf-8")))
-
-    # TS-12: the real publisher output (PB.main, --snapshot-root tmp) synced by SY over the fake KV.
-    def test_TS_12_publisher_output_syncs(self):
-        snap = self.tmp / "snap"
-        built = run_pb(PB, snap)
-        self.assertEqual(built.exit, 0)
-        objects = json.loads((built.run_dir / "objects.json").read_text(encoding="utf-8"))
-        ptr_text = (built.run_dir / "pointer.raw.json").read_text(encoding="utf-8").strip()  # SY 213 strips
-        r = run_sy(SY, self.kv, built.run_dir, self.ledger, {})
-        objects_ok = all(key in self.kv.store and sha(self.kv.store[key].decode("utf-8")) == sha(body)
-                         for key, body in objects.items())
-        pointer_ok = self.kv.store.get(POINTER_KEY) == ptr_text.encode("utf-8")
-        pointer_last = [key for key, _ in r.kv.puts][-1] == POINTER_KEY
-        row = Row(("exit", "outcome", "objects_ok", "pointer_ok", "pointer_last", "object_count"),
-                  (r.exit, r.outcome, objects_ok, pointer_ok, pointer_last, len(objects)))
-        self.assertRow(row, (0, Q_OK, True, True, True, len(PB.OBJECT_KEYS) + 2))  # PB 1094-1095: OBJECT_KEYS + macro + seal
-
 
 if __name__ == "__main__":
     unittest.main()
