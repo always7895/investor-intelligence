@@ -4,19 +4,15 @@ import json, sys, tempfile, unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
-
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT / "scripts")); sys.path.insert(0, str(ROOT / "tests"))
-import estimate_ladders as el, v345_collect as offslot  # noqa: E402
+import estimate_ladders as el, test_v346_price_growth as pg, v345_collect as offslot  # noqa: E402
 from test_v346_estimate_ladders import one, run  # noqa: E402
-import test_v346_price_growth as pg  # noqa: E402
-
 NOW = datetime(2026, 11, 28, 3, 20, tzinfo=timezone.utc)
 
 class CohortFirst(unittest.TestCase):
     def _setup(self, tmp, symbols):
-        root = Path(tmp) / "runtime"; (root / "config").mkdir(parents=True)
-        (root / "config" / "bottleneck-layers-v3.json").write_text(json.dumps({"layers": [{"id": "x", "capturers": [{"symbol": s} for s in symbols]}]}), encoding="utf-8")
-        tickers = json.dumps({str(i): {"cik_str": 1000 + i, "ticker": f"T{i}", "title": f"N{i}"} for i in range(10)}).encode(); seen: list[int] = []
+        root = Path(tmp) / "runtime"; (root / "config").mkdir(parents=True); (root / "config" / "bottleneck-layers-v3.json").write_text(json.dumps({"layers": [{"id": "x", "capturers": [{"symbol": s} for s in symbols]}]}), encoding="utf-8")
+        tickers, seen = json.dumps({str(i): {"cik_str": 1000 + i, "ticker": f"T{i}", "title": f"N{i}"} for i in range(10)}).encode(), []
         fetch = lambda url: tickers if url == offslot.SEC_TICKERS_URL else (lambda cik: (seen.append(cik - 1000), json.dumps({"cik": cik, "facts": {"us-gaap": {}}}).encode())[1])(int(url.rsplit("CIK", 1)[1][:10]))
         return root, seen, fetch, offslot.SecRateLimiter(max_rps=8.0, clock_fn=lambda: 0.0, sleep_fn=lambda s: None)
     def test_cohort_is_fetched_before_the_rolling_cursor_and_does_not_move_it(self):
@@ -37,5 +33,4 @@ class SpreadReject(unittest.TestCase):
     def test_a_quoted_name_with_short_history_does_not_say_no_quote(self):
         short = run(one(price={"last": 100.0, "ccy": "USD", "closes": pg.PriceGrowth.long_series(drift=0.01)[1][-20:], "shares_common": 1e9}))["px"]
         self.assertEqual((short["why"], short["band"]["why"]), ("PS_HISTORY_SHORT", "P/S歷史不足，無股價回測"))
-
 if __name__ == "__main__": unittest.main()

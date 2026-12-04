@@ -1,4 +1,3 @@
-/** v3.4.2 installed SEC-only Worker, existing LINE access mode and model-free. */
 import { authenticateV21AdminRequest } from "../v21/admin";
 import { handleV342Line, V342_SEC_CORE, type V211Env } from "./v342-line";
 import { lineAccessMode } from "../v211/line-access";
@@ -12,9 +11,7 @@ import { pinPublicSnapshot } from "./public-snapshot";
 import { OPTIONS_SHARD_KEYS } from "./market-observations";
 import { v342OriginalOptionsSourceStatus } from "./v342-options-legacy";
 import { envBool, isRecord, jsonResponse } from "./shared-kit";
-export { V213BroadcastDedupe } from "./broadcast-dedupe";
-export { V213FreeRelayRoute } from "./free-relay";
-export { V213FriendQaGate } from "./friend-qa-gate";
+export { V213BroadcastDedupe } from "./broadcast-dedupe"; export { V213FreeRelayRoute } from "./free-relay"; export { V213FriendQaGate } from "./friend-qa-gate";
 type V342Env = V211Env & FreeRelayEnv & VersionEnv & { V342_OFFLINE_PREVIEW_ONLY?: string; V342_SEC_ONLY_MODE?: string; V213_COMPACT_QA_ENABLED?: string; V21_SCHEDULED_PUSH_ENABLED?: string; V213_LINE_ACCESS_MODE?: string };
 const safeEnv = (env: V342Env): V342Env => ({ ...env, V342_SEC_ONLY_MODE: "true", V213_COMPACT_QA_ENABLED: "false", FREE_RELAY_ENABLED: "false", [V342_SEC_CORE]: v342SecLineAnswer });
 const errCode = (e: unknown, fb: string) => (e instanceof Error ? e.message : fb), validationStatus = (code: string) => (/STATE|POINTER|CONCURRENT|COLLISION|ALREADY|MISMATCH|REPLAY|STALE|EXPIRED/.test(code) ? 409 : 400);
@@ -35,12 +32,7 @@ async function swedenHealthFlag(env: V342Env): Promise<string> {
 export default {
   async fetch(request: Request, env: V342Env, ctx: ExecutionContext): Promise<Response> {
     const { pathname } = new URL(request.url);
-    if (pathname === "/health" && request.method === "GET") return jsonResponse({
-      ok: true, service: "investor-intelligence-v342-sec-only", product_version: "4.0.0", owner_only: lineAccessMode(env) === "owner_only", line_access_mode: lineAccessMode(env),
-      friend_queue_configured: friendGateConfigured(env), ai_required: false, free_form_qa_enabled: false, source_method: "SEC_10K_ACC_BOUND_NO_QUOTE",
-      sec_screened_universe: "FROZEN_13_LAYER_SEC_COHORT", options_card_code: "FROZEN_B8_2_UNCHANGED", options_source_staleness: "CHECKED_ON_EACH_QUERY",
-      sweden: await swedenHealthFlag(env), broadcast_enabled: envBool(env.V21_SCHEDULED_PUSH_ENABLED), runtime_publication_supported: true, release_requires_separate_operator_acceptance: true,
-    });
+    if (pathname === "/health" && request.method === "GET") return jsonResponse({ ok: true, service: "investor-intelligence-v342-sec-only", product_version: "5.1.0", owner_only: lineAccessMode(env) === "owner_only", line_access_mode: lineAccessMode(env), friend_queue_configured: friendGateConfigured(env), ai_required: false, free_form_qa_enabled: false, source_method: "SEC_10K_ACC_BOUND_NO_QUOTE", sec_screened_universe: "FROZEN_13_LAYER_SEC_COHORT", options_card_code: "FROZEN_B8_2_UNCHANGED", options_source_staleness: "CHECKED_ON_EACH_QUERY", sweden: await swedenHealthFlag(env), broadcast_enabled: envBool(env.V21_SCHEDULED_PUSH_ENABLED), runtime_publication_supported: true, release_requires_separate_operator_acceptance: true });
     if (pathname.startsWith("/v213/admin/free-relay-")) return jsonResponse({ ok: false, code: "V342_FREE_RELAY_DISABLED" }, 410);
     if (request.method === "POST" && ["/v213/admin/test-push", "/v21/admin/test-push"].includes(pathname)) return runAdminPost(request, env, e => broadcastV342Sec(e, "test"), "V213_TEST_PUSH_FAILED", true);
     if (request.method === "POST" && pathname === "/v213/admin/render-check") return runAdminPost(request, env, renderCheckV346, "V213_RENDER_CHECK_FAILED");
