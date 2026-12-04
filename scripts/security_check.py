@@ -70,7 +70,7 @@ PATTERNS: list[tuple[str, re.Pattern[str], bool]] = [
         # groups represent the two forms; value_is_allowed selects the one used.
         re.compile(
             rf"(?i)\b{SENSITIVE_NAME}\b[ \t]*[\"']?[ \t]*(?:"
-            rf"=[ \t]*[\"']?([^\"'\r\n]{{12,}})[\"']?"
+            rf"(?<![=!<>])=(?!=)[ \t]*[\"']?([^\"'\r\n]{{12,}})[\"']?"
             rf"|:[ \t]*[\"']([^\"'\r\n]{{12,}})[\"'])"
         ),
         True,

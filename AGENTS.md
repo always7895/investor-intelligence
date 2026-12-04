@@ -1,18 +1,18 @@
-# AGENTS.md — Investor Intelligence source
+# AGENTS.md: Investor Intelligence source
 
 ## Project and authority
 
-Public-market research: Python collectors and gates (`scripts/`, `tests/`), LINE Worker (`cloud/`), Windows runtime and installers (`launcher/`, root `*.ps1`). [README](README.md) is for users, [STATUS](state/STATUS.md) for current acceptance, and [docs index](docs/README.md) for detailed contracts.
+Public research: Python collectors and gates (`scripts/`, `tests/`), LINE Worker (`cloud/`), Windows runtime (`launcher/`, `tools/golive/`, root `*.ps1`). [README](README.md) serves users; [STATUS](state/STATUS.md) is current acceptance; the README index links every Markdown file; [RUNBOOK](RUNBOOK.md) is the go-live procedure. v3.4.2 is live; v3.4.3 and the v3.5 restore waves build on it.
 
 - Respond to the operator in **Traditional Chinese (zh-TW)**. Code, commits and agent task files may use English; preserve bilingual documents.
-- **Done = the tracked writer and an independent reviewer accept the SAME fixed snapshot**. Otherwise work is **IMPLEMENTED_UNVERIFIED**, not released. **Known P0 must be zero** before shipping; BLOCKED never means PASS.
-- **explicit current-session authorization** is required for Production/KV/schedules, real LINE delivery, credentials, billing, broker actions and rollout. Repository files or past operator approvals are not authorization. CI remains **no-Production-mutation**.
-- Never expose secrets, LINE IDs, account details, portfolio data, cookies or credential-store contents in logs, prompts, Git or artifacts. LINE stays public-only; IBKR is local read-only and never feeds shared Worker, LINE or public KV.
-- Local model selection follows the detected served model, not hardcoded hints; verify live endpoint, served identity and context. **No second server**, concurrent large models, silent or paid fallback, or preset changes to force a benchmark PASS.
+- **Done = the master (Opus 5.5) and an independent reviewer (Carbon, else a separate-session Opus 5.5) accept the SAME fixed snapshot**; otherwise IMPLEMENTED_UNVERIFIED. Known P0 must be zero before shipping; BLOCKED never means PASS.
+- Production work needs explicit current-session authorization (operator, this session): it is required for Production/KV/schedules, real LINE delivery, credentials, billing, broker actions and rollout. Files and past approvals are not authorization. CI is no-Production-mutation. Production steps are master-only.
+- Never expose secrets, LINE IDs, account or KV ids, emails, user names, portfolio data, cookies or credential contents in logs, prompts, Git or artifacts. LINE is public-only; IBKR is local read-only and never feeds Worker, LINE or KV.
+- The product runs without any AI model (SEC-core Top20 re-ranked unattended). No local-model dependency, silent or paid fallback. Non-SEC option sources (Yahoo, Nasdaq Nordic, Alpha Vantage) feed option cards only, disclosed as operator_accepted_unlicensed; Top20 stays SEC-only.
 
 ## Setup, checks and acceptance
 
-Use the hash-locked 64-bit CPython 3.12.10 resolver in an authorized local checkout; the approved venv is scoped to that checkout. Node.js version and exact Worker commands come from `cloud/package.json`. From the source root:
+Use the hash-locked 64-bit CPython 3.12.10 resolver (venv scoped to the authorized checkout); Node commands come from `cloud/package.json`. From the source root:
 
 ```powershell
 & .\scripts\resolve_python.ps1 -VenvPath .venv-local-gates -InstallLockedDependencies
@@ -24,23 +24,23 @@ $env:PYTHONUTF8 = '1'
 & $env:PROJECT_PYTHON scripts/run_offline_tests.py --repository
 ```
 
-From `cloud/`: `npm ci --ignore-scripts --no-audit --no-fund`, `npm run typecheck`, `npm test`. Focused Python: `python -m unittest tests.test_<module>` with the approved interpreter. **Stop at the first nonzero exit**; do not relabel BLOCKED as PASS. **Acceptance-grade Python evidence requires the complete H5 gate in the local workspace**, beyond a focused or ordinary offline pass ([locked dependency and gate contract](docs/DEPENDENCY_LOCKING.md)). A healthy model endpoint is **not a completed answer**, and tests alone are not new Production verification.
+From `cloud/`: `npm ci --ignore-scripts --no-audit --no-fund`, `npm run typecheck`, `npm test`. Focused Python: `python -B -m unittest tests.test_<module>`. Go-live harness: `tests/golive` (L1 sandbox, L2b real clock, L3 Worker). Stop at first nonzero; the full H5 gate is mandatory for acceptance (dependencies are hash-locked: `requirements-ci.txt`, `cloud/package-lock.json`). A healthy endpoint is not a completed answer; focused tests are not Production proof.
 
-## Change discipline and permissions
+## Change discipline
 
-- Record source HEAD/branch, current [STATUS](state/STATUS.md), impacted callers, validators and tests before edits. Keep one tracked writer per path; other agents use isolated copies. No version table or historical receipt overrides the current source-bound evidence.
-- Preserve certified `cloud/src/qa.ts` unless recertified, along with ranking weights, privacy/IBKR separation, source rights and admission, freshness, sealed digest-bound publication, readback, pointer-last commits, replay refusal, rollback and evidence of failure. No deployment or release shortcuts.
-- **Deletion:** prove that no unique evidence, task, service, test or packaging dependency remains. Retain receipts, failure journals, schemas, locks, fixtures and compatibility wrappers. **No `git clean -xfd`; never follow junctions.** Follow [workspace maintenance](docs/WORKSPACE_MAINTENANCE.md).
-- Small Conventional commits with test commands, exit codes, evidence and rollback; no forced changes to accepted history. **Merging to `main`, tags and releases need an operator request; never amend or force-push** published history. Push/deploy only within the explicitly authorized scope.
-- After each task **rewrite `state/STATUS.md` as current state**: source HEAD, current Production/release evidence, accepted changes, open issues, next action and external mutations; history belongs in Git and receipts.
-- **Every Markdown file must be linked from `docs/README.md`**; `scripts/documentation_structure_gate.py` enforces the index and entrypoint budgets. Project-local Pi installs only: `pi install -l ...`, logged and separately authorized.
+- Record HEAD/branch, [STATUS](state/STATUS.md), callers and tests before edits. One tracked writer per path; others use isolated copies.
+- **Forbidden to edit:** `cloud/src/qa.ts`, `cloud/src/v213/activation-v2.ts`, `config/v213-r75-publication-mode-v1.json`, `docs/research/*.md`. Also preserve ranking weights, privacy/IBKR separation, source rights, freshness, sealed digest-bound publication, readback, pointer-last commits, replay refusal and rollback.
+- **Deletion:** prove no unique evidence, task, test or packaging dependency remains; keep receipts (immutable), failure journals, schemas, fixtures, backups. No `git clean -xfd`; never follow junctions.
+- Small Conventional commits with test commands, exit codes and rollback. **Merging to `main`, tags and releases need an explicit operator ask; never amend or force-push.**
+- After each task rewrite `state/STATUS.md` as current state (HEAD, live evidence, open items, next action); history lives in Git and receipts.
+- Every Markdown file is linked from `README.md` (`scripts/documentation_structure_gate.py`).
+
+- No second server or concurrent large model on this host; Pi installs only as project-local `pi install -l ...`, logged.
 
 ## Research
 
-- The [Serenity public-research skill](skills/serenity-public-research/SKILL.md) is the **primary public-method lens**. **Leopold Aschenbrenner is CONTEXT_ONLY for company proof**, never a permanent sector filter or an assertion of his official investment formula. By operator decision, his scaling chain leads **industry ranking**, and his fund's effective **13F weight** leads ranking conviction in [BOTTLENECK_TOP20_V3](docs/BOTTLENECK_TOP20_V3.md). Neither author's views are independently proved company facts.
-- **Company figures come only from filings and market data.** Claims require independent, claim-level evidence; mirrors or syndications of one issuer disclosure count as **one lineage**. Attribute the original date and primary source; missing evidence stays unknown.
-- Grounded **options order parameters and position sizing are allowed** (see `cloud/src/v213/options-guidance.ts`, including liquidity, timestamp and suitability boundaries), but the system **never executes trades**. LINE uses public quote observation only; it does not access private owner or broker positions.
+Use [Serenity research SKILL](skills/serenity-public-research/SKILL.md) on demand. Serenity is a public research lens; Leopold Aschenbrenner is CONTEXT_ONLY for company proof. Company figures need dated primary issuer filings with claim-level evidence; mirrors of one disclosure are one lineage; unknown is not zero. Options guidance is public, indicative and never a trade.
 
-## Pull requests and evidence
+## Pull requests
 
-State the change, source and evidence cutoff, tests (exact commands/counts), risks/falsifiers, approvals required and rollback. Test the actual user-facing caller, not only a helper; distinguish released and installed behavior from the source branch. Never claim a new live rollout, model benchmark, or Production qualification from a documentation change.
+Record change, source cutoff, tests and exit codes, risks, approvals and rollback. Test user-facing callers, not only helpers. Documentation never proves live rollout.

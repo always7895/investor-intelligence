@@ -1,1478 +1,686 @@
 #!/usr/bin/env python3
-"""Bottleneck-explosion Top20 v3 and the Leopold-led industry ranking (operator request 2026-09-26).
-
-Universe: companies named in a scarce layer of config/bottleneck-layers-v3.json, plus Serenity and Leopold leads
-that belong to one of those layers. Leads (Serenity posts, 13F positions) weight conviction but are never company
-facts; every figure a user sees comes from filings or market data fetched here, with source and date:
-
-- fundamentals: SEC XBRL companyfacts for SEC filers (us-gaap or ifrs-full revenue, gross profit, remaining
-  performance obligations, shares outstanding); Yahoo Finance quarterly statements otherwise (labelled unofficial);
-- market: Yahoo Finance adjusted daily closes (6M, 1Y, 2Y CAGR), market capitalisation converted to USD;
-- current-events momentum: SEC EDGAR full-text search hits for each layer's terms in filings of the last 30 days
-  versus the 60 days before (official, free; GDELT refused automated access).
-
-Company score (0-100), by Serenity's two archetypes:
-- COMPOUNDER (market cap >= $10B): layer heat 25 + company capture 30 + lead conviction 20 + market confirmation 15
-  + size 10;
-- EXPLOSION (< $10B, often qualifying before volume revenue): layer heat 25 + capture 15 + lead 30 + confirmation 20
-  + size 10;
-minus dilution/financing penalties. Hard filters: a positive long-term return (2-year CAGR, or 1 year when the history
-is shorter), no clearly bearish Serenity stance, market data present. At most MAX_PER_LAYER names per layer.
-
-Industry ranking (Leopold-led): each layer's position on the compute -> power -> datacenter -> chips -> memory ->
-optics chain, the fund's 13F weight in the layer, capturer revenue acceleration and news momentum.
-
-Usage: bottleneck_top20_v3.py [--if-older-than-hours H] [--output PATH] [--no-news]   (SEC contact from env)
-"""
+"""Bottleneck-explosion Top20 v3 and the Leopold-led industry ranking."""
 from __future__ import annotations
 
-import argparse
-import html
-import json
-import math
-import re
-import statistics
-import sys
-import time
-import urllib.parse
-import urllib.request
+import argparse, hashlib, html, json, math, re, statistics, sys, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
+import nasdaq_open
+from serenity_signals import source_input_sha256 as serenity_source_sha256
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+import core_primitives as cp  # noqa: E402
+import corporate_actions  # noqa: E402
+import distribution_adjusted_returns  # noqa: E402
 import listing_lineage  # noqa: E402
 import official_quarterly_revenue  # noqa: E402
+import public_event_research  # noqa: E402
+import ranking_write_policy  # noqa: E402
 import revenue_trend  # noqa: E402
-import corporate_actions  # noqa: E402
+import validated_rule_engine  # noqa: E402
 
-LAYERS = ROOT / "config" / "bottleneck-layers-v3.json"
-KOREA_ORDERS = ROOT / "config" / "korea-ir-orders-v1.json"
-KOREA_FUNDAMENTALS = ROOT / "config" / "korea-ir-fundamentals-v1.json"
-SERENITY = ROOT / "data" / "cache" / "serenity_signals_latest.json"
-LEOPOLD = ROOT / "data" / "cache" / "leopold_positions_latest.json"
-TICKERS = ROOT / "data" / "cache" / "v21" / "company_tickers_exchange.json"
-CACHE = ROOT / "data" / "cache" / "v3"
-OUTPUT = ROOT / "data" / "cache" / "bottleneck_top20_v3.json"
-CISION_CACHE = ROOT / "data" / "cache" / "cision_interim_revenue.json"
+LAYERS, KOREA_ORDERS, KOREA_FUNDAMENTALS = ROOT / "config" / "bottleneck-layers-v3.json", ROOT / "config" / "korea-ir-orders-v1.json", ROOT / "config" / "korea-ir-fundamentals-v1.json"
+SERENITY, LEOPOLD, TICKERS = ROOT / "data" / "cache" / "serenity_signals_latest.json", ROOT / "data" / "cache" / "leopold_positions_latest.json", ROOT / "data" / "cache" / "v21" / "company_tickers_exchange.json"
+CACHE, OUTPUT, CISION_CACHE = ROOT / "data" / "cache" / "v3", ROOT / "data" / "cache" / "bottleneck_top20_v3.json", ROOT / "data" / "cache" / "cision_interim_revenue.json"
+DISTRIBUTION_EVIDENCE = ROOT / "data" / "cache" / "distribution_return_evidence_latest.json"
 COMPANYFACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 EFTS = "https://efts.sec.gov/LATEST/search-index?q={query}&dateRange=custom&startdt={start}&enddt={end}"
 REVENUE_TAGS = [("us-gaap", "Revenues"), ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"),
-                ("us-gaap", "RevenueFromContractWithCustomerIncludingAssessedTax"), ("us-gaap", "SalesRevenueNet"),
-                ("ifrs-full", "Revenue")]
-GROSS_TAGS = [("us-gaap", "GrossProfit"), ("ifrs-full", "GrossProfit")]
-COST_TAGS = [("us-gaap", "CostOfRevenue"), ("us-gaap", "CostOfGoodsAndServicesSold"), ("ifrs-full", "CostOfSales")]
-RPO_TAGS = [("us-gaap", "RevenueRemainingPerformanceObligation")]
-SHARES_TAGS = [("dei", "EntityCommonStockSharesOutstanding")]
-DILUTED_SHARES_TAG = ("us-gaap", "WeightedAverageNumberOfDilutedSharesOutstanding")  # fallback, quarterly rows only
-DEI_COVER_MAX_LAG_DAYS = 105  # longest 10-K deadline (90 days) plus Rule 12b-25 NT extension (15)
-SERENITY_LEAD_LIMIT = 80
-TOP_N = 20
-MAX_PER_LAYER = 5
-EXPLOSION_CAP_USD = 10e9
-
-
-def utc_now() -> datetime:
-    return datetime.now(timezone.utc).replace(microsecond=0)
-
-
-def iso(moment: datetime) -> str:
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def clip(value: float | None, low: float, high: float) -> float:
-    if value is None or not math.isfinite(value):
-        return 0.0
-    return max(0.0, min(1.0, (value - low) / (high - low)))
-
-
-def load_json(path: Path) -> Any:
-    return json.loads(path.read_bytes().decode("utf-8"))
-
-
-# ---------------------------------------------------------------- SEC XBRL
-def sec_fetch_factory() -> Callable[[str], bytes]:
-    from sec_contact_headers import sec_identity_headers
-    headers = sec_identity_headers()
-
-    def fetch(url: str) -> bytes:
-        time.sleep(0.15)
-        request = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(request, timeout=90) as response:  # noqa: S310 - fixed SEC host
-            return response.read()
-    return fetch
-
-
-def cik_index(captured=None) -> dict[str, int]:
-    document = load_json(captured.operand("tickers") if captured else TICKERS)
-    fields = document["fields"]
-    return {str(dict(zip(fields, row))["ticker"]).upper(): int(dict(zip(fields, row))["cik"]) for row in document["data"]}
-
-
-def companyfacts(cik: int, fetch: Callable[[str], bytes] | None, max_age_hours: float = 20, *, captured=None) -> dict[str, Any] | None:
-    if captured is not None:
-        item = captured.operand(f"facts/CIK{cik:010d}")
-        return load_json(item) if item.exists() else None  # actual host capture/fetch, never reopen
-    path = CACHE / "companyfacts" / f"CIK{cik:010d}.json"
-    if path.exists() and time.time() - path.stat().st_mtime < max_age_hours * 3600:
-        return load_json(path)
-    if fetch is None:
-        return load_json(path) if path.exists() else None
-    try:
-        raw = fetch(COMPANYFACTS.format(cik=cik))
-    except Exception:
-        return load_json(path) if path.exists() else None
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(raw)
-    return json.loads(raw.decode("utf-8"))
-
-
-def _fact_revision_key(row: dict[str, Any]) -> tuple[str, str]:
-    """Filed date then canonical content: stable even when SEC arrays are reordered."""
-    return row["filed"], json.dumps(row, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-
-
-def _fact_operand(row: dict[str, Any], unit: str) -> dict[str, Any]:
-    return {key: row[key] for key in ("start", "end", "filed", "val")} | {"unit": unit}
-
-
-def _valid_filed_fact(row: dict[str, Any]) -> bool:
-    if not isinstance(row, dict):
-        return False
-    try:
-        return (_canonical_day(row.get("end")) and _canonical_day(row.get("filed"))
-                and row["filed"] >= row["end"] and isinstance(row.get("val"), (int, float))
-                and not isinstance(row.get("val"), bool) and math.isfinite(row["val"]))
-    except OverflowError:
-        return False
-
-
-def _latest_facts(rows: list[dict[str, Any]], *, duration: bool,
-                  conflicted_ends: set[str] | None = None) -> list[dict[str, Any]]:
-    groups: dict[tuple[str, ...], list[dict[str, Any]]] = {}
-    for row in rows:
-        if not _valid_filed_fact(row) or (duration and not _canonical_day(row.get("start"))):
-            continue
-        key = (row["start"], row["end"]) if duration else (row["end"],)
-        groups.setdefault(key, []).append(row)
-    result = []
-    for group in groups.values():
-        filed = max(row["filed"] for row in group)
-        latest = [row for row in group if row["filed"] == filed]
-        # Ordering cannot resolve two different financial values in the same latest filing.
-        if any(row["val"] != latest[0]["val"] for row in latest):
-            if conflicted_ends is not None:
-                conflicted_ends.add(latest[0]["end"])
-            continue
-        result.append(max(latest, key=_fact_revision_key))
-    return sorted(result, key=_fact_revision_key)
-
-
-def _quarter_series(facts: dict[str, Any], tags: list[tuple[str, str]]) -> tuple[str | None, dict[str, dict[str, Any]]]:
-    """Quarter-length duration facts (80-100 days, any fiscal calendar) of the tag with the most recent quarter,
-    keyed by period end date; the latest filing wins for a restated period. SEC frames are not used because many
-    recent fiscal quarters carry no frame."""
-    best: tuple[str, str | None, dict[str, dict[str, Any]]] = ("", None, {})
-    for taxonomy, tag in tags:
-        units = facts.get("facts", {}).get(taxonomy, {}).get(tag, {}).get("units", {})
-        for unit, rows in units.items():
-            series: dict[str, dict[str, Any]] = {}
-            nine_month: dict[tuple[str, str], dict[str, Any]] = {}
-            annual: list[dict[str, Any]] = []
-            conflicted_ends: set[str] = set()
-            for row in _latest_facts(rows, duration=True, conflicted_ends=conflicted_ends):
-                try:
-                    end, start = row["end"], row["start"]
-                    if not (_canonical_day(end) and _canonical_day(start)):
-                        continue  # a non-string or non-canonical date spelling skips the row, never the build
-                    days = (date.fromisoformat(end) - date.fromisoformat(start)).days
-                except (KeyError, TypeError, ValueError):
-                    continue
-                if row.get("val") is None:
-                    continue
-                if 80 <= days <= 100:
-                    previous = series.get(row["end"])
-                    if previous is None or _fact_revision_key(row) > _fact_revision_key(previous):
-                        series[row["end"]] = {**row, "unit": unit}
-                elif 260 <= days <= 285:
-                    nine_month[(row["start"], row["end"])] = row
-                elif 350 <= days <= 380:
-                    annual.append(row)
-            # Fourth fiscal quarters are often filed only inside the annual figure: annual minus nine-month YTD.
-            for year in sorted(annual, key=_fact_revision_key):
-                candidates = [row for row in nine_month.values() if row["start"] == year["start"]
-                              and 80 <= (date.fromisoformat(year["end"]) - date.fromisoformat(row["end"])).days <= 100]
-                ytd = max(candidates, key=_fact_revision_key) if candidates else None
-                if (ytd and year["end"] not in conflicted_ends
-                        and (year["end"] not in series or series[year["end"]].get("derived") == "annual_minus_9m")):
-                    if not _valid_filed_fact({**year, "val": year["val"] - ytd["val"]}):
-                        continue
-                    series[year["end"]] = {**year, "val": year["val"] - ytd["val"], "unit": unit, "derived": "annual_minus_9m",
-                                           "start": (date.fromisoformat(ytd["end"]) + timedelta(days=1)).isoformat(),
-                                           "filed": max(year["filed"], ytd["filed"]), "operands": [_fact_operand(year, unit), _fact_operand(ytd, unit)]}
-            if len(series) >= 5 and max(series) > best[0]:
-                best = (max(series), f"{taxonomy}:{tag}", series)
-    return best[1], best[2]
-
-
-def _near(series: dict[str, dict[str, Any]], end: str, days: int) -> dict[str, Any] | None:
-    """The fact whose period ends about `days` before `end` (within 20 days)."""
-    target = date.fromisoformat(end) - timedelta(days=days)
-    candidates = [key for key in series if abs((date.fromisoformat(key) - target).days) <= 20]
-    return series[min(candidates, key=lambda key: abs((date.fromisoformat(key) - target).days))] if candidates else None
-
-
-def _canonical_day(value: Any) -> bool:
-    """True only for the canonical `YYYY-MM-DD` spelling of a real day. Python 3.12 `date.fromisoformat` also accepts
-    compact (`20260627`) and ISO-week (`2026-W26-6`) spellings; rows are keyed, deduplicated and sorted by the raw
-    string, so equal periods would count twice and the latest period could be misordered."""
-    if not isinstance(value, str):
-        return False
-    try:
-        return date.fromisoformat(value).isoformat() == value
-    except ValueError:
-        return False
-
-
-def _iso_end(row: dict[str, Any]) -> bool:
-    """A non-string, malformed or non-canonical `end` is skipped before sorting, never raised out of the build."""
-    return _canonical_day(row.get("end"))
-
-
-def _instant_series(facts: dict[str, Any], tags: list[tuple[str, str]]) -> tuple[str | None, list[dict[str, Any]]]:
-    """Newest valid filings with conflict refusal and undated legacy compatibility."""
-    for taxonomy, tag in tags:
-        units = facts.get("facts", {}).get(taxonomy, {}).get(tag, {}).get("units", {})
-        for unit, rows in units.items():
-            conflicted: set[str] = set()
-            dated = _latest_facts(rows, duration=False, conflicted_ends=conflicted)
-            by_end = {row["end"]: row for row in dated}
-            for row in rows:
-                if not isinstance(row, dict) or not _iso_end(row) or row.get("filed") is not None:
-                    continue  # explicit malformed filing metadata cannot become an undated fallback
-                if row["end"] in conflicted:
-                    continue  # no undated/older resurrection of a conflicting latest filing
-                value = row.get("val")
-                try:
-                    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
-                        continue
-                except OverflowError:
-                    continue
-                previous = by_end.get(row["end"])
-                if previous is not None and previous["filed"] is not None:
-                    continue
-                undated = {**row, "filed": None}
-                if previous is not None and previous["val"] != value:
-                    del by_end[row["end"]]
-                    conflicted.add(row["end"])
-                else:
-                    by_end[row["end"]] = max(previous, undated, key=_fact_revision_key) if previous else undated
-            if by_end:
-                return f"{taxonomy}:{tag}", [{**by_end[end], "unit": unit} for end in sorted(by_end)]
-    return None, []
-
-
-def _shares_yoy(current: Any, prior: Any) -> float | None:
-    """Year-on-year share count (the dilution-penalty input): None when a value is missing, not strictly positive,
-    non-finite, or the change is outside (-0.5, 5.0) (a data error)."""
-    current, prior = _finite(current), _finite(prior)
-    if current is None or prior is None or current <= 0 or prior <= 0:
-        return None
-    yoy = current / prior - 1
-    return yoy if math.isfinite(yoy) and -0.5 < yoy < 5.0 else None
-
-
-def sec_fundamentals(ticker: str, cik: int, facts: dict[str, Any]) -> dict[str, Any] | None:
-    tag, revenue = _quarter_series(facts, REVENUE_TAGS)
-    if not revenue:
-        return None
-    latest = max(revenue)
-    current, year_ago = revenue[latest], _near(revenue, latest, 364)
-    if not year_ago or not year_ago["val"]:
-        return None
-    previous = _near(revenue, latest, 91)
-    previous_year_ago = _near(revenue, previous["end"], 364) if previous else None
-    yoy = current["val"] / year_ago["val"] - 1
-    yoy_prev = previous["val"] / previous_year_ago["val"] - 1 if previous and previous_year_ago and previous_year_ago["val"] else None
-    _, gross = _quarter_series(facts, GROSS_TAGS)
-    _, cost = _quarter_series(facts, COST_TAGS)
-
-    def margin(end: str | None) -> float | None:
-        rev = revenue.get(end) if end else None
-        if not rev or not rev["val"]:
-            return None
-        if end in gross:
-            return gross[end]["val"] / rev["val"]
-        if end in cost:
-            return 1 - cost[end]["val"] / rev["val"]
-        return None
-    gm, gm_prior = margin(latest), margin(year_ago.get("end"))
-    _, rpo = _instant_series(facts, RPO_TAGS)
-    rpo_yoy = rpo_prior = None
-    if len(rpo) >= 2:
-        last = rpo[-1]
-        earlier = [row for row in rpo if abs((date.fromisoformat(last["end"]) - date.fromisoformat(row["end"])).days - 365) <= 45]
-        if earlier and earlier[-1]["val"]:
-            rpo_yoy, rpo_prior = last["val"] / earlier[-1]["val"] - 1, earlier[-1]  # the comparison is kept (order forecast lineage)
-    # DEI amendments: latest filed wins per end, ties go to the later listed row.
-    # Validate before sorting: malformed/non-string dates must not discard fundamentals.
-    shares = []
-    for taxonomy, shares_tag in SHARES_TAGS:
-        units = facts.get("facts", {}).get(taxonomy, {}).get(shares_tag, {}).get("units", {})
-        for unit, rows in units.items():
-            by_end: dict[str, dict[str, Any]] = {}
-            for row in rows:
-                try:
-                    if not _canonical_day(row["end"]):
-                        continue
-                except (KeyError, TypeError):
-                    continue
-                if row.get("val") is None:
-                    continue
-                previous_share = by_end.get(row["end"])
-                if previous_share is None or str(row.get("filed", "")) >= str(previous_share.get("filed", "")):
-                    by_end[row["end"]] = {**row, "unit": unit}
-            if by_end:
-                shares = [by_end[end] for end in sorted(by_end)]
-                break
-        if shares:
-            break
-    shares_yoy = None
-    cover = [row for row in shares
-             if 0 <= (date.fromisoformat(row["end"]) - date.fromisoformat(latest)).days <= DEI_COVER_MAX_LAG_DAYS]
-    if cover:
-        last = cover[0]  # earliest cover date aligned with this revenue quarter, not a later quarter
-        earlier = [row for row in shares if 300 <= (date.fromisoformat(last["end"]) - date.fromisoformat(row["end"])).days <= 430]
-        if earlier:
-            # Equal-distance priors choose the earlier end (ascending, deduplicated series).
-            prior = min(earlier, key=lambda row: abs((date.fromisoformat(last["end"]) - date.fromisoformat(row["end"])).days - 365))
-            shares_yoy = _shares_yoy(last["val"], prior["val"])
-    shares_basis = "OUTSTANDING" if shares_yoy is not None else None
-    if shares_basis is None:
-        # No dei share count (dual-class filers such as CRWV report theirs with dimensions): the diluted weighted
-        # average, quarterly rows only (year-to-date and annual rows are not a quarter)
-        diluted: dict[str, Any] = {}
-        taxonomy, diluted_tag = DILUTED_SHARES_TAG
-        for unit_rows in facts.get("facts", {}).get(taxonomy, {}).get(diluted_tag, {}).get("units", {}).values():
-            for row in unit_rows:
-                try:
-                    end, start = row["end"], row.get("start")
-                    if not (_canonical_day(end) and _canonical_day(start)):
-                        continue
-                    days = (date.fromisoformat(end) - date.fromisoformat(start)).days
-                except (KeyError, TypeError, ValueError):
-                    continue
-                if row.get("val") is None or not 80 <= days <= 100:
-                    continue
-                earlier = diluted.get(row["end"])  # the same quarter in several filings: the latest filing wins
-                if earlier is None or str(row.get("filed", "")) >= str(earlier.get("filed", "")):
-                    diluted[row["end"]] = row
-        # The figure must belong to the financial quarter it is published with: the current row must end on the
-        # revenue quarter's end exactly and the comparison row must end 365 +/- 20 days before it. No fallback to
-        # an older quarter (a fourth quarter filed only as annual and nine-month rows has no quarter-length row).
-        if latest in diluted:
-            target = date.fromisoformat(latest) - timedelta(days=365)
-            candidates = [end for end in diluted if end != latest and abs((date.fromisoformat(end) - target).days) <= 20]
-            if candidates:
-                prior = diluted[min(candidates, key=lambda end: abs((date.fromisoformat(end) - target).days))]
-                shares_yoy = _shares_yoy(diluted[latest]["val"], prior["val"])
-                shares_basis = "DILUTED_WEIGHTED_AVERAGE" if shares_yoy is not None else None
-    # TREND_YOY_V1 input (scripts/revenue_trend.py): the last four contiguous filed quarters in one unit; local only.
-    trend_quarters = revenue_trend.quarters_of({end: row["val"] for end, row in revenue.items() if row.get("unit") == current["unit"]}, latest)
-    return {"source": "SEC EDGAR XBRL companyfacts", "source_url": COMPANYFACTS.format(cik=cik), "revenue_tag": tag,
-            "quarter": current.get("fp"), "quarter_end": current.get("end"), "filed": current.get("filed"), "form": current.get("form"),
-            "revenue": current["val"], "revenue_unit": current["unit"], "revenue_yoy": yoy, "revenue_yoy_prev": yoy_prev,
-            "revenue_operands": current.get("operands", [_fact_operand(current, current["unit"])]),
-            "gross_margin": gm, "gross_margin_change": (gm - gm_prior) if gm is not None and gm_prior is not None else None,
-            "rpo_yoy": rpo_yoy, "shares_yoy": shares_yoy, "shares_basis": shares_basis,
-            "rpo": rpo[-1]["val"] if rpo else None, "rpo_unit": rpo[-1]["unit"] if rpo else None,
-            "rpo_end": rpo[-1]["end"] if rpo else None,
-            "rpo_filed": rpo[-1]["filed"] if rpo else None,
-            "rpo_prior_filed": rpo_prior["filed"] if rpo_prior else None,
-            "rpo_prior": rpo_prior["val"] if rpo_prior else None, "rpo_prior_end": rpo_prior["end"] if rpo_prior else None,
-            **({"revenue_quarters": trend_quarters} if trend_quarters else {})}
-
-
-# ---------------------------------------------------------------- order visibility and growth scenarios
-def _finite(value: Any) -> float | None:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if math.isfinite(number) else None
-
-
-def analyst_number(value):
-    try:
-        return None if isinstance(value, bool) else _finite(value)
-    except OverflowError:
-        return None
-
-
-def _analyst_outlook(symbol, price, r0, r1, rn, e0, e1, en, target, tn, asof):
-    """Keep independent published analyst fields; missing revenue never removes EPS/target evidence."""
-    def count(value):
-        n = _finite(value) if not isinstance(value, bool) else None
-        return int(n) if n is not None and n > 0 and n == int(n) else None
-    rn, en, tn = count(rn), count(en), count(tn)
-    positive = lambda x: x is not None and math.isfinite(x) and x > 0
-    rg = _finite(r1 / r0 - 1) if positive(r0) and positive(r1) else None
-    if en is None:
-        e0 = e1 = None
-    eg = _finite(e1 / e0 - 1) if positive(e0) and positive(e1) else None
-    if not positive(target) or tn is None:
-        target = tn = None
-    upside = _finite(target / price - 1) if target is not None and positive(price) else None
-    if rg is None and e1 is None and target is None:
-        return None
-    return {"source": "Yahoo Finance analyst estimates (unofficial)",
-            "source_url": f"https://finance.yahoo.com/quote/{symbol}/analysis", "asof": asof,
-            "revenue_fy0": r0, "revenue_fy1": r1, "revenue_growth": rg, "revenue_analysts": rn,
-            "eps_fy0": e0, "eps_fy1": e1, "eps_growth": eg, "eps_analysts": en,
-            "target_mean": target, "target_analysts": tn, "price": price, "target_upside": upside}
-
-
-def yahoo_consensus(ticker: Any, symbol: str, price: float | None, info: dict[str, Any] | None, *, as_of: datetime | None = None) -> dict[str, Any] | None:
-    """Independent revenue/EPS/target observations; a failed endpoint cannot erase another field."""
-    def pair(field):
-        try:
-            frame = getattr(ticker, field)
-            def row(period):
-                if frame is None or getattr(frame, "empty", True) or period not in frame.index:
-                    return None, None
-                return analyst_number(frame.loc[period].get("avg")), analyst_number(frame.loc[period].get("numberOfAnalysts"))
-            return row("0y")[0], *row("+1y")
-        except Exception:
-            return None, None, None
-    r0, r1, rn = pair("revenue_estimate")
-    e0, e1, en = pair("earnings_estimate")
-    info = info or {}
-    return _analyst_outlook(symbol, price, r0, r1, rn, e0, e1, en,
-                            analyst_number(info.get("targetMeanPrice")), analyst_number(info.get("numberOfAnalystOpinions")),
-                            (as_of or utc_now()).date().isoformat())
-
-
+                ("us-gaap", "RevenueFromContractWithCustomerIncludingAssessedTax"), ("us-gaap", "SalesRevenueNet"), ("ifrs-full", "Revenue")]
+GROSS_TAGS, COST_TAGS, RPO_TAGS, SHARES_TAGS = [("us-gaap", "GrossProfit"), ("ifrs-full", "GrossProfit")], [("us-gaap", "CostOfRevenue"), ("us-gaap", "CostOfGoodsAndServicesSold"), ("ifrs-full", "CostOfSales")], [("us-gaap", "RevenueRemainingPerformanceObligation")], [("dei", "EntityCommonStockSharesOutstanding")]
+DILUTED_SHARES_TAG = ("us-gaap", "WeightedAverageNumberOfDilutedSharesOutstanding")
+DEI_COVER_MAX_LAG_DAYS, SERENITY_LEAD_LIMIT, TOP_N, MAX_PER_LAYER, EXPLOSION_CAP_USD = 105, 80, 20, 5, 10e9
 NASDAQ_ANALYST = "https://api.nasdaq.com/api/analyst/{symbol}/{kind}"
-
-
-def nasdaq_consensus(symbol: str, price: float | None, fetch_json: Callable[[str], Any] | None = None) -> dict[str, Any] | None:
-    """Second, independent consensus for US listings (operator 2026-09-26: Yahoo alone was too narrow; Nasdaq data is
-    accepted): Nasdaq.com's mean price target with the analyst count and the yearly EPS consensus. None when neither
-    part is published; shown beside Yahoo, never averaged into it."""
-    if "." in symbol:
-        return None
-    def get(kind: str) -> Any:
-        url = NASDAQ_ANALYST.format(symbol=urllib.parse.quote(symbol.replace("-", ".").lower()), kind=kind)
-        if fetch_json:
-            return fetch_json(url)
-        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (InvestorIntelligence public observation)",
-                                                       "Accept": "application/json"})
-        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - fixed public host
-            return json.loads(response.read().decode("utf-8"))
-    out: dict[str, Any] = {"source": "Nasdaq.com analyst estimates", "asof": utc_now().date().isoformat(),
-                           "source_url": f"https://www.nasdaq.com/market-activity/stocks/{symbol.replace('-', '.').lower()}/analyst-research"}
-    try:
-        overview = ((get("targetprice").get("data") or {}).get("consensusOverview") or {})
-        target = _finite(overview.get("priceTarget"))
-        count = sum(int(overview.get(key) or 0) for key in ("buy", "hold", "sell"))
-        if target and target > 0:
-            out.update(target_mean=target, target_analysts=count or None,
-                       target_upside=target / price - 1 if price and price > 0 else None)
-    except Exception:
-        pass
-    try:
-        rows = (((get("earnings-forecast").get("data") or {}).get("yearlyForecast") or {}).get("rows") or [])[:2]
-        eps = [(_finite(row.get("consensusEPSForecast")), _finite(row.get("noOfEstimates")), str(row.get("fiscalEnd") or "")) for row in rows]
-        if len(eps) == 2 and eps[0][0] and eps[1][0]:
-            out.update(eps_fy0=eps[0][0], eps_fy1=eps[1][0], eps_fiscal_end=eps[1][2][:20],
-                       eps_analysts=int(eps[1][1]) if eps[1][1] else None,
-                       eps_growth=eps[1][0] / eps[0][0] - 1 if eps[0][0] > 0 and eps[1][0] > 0 else None)
-    except Exception:
-        pass
-    return out if ("target_mean" in out or "eps_fy1" in out) else None
-
-
-def korea_orders(symbol: str, path: Path = KOREA_ORDERS) -> dict[str, Any] | None:
-    """Order backlog and guidance from the company's IR deck (config/korea-ir-orders-v1.json), or the stated reason
-    why none is available."""
-    try:
-        document = load_json(path)
-    except (OSError, ValueError):
-        return None
-    entry = document.get("companies", {}).get(symbol)
-    if entry:
-        backlog, intake, guidance = entry["backlog"], entry.get("intake_quarter"), entry.get("guidance")
-        return {"kind": "BACKLOG", "amount": backlog["amount"], "currency": backlog["currency"], "as_of": entry["period_end"],
-                "yoy": backlog.get("yoy"), "scope": entry.get("scope"), "source": f"{entry['document']} p.{backlog['page']}",
-                # A deck's backlog is a segment unless the config marks it company-wide; its YoY is the company's own statement.
-                "scope_kind": "COMPANY" if entry.get("scope_kind") == "COMPANY" else "SEGMENT", "yoy_evidence": backlog.get("evidence"),
-                "source_url": entry["source_url"],
-                "intake_quarter": None if not intake else {"amount": intake["amount"], "yoy": intake.get("yoy")},
-                "guidance": None if not guidance else {"kind": guidance["kind"], "year": guidance["year"], "amount": guidance["amount"],
-                                                       "previous": guidance.get("previous")}}
-    reason = document.get("unavailable", {}).get(symbol)
-    return {"kind": "NOT_DISCLOSED", "reason": reason} if reason else None
-
-
-def outlook(symbol: str, fund: dict[str, Any] | None, consensus: dict[str, Any] | None,
-            second: dict[str, Any] | None = None, *, captured=None) -> dict[str, Any]:
-    """Current orders (SEC RPO or a Korean IR backlog), the consensus outlook and the price scenarios if it is realized
-    at unchanged valuation multiples (scenario arithmetic, not a forecast)."""
-    orders = None
-    if fund and fund.get("rpo"):
-        # XBRL RevenueRemainingPerformanceObligation without dimensions is the company-wide total; its YoY comes from the
-        # same series (the year-ago value and date travel with it).
-        orders = {"kind": "RPO", "amount": fund["rpo"], "currency": fund.get("rpo_unit"), "as_of": fund.get("rpo_end"),
-                  "yoy": fund.get("rpo_yoy"), "source": fund["source"], "source_url": fund["source_url"], "scope_kind": "COMPANY",
-                  "yoy_prior_amount": fund.get("rpo_prior"), "yoy_prior_as_of": fund.get("rpo_prior_end")}
-    elif symbol.endswith((".KS", ".KQ")):
-        orders = korea_orders(symbol, captured.operand("korea_orders") if captured else KOREA_ORDERS)
-    scenarios = []
-    if consensus:
-        if consensus.get("revenue_growth") is not None:
-            scenarios.append({"kind": "REVENUE_CONSTANT_PS", "change": consensus["revenue_growth"]})
-        if consensus.get("eps_growth") is not None:
-            scenarios.append({"kind": "EPS_CONSTANT_PE", "change": consensus["eps_growth"]})
-        if consensus.get("target_upside") is not None:
-            scenarios.append({"kind": "ANALYST_TARGET", "change": consensus["target_upside"]})
-    return {"orders": orders, "consensus": consensus, "scenarios": scenarios, "consensus_second": second}
-
-
-# ---------------------------------------------------------------- Yahoo Finance
-def _yahoo_trend_quarters(revenue: dict[str, float], latest_end: str, financial_currency: Any, quote_currency: Any) -> dict[str, Any]:
-    """The TREND_YOY_V1 input (scripts/revenue_trend.py) from a Yahoo quarterly statement: the key is absent unless the
-    statement currency is known and equals the quote currency the revenue unit is labelled with (fail closed)."""
-    if not isinstance(financial_currency, str) or financial_currency != quote_currency:
-        return {}
-    quarters = revenue_trend.quarters_of(revenue, latest_end)
-    return {"revenue_quarters": quarters} if quarters else {}
-
-
-def yahoo_data(symbol: str, lineage: dict[str, Any] | None = None, *, config_path: Path | None = None, as_of: datetime | None = None) -> dict[str, Any]:
-    import yfinance as yf
-    requested_from = listing_lineage.request_start(datetime.now(timezone.utc).date())
-    ticker = yf.Ticker(symbol)
-    history = ticker.history(start=requested_from.isoformat(), auto_adjust=True)
-    out: dict[str, Any] = {"symbol": symbol}
-    if history is None or history.empty or "Close" not in history.columns:
-        return out
-    closes = history["Close"].dropna()
-    if closes.empty:  # all-NaN (or the empty frame's) closes: no market object, never an exception
-        return out
-    # Returns respect the listing's verified lineage (scripts/listing_lineage.py): a spin-off, resumption, IPO or new
-    # equity counts from its first regular-way session, never from when-issued trading; no two-year figure is made up.
-    returns = listing_lineage.long_term_returns(((stamp.date(), float(close)) for stamp, close in closes.items()), lineage,
-                                                requested_from)
-    if returns.get("asof") is None:
-        return out
-    last = returns["price"]
-    out["market"] = {"source": "Yahoo Finance adjusted daily close (unofficial)", "source_url": f"https://finance.yahoo.com/quote/{symbol}",
-                     **returns}
-    try:
-        info = ticker.fast_info
-        out["market"]["currency"] = info.get("currency")
-        out["market"]["market_cap"] = float(info.get("marketCap")) if info.get("marketCap") else None
-    except Exception:
-        pass
-    info = None
-    try:
-        info = ticker.info
-        name = info.get("shortName") or info.get("longName")
-        out["name"] = name
-    except Exception:
-        pass
-    try:
-        out["consensus"] = yahoo_consensus(ticker, symbol, last, info, as_of=as_of)
-    except Exception:
-        out["consensus"] = None
-    try:
-        statement = ticker.quarterly_income_stmt
-        if statement is not None and not statement.empty and "Total Revenue" in statement.index:
-            revenue = statement.loc["Total Revenue"].dropna().sort_index()
-            gross = statement.loc["Gross Profit"].dropna().sort_index() if "Gross Profit" in statement.index else None
-            if len(revenue) >= 5:
-                latest_end = revenue.index[-1]
-                ago = [end for end in revenue.index if abs((latest_end - end).days - 365) <= 20]
-                prev_end = revenue.index[-2]
-                prev_ago = [end for end in revenue.index if abs((prev_end - end).days - 365) <= 20]
-                yoy = float(revenue[latest_end] / revenue[ago[-1]] - 1) if ago and revenue[ago[-1]] else None
-                yoy_prev = float(revenue[prev_end] / revenue[prev_ago[-1]] - 1) if prev_ago and revenue[prev_ago[-1]] else None
-                prev_basis, prev_source, prev_reason = "YAHOO", None, None
-                if not prev_ago and max(statement.columns) != latest_end:
-                    # A later statement column without a value: the record's quarter is no longer Yahoo's latest period.
-                    prev_basis, prev_reason = None, "PERIOD_MISMATCH"
-                elif not prev_ago:
-                    # Only an absent comparator may take the reviewed official pair (scripts/official_quarterly_revenue.py):
-                    # no column near a year before, or one whose cell is empty (NaN/None, which is how Yahoo reports a value
-                    # it lacks; 5351.TWO 2025-03-31 on 2026-09-27). A zero, negative or other present value keeps Yahoo's
-                    # own result above. The financial statement currency, not the quote's, must match.
-                    try:
-                        currency = info.get("financialCurrency") if isinstance(info, dict) else None
-                        curated = official_quarterly_revenue.evaluate(
-                            symbol, revenue, currency, yoy, as_of=as_of or datetime.now(timezone.utc), path=config_path)
-                    except Exception:  # never lose the Yahoo fundamentals to the supplement
-                        curated = official_quarterly_revenue.Result("INVALID_RECORD")
-                    if curated.reason is None:
-                        yoy_prev, prev_basis, prev_source = curated.revenue_yoy_prev, "OFFICIAL_CURATED", curated.source
-                    else:
-                        prev_basis, prev_reason = None, curated.reason
-                gm = gm_prior = None
-                if gross is not None and latest_end in gross.index and revenue[latest_end]:
-                    gm = float(gross[latest_end] / revenue[latest_end])
-                    if ago and ago[-1] in gross.index and revenue[ago[-1]]:
-                        gm_prior = float(gross[ago[-1]] / revenue[ago[-1]])
-                shares_yoy = shares_basis = None
-                # The figure must belong to the financial quarter it is published with: the current value must sit
-                # in the revenue quarter's own column (exact timestamp) and the comparison column 365 +/- 20 days
-                # before it. No substitution from an older column.
-                if "Diluted Average Shares" in statement.index:
-                    diluted = statement.loc["Diluted Average Shares"].dropna().sort_index()
-                    if latest_end in diluted.index:
-                        target = latest_end - timedelta(days=365)
-                        candidates = [end for end in diluted.index if end != latest_end and abs((end - target).days) <= 20]
-                        if candidates:
-                            prior = min(candidates, key=lambda end: abs((end - target).days))
-                            shares_yoy = _shares_yoy(diluted[latest_end], diluted[prior])
-                            shares_basis = "DILUTED_WEIGHTED_AVERAGE" if shares_yoy is not None else None
-                out["fundamentals"] = {"source": "Yahoo Finance quarterly income statement (unofficial)",
-                                       "source_url": f"https://finance.yahoo.com/quote/{symbol}/financials",
-                                       "quarter_end": str(latest_end.date()), "revenue": float(revenue[latest_end]),
-                                       "revenue_unit": out["market"].get("currency"), "revenue_yoy": yoy, "revenue_yoy_prev": yoy_prev,
-                                       "revenue_yoy_prev_basis": prev_basis, "revenue_yoy_prev_source": prev_source,
-                                       **({"revenue_yoy_prev_reason": prev_reason} if prev_reason else {}),  # local only
-                                       "gross_margin": gm, "gross_margin_change": (gm - gm_prior) if gm is not None and gm_prior is not None else None,
-                                       "rpo_yoy": None, "shares_yoy": shares_yoy, "shares_basis": shares_basis,
-                                       **_yahoo_trend_quarters({str(end.date()): float(value) for end, value in revenue.items()},
-                                                               str(latest_end.date()), info.get("financialCurrency") if isinstance(info, dict) else None,
-                                                               out["market"].get("currency"))}
-    except Exception:
-        pass
-    return out
-
-
-def _chart_bars(raw):
-    doc = json.loads(raw.decode("utf-8"))
-    result = doc["chart"]["result"][0]
-    times = result["timestamp"]
-    closes = result["indicators"].get("adjclose", [{}])[0].get("adjclose")
-    if closes is None:
-        # Never label an unadjusted series as adjusted lineage returns.
-        raise ValueError("ADJUSTED_HISTORY_UNAVAILABLE")
-    if len(times) != len(closes) or len(times) > 4096:
-        raise ValueError("MARKET_HISTORY_BOUND")
-    bars = [(datetime.fromtimestamp(t, timezone.utc).date(), float(c)) for t, c in zip(times, closes)
-            if type(t) is int and c is not None and _finite(c) is not None and float(c) > 0]
-    return result.get("meta") or {}, bars
-
-
-def captured_yahoo_data(symbol, captured, lineage, as_of):
-    """Actual public Yahoo chart/quote/timeseries bytes -> same ranking quantities.
-
-    Stateless HTTPS has no cookie/credential persistence or writable import/cache.
-    Refused/unavailable provider data stays missing, never manufactured fundamentals.
-    """
-    out = {"symbol": symbol}
-    chart = captured.operand("yahoo/chart/" + symbol)
-    if not chart.exists():
-        return out
-    try:
-        meta, bars = _chart_bars(chart.read_bytes())
-        returns = listing_lineage.long_term_returns(bars, lineage, listing_lineage.request_start(as_of.date()))
-        if returns.get("asof") is None:
-            return out
-        summary = captured.operand("yahoo/summary/" + symbol)
-        modules = json.loads(summary.read_text())["quoteSummary"]["result"][0] if summary.exists() else {}
-        quote = modules.get("price") or {}
-        number = lambda value: analyst_number(value.get("raw")) if isinstance(value, dict) else analyst_number(value)
-        currency = quote.get("currency") or meta.get("currency")
-        price = returns["price"]
-        out["market"] = {"source": "Yahoo Finance adjusted daily close (unofficial)",
-            "source_url": f"https://finance.yahoo.com/quote/{symbol}", **returns,
-            "currency": currency, "market_cap": number(quote.get("marketCap"))}
-        out["name"] = quote.get("shortName") or quote.get("longName") or meta.get("shortName")
-        financial = modules.get("financialData") or {}
-        trends = (modules.get("earningsTrend") or {}).get("trend") or []
-        fy0 = next((x for x in trends if x.get("period") == "0y"), {})
-        fy1 = next((x for x in trends if x.get("period") == "+1y"), {})
-        r0, r1 = number((fy0.get("revenueEstimate") or {}).get("avg")), number((fy1.get("revenueEstimate") or {}).get("avg"))
-        e0, e1 = number((fy0.get("earningsEstimate") or {}).get("avg")), number((fy1.get("earningsEstimate") or {}).get("avg"))
-        target = number(financial.get("targetMeanPrice"))
-        out["consensus"] = _analyst_outlook(symbol, price, r0, r1,
-            number((fy1.get("revenueEstimate") or {}).get("numberOfAnalysts")), e0, e1,
-            number((fy1.get("earningsEstimate") or {}).get("numberOfAnalysts")), target,
-            number(financial.get("numberOfAnalystOpinions")), iso(as_of)[:10])
-        series = captured.operand("yahoo/financials/" + symbol)
-        if series.exists():
-            rows = json.loads(series.read_text())["timeseries"]["result"]
-            values = {}
-            for item in rows:
-                kind = (item.get("meta") or {}).get("type", [None])[0]
-                if kind in ("quarterlyTotalRevenue", "quarterlyGrossProfit", "quarterlyDilutedAverageShares"):
-                    values[kind] = {date.fromisoformat(v["asOfDate"]): number(v["reportedValue"]) for v in item.get(kind, [])}
-            revenue = {day: amount for day, amount in values.get("quarterlyTotalRevenue", {}).items() if amount is not None}
-            if len(revenue) >= 5:
-                ends = sorted(revenue)
-                end, previous = ends[-1], ends[-2]
-                # Legacy selects the last sorted eligible revenue column, not
-                # the nearest share comparator. Empty values are absent; zero
-                # and negative PRESENT values must not enable curated fallback.
-                eligible = lambda day: [d for d in ends if abs((day - d).days - 365) <= 20]
-                ago, prev_ago = eligible(end), eligible(previous)
-                year, prev_year = (ago[-1] if ago else None), (prev_ago[-1] if prev_ago else None)
-                yoy = revenue[end] / revenue[year] - 1 if year and revenue[year] else None
-                prior_yoy = revenue[previous] / revenue[prev_year] - 1 if prev_year and revenue[prev_year] else None
-                # Retain ALL statement periods before dropping null cells,
-                # including the provider's explicit timestamp columns. A later
-                # empty revenue period is the existing PERIOD_MISMATCH veto.
-                statement_periods = {d for columns in values.values() for d in columns}
-                for item in rows:
-                    statement_periods.update(datetime.fromtimestamp(t, timezone.utc).date()
-                                             for t in item.get("timestamp", []) if type(t) is int)
-                latest_statement = max(statement_periods) if statement_periods else end
-                basis, evidence, reason = "YAHOO", None, None
-                if prev_year is None and latest_statement != end:
-                    basis, reason = None, "PERIOD_MISMATCH"
-                elif prev_year is None:
-                    try:
-                        evaluated = official_quarterly_revenue.evaluate(symbol, revenue, financial.get("financialCurrency"), yoy, as_of=as_of,
-                                                                       path=captured.operand("official_quarters"))
-                    except Exception:
-                        evaluated = official_quarterly_revenue.Result("INVALID_RECORD")
-                    if evaluated.reason is None:
-                        prior_yoy, basis, evidence = evaluated.revenue_yoy_prev, "OFFICIAL_CURATED", evaluated.source
-                    else:
-                        basis, reason = None, evaluated.reason
-                gross = values.get("quarterlyGrossProfit", {})
-                gm = gross[end] / revenue[end] if gross.get(end) is not None and revenue[end] else None
-                gm_prior = gross[year] / revenue[year] if year and gross.get(year) is not None and revenue[year] else None
-                shares = values.get("quarterlyDilutedAverageShares", {})
-                # Independent eligible diluted-share dates, exact current
-                # revenue period and nearest prior date (legacy semantics).
-                candidates = [d for d in sorted(shares) if shares[d] is not None and d != end
-                              and abs((end - d).days - 365) <= 20]
-                share_prior = min(candidates, key=lambda d: abs((end - d).days - 365)) if candidates else None
-                dilution = _shares_yoy(shares.get(end), shares.get(share_prior)) if share_prior else None
-                out["fundamentals"] = {"source": "Yahoo Finance quarterly income statement (unofficial)",
-                    "source_url": f"https://finance.yahoo.com/quote/{symbol}/financials", "quarter_end": end.isoformat(),
-                    "revenue": revenue[end], "revenue_unit": out["market"].get("currency"), "revenue_yoy": yoy,
-                    "revenue_yoy_prev": prior_yoy, "revenue_yoy_prev_basis": basis, "revenue_yoy_prev_source": evidence,
-                    **({"revenue_yoy_prev_reason": reason} if reason else {}),
-                    "gross_margin": gm, "gross_margin_change": gm - gm_prior if gm is not None and gm_prior is not None else None,
-                    "rpo_yoy": None, "shares_yoy": dilution,
-                    "shares_basis": "DILUTED_WEIGHTED_AVERAGE" if dilution is not None else None,
-                    **_yahoo_trend_quarters({day.isoformat(): amount for day, amount in revenue.items()}, end.isoformat(),
-                                            financial.get("financialCurrency"), currency)}
-    except (KeyError, ValueError, TypeError, IndexError):
-        # No substitute rows/numbers; whatever independent admitted channel was
-        # obtained remains visible, matching existing graceful Yahoo availability.
-        pass
-    return out
-
-
-def captured_usd_rate(currency, captured, cache):
-    if not currency or currency == "USD":
-        return 1.0
-    if currency not in cache:
-        item = captured.operand("fx/" + currency)
-        try:
-            _, bars = _chart_bars(item.read_bytes())
-            cache[currency] = bars[-1][1] if bars else None
-        except (OSError, ValueError, KeyError, IndexError, TypeError):
-            cache[currency] = None
-    return cache[currency]
-
-
-# Official monthly revenue of Taiwan listings (政府資料開放授權條款第1版): the latest reported month, filed by the 10th.
-TAIWAN_MONTHLY_REVENUE = {"TW": ("TWSE", "https://openapi.twse.com.tw/v1/opendata/t187ap05_L"),
-                          "TWO": ("TPEX", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O")}
-
-
-def taiwan_monthly_revenue(symbols: Iterable[str], fetch_json: Callable[[str], Any] | None = None) -> dict[str, dict[str, Any]]:
-    """Symbol -> the exchange's monthly revenue row for Taiwan listings (operator 2026-09-26: non-US fundamentals were
-    Yahoo-only): the month's and the year-to-date year-on-year change. Shown beside the Yahoo quarter (a different
-    period), never differenced against or substituted for it; a feed that cannot be read leaves its listings Yahoo-only."""
-    wanted: dict[str, dict[str, str]] = {}
-    for symbol in symbols:
-        code, _, suffix = symbol.partition(".")
-        if suffix in TAIWAN_MONTHLY_REVENUE:
-            wanted.setdefault(suffix, {})[code] = symbol
-
-    def get(url: str) -> Any:
-        if fetch_json:
-            return fetch_json(url)
-        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (InvestorIntelligence public observation)",
-                                                       "Accept": "application/json"})
-        with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - fixed public HTTPS feeds
-            return json.loads(response.read().decode("utf-8-sig"))
-
-    def change(value: Any) -> float | None:  # the feeds give percent strings such as "525.3153"
-        number = _finite(str(value).replace(",", "").strip()) if value not in (None, "") else None
-        return round(number / 100, 6) if number is not None else None
-
-    out: dict[str, dict[str, Any]] = {}
-    for suffix, codes in wanted.items():
-        source_id, url = TAIWAN_MONTHLY_REVENUE[suffix]
-        try:
-            rows = get(url)
-        except Exception:
-            continue
-        for row in rows if isinstance(rows, list) else []:
-            symbol = codes.get(str(row.get("公司代號", "")).strip()) if isinstance(row, dict) else None
-            roc = str(row.get("資料年月", "")).strip() if symbol else ""
-            if not symbol or not re.fullmatch(r"[0-9]{4,5}", roc) or not 1 <= int(roc[-2:]) <= 12:  # ASCII digits only
-                continue
-            yoy, cumulative = change(row.get("營業收入-去年同月增減(%)")), change(row.get("累計營業收入-前期比較增減(%)"))
-            if yoy is None and cumulative is None:
-                continue
-            out[symbol] = {"source_id": source_id, "source_url": url, "period": f"{int(roc[:-2]) + 1911}-{int(roc[-2:]):02d}",
-                           "revenue_yoy": yoy, "cumulative_yoy": cumulative, "currency": "TWD"}
-    return out
-
-
-# Nasdaq Stockholm issuers publish interim reports (EU MAR) through Cision; news.cision.com's robots.txt allows the release
-# RSS and pages. One RSS read a day, the release page only when a new report appears; only the figures and the URL are kept.
-CISION_ISSUERS = {"SIVE.ST": "sivers-semiconductors"}
-CISION_RSS = "https://news.cision.com/{slug}/rss/releases"
-CISION_RSS_MIN_HOURS = 20
-CISION_PARSER_VERSION = 5  # 5: blocks come from the markup only (4: the section heading names the quarter); older checks discarded
+TAIWAN_MONTHLY_REVENUE = {"TW": ("TWSE", "https://openapi.twse.com.tw/v1/opendata/t187ap05_L"), "TWO": ("TPEX", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O")}
+CISION_ISSUERS, CISION_RSS, CISION_RSS_MIN_HOURS, CISION_PARSER_VERSION = {"SIVE.ST": "sivers-semiconductors"}, "https://news.cision.com/{slug}/rss/releases", 20, 5
 _REPORT_TITLE = re.compile(r"\binterim report\b|\byear-end report\b|\breports?\s+Q[1-4]\s+20\d{2}\s+results\b", re.I)
 _NET_SALES = re.compile(r"Net sales (?:amounted to|of|was|were|totalled|totaled)\s+SEK\s*(\d[\d,]*(?:\.\d+)?)\s*(?:m|million|MSEK)\b\s*\((\d[\d,]*(?:\.\d+)?)\)", re.I)
-
-
-def _report_period(title: str) -> str | None:
-    """Report period from a release title that names its quarter: "Reports Q2 2026 Results" -> 2026-Q2, "Interim Report
-    Q1, January - March 2026" -> 2026-Q1. A year-end report without a quarter gives None: its first net-sales figure may
-    be the full year."""
-    year, quarter = re.search(r"\b(20\d{2})\b", title), re.search(r"\bQ([1-4])\b", title)
-    return f"{year.group(1)}-Q{quarter.group(1)}" if year and quarter else None
-
-
 _ORDINAL = {"first": "1", "second": "2", "third": "3", "fourth": "4"}
 _MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
 _MONTH = "(" + "|".join(m.capitalize() for m in _MONTHS) + ")"
-# Every period label a report can put on a section or a figure, with or without a year: a named quarter, Q1-Q4, a month
-# range, or a cumulative period. Only a label with a year that is exactly one calendar quarter can prove scope.
-_PERIOD_LABEL = re.compile(r"\b(first|second|third|fourth) quarter(?: of)?,?(?: (20\d\d))?\b"
-                           r"|\bQ([1-4])(?:\s+(20\d\d))?\b"
-                           r"|\b" + _MONTH + r"\s*[-\u2013\u2014]\s*" + _MONTH + r"(?:,?\s+(20\d\d))?\b"
-                           r"|full[- ]year|twelve months|\b(?:six|nine|12|6|9)[- ]months?\b|first half|year[- ]to[- ]date|\bH1\b|\b9M\b",
-                           re.I)
+_PERIOD_LABEL = re.compile(rf"\b(first|second|third|fourth) quarter(?: of)?,?(?: (20\d\d))?\b|\bQ([1-4])(?:\s+(20\d\d))?\b|\b{_MONTH}\s*[-\u2013\u2014]\s*{_MONTH}(?:,?\s+(20\d\d))?\b|full[- ]year|twelve months|\b(?:six|nine|12|6|9)[- ]months?\b|first half|year[- ]to[- ]date|\bH1\b|\b9M\b", re.I)
 _BLOCK_TAG = re.compile(r"</?(?:h[1-6]|p|li|div|br|tr|td|th|ul|ol|table|section|article|header|footer)\b[^>]*>", re.I)
+DEFAULT_CHAIN_WEIGHTS, CHAIN_WEIGHT_FALLBACK = {1: 1.0, 2: 1.0, 3: 0.85, 4: 0.9, 5: 0.8, 6: 0.6, 7: 0.5}, 0.6
+FUND_WEIGHT_CAP, FUND_LEAD_MAX, STALE_13F_DAYS, TRIM_FACTOR, HEDGE_FACTOR, TRIM_CUT, HEDGE_RATIO = 0.30, 0.3, 200, 0.5, 0.75, 0.5, 0.5
+MIRROR_FRESH_HOURS, MIRROR_STALE_DAYS = 72, 14
 
+def utc_now() -> datetime: return cp.utc_now(floor_sec=True)
+def iso(moment: datetime) -> str: return cp.utc_iso(moment)
+def load_json(path: Path) -> Any: return json.loads(path.read_bytes().decode("utf-8"))
+def clip(value: float | None, low: float, high: float) -> float: return 0.0 if value is None or not math.isfinite(value) else max(0.0, min(1.0, (value - low) / (high - low)))
 
-def _label_quarter(label: re.Match) -> str | None:
-    """"2025-Q4" for "fourth quarter of 2025", "Q4 2025" or "October - December 2025"; None for a label without a year, a
-    partial or cumulative period."""
-    if label.group(1) and label.group(2):
-        return f"{label.group(2)}-Q{_ORDINAL[label.group(1).lower()]}"
-    if label.group(3) and label.group(4):
-        return f"{label.group(4)}-Q{label.group(3)}"
-    if label.group(5) and label.group(7):
-        first, last = _MONTHS.index(label.group(5).lower()), _MONTHS.index(label.group(6).lower())
-        if first % 3 == 0 and last == first + 2:
-            return f"{label.group(7)}-Q{first // 3 + 1}"
-    return None
+def sec_fetch_factory() -> Callable[[str], bytes]:
+    from sec_contact_headers import sec_identity_headers
+    hdrs = sec_identity_headers()
+    def fetch(url: str) -> bytes:
+        time.sleep(0.15)
+        with urllib.request.urlopen(urllib.request.Request(url, headers=hdrs), timeout=90) as r: return r.read()
+    return fetch
 
+def cik_index(captured=None) -> dict[str, int]:
+    return {sym: cik for cik, sym, _, _ in cp.iter_sec_tickers(load_json(captured.operand("tickers") if captured else TICKERS))}
 
-def _report_blocks(page: str) -> list[tuple[bool, str]]:
-    """The page as (is_heading, text) blocks: h1-h6, or a short line without a closing full stop ("January - December")."""
-    body = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", page)
-    body = re.sub(r"\s+", " ", body)  # source line breaks are not blocks; only the markup is
-    body = _BLOCK_TAG.sub("\n", re.sub(r"(?i)<h[1-6]\b[^>]*>", "\n\x00", body))
-    blocks = []
-    for raw in body.split("\n"):
-        heading = raw.lstrip().startswith("\x00")
-        text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", raw.replace("\x00", " ")))).strip()
-        if text:
-            blocks.append((heading or (len(text) <= 80 and not text.endswith(".")), text))
-    return blocks
+def companyfacts(cik: int, fetch: Callable[[str], bytes] | None, max_age_hours: float = 20, *, captured=None) -> dict[str, Any] | None:
+    if captured is not None:
+        it = captured.operand(f"facts/CIK{cik:010d}")
+        return load_json(it) if it.exists() else None
+    path = CACHE / "companyfacts" / f"CIK{cik:010d}.json"
+    if path.exists() and time.time() - path.stat().st_mtime < max_age_hours * 3600: return load_json(path)
+    if fetch is None: return load_json(path) if path.exists() else None
+    try: raw = fetch(COMPANYFACTS.format(cik=cik))
+    except Exception: return load_json(path) if path.exists() else None
+    path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(raw); return json.loads(raw.decode("utf-8"))
 
+_fact_revision_key, _fact_operand, _valid_filed_fact, _latest_facts = cp.fact_revision_key, cp.fact_operand, cp.valid_filed_fact, cp.latest_facts
+_canonical_day, _near = cp.canonical_day, cp.near_period
+_iso_end = lambda row: _canonical_day(row.get("end"))
 
-def _report_check(title: str, link: str, page: str) -> dict[str, Any] | None:
-    """The cross-check from one report page, only when its quarterly scope is established: the title names the quarter, net
-    sales are stated exactly once, every period label in that statement's own block is the quarter, and the last heading
-    before it that carries any period label names exactly that quarter with its year (a later section "January - December",
-    "July - September" or "Q3", with or without a year, withholds it). Prose elsewhere never sets scope. Anything else stays
-    Yahoo-only."""
-    period = _report_period(title)
-    blocks = _report_blocks(page)
-    figures = [(index, match) for index, (_, text) in enumerate(blocks) for match in _NET_SALES.finditer(text)]
-    if not period or len(figures) != 1:
-        return None
-    index, sales = figures[0]
-    own = [_label_quarter(label) for label in _PERIOD_LABEL.finditer(blocks[index][1])]
-    if any(quarter != period for quarter in own):
-        return None
-    headed = [labels for heading, text in blocks[:index] if heading and (labels := list(_PERIOD_LABEL.finditer(text)))]
-    scoped = bool(headed) and all(_label_quarter(label) == period for label in headed[-1])
-    if not (scoped or own) or (headed and not scoped):
-        return None
-    current, prior = (float(value.replace(",", "")) for value in sales.groups())
-    if prior <= 0:
-        return None
-    return {"source_id": "CISION", "source_url": link, "period": period, "revenue_yoy": round(current / prior - 1, 6),
-            "cumulative_yoy": None, "currency": "SEK"}
+def _quarter_series(facts: dict[str, Any], tags: list[tuple[str, str]]) -> tuple[str | None, dict[str, dict[str, Any]]]:
+    found, (lo, hi) = [], revenue_trend.Q4_NEIGHBOUR_BOUNDS
+    for taxonomy, tag in tags:
+        for unit, rows in facts.get("facts", {}).get(taxonomy, {}).get(tag, {}).get("units", {}).items():
+            series, six_m, nine_m, annual, conflicted = cp.scan_unit_quarter_buckets(rows, unit)
+            series.update(cp.derive_q4_candidates(series, annual, nine_m, conflicted, unit))
+            for q1_end, q1_row in cp.derive_q1_candidates(series, six_m, conflicted, unit).items():
+                if (val := q1_row["val"]) <= 0: continue
+                prev = _near(series, q1_end, 91)
+                q2 = next((r for r in series.values() if not r.get("derived") and r.get("start") == (date.fromisoformat(q1_end) + timedelta(days=1)).isoformat()), None)
+                nbs = [v for v in (prev["val"] if prev else None, q2["val"] if q2 else None) if v is not None and v > 0]
+                if not nbs or any(lo * nb <= val <= hi * nb for nb in nbs): series[q1_end] = q1_row
+            if len(series) >= 5: found.append((f"{taxonomy}:{tag}", unit, series))
+    if not found: return None, {}
+    floor = (date.fromisoformat(max(max(s) for _, _, s in found)) - timedelta(days=100)).isoformat()
+    pool = [(nm, u, s) for nm, u, s in found if max(s) >= floor]
+    contig = lambda s, u: bool(revenue_trend.quarters_of({e: r["val"] for e, r in s.items() if r.get("unit") == u}, max(s)))
+    nm, _, ser = max(pool, key=lambda it: (it[1] == "USD", contig(it[2], it[1]), cp.ttm_sum(it[2]) or 0.0, -found.index(it)))
+    return nm, ser
 
+def _instant_series(facts: dict[str, Any], tags: list[tuple[str, str]]) -> tuple[str | None, list[dict[str, Any]]]:
+    for tax, tag in tags:
+        for unit, rows in facts.get("facts", {}).get(tax, {}).get(tag, {}).get("units", {}).items():
+            conflicted: set[str] = set()
+            by_end = {r["end"]: r for r in _latest_facts(rows, duration=False, conflicted_ends=conflicted)}
+            for r in rows:
+                if not isinstance(r, dict) or not _iso_end(r) or r.get("filed") is not None or r["end"] in conflicted or (v := cp.finite_float(r.get("val"))) is None:
+                    continue
+                prev = by_end.get(r["end"])
+                if prev is not None and prev["filed"] is not None: continue
+                und = {**r, "filed": None}
+                if prev is not None and prev["val"] != v: del by_end[r["end"]]; conflicted.add(r["end"])
+                else: by_end[r["end"]] = max(prev, und, key=_fact_revision_key) if prev else und
+            if by_end: return f"{tax}:{tag}", [{**by_end[e], "unit": unit} for e in sorted(by_end)]
+    return None, []
 
-def cision_interim_revenue(symbols: Iterable[str], now: datetime, fetch_text: Callable[[str], str] | None = None,
-                           cache_path: Path | None = CISION_CACHE, *, captured_cache=None, output_store=None) -> dict[str, dict[str, Any]]:
-    """Symbol -> the latest interim report's net sales change from the issuer's own Cision release ("Net sales amounted
-    to SEK 53.8 m (61.4)"), beside the Yahoo quarter. The feed is read at most once in CISION_RSS_MIN_HOURS and a new
-    report's page at most three times, counted before each request so failures count too; the last good report keeps
-    serving meanwhile. Nothing is guessed."""
-    def get(url: str) -> str:
-        if fetch_text:
-            return fetch_text(url)
-        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (InvestorIntelligence public observation)"})
-        with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - fixed public HTTPS host
-            return response.read().decode("utf-8-sig", "replace")
+def _shares_yoy(current: Any, prior: Any) -> float | None:
+    y = cp.yoy_ratio(current, prior)
+    return y if y is not None and -0.5 < y < 5.0 else None
 
-    try:
-        cache = (json.loads(captured_cache.read_text()) if captured_cache is not None and captured_cache.exists() else
-                 json.loads(cache_path.read_text(encoding="utf-8")) if cache_path and cache_path.exists() else {})
-        cache = cache if isinstance(cache, dict) else {}
-    except (OSError, ValueError):
-        cache = {}
+def sec_fundamentals(ticker: str, cik: int, facts: dict[str, Any]) -> dict[str, Any] | None:
+    tag, revenue = _quarter_series(facts, REVENUE_TAGS)
+    if not revenue: return None
+    latest = max(revenue); cur, yago = revenue[latest], _near(revenue, latest, 364)
+    if not yago or not yago["val"]: return None
+    prev = _near(revenue, latest, 91); pyago = _near(revenue, prev["end"], 364) if prev else None
+    yoy, yoy_prev = cur["val"] / yago["val"] - 1, (prev["val"] / pyago["val"] - 1 if prev and pyago and pyago["val"] else None)
+    _, gross = _quarter_series(facts, GROSS_TAGS); _, cost = _quarter_series(facts, COST_TAGS)
+    margin = lambda end: cp.gross_margin_from(revenue[end]["val"], gross[end]["val"] if end in gross else None, cost[end]["val"] if end in cost else None) if end and end in revenue else None
+    gm, gm_prior = margin(latest), margin(yago.get("end"))
+    _, rpo = _instant_series(facts, RPO_TAGS); rpo_yoy = rpo_prior = None
+    if len(rpo) >= 2 and (ear := [r for r in rpo if abs((date.fromisoformat(rpo[-1]["end"]) - date.fromisoformat(r["end"])).days - 365) <= 45]) and ear[-1]["val"]:
+        rpo_yoy, rpo_prior = rpo[-1]["val"] / ear[-1]["val"] - 1, ear[-1]
+    shares = []
+    for tax, st in SHARES_TAGS:
+        for unit, rows in facts.get("facts", {}).get(tax, {}).get(st, {}).get("units", {}).items():
+            be: dict[str, dict[str, Any]] = {}
+            for r in rows:
+                try:
+                    if not _canonical_day(r["end"]) or r.get("val") is None: continue
+                except (KeyError, TypeError): continue
+                if (ps := be.get(r["end"])) is None or str(r.get("filed", "")) >= str(ps.get("filed", "")): be[r["end"]] = {**r, "unit": unit}
+            if be: shares = [be[e] for e in sorted(be)]; break
+        if shares: break
+    shares_yoy, shares_basis = None, None
+    if cover := [r for r in shares if 0 <= (date.fromisoformat(r["end"]) - date.fromisoformat(latest)).days <= DEI_COVER_MAX_LAG_DAYS]:
+        last = cover[0]
+        if ear := [r for r in shares if 300 <= (date.fromisoformat(last["end"]) - date.fromisoformat(r["end"])).days <= 430]:
+            prior = min(ear, key=lambda r: abs((date.fromisoformat(last["end"]) - date.fromisoformat(r["end"])).days - 365))
+            if (shares_yoy := _shares_yoy(last["val"], prior["val"])) is not None: shares_basis = "OUTSTANDING"
+    if shares_basis is None:
+        dil: dict[str, Any] = {}
+        for urows in facts.get("facts", {}).get(DILUTED_SHARES_TAG[0], {}).get(DILUTED_SHARES_TAG[1], {}).get("units", {}).values():
+            for r in urows:
+                try:
+                    if not (_canonical_day(r["end"]) and _canonical_day(r.get("start"))) or r.get("val") is None or not 80 <= (date.fromisoformat(r["end"]) - date.fromisoformat(r["start"])).days <= 100: continue
+                except (KeyError, TypeError, ValueError): continue
+                if (pr := dil.get(r["end"])) is None or str(r.get("filed", "")) >= str(pr.get("filed", "")): dil[r["end"]] = r
+        tgt = date.fromisoformat(latest) - timedelta(days=365)
+        if latest in dil and (cands := [e for e in dil if e != latest and abs((date.fromisoformat(e) - tgt).days) <= 20]):
+            if (shares_yoy := _shares_yoy(dil[latest]["val"], dil[min(cands, key=lambda e: abs((date.fromisoformat(e) - tgt).days))]["val"])) is not None:
+                shares_basis = "DILUTED_WEIGHTED_AVERAGE"
+    tqs = revenue_trend.quarters_of({e: r["val"] for e, r in revenue.items() if r.get("unit") == cur["unit"]}, latest)
+    return {"source": "SEC EDGAR XBRL companyfacts", "source_url": COMPANYFACTS.format(cik=cik), "revenue_tag": tag,
+            "quarter": cur.get("fp"), "quarter_end": cur.get("end"), "filed": cur.get("filed"), "form": cur.get("form"),
+            "revenue": cur["val"], "revenue_unit": cur["unit"], "revenue_yoy": yoy, "revenue_yoy_prev": yoy_prev,
+            "revenue_operands": cur.get("operands", [_fact_operand(cur, cur["unit"])]), "gross_margin": gm,
+            "gross_margin_change": (gm - gm_prior) if gm is not None and gm_prior is not None else None,
+            "rpo_yoy": rpo_yoy, "shares_yoy": shares_yoy, "shares_basis": shares_basis,
+            "rpo": rpo[-1]["val"] if rpo else None, "rpo_unit": rpo[-1]["unit"] if rpo else None, "rpo_end": rpo[-1]["end"] if rpo else None,
+            "rpo_filed": rpo[-1]["filed"] if rpo else None, "rpo_prior_filed": rpo_prior["filed"] if rpo_prior else None,
+            "rpo_prior": rpo_prior["val"] if rpo_prior else None, "rpo_prior_end": rpo_prior["end"] if rpo_prior else None,
+            **({"revenue_quarters": tqs} if tqs else {})}
 
-    def save() -> None:
-        if output_store is not None:
-            import revenue_guidance_overlay
-            if type(output_store) is not revenue_guidance_overlay.B1Outputs:
-                raise ValueError("CISION_OUTPUT_OPERAND")
-            output_store.save_cision(json.dumps(cache, ensure_ascii=False, allow_nan=False).encode("utf-8"))
-        elif cache_path:
-            try:
-                cache_path.parent.mkdir(parents=True, exist_ok=True)
-                cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
-            except OSError:
-                pass
+def _finite(value: Any) -> float | None: return cp.finite_float(value, allow_str=True)
+def analyst_number(value):
+    try: return None if isinstance(value, bool) else _finite(value)
+    except OverflowError: return None
 
-    out: dict[str, dict[str, Any]] = {}
-    for symbol in [s for s in symbols if s in CISION_ISSUERS]:
-        entry = dict(cache.get(symbol)) if isinstance(cache.get(symbol), dict) else {}
-        if entry.get("parser") != CISION_PARSER_VERSION:
-            entry = {"parser": CISION_PARSER_VERSION}  # re-read the feed and the report with the current rules
-        cache[symbol] = entry
+def _analyst_outlook(symbol, price, r0, r1, rn, e0, e1, en, target, tn, asof):
+    cnt = lambda v: int(n) if (n := _finite(v) if not isinstance(v, bool) else None) is not None and n > 0 and n == int(n) else None
+    rn, en, tn = cnt(rn), cnt(en), cnt(tn); pos = lambda x: x is not None and math.isfinite(x) and x > 0
+    rg = _finite(r1 / r0 - 1) if pos(r0) and pos(r1) else None
+    if en is None: e0 = e1 = None
+    eg = _finite(e1 / e0 - 1) if pos(e0) and pos(e1) else None
+    if not pos(target) or tn is None: target = tn = None
+    upside = _finite(target / price - 1) if target is not None and pos(price) else None
+    if rg is None and e1 is None and target is None: return None
+    return {"source": "Yahoo Finance analyst estimates (unofficial)", "source_url": f"https://finance.yahoo.com/quote/{symbol}/analysis", "asof": asof,
+            "revenue_fy0": r0, "revenue_fy1": r1, "revenue_growth": rg, "revenue_analysts": rn, "eps_fy0": e0, "eps_fy1": e1, "eps_growth": eg, "eps_analysts": en,
+            "target_mean": target, "target_analysts": tn, "price": price, "target_upside": upside}
+
+def yahoo_consensus(ticker: Any, symbol: str, price: float | None, info: dict[str, Any] | None, *, as_of: datetime | None = None) -> dict[str, Any] | None:
+    def pair(field):
         try:
-            read_at = datetime.strptime(str(entry.get("rss_read_at")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-        except ValueError:
-            read_at = None
-        if read_at is None or now - read_at >= timedelta(hours=CISION_RSS_MIN_HOURS):
-            entry["rss_read_at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-            save()  # the attempt counts even if the request fails
-            try:
-                items = ET.fromstring(get(CISION_RSS.format(slug=CISION_ISSUERS[symbol]))).findall("./channel/item")
-                reports = [(item.findtext("title") or "", item.findtext("link") or "") for item in items
-                           if _REPORT_TITLE.search(item.findtext("title") or "")
-                           and not re.search(r"\binvitation\b", item.findtext("title") or "", re.I)]
-                title, link = reports[0] if reports else ("", "")  # the feed lists the newest release first
-                if link.startswith("https://news.cision.com/") and link != entry.get("link"):
-                    if entry.get("pending") != link:
-                        entry["pending"], entry["attempts"] = link, 0
-                    if entry["attempts"] < 3:
-                        entry["attempts"] += 1
-                        save()
-                        check = _report_check(title, link, get(link))
-                        if check:  # a new report replaces the last good one only once it has been read
-                            entry.update(link=link, check=check, pending=None, attempts=0)
-            except Exception:
-                pass  # the last good report, if any, keeps serving
-        if isinstance(entry.get("check"), dict):
-            out[symbol] = entry["check"]
-    save()
+            fr = getattr(ticker, field)
+            row = lambda p: (None, None) if fr is None or getattr(fr, "empty", True) or p not in fr.index else (analyst_number(fr.loc[p].get("avg")), analyst_number(fr.loc[p].get("numberOfAnalysts")))
+            return row("0y")[0], *row("+1y")
+        except Exception: return None, None, None
+    r0, r1, rn = pair("revenue_estimate"); e0, e1, en = pair("earnings_estimate"); info = info or {}
+    return _analyst_outlook(symbol, price, r0, r1, rn, e0, e1, en, analyst_number(info.get("targetMeanPrice")), analyst_number(info.get("numberOfAnalystOpinions")), (as_of or utc_now()).date().isoformat())
+
+def nasdaq_consensus(symbol: str, price: float | None, fetch_json: Callable[[str], Any] | None = None) -> dict[str, Any] | None:
+    if "." in symbol: return None
+    def get(kind: str) -> Any:
+        url = NASDAQ_ANALYST.format(symbol=urllib.parse.quote(symbol.replace("-", ".").lower()), kind=kind)
+        if fetch_json: return fetch_json(url)
+        with nasdaq_open.open_nasdaq(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (InvestorIntelligence public observation)", "Accept": "application/json"}), timeout=30) as r:
+            return json.loads(r.read().decode("utf-8"))
+    out: dict[str, Any] = {"source": "Nasdaq.com analyst estimates", "asof": utc_now().date().isoformat(), "source_url": f"https://www.nasdaq.com/market-activity/stocks/{symbol.replace('-', '.').lower()}/analyst-research"}
+    try:
+        ov = ((get("targetprice").get("data") or {}).get("consensusOverview") or {}); tgt = _finite(ov.get("priceTarget"))
+        if tgt and tgt > 0: out.update(target_mean=tgt, target_analysts=sum(int(ov.get(k) or 0) for k in ("buy", "hold", "sell")) or None, target_upside=tgt / price - 1 if price and price > 0 else None)
+    except Exception: pass
+    try:
+        rows = (((get("earnings-forecast").get("data") or {}).get("yearlyForecast") or {}).get("rows") or [])[:2]
+        eps = [(_finite(r.get("consensusEPSForecast")), _finite(r.get("noOfEstimates")), str(r.get("fiscalEnd") or "")) for r in rows]
+        if len(eps) == 2 and eps[0][0] and eps[1][0]:
+            out.update(eps_fy0=eps[0][0], eps_fy1=eps[1][0], eps_fiscal_end=eps[1][2][:20], eps_analysts=int(eps[1][1]) if eps[1][1] else None, eps_growth=eps[1][0] / eps[0][0] - 1 if eps[0][0] > 0 and eps[1][0] > 0 else None)
+    except Exception: pass
+    return out if ("target_mean" in out or "eps_fy1" in out) else None
+
+def korea_orders(symbol: str, path: Path = KOREA_ORDERS) -> dict[str, Any] | None:
+    try: doc = load_json(path)
+    except (OSError, ValueError): return None
+    if entry := doc.get("companies", {}).get(symbol):
+        bl, ink, gd = entry["backlog"], entry.get("intake_quarter"), entry.get("guidance")
+        return {"kind": "BACKLOG", "amount": bl["amount"], "currency": bl["currency"], "as_of": entry["period_end"], "yoy": bl.get("yoy"),
+                "scope": entry.get("scope"), "source": f"{entry['document']} p.{bl['page']}", "scope_kind": "COMPANY" if entry.get("scope_kind") == "COMPANY" else "SEGMENT",
+                "yoy_evidence": bl.get("evidence"), "source_url": entry["source_url"], "intake_quarter": None if not ink else {"amount": ink["amount"], "yoy": ink.get("yoy")},
+                "guidance": None if not gd else {k: gd.get(k) for k in ("kind", "year", "amount", "previous")}}
+    return {"kind": "NOT_DISCLOSED", "reason": r} if (r := doc.get("unavailable", {}).get(symbol)) else None
+
+def outlook(symbol: str, fund: dict[str, Any] | None, consensus: dict[str, Any] | None, second: dict[str, Any] | None = None, *, captured=None) -> dict[str, Any]:
+    orders = ({"kind": "RPO", "amount": fund["rpo"], "currency": fund.get("rpo_unit"), "as_of": fund.get("rpo_end"), "yoy": fund.get("rpo_yoy"),
+               "source": fund["source"], "source_url": fund["source_url"], "scope_kind": "COMPANY", "yoy_prior_amount": fund.get("rpo_prior"), "yoy_prior_as_of": fund.get("rpo_prior_end")}
+              if fund and fund.get("rpo") else korea_orders(symbol, captured.operand("korea_orders") if captured else KOREA_ORDERS) if symbol.endswith((".KS", ".KQ")) else None)
+    scens = [{"kind": k, "change": consensus[f]} for k, f in (("REVENUE_CONSTANT_PS", "revenue_growth"), ("EPS_CONSTANT_PE", "eps_growth"), ("ANALYST_TARGET", "target_upside")) if consensus and consensus.get(f) is not None]
+    return {"orders": orders, "consensus": consensus, "scenarios": scens, "consensus_second": second}
+
+def _yahoo_trend_quarters(revenue: dict[str, float], latest_end: str, financial_currency: Any, quote_currency: Any) -> dict[str, Any]:
+    if not isinstance(financial_currency, str) or financial_currency != quote_currency: return {}
+    return {"revenue_quarters": qs} if (qs := revenue_trend.quarters_of(revenue, latest_end)) else {}
+
+def _build_yahoo_fund(symbol: str, rev_by_d: dict[date, float], gp_by_d: dict[date, float], sh_by_d: dict[date, float],
+                      latest_stmt: date, rev_eval_inp: Any, fin_ccy: Any, quote_ccy: Any, as_of: Any, off_path: Path | None) -> dict[str, Any] | None:
+    if len(rev_by_d) < 5: return None
+    ends = sorted(rev_by_d); end, prev = ends[-1], ends[-2]
+    elig = lambda d: [x for x in ends if abs((d - x).days - 365) <= 20]
+    ago, pago = elig(end), elig(prev); yr, pyr = (ago[-1] if ago else None), (pago[-1] if pago else None)
+    yoy = rev_by_d[end] / rev_by_d[yr] - 1 if yr and rev_by_d[yr] else None
+    pyoy = rev_by_d[prev] / rev_by_d[pyr] - 1 if pyr and rev_by_d[pyr] else None
+    basis, ev, reason = "YAHOO", None, None
+    if pyr is None and latest_stmt != end: basis, reason = None, "PERIOD_MISMATCH"
+    elif pyr is None:
+        try: cur = official_quarterly_revenue.evaluate(symbol, rev_eval_inp, fin_ccy, yoy, as_of=as_of, path=off_path)
+        except Exception: cur = official_quarterly_revenue.Result("INVALID_RECORD")
+        if cur.reason is None: pyoy, basis, ev = cur.revenue_yoy_prev, "OFFICIAL_CURATED", cur.source
+        else: basis, reason = None, cur.reason
+    gm = gp_by_d[end] / rev_by_d[end] if gp_by_d.get(end) is not None and rev_by_d[end] else None
+    gmp = gp_by_d[yr] / rev_by_d[yr] if yr and gp_by_d.get(yr) is not None and rev_by_d[yr] else None
+    dil = None
+    if end in sh_by_d and (cands := [d for d in sorted(sh_by_d) if sh_by_d[d] is not None and d != end and abs((end - d).days - 365) <= 20]):
+        dil = _shares_yoy(sh_by_d[end], sh_by_d[min(cands, key=lambda d: abs((end - d).days - 365))])
+    return {"source": "Yahoo Finance quarterly income statement (unofficial)", "source_url": f"https://finance.yahoo.com/quote/{symbol}/financials",
+            "quarter_end": end.isoformat(), "revenue": rev_by_d[end], "revenue_unit": quote_ccy, "revenue_yoy": yoy, "revenue_yoy_prev": pyoy,
+            "revenue_yoy_prev_basis": basis, "revenue_yoy_prev_source": ev, **({"revenue_yoy_prev_reason": reason} if reason else {}),
+            "gross_margin": gm, "gross_margin_change": gm - gmp if gm is not None and gmp is not None else None, "rpo_yoy": None,
+            "shares_yoy": dil, "shares_basis": "DILUTED_WEIGHTED_AVERAGE" if dil is not None else None,
+            **_yahoo_trend_quarters({d.isoformat(): v for d, v in rev_by_d.items()}, end.isoformat(), fin_ccy, quote_ccy)}
+
+def yahoo_data(symbol: str, lineage: dict[str, Any] | None = None, *, config_path: Path | None = None, as_of: datetime | None = None) -> dict[str, Any]:
+    import yfinance as yf
+    req_from = listing_lineage.request_start(datetime.now(timezone.utc).date()); tkr = yf.Ticker(symbol); out: dict[str, Any] = {"symbol": symbol}
+    hist = tkr.history(start=req_from.isoformat(), auto_adjust=True)
+    if hist is None or hist.empty or "Close" not in hist.columns or (closes := hist["Close"].dropna()).empty: return out
+    ret = listing_lineage.long_term_returns(((s.date(), float(c)) for s, c in closes.items()), lineage, req_from)
+    if ret.get("asof") is None: return out
+    out["market"] = {"source": "Yahoo Finance adjusted daily close (unofficial)", "source_url": f"https://finance.yahoo.com/quote/{symbol}", **ret}
+    try: fi = tkr.fast_info; out["market"]["currency"] = fi.get("currency"); out["market"]["market_cap"] = float(fi.get("marketCap")) if fi.get("marketCap") else None
+    except Exception: pass
+    info = None
+    try: info = tkr.info; out["name"] = info.get("shortName") or info.get("longName")
+    except Exception: pass
+    try: out["consensus"] = yahoo_consensus(tkr, symbol, ret["price"], info, as_of=as_of)
+    except Exception: out["consensus"] = None
+    try:
+        st = tkr.quarterly_income_stmt
+        if st is not None and not st.empty and "Total Revenue" in st.index:
+            rev = st.loc["Total Revenue"].dropna().sort_index()
+            gp = st.loc["Gross Profit"].dropna().sort_index() if "Gross Profit" in st.index else {}
+            sh = st.loc["Diluted Average Shares"].dropna().sort_index() if "Diluted Average Shares" in st.index else {}
+            dmap = lambda ser: {k.date() if hasattr(k, "date") else k: float(v) for k, v in ser.items()} if hasattr(ser, "items") else {}
+            if fund := _build_yahoo_fund(symbol, dmap(rev), dmap(gp), dmap(sh), max(st.columns).date() if hasattr(max(st.columns), "date") else max(st.columns),
+                                         rev, info.get("financialCurrency") if isinstance(info, dict) else None, out["market"].get("currency"), as_of or datetime.now(timezone.utc), config_path):
+                out["fundamentals"] = fund
+    except Exception: pass
     return out
 
+def _chart_bars(raw):
+    res = json.loads(raw.decode("utf-8"))["chart"]["result"][0]; times, closes = res["timestamp"], res["indicators"].get("adjclose", [{}])[0].get("adjclose")
+    if closes is None: raise ValueError("ADJUSTED_HISTORY_UNAVAILABLE")
+    if len(times) != len(closes) or len(times) > 4096: raise ValueError("MARKET_HISTORY_BOUND")
+    return res.get("meta") or {}, [(datetime.fromtimestamp(t, timezone.utc).date(), float(c)) for t, c in zip(times, closes) if type(t) is int and c is not None and _finite(c) is not None and float(c) > 0]
 
-def korea_ir_revenue(symbol: str, quarter_end: str | None, path: Path = KOREA_FUNDAMENTALS) -> dict[str, Any] | None:
-    """The company's own IR revenue for the same quarter as the card (config/korea-ir-fundamentals-v1.json), or None when
-    the config has no entry for that quarter."""
+def captured_yahoo_data(symbol, captured, lineage, as_of):
+    out = {"symbol": symbol}; chart = captured.operand("yahoo/chart/" + symbol)
+    if not chart.exists(): return out
     try:
-        entry = load_json(path).get("companies", {}).get(symbol)
-    except (OSError, ValueError):
-        return None
-    if not isinstance(entry, dict) or not quarter_end or entry.get("period_end") != quarter_end:
-        return None
-    revenue = entry.get("revenue") or {}
-    current, prior = _finite(revenue.get("amount")), _finite(revenue.get("prior"))
-    if not current or not prior or prior <= 0 or not str(entry.get("source_url", "")).startswith("https://"):
-        return None
-    return {"source_id": "COMPANY_IR_KR", "source_url": entry["source_url"], "period": entry["period"],
-            "revenue_yoy": round(current / prior - 1, 6), "cumulative_yoy": None, "currency": revenue.get("currency", "KRW")}
+        meta, bars = _chart_bars(chart.read_bytes()); ret = listing_lineage.long_term_returns(bars, lineage, listing_lineage.request_start(as_of.date()))
+        if ret.get("asof") is None: return out
+        mods = json.loads(s.read_text())["quoteSummary"]["result"][0] if (s := captured.operand("yahoo/summary/" + symbol)).exists() else {}
+        q, fin = mods.get("price") or {}, mods.get("financialData") or {}
+        num = lambda v: analyst_number(v.get("raw")) if isinstance(v, dict) else analyst_number(v)
+        ccy = q.get("currency") or meta.get("currency")
+        out["market"] = {"source": "Yahoo Finance adjusted daily close (unofficial)", "source_url": f"https://finance.yahoo.com/quote/{symbol}", **ret, "currency": ccy, "market_cap": num(q.get("marketCap"))}
+        out["name"] = q.get("shortName") or q.get("longName") or meta.get("shortName")
+        trends = (mods.get("earningsTrend") or {}).get("trend") or []
+        fy0, fy1 = next((x for x in trends if x.get("period") == "0y"), {}), next((x for x in trends if x.get("period") == "+1y"), {})
+        out["consensus"] = _analyst_outlook(symbol, ret["price"], num((fy0.get("revenueEstimate") or {}).get("avg")), num((fy1.get("revenueEstimate") or {}).get("avg")),
+                                            num((fy1.get("revenueEstimate") or {}).get("numberOfAnalysts")), num((fy0.get("earningsEstimate") or {}).get("avg")),
+                                            num((fy1.get("earningsEstimate") or {}).get("avg")), num((fy1.get("earningsEstimate") or {}).get("numberOfAnalysts")),
+                                            num(fin.get("targetMeanPrice")), num(fin.get("numberOfAnalystOpinions")), iso(as_of)[:10])
+        if (ser := captured.operand("yahoo/financials/" + symbol)).exists():
+            rows = json.loads(ser.read_text())["timeseries"]["result"]; vals: dict[str, dict[date, float | None]] = {}
+            for it in rows:
+                if (kd := (it.get("meta") or {}).get("type", [None])[0]) in ("quarterlyTotalRevenue", "quarterlyGrossProfit", "quarterlyDilutedAverageShares"):
+                    vals[kd] = {date.fromisoformat(v["asOfDate"]): num(v["reportedValue"]) for v in it.get(kd, [])}
+            rev = {d: a for d, a in vals.get("quarterlyTotalRevenue", {}).items() if a is not None}
+            st_p = {d for cols in vals.values() for d in cols} | {datetime.fromtimestamp(t, timezone.utc).date() for it in rows for t in it.get("timestamp", []) if type(t) is int}
+            if rev and (fund := _build_yahoo_fund(symbol, rev, vals.get("quarterlyGrossProfit", {}), vals.get("quarterlyDilutedAverageShares", {}),
+                                                  max(st_p) if st_p else max(rev), rev, fin.get("financialCurrency"), out["market"].get("currency"), as_of, captured.operand("official_quarters"))):
+                out["fundamentals"] = fund
+    except (KeyError, ValueError, TypeError, IndexError): pass
+    return out
 
-
-def usd_rate(currency: str | None, cache: dict[str, float | None]) -> float | None:
-    if not currency or currency == "USD":
-        return 1.0
+def captured_usd_rate(currency, captured, cache):
+    if not currency or currency == "USD": return 1.0
     if currency not in cache:
-        try:
-            import yfinance as yf
-            history = yf.Ticker(f"{currency}USD=X").history(period="5d")
-            cache[currency] = float(history["Close"].dropna().iloc[-1]) if not history.empty else None
-        except Exception:
-            cache[currency] = None
+        try: _, bars = _chart_bars(captured.operand("fx/" + currency).read_bytes()); cache[currency] = bars[-1][1] if bars else None
+        except (OSError, ValueError, KeyError, IndexError, TypeError): cache[currency] = None
     return cache[currency]
 
-
-# ---------------------------------------------------------------- current-events momentum (SEC full-text search)
-def news_momentum(terms: list[str], fetch: Callable[[str], bytes] | None, today: date) -> dict[str, Any] | None:
-    """Filings mentioning the layer's terms: last 30 days versus the 60 days before (per-30-day rate ratio)."""
-    if fetch is None:
-        return None
-    windows = {"recent": (today - timedelta(days=30), today), "prior": (today - timedelta(days=90), today - timedelta(days=31))}
-    counts = {"recent": 0, "prior": 0}
-    urls = []
-    try:
-        for term in terms:
-            for label, (start, end) in windows.items():
-                url = EFTS.format(query=urllib.parse.quote(f'"{term}"'), start=start.isoformat(), end=end.isoformat())
-                payload = json.loads(fetch(url).decode("utf-8"))
-                counts[label] += int(payload["hits"]["total"]["value"])
-                if label == "recent":
-                    urls.append(url)
-    except Exception:
-        return None
-    prior_rate = counts["prior"] / 2
-    return {"source": "SEC EDGAR full-text search", "source_url": urls[0] if urls else None, "terms": terms,
-            "recent_30d": counts["recent"], "prior_60d": counts["prior"],
-            "ratio": round(counts["recent"] / prior_rate, 3) if prior_rate > 0 else None}
-
-
-# ---------------------------------------------------------------- scoring
-def size_score(market_cap_usd: float | None) -> float:
-    if not market_cap_usd:
-        return 0.0
-    for limit, points in ((2e9, 10), (10e9, 8), (50e9, 5), (200e9, 3)):
-        if market_cap_usd < limit:
-            return points
-    return 1.0
-
-
-def capture_score(fund: dict[str, Any] | None) -> tuple[float, dict[str, float]]:
-    if not fund:
-        return 0.0, {}
-    parts = {
-        "revenue_yoy": (12, clip(fund.get("revenue_yoy"), 0.0, 1.0) if fund.get("revenue_yoy") is not None else None),
-        "acceleration": (6, clip((fund["revenue_yoy"] - fund["revenue_yoy_prev"]) if fund.get("revenue_yoy") is not None
-                                 and fund.get("revenue_yoy_prev") is not None else None, -0.20, 0.30)
-                         if fund.get("revenue_yoy_prev") is not None else None),
-        "margin_expansion": (6, clip(fund.get("gross_margin_change"), -0.05, 0.10) if fund.get("gross_margin_change") is not None else None),
-        "backlog_growth": (6, clip(fund.get("rpo_yoy"), 0.0, 0.5) if fund.get("rpo_yoy") is not None else None),
-    }
-    available = sum(weight for weight, value in parts.values() if value is not None)
-    earned = sum(weight * value for weight, value in parts.values() if value is not None)
-    detail = {key: round(weight * value, 2) for key, (weight, value) in parts.items() if value is not None}
-    return (30 * earned / available if available else 0.0), detail
-
-
-def suppress_unproven_distribution_returns(market: dict[str, Any],
-                                           distributions: list[dict[str, Any]]) -> dict[str, Any]:
-    """Fail closed for a corporate distribution not PROVEN adjusted in Yahoo's price series.
-
-    The live feed uses yfinance history(auto_adjust=True), captured mode uses chart.adjclose.
-    Neither feed's returned bars prove that the MOD/THRM RMT entitlement was included in
-    the adjustment factor, so a span crossing the event date must be unknown, not zero.
-    The exception path for proven adjustments is intentionally not implemented.
-    """
-    if not distributions:
-        return market
-    result = dict(market)
-    reasons: dict[str, str] = dict(result.get("return_reasons") or {})
-    try:
-        asof = date.fromisoformat(result["asof"])
-    except (ValueError, TypeError, KeyError) as exc:
-        raise ValueError("DISTRIBUTION_MARKET_ASOF") from exc
-    for entry in distributions:
-        event = date.fromisoformat(entry["distribution_date"])
-        if event > asof:
-            continue
-        for key, window in (("ret_6m", 182), ("ret_1y", 365),
-                            ("cagr_2y", listing_lineage.TWO_YEARS_DAYS)):
-            # Inclusive endpoint is deliberately conservative on the event day.
-            if asof - timedelta(days=window) <= event and result.get(key) is not None:
-                result[key] = None
-                reasons[key] = "DISTRIBUTION_IN_WINDOW"
-                if key == "cagr_2y" and result.get("long_term_basis") == "TWO_YEAR":
-                    result["long_term_basis"] = "UNAVAILABLE"
-        if result.get("cagr_listed") is not None:
-            since = result.get("cagr_listed_start")
-            if since is None or date.fromisoformat(since) <= event:
-                result["cagr_listed"] = None
-                result["cagr_listed_start"] = None
-                result["cagr_listed_span_days"] = None
-                result["long_term_basis"] = "UNAVAILABLE"
-                reasons["cagr_listed"] = "DISTRIBUTION_IN_WINDOW"
-    if reasons:
-        result["return_reasons"] = reasons
-    return result
-
-
-def long_term_gate(market: dict[str, Any] | None) -> tuple[float | None, list[str]]:
-    """The long-term eligibility gate (not a score component): the two-year CAGR, else the verified since-regular-way
-    figure; it must be positive. A missing figure is not a negative return: an unverified short history and a verified
-    segment under one year are told apart."""
-    long_term = (market or {}).get("cagr_2y")
-    long_term = long_term if long_term is not None else (market or {}).get("cagr_listed")
-    if long_term is None:
-        reasons = (market or {}).get("return_reasons") or {}
-        if reasons.get("cagr_2y") == "DISTRIBUTION_IN_WINDOW" or reasons.get("cagr_listed") == "DISTRIBUTION_IN_WINDOW":
-            return None, ["DISTRIBUTION_IN_WINDOW"]
-        unknown = not market or (market.get("lineage") or {}).get("kind", "UNKNOWN") == "UNKNOWN"
-        return None, ["HISTORY_OR_LINEAGE_UNVERIFIED" if unknown else "MARKET_HISTORY_UNDER_1Y"]
-    return long_term, (["LONG_TERM_RETURN_NOT_POSITIVE"] if long_term <= 0 else [])
-
-
-# ---- V16 lead math (pure functions; every new input is optional and falls back to the pre-V16 behaviour) ----
-DEFAULT_CHAIN_WEIGHTS = {1: 1.0, 2: 1.0, 3: 0.85, 4: 0.9, 5: 0.8, 6: 0.6, 7: 0.5}
-CHAIN_WEIGHT_FALLBACK = 0.6
-FUND_WEIGHT_CAP = 0.30          # long_weight at which the 13F part of the company lead saturates
-FUND_LEAD_MAX = 0.3             # maximum 13F part of the company lead (unchanged since v3)
-STALE_13F_DAYS = 200
-TRIM_FACTOR = 0.5               # judgment-node multiplier (JEV 2026-10-18): shares cut by at least TRIM_CUT versus the prior 13F
-HEDGE_FACTOR = 0.75             # judgment-node multiplier (Xor, master 2026-10-18): own put notional at least HEDGE_RATIO of the long value
-TRIM_CUT = 0.5
-HEDGE_RATIO = 0.5
-MIRROR_FRESH_HOURS = 72
-MIRROR_STALE_DAYS = 14
-
-
-def chain_weights(layers_doc: Any) -> dict[int, float]:
-    """Chain-rank weights from config `chain_weights`; any missing or malformed key keeps the built-in constant."""
-    out = dict(DEFAULT_CHAIN_WEIGHTS)
-    raw = layers_doc.get("chain_weights") if isinstance(layers_doc, dict) else None
-    if isinstance(raw, dict):
-        for key, value in raw.items():
-            try:
-                rank = int(key)
-            except (TypeError, ValueError):
-                continue
-            number = _finite(value)
-            if rank in out and number is not None and 0.0 <= number <= 1.0:
-                out[rank] = number
+def taiwan_monthly_revenue(symbols: Iterable[str], fetch_json: Callable[[str], Any] | None = None) -> dict[str, dict[str, Any]]:
+    wanted: dict[str, dict[str, str]] = {}
+    for s in symbols:
+        if (p := s.partition("."))[2] in TAIWAN_MONTHLY_REVENUE: wanted.setdefault(p[2], {})[p[0]] = s
+    get = fetch_json or (lambda url: json.loads(urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (InvestorIntelligence public observation)", "Accept": "application/json"}), timeout=60).read().decode("utf-8-sig")))
+    chg = lambda v: round(n / 100, 6) if v not in (None, "") and (n := _finite(str(v).replace(",", "").strip())) is not None else None
+    out: dict[str, dict[str, Any]] = {}
+    for suf, codes in wanted.items():
+        sid, url = TAIWAN_MONTHLY_REVENUE[suf]
+        try: rows = get(url)
+        except Exception: continue
+        for r in rows if isinstance(rows, list) else []:
+            sym = codes.get(str(r.get("公司代號", "")).strip()) if isinstance(r, dict) else None
+            roc = str(r.get("資料年月", "")).strip() if sym else ""
+            if sym and re.fullmatch(r"[0-9]{4,5}", roc) and 1 <= int(roc[-2:]) <= 12:
+                yoy, cum = chg(r.get("營業收入-去年同月增減(%)")), chg(r.get("累計營業收入-前期比較增減(%)"))
+                if yoy is not None or cum is not None:
+                    out[sym] = {"source_id": sid, "source_url": url, "period": f"{int(roc[:-2]) + 1911}-{int(roc[-2:]):02d}", "revenue_yoy": yoy, "cumulative_yoy": cum, "currency": "TWD"}
     return out
 
+def _report_period(title: str) -> str | None:
+    y, q = re.search(r"\b(20\d{2})\b", title), re.search(r"\bQ([1-4])\b", title)
+    return f"{y.group(1)}-Q{q.group(1)}" if y and q else None
+
+def _label_quarter(m: re.Match) -> str | None:
+    if m.group(1) and m.group(2): return f"{m.group(2)}-Q{_ORDINAL[m.group(1).lower()]}"
+    if m.group(3) and m.group(4): return f"{m.group(4)}-Q{m.group(3)}"
+    if m.group(5) and m.group(7):
+        f, l = _MONTHS.index(m.group(5).lower()), _MONTHS.index(m.group(6).lower())
+        return f"{m.group(7)}-Q{f // 3 + 1}" if f % 3 == 0 and l == f + 2 else None
+    return None
+
+def _report_blocks(page: str) -> list[tuple[bool, str]]:
+    body = _BLOCK_TAG.sub("\n", re.sub(r"(?i)<h[1-6]\b[^>]*>", "\n\x00", re.sub(r"\s+", " ", re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", page))))
+    return [(raw.lstrip().startswith("\x00") or (len(txt) <= 80 and not txt.endswith(".")), txt)
+            for raw in body.split("\n") if (txt := re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", raw.replace("\x00", " ")))).strip())]
+
+def _report_check(title: str, link: str, page: str) -> dict[str, Any] | None:
+    period, blocks = _report_period(title), _report_blocks(page)
+    figs = [(i, m) for i, (_, t) in enumerate(blocks) for m in _NET_SALES.finditer(t)]
+    if not period or len(figs) != 1: return None
+    idx, sales = figs[0]
+    own = [_label_quarter(l) for l in _PERIOD_LABEL.finditer(blocks[idx][1])]
+    if any(q != period for q in own): return None
+    headed = [ls for h, t in blocks[:idx] if h and (ls := list(_PERIOD_LABEL.finditer(t)))]
+    scoped = bool(headed) and all(_label_quarter(l) == period for l in headed[-1])
+    if not (scoped or own) or (headed and not scoped): return None
+    cur, prior = (float(v.replace(",", "")) for v in sales.groups())
+    return {"source_id": "CISION", "source_url": link, "period": period, "revenue_yoy": round(cur / prior - 1, 6), "cumulative_yoy": None, "currency": "SEK"} if prior > 0 else None
+
+def cision_interim_revenue(symbols: Iterable[str], now: datetime, fetch_text: Callable[[str], str] | None = None, cache_path: Path | None = CISION_CACHE, *, captured_cache=None, output_store=None) -> dict[str, dict[str, Any]]:
+    get = fetch_text or (lambda url: urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (InvestorIntelligence public observation)"}), timeout=60).read().decode("utf-8-sig", "replace"))
+    try: cache = json.loads(captured_cache.read_text()) if captured_cache is not None and captured_cache.exists() else json.loads(cache_path.read_text(encoding="utf-8")) if cache_path and cache_path.exists() else {}
+    except (OSError, ValueError): cache = {}
+    if not isinstance(cache, dict): cache = {}
+    def save() -> None:
+        if output_store is not None: raise ValueError("CISION_OUTPUT_OPERAND")
+        if cache_path:
+            try: cache_path.parent.mkdir(parents=True, exist_ok=True); cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
+            except OSError: pass
+    out = {}
+    for sym in (s for s in symbols if s in CISION_ISSUERS):
+        e = dict(cache.get(sym)) if isinstance(cache.get(sym), dict) else {}
+        if e.get("parser") != CISION_PARSER_VERSION: e = {"parser": CISION_PARSER_VERSION}
+        cache[sym] = e
+        if isinstance(e.get("check"), dict) and not e.get("first_seen_at") and e.get("rss_read_at"):
+            e["first_seen_at"] = e["rss_read_at"]
+        rat = cp.parse_utc_iso(str(e.get("rss_read_at") or ""), strict_z=True)
+        if rat is None or now - rat >= timedelta(hours=CISION_RSS_MIN_HOURS):
+            e["rss_read_at"] = iso(now); save()
+            try:
+                reps = [(i.findtext("title") or "", i.findtext("link") or "") for i in ET.fromstring(get(CISION_RSS.format(slug=CISION_ISSUERS[sym]))).findall("./channel/item")
+                        if _REPORT_TITLE.search(i.findtext("title") or "") and not re.search(r"\binvitation\b", i.findtext("title") or "", re.I)]
+                title, link = reps[0] if reps else ("", "")
+                if link.startswith("https://news.cision.com/") and link != e.get("link"):
+                    if e.get("pending") != link: e["pending"], e["attempts"] = link, 0
+                    if e["attempts"] < 3:
+                        e["attempts"] += 1; save()
+                        if ck := _report_check(title, link, get(link)): e.update(link=link, check=ck, first_seen_at=iso(now), pending=None, attempts=0)
+            except Exception: pass
+        if isinstance(e.get("check"), dict): out[sym] = e["check"]
+    save(); return out
+
+def korea_ir_revenue(symbol: str, quarter_end: str | None, path: Path = KOREA_FUNDAMENTALS) -> dict[str, Any] | None:
+    try: e = load_json(path).get("companies", {}).get(symbol)
+    except (OSError, ValueError): return None
+    if not isinstance(e, dict) or not quarter_end or e.get("period_end") != quarter_end: return None
+    rev = e.get("revenue") or {}; cur, prior = _finite(rev.get("amount")), _finite(rev.get("prior"))
+    if not cur or not prior or prior <= 0 or not str(e.get("source_url", "")).startswith("https://"): return None
+    return {"source_id": "COMPANY_IR_KR", "source_url": e["source_url"], "period": e["period"], "revenue_yoy": round(cur / prior - 1, 6), "cumulative_yoy": None, "currency": rev.get("currency", "KRW")}
+
+def usd_rate(currency: str | None, cache: dict[str, float | None]) -> float | None:
+    if not currency or currency == "USD": return 1.0
+    if currency not in cache:
+        try: import yfinance as yf; h = yf.Ticker(f"{currency}USD=X").history(period="5d"); cache[currency] = float(h["Close"].dropna().iloc[-1]) if not h.empty else None
+        except Exception: cache[currency] = None
+    return cache[currency]
+
+def news_momentum(terms: list[str], fetch: Callable[[str], bytes] | None, today: date) -> dict[str, Any] | None:
+    if fetch is None: return None
+    wins, counts, urls = {"recent": (today - timedelta(days=30), today), "prior": (today - timedelta(days=90), today - timedelta(days=31))}, {"recent": 0, "prior": 0}, []
+    try:
+        for term in terms:
+            for lbl, (s, e) in wins.items():
+                u = EFTS.format(query=urllib.parse.quote(f'"{term}"'), start=s.isoformat(), end=e.isoformat())
+                counts[lbl] += int(json.loads(fetch(u).decode("utf-8"))["hits"]["total"]["value"])
+                if lbl == "recent": urls.append(u)
+    except Exception: return None
+    pr = counts["prior"] / 2
+    return {"source": "SEC EDGAR full-text search", "source_url": urls[0] if urls else None, "terms": terms, "recent_30d": counts["recent"], "prior_60d": counts["prior"], "ratio": round(counts["recent"] / pr, 3) if pr > 0 else None}
+
+def size_score(market_cap_usd: float | None) -> float:
+    return 0.0 if not market_cap_usd else next((pts for lim, pts in ((2e9, 10), (10e9, 8), (50e9, 5), (200e9, 3)) if market_cap_usd < lim), 1.0)
+
+def capture_score(fund: dict[str, Any] | None) -> tuple[float, dict[str, float]]:
+    if not fund: return 0.0, {}
+    yoy, pyoy = fund.get("revenue_yoy"), fund.get("revenue_yoy_prev")
+    parts = {"revenue_yoy": (12, clip(yoy, 0.0, 1.0) if yoy is not None else None),
+             "acceleration": (6, clip(yoy - pyoy, -0.20, 0.30) if yoy is not None and pyoy is not None else None),
+             "margin_expansion": (6, clip(fund.get("gross_margin_change"), -0.05, 0.10) if fund.get("gross_margin_change") is not None else None),
+             "backlog_growth": (6, clip(fund.get("rpo_yoy"), 0.0, 0.5) if fund.get("rpo_yoy") is not None else None)}
+    avail, earned = sum(w for w, v in parts.values() if v is not None), sum(w * v for w, v in parts.values() if v is not None)
+    return (30 * earned / avail if avail else 0.0), {k: round(w * v, 2) for k, (w, v) in parts.items() if v is not None}
+
+def _b34_explicit_no_quote(m: dict[str, Any] | None) -> bool:
+    return (isinstance(m, dict) and m.get("no_quote_branch_v1") is True and m.get("price_state") == "NO_QUOTE"
+            and m.get("source_rights") == "SEC_ONLY_NO_APPROVED_PRICE" and m.get("sec_accession_bound") is True
+            and all(m.get(k) is None for k in ("price", "last_price", "quote_date", "ret_6m", "ret_1y", "cagr_2y", "cagr_listed", "market_cap")))
+
+def long_term_gate(market: dict[str, Any] | None) -> tuple[float | None, list[str]]:
+    if _b34_explicit_no_quote(market): return None, []
+    lt = (market or {}).get("cagr_2y")
+    if (lt := lt if lt is not None else (market or {}).get("cagr_listed")) is None:
+        rs = (market or {}).get("return_reasons") or {}
+        if "DISTRIBUTION_IN_WINDOW" in (rs.get("cagr_2y"), rs.get("cagr_listed")): return None, ["DISTRIBUTION_IN_WINDOW"]
+        return None, ["HISTORY_OR_LINEAGE_UNVERIFIED" if not market or (market.get("lineage") or {}).get("kind", "UNKNOWN") == "UNKNOWN" else "MARKET_HISTORY_UNDER_1Y"]
+    return lt, (["LONG_TERM_RETURN_NOT_POSITIVE"] if lt <= 0 else [])
+
+def chain_weights(layers_doc: Any) -> dict[int, float]:
+    out = dict(DEFAULT_CHAIN_WEIGHTS)
+    for k, v in (layers_doc.get("chain_weights") if isinstance(layers_doc, dict) and isinstance(layers_doc.get("chain_weights"), dict) else {}).items():
+        try: rk, num = int(k), _finite(v)
+        except (TypeError, ValueError): continue
+        if rk in out and num is not None and 0.0 <= num <= 1.0: out[rk] = num
+    return out
 
 def _parse_day(value: Any) -> date | None:
-    try:
-        return date.fromisoformat(str(value)[:10])
-    except (TypeError, ValueError):
-        return None
-
+    try: return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError): return None
 
 def direction_factor(pos: dict[str, Any] | None) -> tuple[float, list[str]]:
-    """(factor, reasons) from the direction of the fund's own position: TRIM when its shares fell by at least half versus the
-    prior 13F (NEW or a prior of 0 never trims), HEDGED when its own put notional is at least half of its long value (puts on
-    other tickers, such as sector ETFs, are never netted). Missing or unreadable fields give 1.0. Never above 1.0."""
-    factor, reasons = 1.0, []
-    pos = pos or {}
-    prior, change = _finite(pos.get("prior_shares")), _finite(pos.get("shares_change"))
-    if prior is not None and change is not None and prior > 0 and change / prior <= -TRIM_CUT:
-        factor *= TRIM_FACTOR
-        reasons.append("TRIM")
-    puts, long_value = _finite(pos.get("put_notional_usd")), _finite(pos.get("long_value_usd"))
-    if puts is not None and long_value is not None and long_value > 0 and puts >= HEDGE_RATIO * long_value:
-        factor *= HEDGE_FACTOR
-        reasons.append("HEDGED")
+    factor, reasons, p = 1.0, [], pos or {}
+    prior, chg = _finite(p.get("prior_shares")), _finite(p.get("shares_change"))
+    if prior is not None and chg is not None and prior > 0 and chg / prior <= -TRIM_CUT: factor *= TRIM_FACTOR; reasons.append("TRIM")
+    puts, lv = _finite(p.get("put_notional_usd")), _finite(p.get("long_value_usd"))
+    if puts is not None and lv is not None and lv > 0 and puts >= HEDGE_RATIO * lv: factor *= HEDGE_FACTOR; reasons.append("HEDGED")
     return factor, reasons
 
-
 def effective_13f_weight(pos: dict[str, Any] | None, filing: dict[str, Any] | None, now: datetime) -> tuple[float, str | None]:
-    """w_eff = long_weight * min(1, currency_factor (1.0 when absent) * direction_factor) * age factor; the age factor is 0 (STALE_13F) when the
-    filing period is more than STALE_13F_DAYS before the build time, else 1. Returns (w_eff, reason)."""
-    if not pos:
-        return 0.0, None
-    weight = _finite(pos.get("long_weight")) or 0.0
-    factor = _finite(pos.get("currency_factor"))
-    factor = 1.0 if factor is None else clip(factor, 0.0, 1.0)
-    period = _parse_day((filing or {}).get("period"))
-    if period is not None and (now.date() - period).days > STALE_13F_DAYS:
-        return 0.0, "STALE_13F"
-    return max(0.0, weight) * min(1.0, factor * direction_factor(pos)[0]), None
+    if not pos: return 0.0, None
+    w, f = _finite(pos.get("long_weight")) or 0.0, _finite(pos.get("currency_factor"))
+    f = 1.0 if f is None else clip(f, 0.0, 1.0)
+    per = _parse_day((filing or {}).get("period"))
+    if per is not None and (now.date() - per).days > STALE_13F_DAYS: return 0.0, "STALE_13F"
+    return max(0.0, w) * min(1.0, f * direction_factor(pos)[0]), None
 
-
-def fund_lead_part(w_eff: float) -> float:
-    """Concave 13F part of the company lead: 0.3 * sqrt(min(w_eff, 0.30) / 0.30), at most 0.3."""
-    return FUND_LEAD_MAX * math.sqrt(clip(w_eff, 0.0, FUND_WEIGHT_CAP))  # clip() already divides by the cap
-
+def fund_lead_part(w_eff: float) -> float: return FUND_LEAD_MAX * math.sqrt(clip(w_eff, 0.0, FUND_WEIGHT_CAP))
 
 def serenity_mirror_factor(source: dict[str, Any] | None, now: datetime) -> float:
-    """1.0 while the mirror's newest post is at most 72 h old (or the field is absent or unreadable), 0.5 up to 14 days, else 0."""
     raw = (source or {}).get("latest_post_at")
-    if not raw:
-        return 1.0
+    if not raw: return 0.0
     try:
-        latest = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
-        if latest.tzinfo is None:
-            latest = latest.replace(tzinfo=timezone.utc)
-    except ValueError:
-        return 1.0
-    age = now - latest
-    if age <= timedelta(hours=MIRROR_FRESH_HOURS):
-        return 1.0
-    return 0.5 if age <= timedelta(days=MIRROR_STALE_DAYS) else 0.0
+        lat = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if lat.tzinfo is None: return 0.0
+    except (ValueError, TypeError): return 0.0
+    age = now - lat
+    if age.total_seconds() < -300: return 0.0
+    return 1.0 if age <= timedelta(hours=MIRROR_FRESH_HOURS) else 0.5 if age <= timedelta(days=MIRROR_STALE_DAYS) else 0.0
 
-
-def serenity_intensity_eff(sig: dict[str, Any] | None, mirror_factor: float) -> float:
-    return (_finite((sig or {}).get("intensity")) or 0.0) * mirror_factor
-
+def serenity_intensity_eff(sig: dict[str, Any] | None, mirror_factor: float) -> float: return (_finite((sig or {}).get("intensity")) or 0.0) * mirror_factor
 
 def serenity_excluded(sig: dict[str, Any] | None) -> bool:
-    """Hard filter. Rows carrying bullish_decayed and bearish_decayed (schema 2): BEARISH, decayed bearish at least twice the
-    decayed bullish and at least two bearish posts. Other rows: the old rule (BEARISH, three bearish posts, no bullish)."""
-    if not sig or sig.get("stance") != "BEARISH":
-        return False
+    if not sig or sig.get("stance") != "BEARISH": return False
     bull, bear = _finite(sig.get("bullish_decayed")), _finite(sig.get("bearish_decayed"))
-    if bull is not None and bear is not None:
-        return bear >= 2 * bull and (sig.get("bearish") or 0) >= 2
-    return (sig.get("bearish") or 0) >= 3 and (sig.get("bullish") or 0) == 0
+    return (bear >= 2 * bull and (sig.get("bearish") or 0) >= 2) if bull is not None and bear is not None else ((sig.get("bearish") or 0) >= 3 and (sig.get("bullish") or 0) == 0)
 
-
-def company_lead(sig: dict[str, Any] | None, pos: dict[str, Any] | None, max_intensity: float, mirror_factor: float,
-                 archetype: str, filing: dict[str, Any] | None = None, now: datetime | None = None) -> float:
-    """Lead conviction points: 0.7 * clip(intensity_eff, 0, max_intensity / 2) (clip scales to 0..1) (x0.3 when BEARISH) + the concave 13F part,
-    times the archetype weight (EXPLOSION 30, COMPOUNDER 20). max_intensity is the raw maximum over all rows."""
-    weight = 30 if archetype == "EXPLOSION" else 20
+def company_lead(sig: dict[str, Any] | None, pos: dict[str, Any] | None, max_intensity: float, mirror_factor: float, archetype: str, filing: dict[str, Any] | None = None, now: datetime | None = None) -> float:
     lead = 0.7 * clip(serenity_intensity_eff(sig, mirror_factor), 0.0, max_intensity * 0.5) if sig else 0.0
-    if sig and sig.get("stance") == "BEARISH":
-        lead *= 0.3
-    if pos:
-        lead += fund_lead_part(effective_13f_weight(pos, filing, now or utc_now())[0])
-    return lead * weight
-
+    if sig and sig.get("stance") == "BEARISH": lead *= 0.3
+    if pos: lead += fund_lead_part(effective_13f_weight(pos, filing, now or utc_now())[0])
+    return lead * (30 if archetype == "EXPLOSION" else 20)
 
 def layer_fund_weight(rows: Iterable[dict[str, Any]], filing: dict[str, Any] | None, now: datetime) -> tuple[float, float]:
-    """(raw, effective) sums of the 13F weights of a layer's companies; raw stays the sealed fund_13f_weight."""
     raw = eff = 0.0
-    for row in rows:
-        pos = row.get("leopold")
-        if pos:
-            raw += _finite(pos.get("long_weight")) or 0.0
-            eff += effective_13f_weight(pos, filing, now)[0]
+    for r in rows:
+        if pos := r.get("leopold"): raw += _finite(pos.get("long_weight")) or 0.0; eff += effective_13f_weight(pos, filing, now)[0]
     return raw, eff
 
-
 def market_window_summary(scored: list[dict[str, Any]]) -> dict[str, Any]:
-    """Display-only breadth of the post-filter scored universe; unknowns never become misses.
+    vals = [n for r in scored if isinstance(r.get("market"), dict) and (n := _finite(r["market"].get("ret_6m"))) is not None]
+    return {"positive_share": sum(n > 0 for n in vals) / len(vals) if vals else None, "median_ret_6m": statistics.median(vals) if vals else None,
+            "count_used": len(vals), "unknown_count": len(scored) - len(vals), "scored_universe_count": len(scored)}
 
-    Deliberately consumes already-scored rows and never mutates them, their scores,
-    admission rules, industry weights, exclusions or the Top20 selection.
-    """
-    values = []
-    for row in scored:
-        market = row.get("market")
-        number = _finite(market.get("ret_6m")) if isinstance(market, dict) else None
-        if number is not None:
-            values.append(number)
-    return {"positive_share": sum(n > 0 for n in values) / len(values) if values else None,
-            "median_ret_6m": statistics.median(values) if values else None,
-            "count_used": len(values), "unknown_count": len(scored) - len(values),
-            "scored_universe_count": len(scored)}
-
-
-def build(fetch: Callable[[str], bytes] | None, now: datetime, with_news: bool = True, *, captured=None,
-          cision_outputs=None) -> dict[str, Any]:
+def build(fetch: Callable[[str], bytes] | None, now: datetime, with_news: bool = True, *, captured=None, cision_outputs=None) -> dict[str, Any]:
     if captured is not None:
         from publish_sealed_snapshot import CapturedPublicationInputs
-        if type(captured) is not CapturedPublicationInputs:
-            raise ValueError("RANKING_CAPTURE_OPERAND")
-    action_doc = (corporate_actions.load_actions_bytes(captured.operand("corporate_actions").read_bytes(), today=now.date())
-                  if captured is not None else corporate_actions.load_actions(today=now.date()))
-    # The protected host binds registry bytes to the same immutable capture catalog.
-    pending_targets = corporate_actions.pending_targets(action_doc)
-    pending_acquirers = corporate_actions.pending_acquirers(action_doc)
-    distributions = corporate_actions.completed_distributions(action_doc, asof=now.date())
+        if type(captured) is not CapturedPublicationInputs: raise ValueError("RANKING_CAPTURE_OPERAND")
+    act_doc = corporate_actions.load_actions_bytes(captured.operand("corporate_actions").read_bytes(), today=now.date()) if captured is not None else corporate_actions.load_actions(today=now.date())
+    pending_t, act_notes, dists = corporate_actions.pending_targets(act_doc), corporate_actions.public_notes(act_doc, asof=now.date()), corporate_actions.completed_distributions(act_doc, asof=now.date())
+    ent_src = captured.operand("entitlement_evidence") if captured is not None and "entitlement_evidence" in captured.manifest() else (DISTRIBUTION_EVIDENCE if captured is None else None)
+    ent_ev = distribution_adjusted_returns.load_evidence_document(ent_src)
+    import active_pool
     layers_doc = load_json(captured.operand("layers") if captured else LAYERS)
-    layers = layers_doc["layers"]
-    chain_weight_by = chain_weights(layers_doc)
-    source_serenity = captured.operand("serenity") if captured else SERENITY
-    source_leopold = captured.operand("leopold") if captured else LEOPOLD
-    serenity = load_json(source_serenity) if source_serenity.exists() else {"signals": [], "source": None}
-    leopold = load_json(source_leopold) if source_leopold.exists() else {"positions": [], "filing": None}
-    serenity_by = {row["symbol"]: row for row in serenity["signals"]}
-    leopold_by = {row["ticker"]: row for row in leopold["positions"] if row.get("ticker")}
-    ciks = cik_index(captured)
-    members: dict[str, dict[str, Any]] = {}
-    for layer in layers:
-        for capturer in layer["capturers"]:
-            members.setdefault(capturer["symbol"], {"layer": layer, "capturer": capturer})
-    fx: dict[str, float | None] = {}
-    companies: dict[str, dict[str, Any]] = {}
-    if captured:
-        # These are actual captured exchange responses, not a cached ranking.
-        exchange_json = lambda url: json.loads(captured.operand("http/" + url).read_bytes().decode("utf-8-sig"))
-        official = {**taiwan_monthly_revenue(members, exchange_json),
-                    **cision_interim_revenue(members, now,
-                       lambda url: fetch(url).decode("utf-8-sig", "replace"), cache_path=None,
-                       captured_cache=captured.operand("cision"), output_store=cision_outputs)}
-    else:
-        official = {**taiwan_monthly_revenue(members), **cision_interim_revenue(members, now)}
-    lineages = listing_lineage.load(captured.operand("lineage") if captured else None)
-    for symbol, member in members.items():
-        data = (captured_yahoo_data(symbol, captured, lineages.get(symbol), now) if captured else
-                yahoo_data(symbol, lineages.get(symbol), as_of=now))
-        fund = None
-        cik = ciks.get(symbol) if "." not in symbol else None
-        if cik:
-            facts = companyfacts(cik, fetch, captured=captured)
-            fund = sec_fundamentals(symbol, cik, facts) if facts else None
-        fund = fund or data.get("fundamentals")
-        check = official.get(symbol) or (korea_ir_revenue(symbol, fund.get("quarter_end"),
-                 captured.operand("korea_fundamentals") if captured else KOREA_FUNDAMENTALS) if fund else None)
-        if fund and check:
-            fund = {**fund, "cross_check": check}
-        market = data.get("market")
-        if market is not None and symbol in distributions:
-            market = suppress_unproven_distribution_returns(market, distributions[symbol])
-            data["market"] = market
-        cap = market.get("market_cap") if market else None
-        rate = (captured_usd_rate(market.get("currency") if market else None, captured, fx) if captured else
-                usd_rate(market.get("currency") if market else None, fx))
-        companies[symbol] = {"symbol": symbol, "name": data.get("name") or member["capturer"].get("role"), "layer": member["layer"]["id"],
-                             "role": member["capturer"]["role"], "role_zh": member["capturer"].get("role_zh"),
-                             "role_source": {"url": member["capturer"]["source_url"], "date": member["capturer"]["source_date"]},
-                             "outlook": outlook(symbol, fund, data.get("consensus"),
-                                                 nasdaq_consensus(symbol, (data.get("market") or {}).get("price"),
-                                                     (lambda url: json.loads(captured.operand("http/" + url).read_text())) if captured else None),
-                                                 captured=captured),
-                             "fundamentals": fund, "market": market, "market_cap_usd": cap * rate if cap and rate else None,
-                             "serenity": serenity_by.get(symbol), "leopold": leopold_by.get(symbol),
-                             **({"corporate_action": corporate_actions.distribution_note(distributions[symbol][-1])}
-                                if symbol in distributions else
-                                {"corporate_action": corporate_actions.acquirer_note(pending_acquirers[symbol])}
-                                if symbol in pending_acquirers else {})}
-    # Layer heat and the Leopold-led industry ranking.
-    max_intensity = max((row["intensity"] for row in serenity["signals"]), default=1.0) or 1.0  # raw, not mirror-scaled
-    mirror = serenity_mirror_factor(serenity.get("source"), now)
-    filing = leopold.get("filing")
-    industry = []
-    for layer in layers:
-        rows = [company for company in companies.values() if company["layer"] == layer["id"]]
-        yoys = [c["fundamentals"]["revenue_yoy"] for c in rows if c["fundamentals"] and c["fundamentals"].get("revenue_yoy") is not None]
-        accels = [c["fundamentals"]["revenue_yoy"] - c["fundamentals"]["revenue_yoy_prev"] for c in rows
-                  if c["fundamentals"] and c["fundamentals"].get("revenue_yoy") is not None and c["fundamentals"].get("revenue_yoy_prev") is not None]
-        six = [c["market"]["ret_6m"] for c in rows if c["market"] and c["market"].get("ret_6m") is not None]
-        fund_weight_raw, fund_weight = layer_fund_weight(rows, filing, now)
-        serenity_heat = sum(serenity_intensity_eff(c["serenity"], mirror) for c in rows)
-        news = news_momentum(layer["filing_terms"], fetch, now.date()) if with_news else None
-        median_yoy = statistics.median(yoys) if yoys else None
-        median_accel = statistics.median(accels) if accels else None
-        chain_weight = chain_weight_by.get(layer["chain_rank"], CHAIN_WEIGHT_FALLBACK)
-        heat = (10 * clip(median_yoy, 0.0, 0.8) + 5 * clip(median_accel, -0.15, 0.25)
-                + 5 * clip((news or {}).get("ratio"), 0.8, 1.6) + 5 * clip(fund_weight, 0.0, 0.3))
-        leopold_score = (35 * chain_weight + 25 * clip(fund_weight, 0.0, 0.4) + 20 * clip(median_accel, -0.15, 0.25)
-                         + 10 * clip((news or {}).get("ratio"), 0.8, 1.6) + 10 * clip(serenity_heat / max_intensity, 0.0, 2.0))
-        industry.append({"id": layer["id"], "name_zh": layer["name_zh"], "chain": layer["chain"], "chain_rank": layer["chain_rank"],
-                         "leopold_constraint": layer["leopold_constraint"], "leopold_constraint_zh": layer.get("leopold_constraint_zh"),
-                         "heat": round(heat, 2), "explosiveness": round(leopold_score, 1),
-                         "companies": len(rows), "median_revenue_yoy": median_yoy, "median_acceleration": median_accel,
-                         "median_return_6m": statistics.median(six) if six else None, "fund_13f_weight": round(fund_weight_raw, 4),
-                         "fund_13f_weight_effective": round(fund_weight, 4),
-                         "serenity_heat": round(serenity_heat, 2), "news": news})
-    heat_by = {row["id"]: row["heat"] for row in industry}
-    industry.sort(key=lambda row: -row["explosiveness"])
-    for rank, row in enumerate(industry, start=1):
-        row["rank"] = rank
-    # Company scores and filters.
-    scored, excluded = [], []
-    for company in companies.values():
-        pending = pending_targets.get(company["symbol"])
-        if pending is not None:
-            excluded.append({"symbol": company["symbol"], "reasons": ["DEAL_PENDING_TARGET"],
-                             "acquirer": pending["acquirer_symbol"], "kind": pending["kind"],
-                             "ratio": pending["exchange_ratio"], "expected_close": pending["expected_close"],
-                             "source_url": pending["source_url"]})
-            continue
-        market, fund, sig, pos = company["market"], company["fundamentals"], company["serenity"], company["leopold"]
-        long_term, reasons = long_term_gate(market)
-        if serenity_excluded(sig):
-            reasons.append("SERENITY_BEARISH")
-        if reasons:
-            excluded.append({"symbol": company["symbol"], "reasons": reasons})
-            continue
-        capture, capture_detail = capture_score(fund)
-        archetype = "EXPLOSION" if company["market_cap_usd"] and company["market_cap_usd"] < EXPLOSION_CAP_USD else "COMPOUNDER"
-        weights = {"capture": 15, "lead": 30, "confirm": 20} if archetype == "EXPLOSION" else {"capture": 30, "lead": 20, "confirm": 15}
-        capture = capture * weights["capture"] / 30
-        lead = company_lead(sig, pos, max_intensity, mirror, archetype, filing, now)
-        confirm = weights["confirm"] * (0.55 * clip(market.get("ret_6m"), -0.2, 1.0) + 0.45 * clip(market.get("ret_1y"), 0.0, 2.0))
-        size = size_score(company["market_cap_usd"])
-        penalty = 0.0
-        shares_yoy = (fund or {}).get("shares_yoy")
-        if shares_yoy is not None:
-            penalty += 4 if shares_yoy > 0.15 else 2 if shares_yoy > 0.05 else 0
-        if sig and sig.get("financing_concerns", 0) >= 3 and sig["financing_concerns"] >= 0.2 * sig.get("mentions", 1):
-            penalty += 3
-        total = heat_by.get(company["layer"], 0) + capture + lead + confirm + size - penalty
-        company["long_term_return"] = long_term
-        company["archetype"] = archetype
-        company["direction_reason"] = direction_factor(pos)[1]
-        company["score"] = round(max(0.0, total), 1)
-        company["score_parts"] = {"layer_heat": heat_by.get(company["layer"], 0), "capture": round(capture, 2), "capture_detail": capture_detail,
-                                  "lead": round(lead, 2), "confirmation": round(confirm, 2), "size": size, "penalty": penalty}
-        scored.append(company)
-    scored.sort(key=lambda company: (-company["score"], company["symbol"]))
-    top, per_layer, overflow = [], {}, []
-    for company in scored:
-        if len(top) < TOP_N and per_layer.get(company["layer"], 0) < MAX_PER_LAYER:
-            top.append(company)
-            per_layer[company["layer"]] = per_layer.get(company["layer"], 0) + 1
-        else:
-            overflow.append(company)
-    for rank, company in enumerate(top, start=1):
-        company["rank"] = rank
-    return {"schema": "v213-bottleneck-top20-v3", "generated_at": iso(now), "method": "bottleneck-explosion-v3",
-            "leads": {"serenity": serenity.get("source"), "leopold": {"filing": leopold.get("filing"), "caveat": leopold.get("caveat")}},
-            "layers_source": "config/bottleneck-layers-v3.json", "top": top, "industries": industry,
-            "market_window": market_window_summary(scored),
-            "watch": [{"symbol": c["symbol"], "score": c["score"], "layer": c["layer"]} for c in overflow[:10]],
-            "all_scores": [{"symbol": c["symbol"], "score": c["score"], "layer": c["layer"], "archetype": c["archetype"],
-                            "parts": c["score_parts"]} for c in scored],
-            "excluded": excluded}
-
-
-def main(argv: Iterable[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--if-older-than-hours", type=float, default=0.0)
-    parser.add_argument("--output", type=Path, default=OUTPUT)
-    parser.add_argument("--no-news", action="store_true")
-    args = parser.parse_args(list(argv) if argv is not None else None)
-    now = utc_now()
-    if args.if_older_than_hours > 0 and args.output.exists():
+    if not captured: layers_doc = active_pool.apply_pool(LAYERS.parent.parent, layers_doc)
+    pool_rank = {} if captured else {m["symbol"].upper(): m["rank"] for m in (active_pool.load(LAYERS.parent.parent) or {"members": []})["members"]}
+    ev_reg = load_json(captured.operand("reviewed_events") if captured is not None else ROOT / "config" / "public-reviewed-events-v1.json")
+    layers, cwb = layers_doc["layers"], chain_weights(layers_doc)
+    src_ser, src_leo = captured.operand("serenity") if captured else SERENITY, captured.operand("leopold") if captured else LEOPOLD
+    ser = load_json(src_ser) if src_ser.exists() else {"signals": [], "source": None}
+    leo = load_json(src_leo) if src_leo.exists() else {"positions": [], "filing": None}
+    ser_by = {r["symbol"]: r for r in ser["signals"]}
+    leo_by = {r["ticker"]: r for r in leo["positions"] if r.get("ticker")} if leo.get("refresh_status") != "PARTIAL" else {}
+    ciks, members = cik_index(captured), {}
+    for l in layers:
+        for cap in l["capturers"]: members.setdefault(cap["symbol"], {"layer": l, "capturer": cap})
+    rev_events, disc_cands = [], []
+    ev_src = captured.operand("event_feed") if captured is not None and "event_feed" in captured.manifest() else ((ROOT / "data" / "cache" / "public_event_research_latest.json") if captured is None else None)
+    if ev_src is not None and ev_src.exists():
         try:
-            previous = load_json(args.output)
-            age = (now - datetime.strptime(previous["generated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).total_seconds() / 3600
-            if age < args.if_older_than_hours:
-                print(json.dumps({"status": "SKIPPED_FRESH", "age_hours": round(age, 1)}))
-                return 0
-        except (OSError, ValueError, KeyError):
-            pass
-    try:
-        fetch = sec_fetch_factory()
-    except Exception:
-        fetch = None  # no SEC contact: cached companyfacts only, Yahoo fundamentals otherwise
-    try:
-        document = build(fetch, now, with_news=not args.no_news)
-    except Exception as error:  # keep the last good ranking
-        print(json.dumps({"status": "FAILED", "error": type(error).__name__, "detail": str(error)[:160]}))
-        return 1
-    if len(document["top"]) < 10:
-        print(json.dumps({"status": "FAILED", "error": "TOO_FEW_QUALIFIED", "qualified": len(document["top"])}))
-        return 1
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    temp = args.output.with_name(args.output.name + ".tmp")
-    try:
-        body = json.dumps(document, ensure_ascii=False, default=str, allow_nan=False)
-    except ValueError:  # a NaN from a provider would make the publisher drop v3 later; fail here with the reason
-        print(json.dumps({"status": "FAILED", "error": "NON_FINITE_VALUE"}))
-        return 1
-    temp.write_bytes(body.encode("utf-8"))
-    temp.replace(args.output)
-    print(json.dumps({"status": "OK", "top": [(c["rank"], c["symbol"], c["score"], c["layer"]) for c in document["top"]],
-                      "industries": [(i["rank"], i["id"], i["explosiveness"]) for i in document["industries"]],
-                      "excluded": len(document["excluded"])}, ensure_ascii=False))
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+            pub = load_json(ev_src)
+            if pub.get("schema") != public_event_research.SCHEMA or pub.get("generated_for", "") > now.date().isoformat() or not isinstance(pub.get("events"), list):
+                raise ValueError("PUBLIC_EVENT_FEED_INVALID")
+            rev_events, disc_cands = pub["events"], public_event_research.open_discovery(pub.get("discovered_candidates", []), cutoff=now.date())
+        except (OSError, ValueError, KeyError, AttributeError): raise ValueError("PUBLIC_EVENT_FEED_INVALID") from None
+    cand_rows = load_json(captured.operand("open_candidates") if captured is not None else ROOT / "config" / "reviewed-open-candidates-v1.json")
+    layer_by = {l["id"]: l for l in layers}
+    for c in public_event_research.admitted_candidate_rows(cand_rows, cutoff=now.date(), layer_ids=set(layer_by)):
+        if (sym := c["symbol"]) not in members and sym in ciks:
+            members[sym] = {"layer": layer_by[c["layer_id"]], "capturer": {k: c[k] for k in ("symbol", "role", "role_zh", "source_url", "source_date")}}
+    fx, companies = {}, {}
+    official = ({**taiwan_monthly_revenue(members, lambda u: json.loads(captured.operand("http/" + u).read_bytes().decode("utf-8-sig"))),
+                 **cision_interim_revenue(members, now, lambda u: fetch(u).decode("utf-8-sig", "replace"), cache_path=None, captured_cache=captured.operand("cision"), output_store=cision_outputs)}
+                if captured else {**taiwan_monthly_revenue(members), **cision_interim_revenue(members, now)})
+    lineages = listing_lineage.load(captured.operand("lineage") if captured else None)
+    for sym, m in members.items():
+        data = captured_yahoo_data(sym, captured, lineages.get(sym), now) if captured else yahoo_data(sym, lineages.get(sym), as_of=now)
+        cik = ciks.get(sym) if "." not in sym else None
+        fund = (sec_fundamentals(sym, cik, fdoc) if cik and (fdoc := companyfacts(cik, fetch, captured=captured)) else None) or data.get("fundamentals")
+        if fund and (ck := official.get(sym) or korea_ir_revenue(sym, fund.get("quarter_end"), captured.operand("korea_fundamentals") if captured else KOREA_FUNDAMENTALS)):
+            fund = {**fund, "cross_check": ck}
+        mkt = data.get("market")
+        if mkt is not None and sym in dists and not _b34_explicit_no_quote(mkt):
+            mkt = distribution_adjusted_returns.apply_qualified_market(mkt, dists[sym], ent_ev.get(sym)); data["market"] = mkt
+        cap, ccy = mkt.get("market_cap") if mkt else None, mkt.get("currency") if mkt else None
+        rate = captured_usd_rate(ccy, captured, fx) if captured else usd_rate(ccy, fx)
+        companies[sym] = {"symbol": sym, "name": data.get("name") or m["capturer"].get("role"), "layer": m["layer"]["id"], "role": m["capturer"]["role"],
+                          "role_zh": m["capturer"].get("role_zh"), "role_source": {"url": m["capturer"]["source_url"], "date": m["capturer"]["source_date"]},
+                          "outlook": outlook(sym, fund, data.get("consensus"), nasdaq_consensus(sym, (data.get("market") or {}).get("price"), (lambda u: json.loads(captured.operand("http/" + u).read_text())) if captured else None), captured=captured),
+                          "fundamentals": fund, "market": mkt, "market_cap_usd": cap * rate if cap and rate else None,
+                          "serenity": ser_by.get(sym), "leopold": leo_by.get(sym),
+                          "latest_event": public_event_research.latest_event(rev_events, symbol=sym, cutoff=now.date(), reviewed_events=ev_reg),
+                          **({"corporate_action": act_notes[sym]} if sym in act_notes else {})}
+    for c in companies.values(): c["screen_conditions"] = validated_rule_engine.evaluate(c["fundamentals"], c["market"], cutoff=now.date(), symbol=c["symbol"])
+    max_int, mirror, filing, industry = max((r["intensity"] for r in ser["signals"]), default=1.0) or 1.0, serenity_mirror_factor(ser.get("source"), now), leo.get("filing"), []
+    for l in layers:
+        rows = [c for c in companies.values() if c["layer"] == l["id"]]
+        yoys = [c["fundamentals"]["revenue_yoy"] for c in rows if c["fundamentals"] and c["fundamentals"].get("revenue_yoy") is not None]
+        accels = [c["fundamentals"]["revenue_yoy"] - c["fundamentals"]["revenue_yoy_prev"] for c in rows if c["fundamentals"] and c["fundamentals"].get("revenue_yoy") is not None and c["fundamentals"].get("revenue_yoy_prev") is not None]
+        six = [c["market"]["ret_6m"] for c in rows if c["market"] and c["market"].get("ret_6m") is not None]
+        fw_raw, fw = layer_fund_weight(rows, filing, now); sh = sum(serenity_intensity_eff(c["serenity"], mirror) for c in rows)
+        news = news_momentum(l["filing_terms"], fetch, now.date()) if with_news else None
+        myoy, macc, cw = statistics.median(yoys) if yoys else None, statistics.median(accels) if accels else None, cwb.get(l["chain_rank"], CHAIN_WEIGHT_FALLBACK)
+        nr = (news or {}).get("ratio")
+        heat = 10 * clip(myoy, 0.0, 0.8) + 5 * clip(macc, -0.15, 0.25) + 5 * clip(nr, 0.8, 1.6) + 5 * clip(fw, 0.0, 0.3)
+        ls = 35 * cw + 25 * clip(fw, 0.0, 0.4) + 20 * clip(macc, -0.15, 0.25) + 10 * clip(nr, 0.8, 1.6) + 10 * clip(sh / max_int, 0.0, 2.0)
+        industry.append({"id": l["id"], "name_zh": l["name_zh"], "chain": l["chain"], "chain_rank": l["chain_rank"], "leopold_constraint": l["leopold_constraint"],
+                         "leopold_constraint_zh": l.get("leopold_constraint_zh"), "heat": round(heat, 2), "explosiveness": round(ls, 1), "companies": len(rows),
+                         "median_revenue_yoy": myoy, "median_acceleration": macc, "median_return_6m": statistics.median(six) if six else None,
+                         "fund_13f_weight": round(fw_raw, 4), "fund_13f_weight_effective": round(fw, 4), "serenity_heat": round(sh, 2), "news": news})
+    heat_by = {r["id"]: r["heat"] for r in industry}; industry.sort(key=lambda r: -r["explosiveness"])
+    for rk, r in enumerate(industry, 1): r["rank"] = rk
+    digest = lambda v: cp.sha256_hex(json.dumps(v, sort_keys=True, ensure_ascii=True, allow_nan=False, default=str, separators=(",", ":")))
+    act_src = {**act_doc, "entries": [{k: v for k, v in e.items() if k != "flags"} for e in act_doc["entries"]]}
+    fps = []
+    for name, val in sorted(companies.items()):
+        mkt, pos, ps = val.get("market"), val.get("leopold"), pending_t.get(name)
+        fps.append({"symbol": name,
+                    "prices": digest({k: v for k, v in mkt.items() if k not in {"history_request_start", "history_truncated"}} if isinstance(mkt, dict) else mkt),
+                    "filings": digest(val.get("fundamentals")), "serenity": serenity_source_sha256(val.get("serenity")),
+                    "leopold": digest({k: v for k, v in pos.items() if k != "stale_quarter_factor"} if isinstance(pos, dict) else pos),
+                    "events": digest({"reviewed": val.get("latest_event"), "corporate": val.get("corporate_action"),
+                                      "pending_target": {k: v for k, v in ps.items() if k != "flags"} if ps is not None else None})})
+    leo_src = {k: v for k, v in leo.items() if k not in {"generated_at", "stale_quarter", "freshness_status", "caveat", "regime_review_overdue"}}
+    leo_src["positions"] = [{k: v for k, v in r.items() if k != "stale_quarter_factor"} for r in leo.get("positions", [])]
+    if isinstance(leo_src.get("regime"), dict): leo_src["regime"] = {k: v for k, v in leo_src["regime"].items() if k != "review_overdue"}
+    scored, excluded = [], []
+    for c in companies.values():
+        if (pend := pending_t.get(c["symbol"])) is not None:
+            excluded.append({"symbol": c["symbol"], "reasons": ["DEAL_PENDING_TARGET"], "reason_zh": "併購待完成，暫不納入排行", "acquirer": pend["acquirer_symbol"],
+                             "kind": pend["kind"], "ratio": pend["exchange_ratio"], "expected_close": pend["expected_close"], "source_url": pend["source_url"],
+                             **({"corporate_action": c["corporate_action"]} if "corporate_action" in c else {})}); continue
+        mkt, fund, sig, pos = c["market"], c["fundamentals"], c["serenity"], c["leopold"]
+        lt, reasons = long_term_gate(mkt)
+        if serenity_excluded(sig): reasons.append("SERENITY_BEARISH")
+        if reasons: excluded.append({"symbol": c["symbol"], "reasons": reasons, **({"corporate_action": c["corporate_action"]} if "corporate_action" in c else {})}); continue
+        cap, cdet = capture_score(fund); nq = _b34_explicit_no_quote(mkt)
+        arch = "SEC_NO_QUOTE_UNKNOWN_CAP" if nq else ("EXPLOSION" if c["market_cap_usd"] and c["market_cap_usd"] < EXPLOSION_CAP_USD else "COMPOUNDER")
+        w = {"capture": 15, "lead": 30, "confirm": 20} if arch == "EXPLOSION" else {"capture": 30, "lead": 20, "confirm": 15}
+        cap *= w["capture"] / 30; lead = company_lead(sig, pos, max_int, mirror, arch, filing, now)
+        syoy = (fund or {}).get("shares_yoy")
+        pen = (0 if syoy is None else (4 if syoy > 0.15 else 2 if syoy > 0.05 else 0)) + (3 if sig and sig.get("financing_concerns", 0) >= 3 and sig["financing_concerns"] >= 0.2 * sig.get("mentions", 1) else 0)
+        lh = heat_by.get(c["layer"], 0)
+        if nq:
+            conf, sz, denom = None, None, 100.0 - w["confirm"] - 10.0
+            tot = (lh + cap + lead - pen) * 100.0 / denom
+            sp = {"layer_heat": lh, "capture": round(cap, 2), "capture_detail": cdet, "lead": round(lead, 2), "confirmation": None, "size": None, "penalty": pen,
+                  "no_quote_method": "B34_SEC_ONLY_EXPLICIT_NO_QUOTE_V1", "renorm_denominator": denom}
+        else:
+            conf = w["confirm"] * (0.55 * clip(mkt.get("ret_6m"), -0.2, 1.0) + 0.45 * clip(mkt.get("ret_1y"), 0.0, 2.0)); sz = size_score(c["market_cap_usd"])
+            tot = lh + cap + lead + conf + sz - pen
+            sp = {"layer_heat": lh, "capture": round(cap, 2), "capture_detail": cdet, "lead": round(lead, 2), "confirmation": round(conf, 2), "size": sz, "penalty": pen}
+        c.update(long_term_return=lt, archetype=arch, direction_reason=direction_factor(pos)[1], score=round(max(0.0, tot), 1), score_parts=sp); scored.append(c)
+    scored.sort(key=(lambda c: (pool_rank.get(c["symbol"].upper(), 10 ** 6), -c["score"], c["symbol"])) if pool_rank else (lambda c: (-c["score"], c["symbol"])))
+    top, per_layer, overflow = [], {}, []
+    for c in scored:
+        if len(top) < TOP_N and (pool_rank or per_layer.get(c["layer"], 0) < MAX_PER_LAYER): top.append(c); per_layer[c["layer"]] = per_layer.get(c["layer"], 0) + 1
+        else: overflow.append(c)
+    for rk, c in enumerate(top, 1): c["rank"] = rk
+    return {"schema": "v213-bottleneck-top20-v3", "generated_at": iso(now), "method": "bottleneck-explosion-v3",
+            "leads": {"serenity": ser.get("source"), "leopold": {"filing": leo.get("filing"), "caveat": leo.get("caveat")}},
+            "layers_source": "config/bottleneck-layers-v3.json", "top": top, "industries": industry, "market_window": market_window_summary(scored),
+            "watch": [{"symbol": c["symbol"], "score": c["score"], "layer": c["layer"]} for c in overflow[:10]],
+            "screener_shadow": [{"symbol": c["symbol"], "conditions": c["screen_conditions"]} for c in sorted(companies.values(), key=lambda x: x["symbol"])],
+            "candidate_fingerprints": fps, "discovered_candidates": disc_cands,
+            "input_context": {
+                "prices": {r["symbol"]: r["prices"] for r in fps}, "filings": {r["symbol"]: r["filings"] for r in fps},
+                "serenity": serenity_source_sha256(ser), "leopold": digest(leo_src),
+                "events": digest({"actions": act_src, "events": rev_events, "reviewed_registry": ev_reg, "candidates": cand_rows}),
+                "context": {"layers": digest(layers_doc), "lineages": digest(lineages), "fx": digest(fx), "news": digest({r["id"]: r["news"] for r in industry}),
+                            "serenity_source_provenance": "ARCHIVE_ONLY_NOT_DIRECTLY_VERIFIED" if ser.get("schema_version") == 4 else "CAPTURED_OPERAND_UNVERIFIED"},
+            },
+            "all_scores": [{"symbol": c["symbol"], "score": c["score"], "layer": c["layer"], "archetype": c["archetype"], "parts": c["score_parts"]} for c in scored],
+            "excluded": excluded}

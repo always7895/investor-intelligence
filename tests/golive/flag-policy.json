@@ -1,0 +1,122 @@
+{
+ "cadence_bool_flags": {
+  "no_unapproved_auto_retries": true,
+  "original_rollout_blackout_compatible": true,
+  "owner_accepted_release_required": true,
+  "preflight_only_default": false,
+  "recovery_mode_enabled": false,
+  "require_original_signed_allowance_for_recovery": true,
+  "requires_master_signed_account_day_receipt": false,
+  "signed_account_ledger_master_on_golive": false
+ },
+ "classes": {
+  "path_or_tool": "locates python/node/profile; cannot change a safety decision",
+  "credential": "SEC fair-access declaration; absence or invalid value only makes the cycle fail",
+  "internal_set": "set by the runner itself for its child processes",
+  "control_flow_seam": "changes behaviour (clock); tested set and unset",
+  "tighten_only": "can only block (offline); tested set and unset",
+  "optional_step_skip": "can only skip an OPTIONAL best-effort step (options quotes, macro rotation); the SEC Top20 seal never depends on it, production sets neither; the harness sets V343_OPTIONS_DISABLED in every cycle so no test reaches a network source (present in v3.4.3 and v3.4.4 source, never classified before: this gate already failed on f6463c5)",
+  "dead_in_v342": "read by an imported module whose path the v342 cycle never executes (no model, no relay)"
+ },
+ "names": {
+  "PROJECT_PYTHON": {
+   "class": "path_or_tool"
+  },
+  "PROJECT_NODE": {
+   "class": "path_or_tool"
+  },
+  "NODE_FOR_RUNNER": {
+   "class": "path_or_tool"
+  },
+  "LOCALAPPDATA": {
+   "class": "path_or_tool"
+  },
+  "PYTHONPATH": {
+   "class": "internal_set"
+  },
+  "PYTHONUTF8": {
+   "class": "internal_set"
+  },
+  "PYTHONDONTWRITEBYTECODE": {
+   "class": "internal_set"
+  },
+  "SEC_CONTACT_EMAIL": {
+   "class": "credential"
+  },
+  "SEC_CORE_USER_AGENT": {
+   "class": "credential"
+  },
+  "SEC_USER_AGENT": {
+   "class": "credential"
+  },
+  "B33_NO_MODEL": {
+   "class": "internal_set"
+  },
+  "B33_COHORT_SEED": {
+   "class": "internal_set"
+  },
+  "B33_COHORT_LIMIT": {
+   "class": "internal_set"
+  },
+  "B33_CACHE_NAMESPACE": {
+   "class": "internal_set"
+  },
+  "B32_COHORT_SEED": {
+   "class": "internal_set"
+  },
+  "B33_NETWORK_GUARD_ACTIVE": {
+   "class": "internal_set"
+  },
+  "B34_NETWORK_GUARD_ACTIVE": {
+   "class": "internal_set"
+  },
+  "B37_OFFLINE_NO_NETWORK": {
+   "class": "tighten_only"
+  },
+  "V342_CLOCK_UTC": {
+   "class": "control_flow_seam"
+  },
+  "II_SNAPSHOT_ROOT": {
+   "class": "dead_in_v342"
+  },
+  "II_LLAMA_BASE_URL": {
+   "class": "dead_in_v342"
+  },
+  "II_LOCAL_LLM_MODEL": {
+   "class": "dead_in_v342"
+  },
+  "II_R2B_SHADOW_SIGNING_KEY": {
+   "class": "dead_in_v342"
+  },
+  "V213_MODEL_PROFILE_JSON": {
+   "class": "dead_in_v342"
+  },
+  "V213_RUNTIME_BINDING_JSON": {
+   "class": "dead_in_v342"
+  },
+  "V343_OPTIONS_DISABLED": {
+   "class": "optional_step_skip"
+  },
+  "V344_MACRO_DISABLED": {
+   "class": "optional_step_skip"
+  },
+  "V346_SEAL_LADDERS": {
+   "class": "optional_step_skip"
+  },
+  "V346_SEAL_PRICES": {
+   "class": "optional_step_skip"
+  },
+  "V347_SEAL_EXTRAS": {
+   "class": "optional_step_skip"
+  },
+  "V351_SPLIT_COMPANY": {
+   "class": "optional_step_skip"
+  },
+  "V351_SEAL_METRICS": {
+   "class": "optional_step_skip"
+  },
+  "II_ROLLOUT_LAUNCH_PROOF": {
+   "class": "dead_in_v342"
+  }
+ }
+}

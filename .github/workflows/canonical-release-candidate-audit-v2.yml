@@ -1,11 +1,9 @@
 name: Canonical Release Candidate Acceptance v2
 
+
+# Retired in v3.4.1: source history only; every job is unconditionally skipped.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - hardening/line-kv-isolation-v1
-  # Historical audit: manual/legacy-branch only. R75 owns current acceptance.
 
 permissions:
   contents: read
@@ -16,10 +14,7 @@ concurrency:
 
 jobs:
   audit:
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
-       github.actor == 'always7895')
+    if: ${{ false }}
     runs-on: [self-hosted, Windows, X64, investor-intelligence]
     timeout-minutes: 100
     env:

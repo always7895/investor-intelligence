@@ -1,0 +1,940 @@
+{
+ "backtest": {
+  "counts": {
+   "DROPPED": 3,
+   "KEPT": 5,
+   "UNDEFINED": 2,
+   "UNVALIDATED": 5
+  },
+  "extra_lines": {
+   "CAPTURE_SCORE_TOP_QUINTILE": {
+    "reasons": [],
+    "treatments": {
+     "EXCLUDE_TERMINAL": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.180193,
+       "n_pass": 1121,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 1.0
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.101495,
+       "n_pass": 345,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.09184,
+       0.117037
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.157585,
+       "n_pass": 1246,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 1.0
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.077215,
+       "n_pass": 410,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.064139,
+       0.091819
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.161187,
+       "n_pass": 1224,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 1.0
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.088254,
+       "n_pass": 395,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.079418,
+       0.099367
+      ]
+     }
+    },
+    "verdict": "KEPT"
+   },
+   "H6_NO_THESIS_KILLER": {
+    "reasons": [],
+    "treatments": {
+     "EXCLUDE_TERMINAL": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.020658,
+       "n_pass": 4721,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 0.6
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.069936,
+       "n_pass": 1585,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.045531,
+       0.095033
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.063456,
+       "n_pass": 5212,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 0.75
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.205323,
+       "n_pass": 1742,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.138121,
+       0.260987
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.04833,
+       "n_pass": 5158,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 0.7
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.168767,
+       "n_pass": 1723,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.09708,
+       0.234291
+      ]
+     }
+    },
+    "verdict": "KEPT"
+   }
+  },
+  "quarters": [
+   "2019-03-31",
+   "2025-09-30"
+  ],
+  "rows": 9905,
+  "rules": {
+   "R01_REV_GROWTH_20": {
+    "reasons": [],
+    "treatments": {
+     "EXCLUDE_TERMINAL": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.151097,
+       "n_pass": 1738,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 1.0
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.124701,
+       "n_pass": 352,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.110694,
+       0.140915
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.144453,
+       "n_pass": 1889,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 1.0
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.120219,
+       "n_pass": 398,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.109898,
+       0.131553
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.143649,
+       "n_pass": 1875,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 1.0
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.11913,
+       "n_pass": 391,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.108433,
+       0.130132
+      ]
+     }
+    },
+    "verdict": "KEPT"
+   },
+   "R02_REV_ACCEL_10PP": {
+    "reasons": [],
+    "treatments": {
+     "EXCLUDE_TERMINAL": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.110399,
+       "n_pass": 1283,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 1.0
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.048664,
+       "n_pass": 328,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.035946,
+       0.062017
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.086645,
+       "n_pass": 1424,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 1.0
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.033783,
+       "n_pass": 379,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.021406,
+       0.047819
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.088418,
+       "n_pass": 1406,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 1.0
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.032898,
+       "n_pass": 373,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.019718,
+       0.047827
+      ]
+     }
+    },
+    "verdict": "KEPT"
+   },
+   "R03_GM_EXPAND_2PP": {
+    "reasons": [
+     "TEST_SIGN:PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100",
+     "TEST_QUARTERS_BELOW_2_3:PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100"
+    ],
+    "treatments": {
+     "EXCLUDE_TERMINAL": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.041188,
+       "n_pass": 1094,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 0.9
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.007918,
+       "n_pass": 406,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 0.8571
+      },
+      "test_mean_ci95": [
+       0.001465,
+       0.014939
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.0295,
+       "n_pass": 1245,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 0.85
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": -5.5e-05,
+       "n_pass": 475,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 0.5714
+      },
+      "test_mean_ci95": [
+       -0.009079,
+       0.009087
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.033431,
+       "n_pass": 1208,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 0.85
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.004198,
+       "n_pass": 461,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 0.7143
+      },
+      "test_mean_ci95": [
+       -0.003585,
+       0.012388
+      ]
+     }
+    },
+    "verdict": "DROPPED"
+   },
+   "R04_RPO_GROWTH_20": {
+    "reasons": [],
+    "treatments": {
+     "EXCLUDE_TERMINAL": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.057613,
+       "n_pass": 243,
+       "quarters": 20,
+       "quarters_with_spread": 19,
+       "share_expected_sign": 0.9474
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.046397,
+       "n_pass": 104,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.035895,
+       0.057734
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.058105,
+       "n_pass": 266,
+       "quarters": 20,
+       "quarters_with_spread": 19,
+       "share_expected_sign": 0.8947
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.050996,
+       "n_pass": 108,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.039058,
+       0.061886
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.055321,
+       "n_pass": 266,
+       "quarters": 20,
+       "quarters_with_spread": 19,
+       "share_expected_sign": 0.8947
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.050996,
+       "n_pass": 108,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 1.0
+      },
+      "test_mean_ci95": [
+       0.039058,
+       0.061886
+      ]
+     }
+    },
+    "verdict": "KEPT"
+   },
+   "R05_DILUTION_BELOW_5": {
+    "reasons": [
+     "FIT_SIGN:PESSIMISTIC_TERMINAL_MINUS_100",
+     "TEST_SIGN:PESSIMISTIC_TERMINAL_MINUS_100",
+     "TEST_QUARTERS_BELOW_2_3:PESSIMISTIC_TERMINAL_MINUS_100",
+     "FIT_SIGN:EXCLUDE_TERMINAL",
+     "TEST_SIGN:EXCLUDE_TERMINAL",
+     "TEST_QUARTERS_BELOW_2_3:EXCLUDE_TERMINAL",
+     "FIT_SIGN:PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100",
+     "TEST_SIGN:PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100",
+     "TEST_QUARTERS_BELOW_2_3:PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100"
+    ],
+    "treatments": {
+     "EXCLUDE_TERMINAL": {
+      "fit": {
+       "enough": true,
+       "mean_spread": -0.074234,
+       "n_pass": 3653,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 0.0
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": -0.056102,
+       "n_pass": 1270,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 0.0
+      },
+      "test_mean_ci95": [
+       -0.073357,
+       -0.041408
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": -0.042179,
+       "n_pass": 4005,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 0.25
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": -0.016376,
+       "n_pass": 1390,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 0.0
+      },
+      "test_mean_ci95": [
+       -0.022841,
+       -0.009772
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": -0.045028,
+       "n_pass": 3959,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 0.25
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": -0.03075,
+       "n_pass": 1376,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 0.0
+      },
+      "test_mean_ci95": [
+       -0.038288,
+       -0.023405
+      ]
+     }
+    },
+    "verdict": "DROPPED"
+   },
+   "R06_REL_MOMENTUM_6M": {
+    "note": "SEC filings carry no prices; the walk-forward test is restricted to public SEC/BLS data in this release, so the rule stays UNVALIDATED",
+    "reasons": [
+     "NEEDS_PRICE_HISTORY"
+    ],
+    "verdict": "UNVALIDATED"
+   },
+   "R07_PRICE_2Y_POSITIVE": {
+    "note": "same as R06",
+    "reasons": [
+     "NEEDS_PRICE_HISTORY"
+    ],
+    "verdict": "UNVALIDATED"
+   },
+   "R08_REL_MOMENTUM_SOXX_6M": {
+    "note": "same as R06",
+    "reasons": [
+     "NEEDS_PRICE_HISTORY"
+    ],
+    "verdict": "UNVALIDATED"
+   },
+   "R09_MAX_DRAWDOWN_12M": {
+    "note": "same as R06",
+    "reasons": [
+     "NEEDS_PRICE_HISTORY"
+    ],
+    "verdict": "UNVALIDATED"
+   },
+   "R10_ATM_MATERIAL_DILUTION": {
+    "reasons": [
+     "FIT_SIGN:PESSIMISTIC_TERMINAL_MINUS_100",
+     "TEST_SIGN:PESSIMISTIC_TERMINAL_MINUS_100",
+     "TEST_QUARTERS_BELOW_2_3:PESSIMISTIC_TERMINAL_MINUS_100",
+     "FIT_SIGN:EXCLUDE_TERMINAL",
+     "TEST_SIGN:EXCLUDE_TERMINAL",
+     "TEST_QUARTERS_BELOW_2_3:EXCLUDE_TERMINAL",
+     "FIT_SIGN:PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100",
+     "TEST_SIGN:PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100",
+     "TEST_QUARTERS_BELOW_2_3:PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100"
+    ],
+    "treatments": {
+     "EXCLUDE_TERMINAL": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.022237,
+       "n_pass": 1575,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 0.3
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.028569,
+       "n_pass": 511,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 0.0
+      },
+      "test_mean_ci95": [
+       0.015096,
+       0.04208
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_AND_SILENT_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.019528,
+       "n_pass": 1724,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 0.3
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.031901,
+       "n_pass": 560,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 0.0
+      },
+      "test_mean_ci95": [
+       0.01505,
+       0.049797
+      ]
+     },
+     "PESSIMISTIC_TERMINAL_MINUS_100": {
+      "fit": {
+       "enough": true,
+       "mean_spread": 0.015763,
+       "n_pass": 1724,
+       "quarters": 20,
+       "quarters_with_spread": 20,
+       "share_expected_sign": 0.3
+      },
+      "test": {
+       "enough": true,
+       "mean_spread": 0.03168,
+       "n_pass": 553,
+       "quarters": 7,
+       "quarters_with_spread": 7,
+       "share_expected_sign": 0.0
+      },
+      "test_mean_ci95": [
+       0.015884,
+       0.048286
+      ]
+     }
+    },
+    "verdict": "DROPPED"
+   },
+   "R11": {
+    "note": "kept as a named placeholder",
+    "reasons": [
+     "UNDEFINED"
+    ],
+    "verdict": "UNDEFINED"
+   },
+   "R12": {
+    "note": "kept as a named placeholder",
+    "reasons": [
+     "UNDEFINED"
+    ],
+    "verdict": "UNDEFINED"
+   },
+   "R13_INDEPENDENT_13F_POSITION_CHANGE": {
+    "note": "the fixed panel's point-in-time history is not part of this backtest; the 13F arithmetic itself is covered by tests/test_v347_leopold_13f.py",
+    "reasons": [
+     "NEEDS_PANEL_HISTORY"
+    ],
+    "verdict": "UNVALIDATED"
+   }
+  }
+ },
+ "builder": "scripts/serenity_build_rows_r4.py (offline, reads the cached inputs named under provenance.inputs)",
+ "config_sha256": "f736b977e7cf0dff2a5aca041cf7c57c9e7744743a2764e3b6b88804b42b20d8",
+ "counts": {
+  "DROPPED": 3,
+  "KEPT": 5,
+  "UNDEFINED": 2,
+  "UNVALIDATED": 5
+ },
+ "dropped": [
+  "R03_GM_EXPAND_2PP",
+  "R05_DILUTION_BELOW_5",
+  "R10_ATM_MATERIAL_DILUTION"
+ ],
+ "kept": [
+  "CAPTURE_SCORE_TOP_QUINTILE",
+  "H6_NO_THESIS_KILLER",
+  "R01_REV_GROWTH_20",
+  "R02_REV_ACCEL_10PP",
+  "R04_RPO_GROWTH_20"
+ ],
+ "kept_marginal": [],
+ "limits": [
+  "Outcome is forward four-quarter revenue growth (fundamentals), not price return: price history is outside the SEC/BLS-only data of this release.",
+  "A terminal form inside the window counts as -100 % in the primary treatment (mergers are not separated from failures); the sensitivity excludes terminal names; the third treatment also counts silent members (no filing, no terminal form) as -100 %. All three must agree.",
+  "KEPT_MARGINAL: the primary-treatment test CI95 of the mean spread includes 0.",
+  "R10 uses the offering-filing count as a document-free proxy for an active ATM; the live card uses the parsed prospectus text.",
+  "Names come from a seeded sample of the as-of universe, not all filers; coverage is reported in provenance."
+ ],
+ "provenance": {
+  "data": "public SEC data only: EDGAR full-index master.gz 2017Q3-2026Q4, XBRL companyfacts (point-in-time by filing date), no prices, no person input",
+  "dead_rows": 2375,
+  "inputs": {
+   "alive_pool": 5623,
+   "archive_ciks": 24986,
+   "dead_pool": 6398,
+   "index_missing": [],
+   "index_quarters": 38,
+   "index_rows": 399370,
+   "master_gz_sha256": "c6ecb70f4ac88698bf3bbee4fdf0f921ef1f549434402dec315fb1120962977e",
+   "tickers_sha256": "a312b31e2a7da0f9f4ada166e915f32c5114f44da74df2f4ab2a05d45ff44ce6"
+  },
+  "names": {
+   "alive_sampled": 600,
+   "dead_sampled": 500,
+   "usable_alive": 375,
+   "usable_dead": 187
+  },
+  "seed": 20261128,
+  "silent_rows": 139,
+  "silent_still_listed": [
+   [
+    "1490873",
+    "2020-12-31"
+   ],
+   [
+    "1490873",
+    "2021-03-31"
+   ],
+   [
+    "1490873",
+    "2021-06-30"
+   ],
+   [
+    "1490873",
+    "2022-09-30"
+   ],
+   [
+    "1084551",
+    "2023-12-31"
+   ]
+  ],
+  "silent_window_days": 410,
+  "survivorship_by_asof": [
+   {
+    "asof": "2019-03-31",
+    "members": 7458,
+    "still_listed_today": 3531,
+    "survivor_share": 0.4735
+   },
+   {
+    "asof": "2019-06-30",
+    "members": 7407,
+    "still_listed_today": 3599,
+    "survivor_share": 0.4859
+   },
+   {
+    "asof": "2019-09-30",
+    "members": 7330,
+    "still_listed_today": 3612,
+    "survivor_share": 0.4928
+   },
+   {
+    "asof": "2019-12-31",
+    "members": 7159,
+    "still_listed_today": 3603,
+    "survivor_share": 0.5033
+   },
+   {
+    "asof": "2020-03-31",
+    "members": 7169,
+    "still_listed_today": 3617,
+    "survivor_share": 0.5045
+   },
+   {
+    "asof": "2020-06-30",
+    "members": 7081,
+    "still_listed_today": 3654,
+    "survivor_share": 0.516
+   },
+   {
+    "asof": "2020-09-30",
+    "members": 7023,
+    "still_listed_today": 3677,
+    "survivor_share": 0.5236
+   },
+   {
+    "asof": "2020-12-31",
+    "members": 7019,
+    "still_listed_today": 3731,
+    "survivor_share": 0.5316
+   },
+   {
+    "asof": "2021-03-31",
+    "members": 7195,
+    "still_listed_today": 3813,
+    "survivor_share": 0.53
+   },
+   {
+    "asof": "2021-06-30",
+    "members": 7388,
+    "still_listed_today": 3919,
+    "survivor_share": 0.5305
+   },
+   {
+    "asof": "2021-09-30",
+    "members": 7464,
+    "still_listed_today": 3994,
+    "survivor_share": 0.5351
+   },
+   {
+    "asof": "2021-12-31",
+    "members": 7537,
+    "still_listed_today": 4066,
+    "survivor_share": 0.5395
+   },
+   {
+    "asof": "2022-03-31",
+    "members": 7688,
+    "still_listed_today": 4149,
+    "survivor_share": 0.5397
+   },
+   {
+    "asof": "2022-06-30",
+    "members": 7722,
+    "still_listed_today": 4226,
+    "survivor_share": 0.5473
+   },
+   {
+    "asof": "2022-09-30",
+    "members": 7630,
+    "still_listed_today": 4236,
+    "survivor_share": 0.5552
+   },
+   {
+    "asof": "2022-12-31",
+    "members": 7385,
+    "still_listed_today": 4237,
+    "survivor_share": 0.5737
+   },
+   {
+    "asof": "2023-03-31",
+    "members": 7282,
+    "still_listed_today": 4256,
+    "survivor_share": 0.5845
+   },
+   {
+    "asof": "2023-06-30",
+    "members": 7174,
+    "still_listed_today": 4302,
+    "survivor_share": 0.5997
+   },
+   {
+    "asof": "2023-09-30",
+    "members": 7039,
+    "still_listed_today": 4309,
+    "survivor_share": 0.6122
+   },
+   {
+    "asof": "2023-12-31",
+    "members": 6835,
+    "still_listed_today": 4302,
+    "survivor_share": 0.6294
+   },
+   {
+    "asof": "2024-03-31",
+    "members": 6792,
+    "still_listed_today": 4320,
+    "survivor_share": 0.636
+   },
+   {
+    "asof": "2024-06-30",
+    "members": 6688,
+    "still_listed_today": 4365,
+    "survivor_share": 0.6527
+   },
+   {
+    "asof": "2024-09-30",
+    "members": 6607,
+    "still_listed_today": 4402,
+    "survivor_share": 0.6663
+   },
+   {
+    "asof": "2024-12-31",
+    "members": 6485,
+    "still_listed_today": 4433,
+    "survivor_share": 0.6836
+   },
+   {
+    "asof": "2025-03-31",
+    "members": 6532,
+    "still_listed_today": 4475,
+    "survivor_share": 0.6851
+   },
+   {
+    "asof": "2025-06-30",
+    "members": 6486,
+    "still_listed_today": 4566,
+    "survivor_share": 0.704
+   },
+   {
+    "asof": "2025-09-30",
+    "members": 6447,
+    "still_listed_today": 4644,
+    "survivor_share": 0.7203
+   }
+  ],
+  "terminal_rows": 706
+ },
+ "rows": 9905,
+ "rows_fixture": "tests/fixtures/serenity-r4-backtest-rows.json.gz",
+ "rows_sha256": "6ba413dccb07ec2340f98a1d569541936171eb9ef4fa487cb276e5036694ee53",
+ "rows_with_outcome": 8125,
+ "ruleset_version": "r4-frozen-v1",
+ "run_on": "2026-11-29",
+ "schema": "serenity-r4-receipt-v1",
+ "undefined": [
+  "R11",
+  "R12"
+ ],
+ "unvalidated": [
+  "R06_REL_MOMENTUM_6M",
+  "R07_PRICE_2Y_POSITIVE",
+  "R08_REL_MOMENTUM_SOXX_6M",
+  "R09_MAX_DRAWDOWN_12M",
+  "R13_INDEPENDENT_13F_POSITION_CHANGE"
+ ],
+ "verdicts": {
+  "CAPTURE_SCORE_TOP_QUINTILE": "KEPT",
+  "H6_NO_THESIS_KILLER": "KEPT",
+  "R01_REV_GROWTH_20": "KEPT",
+  "R02_REV_ACCEL_10PP": "KEPT",
+  "R03_GM_EXPAND_2PP": "DROPPED",
+  "R04_RPO_GROWTH_20": "KEPT",
+  "R05_DILUTION_BELOW_5": "DROPPED",
+  "R06_REL_MOMENTUM_6M": "UNVALIDATED",
+  "R07_PRICE_2Y_POSITIVE": "UNVALIDATED",
+  "R08_REL_MOMENTUM_SOXX_6M": "UNVALIDATED",
+  "R09_MAX_DRAWDOWN_12M": "UNVALIDATED",
+  "R10_ATM_MATERIAL_DILUTION": "DROPPED",
+  "R11": "UNDEFINED",
+  "R12": "UNDEFINED",
+  "R13_INDEPENDENT_13F_POSITION_CHANGE": "UNVALIDATED"
+ }
+}

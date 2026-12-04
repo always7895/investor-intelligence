@@ -2,7 +2,9 @@
 """Strict Global Identity Catalog and Index Builder.
 
 Builds a structured, deduplicated global identity catalog from reviewed
-official reference collections (NASDAQ, Other US, TWSE). Preserves native
+official reference collections (NASDAQ, Other US, TWSE), plus v4.0 roster
+adapters for TPEx, JPX, KRX, HKEX, LSE, Xetra, Euronext, Nasdaq Nordic, TSX,
+ASX, SIX and NSE (ADDITIONAL_VENUE_PARSERS). Preserves native
 symbols, leading zeros, official names, and share class distinctions.
 Quarantines conflicting duplicate observations rather than resolving via first-wins.
 
@@ -373,6 +375,92 @@ def build_catalog_and_indexes(
         },
         "conflicts": conflicts,
     }
+
+
+# v4.0 free official/public roster adapters. venue -> (MIC, market, country, currency, Yahoo suffix, code zero-pad width,
+# symbol column candidates, name column candidates). Euronext and Nasdaq Nordic route by their own market column.
+ADDITIONAL_VENUE_PARSERS: dict[str, dict[str, Any]] = {
+    "TPEx": {"mic": "ROCO", "market": "TAIWAN", "country": "Taiwan", "ccy": "TWD", "suffix": ".TWO", "pad": 0, "sym": ("SecuritiesCompanyCode", "公司代號", "Code"), "name": ("CompanyName", "公司名稱", "Name")},
+    "JPX": {"mic": "XTKS", "market": "JAPAN", "country": "Japan", "ccy": "JPY", "suffix": ".T", "pad": 4, "sym": ("Local Code", "コード", "Code"), "name": ("Name (English)", "銘柄名", "Name")},
+    "KRX": {"mic": "XKRX", "market": "KOREA", "country": "Korea", "ccy": "KRW", "suffix": ".KS", "pad": 6, "sym": ("종목코드", "Code", "Symbol"), "name": ("회사명", "Name"), "route": ("시장구분", {"코스닥": ".KQ", "KOSDAQ": ".KQ"})},
+    "HKEX": {"mic": "XHKG", "market": "HONG_KONG", "country": "Hong Kong", "ccy": "HKD", "suffix": ".HK", "pad": 4, "sym": ("Stock Code", "Code"), "name": ("Name of Securities", "Name")},
+    "LSE": {"mic": "XLON", "market": "UK", "country": "United Kingdom", "ccy": "GBX", "suffix": ".L", "pad": 0, "sym": ("tidm", "TIDM", "Code"), "name": ("issuername", "Issuer Name", "Name")},
+    "Xetra": {"mic": "XETR", "market": "GERMANY", "country": "Germany", "ccy": "EUR", "suffix": ".DE", "pad": 0, "sym": ("Mnemonic", "Symbol"), "name": ("Instrument", "Name")},
+    "Euronext": {"mic": "XPAR", "market": "EUROPE", "country": "Europe", "ccy": "EUR", "suffix": ".PA", "pad": 0, "sym": ("Symbol",), "name": ("Name",),
+                 "route": ("Market", {"Euronext Paris": ".PA", "Euronext Amsterdam": ".AS", "Euronext Brussels": ".BR", "Euronext Lisbon": ".LS", "Euronext Milan": ".MI", "Oslo Børs": ".OL", "Euronext Dublin": ".IR"})},
+    "Nasdaq Nordic": {"mic": "XSTO", "market": "NORDIC", "country": "Nordic", "ccy": "SEK", "suffix": ".ST", "pad": 0, "sym": ("symbol", "Symbol"), "name": ("fullName", "Name"),
+                      "route": ("market", {"Stockholm": ".ST", "Helsinki": ".HE", "Copenhagen": ".CO", "Iceland": ".IC"})},
+    "TSX": {"mic": "XTSE", "market": "CANADA", "country": "Canada", "ccy": "CAD", "suffix": ".TO", "pad": 0, "sym": ("Symbol", "Root Ticker"), "name": ("Name", "Company")},
+    "ASX": {"mic": "XASX", "market": "AUSTRALIA", "country": "Australia", "ccy": "AUD", "suffix": ".AX", "pad": 0, "sym": ("ASX code", "Code"), "name": ("Company name", "Name")},
+    "SIX": {"mic": "XSWX", "market": "SWITZERLAND", "country": "Switzerland", "ccy": "CHF", "suffix": ".SW", "pad": 0, "sym": ("Symbol", "ShortName"), "name": ("Company", "Name")},
+    "NSE": {"mic": "XNSE", "market": "INDIA", "country": "India", "ccy": "INR", "suffix": ".NS", "pad": 0, "sym": ("SYMBOL", "Symbol"), "name": ("NAME OF COMPANY", "Name")},
+}
+_ROUTE_CCY = {".HE": "EUR", ".CO": "DKK", ".IC": "ISK", ".OL": "NOK"}
+_RE_YAHOO_SAFE = re.compile(r"^[A-Z0-9][A-Z0-9\-&]{0,14}$")
+
+
+def canonical_yahoo_ticker(venue: str, native_symbol: str, route_value: str = "") -> str | None:
+    """Native exchange code -> Yahoo ticker: zero-padded numeric codes (KRX 6, JPX/HKEX 4), class separators to '-', LSE trailing dot dropped."""
+    spec = ADDITIONAL_VENUE_PARSERS.get(venue)
+    raw = str(native_symbol or "").strip().upper()
+    if spec is None or not raw:
+        return None
+    if venue == "LSE":
+        raw = raw.rstrip(".")
+    raw = re.sub(r"[\s./]+", "-", raw)
+    if spec["pad"] and raw.isdigit():
+        raw = raw.zfill(spec["pad"])
+    suffix = spec["suffix"]
+    if "route" in spec:
+        suffix = next((s for k, s in spec["route"][1].items() if k.upper() == str(route_value or "").strip().upper()), None if venue in ("Euronext", "Nasdaq Nordic") and route_value else suffix)
+    return f"{raw}{suffix}" if suffix and _RE_YAHOO_SAFE.fullmatch(raw) else None
+
+
+def parse_venue_rows(venue: str, rows: list[Mapping[str, Any]], *, source_url: str = "", adr_map: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+    """Roster rows of one venue -> sorted unique records {yahoo_symbol, native_symbol, venue, venue_code, market, country, currency, name, security_class, adr, source_url}."""
+    spec = ADDITIONAL_VENUE_PARSERS.get(venue)
+    if spec is None:
+        raise GlobalIdentityError(f"Unsupported venue: {venue}")
+    pick = lambda row, keys: next((str(row[k]).strip() for k in keys if row.get(k) not in (None, "")), "")  # noqa: E731
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        native, name = pick(row, spec["sym"]), pick(row, spec["name"])
+        route = pick(row, (spec["route"][0],)) if "route" in spec else ""
+        yahoo = canonical_yahoo_ticker(venue, native, route)
+        category = " ".join(str(row.get(k) or "") for k in ("category", "assetClass", "type", "Section/Products")).upper()
+        if not yahoo or not name or any(t in category for t in ("TEST", "WARRANT", "BOND")):
+            continue
+        sec_class = classify_security(name, any(t in category for t in ("ETF", "ETN", "FUND")))
+        suffix = "." + yahoo.rsplit(".", 1)[1]
+        out.setdefault(yahoo, {"yahoo_symbol": yahoo, "native_symbol": native.upper(), "venue": venue, "venue_code": spec["mic"], "market": spec["market"], "country": spec["country"],
+                               "currency": str(row.get("currency") or row.get("Currency") or _ROUTE_CCY.get(suffix, spec["ccy"])).strip() or spec["ccy"], "name": name[:120],
+                               "security_class": "COMMON_STOCK" if sec_class == "REVIEW_REQUIRED" else sec_class,
+                               "adr": (adr_map or {}).get(yahoo) or (str(row.get("adr_ticker") or "").strip().upper() or None), "source_url": source_url})
+    return [out[k] for k in sorted(out)]
+
+
+def load_venue_roster(path: Path, venue: str, *, source_url: str = "", adr_map: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+    """Read a saved official roster file (JSON list / {data|rows|records} or CSV with , ; | or tab) through the same path-safety and size checks."""
+    path = validate_path_safety(Path(path), must_exist=True)
+    if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
+        raise GlobalIdentityError(f"Roster file missing or over size limit: {path}")
+    text = path.read_text(encoding="utf-8-sig")
+    if text.lstrip()[:1] in ("[", "{"):
+        doc = json.loads(text)
+        rows = doc if isinstance(doc, list) else next((doc[k] for k in ("data", "rows", "records") if isinstance(doc.get(k), list)), [])
+    else:
+        first = text.splitlines()[0] if text else ""
+        delim = max(",;|\t", key=first.count)
+        rows = list(csv.DictReader(io.StringIO(text), delimiter=delim))
+    return parse_venue_rows(venue, rows, source_url=source_url, adr_map=adr_map)
+
+
+def roster_to_identity_rows(records: list[dict[str, Any]]) -> list[list[Any]]:
+    """Rows [yahoo symbol, venue, market, country, name, native_name, class, currency, tier, zh] in the global_universe.load_global_identity_roster shape
+    (column 0 carries the suffixed Yahoo ticker so the venue never has to be re-mapped)."""
+    return [[r["yahoo_symbol"], r["venue"].upper(), r["market"], r["country"], r["name"], None, r["security_class"], r["currency"], 9, None] for r in records]
 
 
 def main() -> int:

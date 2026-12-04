@@ -1,0 +1,482 @@
+{
+  "schema_version": 1,
+  "ruleset_version": "r4-frozen-v1",
+  "frozen_on": "2026-11-28",
+  "authorship": "PROJECT_AUTHORED_INFERENCE: a frozen operationalisation of public Serenity-style bottleneck logic, not an official Serenity formula",
+  "inputs_policy": "SEC filings only. No Serenity post, no 13F position of any named person is an input (invariance test).",
+  "sources_pinned": {
+    "config/scoring-weights.json": "fc29c9156db806483102205dfd8dd633c14c9218c26abb9289a8fda8e819813d",
+    "config/system-bottleneck-explosion-v1.json": "53cfe97948131d5bfb0aca76322c97dcaa163560f143f5af34f9c5ddb153bc6a",
+    "config/v21-serenity-policy.json": "f96ec2ca95efefc75538e529e955eb5a3ebbe52765b8376138a732943721dc59",
+    "config/thesis-phase-policy-v1.json": "1a26ae92c39761da18c6b19f914cb96749f4bde703e971f452b563ba5ea78a2d"
+  },
+  "layers_5": {
+    "L1_demand_wave": {
+      "weight": 20,
+      "indicators": {
+        "theme_alignment": 8,
+        "documented_demand": 7,
+        "implementation_stage": 5
+      },
+      "status": "HUMAN_INPUT_NOT_COMPUTABLE_FROM_SEC"
+    },
+    "L2_supply_chain_bottleneck": {
+      "weight": 25,
+      "indicators": {
+        "constraint_position": 10,
+        "pricing_power": 8,
+        "replacement_difficulty": 7
+      },
+      "status": "HUMAN_INPUT_NOT_COMPUTABLE_FROM_SEC"
+    },
+    "L3_company_quality": {
+      "weight": 20,
+      "indicators": {
+        "profitability": 7,
+        "cash_flow_quality": 6,
+        "balance_sheet_and_dilution": 7
+      },
+      "status": "HUMAN_INPUT_NOT_COMPUTABLE_FROM_SEC"
+    },
+    "L4_valuation_catalyst": {
+      "weight": 15,
+      "indicators": {
+        "valuation_evidence": 7,
+        "dated_catalyst": 5,
+        "expectation_gap": 3
+      },
+      "status": "HUMAN_INPUT_NOT_COMPUTABLE_FROM_SEC"
+    },
+    "L5_evidence_risk": {
+      "weight": 20,
+      "indicators": {
+        "evidence_quality": 8,
+        "observed_risk": 6,
+        "disconfirmation_readiness": 6
+      },
+      "status": "HUMAN_INPUT_NOT_COMPUTABLE_FROM_SEC"
+    }
+  },
+  "layers_5_citation": {
+    "file": "config/scoring-weights.json",
+    "lines": "5-45",
+    "method": "skills/serenity-public-research/references/SERENITY_LOGIC.md sections 1-3"
+  },
+  "factors_9": {
+    "weights": {
+      "dependency_criticality": 12,
+      "qualified_scarcity_and_switching": 14,
+      "demand_acceleration": 10,
+      "supply_constraint": 12,
+      "pricing_power": 12,
+      "company_capture": 12,
+      "operating_leverage": 10,
+      "catalyst_and_timing": 10,
+      "order_and_commitment_support": 8
+    },
+    "total": 100,
+    "status": "HUMAN_INPUT_NOT_COMPUTABLE_FROM_SEC",
+    "citation": {
+      "file": "config/system-bottleneck-explosion-v1.json",
+      "key": "rubric_weights",
+      "method": "skills/serenity-public-research/references/SERENITY_LOGIC.md section 8. Falsifier checklist per candidate"
+    }
+  },
+  "hard_filters": [
+    {
+      "id": "H1_POSITIVE_LONG_TERM_RETURN",
+      "text": "two-year price CAGR positive (else since listing)",
+      "file": "scripts/bottleneck_top20_v3.py",
+      "line": 1098,
+      "backtestable": false,
+      "reason": "needs prices"
+    },
+    {
+      "id": "H2_MARKET_DATA_PRESENT",
+      "text": "market data present (NO_QUOTE names use the SEC-only branch)",
+      "file": "scripts/bottleneck_top20_v3.py",
+      "line": 1480,
+      "backtestable": false,
+      "reason": "needs prices"
+    },
+    {
+      "id": "H3_SERENITY_NOT_EXCLUDED",
+      "text": "no clearly bearish Serenity stance",
+      "file": "scripts/bottleneck_top20_v3.py",
+      "line": 1213,
+      "backtestable": false,
+      "reason": "depends on a person's posts; weight 0 in the SEC-only engine (invariance)"
+    },
+    {
+      "id": "H4_NO_PENDING_DEAL_TARGET",
+      "text": "not the target of a pending deal (DEAL_PENDING_TARGET)",
+      "file": "scripts/bottleneck_top20_v3.py",
+      "line": 1472,
+      "backtestable": false,
+      "reason": "needs 8-K/425 text"
+    },
+    {
+      "id": "H5_MIN_LIQUIDITY",
+      "text": "market cap >= 500M USD, price >= 5, average volume >= 250k",
+      "file": "config/v21-serenity-policy.json",
+      "values": {
+        "minimum_market_cap": 500000000,
+        "minimum_average_volume": 250000
+      },
+      "backtestable": false,
+      "reason": "needs prices"
+    },
+    {
+      "id": "H6_NO_THESIS_KILLER",
+      "text": "no thesis killer in the last 365 days (late-filing notice, delisting or deregistration form, 8-K items 3.01/4.02/1.03/2.04)",
+      "file": "scripts/serenity_data_t09a.py",
+      "backtestable": true,
+      "reason": "computable from filing metadata; the backtest uses late-filing notices from the form index"
+    }
+  ],
+  "rules": [
+    {
+      "id": "R01_REV_GROWTH_20",
+      "text_zh": "營收年增至少20%",
+      "family": "fundamentals",
+      "feature": "revenue_yoy",
+      "op": ">=",
+      "threshold": 0.2,
+      "status": "COMPUTABLE_SEC",
+      "input": "revenue_yoy",
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 21,
+          "note": "R3 hypothesis constants copied verbatim"
+        },
+        {
+          "kind": "PRIMARY_DATA",
+          "source": "SEC EDGAR XBRL companyfacts API (https://data.sec.gov/api/xbrl/companyfacts/): us-gaap/ifrs-full tags, each fact carries its filing date"
+        },
+        {
+          "kind": "METHOD",
+          "file": "skills/serenity-public-research/references/SERENITY_LOGIC.md",
+          "section": "5. Equity capture overrides the operating thesis"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "id": "R02_REV_ACCEL_10PP",
+      "text_zh": "營收年增加速至少10個百分點",
+      "family": "fundamentals",
+      "feature": "revenue_acceleration",
+      "op": ">=",
+      "threshold": 0.1,
+      "status": "COMPUTABLE_SEC",
+      "input": "revenue_acceleration",
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 22,
+          "note": "R3 hypothesis constants copied verbatim"
+        },
+        {
+          "kind": "PRIMARY_DATA",
+          "source": "SEC EDGAR XBRL companyfacts API (https://data.sec.gov/api/xbrl/companyfacts/): us-gaap/ifrs-full tags, each fact carries its filing date"
+        },
+        {
+          "kind": "METHOD",
+          "file": "skills/serenity-public-research/references/SERENITY_LOGIC.md",
+          "section": "5. Equity capture overrides the operating thesis"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "id": "R03_GM_EXPAND_2PP",
+      "text_zh": "毛利率年增至少2個百分點",
+      "family": "fundamentals",
+      "feature": "gross_margin_change",
+      "op": ">=",
+      "threshold": 0.02,
+      "status": "COMPUTABLE_SEC",
+      "input": "gross_margin_change",
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 23,
+          "note": "R3 hypothesis constants copied verbatim"
+        },
+        {
+          "kind": "PRIMARY_DATA",
+          "source": "SEC EDGAR XBRL companyfacts API (https://data.sec.gov/api/xbrl/companyfacts/): us-gaap/ifrs-full tags, each fact carries its filing date"
+        },
+        {
+          "kind": "METHOD",
+          "file": "skills/serenity-public-research/references/SERENITY_LOGIC.md",
+          "section": "5. Equity capture overrides the operating thesis"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "id": "R04_RPO_GROWTH_20",
+      "text_zh": "剩餘履約義務年增至少20%",
+      "family": "fundamentals",
+      "feature": "rpo_yoy",
+      "op": ">=",
+      "threshold": 0.2,
+      "status": "COMPUTABLE_SEC",
+      "input": "rpo_yoy",
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 24,
+          "note": "R3 hypothesis constants copied verbatim"
+        },
+        {
+          "kind": "PRIMARY_DATA",
+          "source": "SEC EDGAR XBRL companyfacts API (https://data.sec.gov/api/xbrl/companyfacts/): us-gaap/ifrs-full tags, each fact carries its filing date"
+        },
+        {
+          "kind": "METHOD",
+          "file": "skills/serenity-public-research/references/SERENITY_LOGIC.md",
+          "section": "5. Equity capture overrides the operating thesis"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "id": "R05_DILUTION_BELOW_5",
+      "text_zh": "同季可比股數年增不超過5%",
+      "family": "fundamentals",
+      "feature": "shares_yoy",
+      "op": "<=",
+      "threshold": 0.05,
+      "status": "COMPUTABLE_SEC",
+      "input": "shares_yoy",
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 25,
+          "note": "R3 hypothesis constants copied verbatim"
+        },
+        {
+          "kind": "PRIMARY_DATA",
+          "source": "SEC EDGAR XBRL companyfacts API (https://data.sec.gov/api/xbrl/companyfacts/): us-gaap/ifrs-full tags, each fact carries its filing date"
+        },
+        {
+          "kind": "PROJECT_THRESHOLD",
+          "file": "config/thesis-phase-policy-v1.json",
+          "key": "thresholds.dilution_overhang_pct",
+          "value": 5.0
+        }
+      ],
+      "note": ""
+    },
+    {
+      "id": "R06_REL_MOMENTUM_6M",
+      "text_zh": "近6個月報酬高於QQQ",
+      "family": "market",
+      "feature": "relative_qqq_6m",
+      "op": ">",
+      "threshold": 0.0,
+      "status": "NEEDS_PRICE_HISTORY",
+      "input": null,
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 26,
+          "note": "R3 hypothesis constants copied verbatim"
+        }
+      ],
+      "note": "SEC filings carry no prices; the walk-forward test is restricted to public SEC/BLS data in this release, so the rule stays UNVALIDATED"
+    },
+    {
+      "id": "R07_PRICE_2Y_POSITIVE",
+      "text_zh": "近2年調整後價格報酬為正",
+      "family": "market",
+      "feature": "cagr_2y",
+      "op": ">",
+      "threshold": 0.0,
+      "status": "NEEDS_PRICE_HISTORY",
+      "input": null,
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 27,
+          "note": "R3 hypothesis constants copied verbatim"
+        }
+      ],
+      "note": "same as R06"
+    },
+    {
+      "id": "R08_REL_MOMENTUM_SOXX_6M",
+      "text_zh": "近6個月報酬高於SOXX",
+      "family": "market",
+      "feature": "relative_soxx_6m",
+      "op": ">",
+      "threshold": 0.0,
+      "status": "NEEDS_PRICE_HISTORY",
+      "input": null,
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 28,
+          "note": "R3 hypothesis constants copied verbatim"
+        }
+      ],
+      "note": "same as R06"
+    },
+    {
+      "id": "R09_MAX_DRAWDOWN_12M",
+      "text_zh": "近1年最大回撤不超過35%",
+      "family": "market",
+      "feature": "max_drawdown_12m",
+      "op": ">=",
+      "threshold": -0.35,
+      "status": "NEEDS_PRICE_HISTORY",
+      "input": null,
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 29,
+          "note": "R3 hypothesis constants copied verbatim"
+        }
+      ],
+      "note": "same as R06"
+    },
+    {
+      "id": "R10_ATM_MATERIAL_DILUTION",
+      "text_zh": "已查證有效ATM及重大稀釋條款",
+      "family": "documents",
+      "feature": "active_atm",
+      "op": ">",
+      "threshold": 0.0,
+      "status": "COMPUTABLE_SEC",
+      "input": "offerings_12m",
+      "expect": "lower",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 30,
+          "note": "R3 hypothesis constants copied verbatim"
+        },
+        {
+          "kind": "PRIMARY_DATA",
+          "source": "SEC EDGAR form index: 424B5 / S-3 filings (full-index master.idx); live runs read the prospectus text with scripts/serenity_data_t09a.py"
+        },
+        {
+          "kind": "PROJECT_THRESHOLD",
+          "file": "config/thesis-phase-policy-v1.json",
+          "key": "thresholds.atm_overhang_pct_of_market_cap",
+          "value": 5.0
+        }
+      ],
+      "note": "PASS means an offering filing exists in the last 12 months (a risk marker, so the expected outcome is LOWER); the backtest uses the filing-count proxy, the live card the parsed ATM text"
+    },
+    {
+      "id": "R11",
+      "text_zh": "未定義",
+      "family": "undefined",
+      "feature": null,
+      "op": null,
+      "threshold": null,
+      "status": "UNDEFINED",
+      "input": null,
+      "expect": null,
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 19,
+          "note": "R11/R12 have no definition in RULES-R3; not invented here"
+        }
+      ],
+      "note": "kept as a named placeholder"
+    },
+    {
+      "id": "R12",
+      "text_zh": "未定義",
+      "family": "undefined",
+      "feature": null,
+      "op": null,
+      "threshold": null,
+      "status": "UNDEFINED",
+      "input": null,
+      "expect": null,
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 19,
+          "note": "R11/R12 have no definition in RULES-R3; not invented here"
+        }
+      ],
+      "note": "kept as a named placeholder"
+    },
+    {
+      "id": "R13_INDEPENDENT_13F_POSITION_CHANGE",
+      "text_zh": "已查證獨立機構13F持股變化",
+      "family": "documents",
+      "feature": "independent_13f",
+      "op": ">",
+      "threshold": 0.0,
+      "status": "NEEDS_PANEL_HISTORY",
+      "input": null,
+      "expect": "higher",
+      "citations": [
+        {
+          "kind": "REPO_FROZEN_HYPOTHESIS",
+          "file": "scripts/validated_rule_engine.py",
+          "line": 31,
+          "note": "R3 hypothesis constants copied verbatim"
+        },
+        {
+          "kind": "PRIMARY_DATA",
+          "source": "SEC Form 13F instructions (17 CFR 240.13f-1): quarter-end holdings filed within 45 days; panel in config/leopold-13f-panel-v1.json"
+        }
+      ],
+      "note": "the fixed panel's point-in-time history is not part of this backtest; the 13F arithmetic itself is covered by tests/test_v347_leopold_13f.py"
+    }
+  ],
+  "protocol": {
+    "fit": [
+      "2019-03-31",
+      "2023-12-31"
+    ],
+    "test": [
+      "2024-03-31",
+      "2025-09-30"
+    ],
+    "asof_step": "calendar quarter end; the last as-of is 2025-09-30 because a four-quarter outcome window must have been filed (2026-09-30 quarter, filed by 2026-11-28)",
+    "outcome": "forward four-quarter revenue growth (TTM at as-of + 12 months over TTM at as-of); a terminal form (25 / 15-12) inside the window counts as -100 %",
+    "sensitivity": "same test with terminal names excluded (optimistic bound)",
+    "min_pass_names_per_period": 30,
+    "keep_rule": "mean quarterly PASS-minus-FAIL median outcome has the expected sign in the fit period AND the test period AND in at least 2/3 of the test quarters, under both the pessimistic and the sensitivity treatment",
+    "winsor": [
+      -1.0,
+      3.0
+    ],
+    "bootstrap": {
+      "resamples": 2000,
+      "seed": 20261128
+    }
+  }
+}

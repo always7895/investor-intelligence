@@ -22,8 +22,17 @@ if (-not (Test-Path -LiteralPath $BaseInstallRoot -PathType Container)) {
     exit 0
 }
 
+# v3.4.2: containment first (no enable file = zero PUTs). The UTC-day PUT ledger in
+# V342State is NEVER removed or reset by an uninstall; a reinstall validates it.
+$V342State = Join-Path $BaseInstallRoot 'V342State'
+$V342Enable = Join-Path $V342State 'publication-enabled.json'
+if (Test-Path -LiteralPath $V342Enable -PathType Leaf) { Remove-Item -LiteralPath $V342Enable -Force }
+
 if ($RemoveLocalData) {
-    Remove-Item -LiteralPath $BaseInstallRoot -Recurse -Force
+    foreach ($child in Get-ChildItem -LiteralPath $BaseInstallRoot -Force) {
+        if ($child.FullName -eq $V342State) { continue }
+        Remove-Item -LiteralPath $child.FullName -Recurse -Force
+    }
     Write-Host 'Investor Intelligence code, runtime, reports and local configuration were removed.' -ForegroundColor Green
     exit 0
 }
@@ -45,7 +54,7 @@ if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
 }
 
 foreach ($child in Get-ChildItem -LiteralPath $BaseInstallRoot -Force) {
-    if ($child.FullName -eq $PreserveRoot) { continue }
+    if ($child.FullName -eq $PreserveRoot -or $child.FullName -eq $V342State) { continue }
     Remove-Item -LiteralPath $child.FullName -Recurse -Force
 }
 Write-Host "Investor Intelligence was uninstalled. Local configuration/reports were preserved at: $PreserveRoot" -ForegroundColor Green

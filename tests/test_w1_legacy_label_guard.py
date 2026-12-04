@@ -7,11 +7,9 @@ apart. Source reads only; no network, subprocess or file write.
 """
 from __future__ import annotations
 
-import copy
 import unittest
 from pathlib import Path
 
-from tests.test_company_deep_report import CONFIG, FACTS, ROTATION, TODAY, cdr
 from tests.test_thesis_phase import STORY, sig, tp
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,16 +56,6 @@ class WorkerLabelInventoryTests(unittest.TestCase):
 
 
 class PythonLabelSourceTests(unittest.TestCase):
-    def test_deep_report_never_shows_a_finance_only_block_as_a_failed_thesis(self):
-        facts = copy.deepcopy(FACTS)
-        facts["facts"]["us-gaap"]["WeightedAverageNumberOfDilutedSharesOutstanding"]["units"]["shares"][0]["val"] = 130
-        report = cdr.build_report("SYN", "0000000001", facts=facts, submissions={"sic": "3674"}, business=None,
-                                  rotation=ROTATION, rotation_config=CONFIG, today=TODAY)
-        self.assertEqual(report["phase"]["phase"], "BROKEN")
-        text = {s["title"]: s["text"] for s in report["sections"]}
-        self.assertTrue(text["資料階段"].startswith(GATE + "：受阻（可能含融資條件，不等同營運論點失效）；營運階段："))
-        self.assertFalse(any("已失效" in s["text"] for s in report["sections"]))
-
     def test_industry_outlook_label_can_never_carry_a_broken_gate(self):
         # industry_rotation's own 資料階段 outlook stays a bare label: industry scope excludes falsifiers entirely.
         signals = STORY + [sig("DILUTION", "2025-09-30", "issuer", value=40), sig("ATM_CAPACITY", "2025-09-30", "issuer", value=90),

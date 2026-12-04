@@ -1,5 +1,7 @@
 name: Formal Private Release Package
 
+
+# Retired in v3.4.1: source history only; every job is unconditionally skipped.
 on:
   workflow_dispatch:
     inputs:
@@ -8,9 +10,6 @@ on:
         required: true
         default: '2.0.0'
         type: string
-  push:
-    branches:
-      - main
 
 permissions:
   contents: read
@@ -21,13 +20,7 @@ concurrency:
 
 jobs:
   package:
-    if: >-
-      github.repository == 'always7895/investor-intelligence' &&
-      github.actor == 'always7895' &&
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'push' &&
-        github.event.head_commit.message == 'release: establish formal private v2.0.0'))
+    if: ${{ false }}
     runs-on: [self-hosted, Windows, X64, investor-intelligence]
     timeout-minutes: 240
     env:
