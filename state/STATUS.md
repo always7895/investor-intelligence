@@ -1,35 +1,19 @@
-# Current state / 目前狀態
+# Live receipt
 
-**As of 2026-11-08 (Asia/Taipei).** Release **`v3.3.0`** is the dual-accepted source snapshot **`8ff4b0722f71f983716b2accc1fadeb301e848e4`** (`feat/v33-options-trend`), merged to `main`. The commit that adds this page is documentation-only on top of that snapshot. The release is a source release; it is **not** the installed Worker version. This page records the project, not a task log.
+Facts only. Procedures: [RUNBOOK](../RUNBOOK.md). History: [CHANGELOG](../CHANGELOG.md) (history lives in Git; older status text: `git show 38860e7:state/STATUS.md` from the v3.4.2 era). The master updates this file at each cutover; a file in Git never proves a deployment.
 
-## Production and rollout
+| Field | Value |
+|---|---|
+| Live version | **v4.0.0** (v5.0 Top1 Serenity engine), Worker version `206f2f5d` (`206f2f5d-17fe-42b1-99cc-6c759f2ac2a4`) since `2026-12-04 10:26Z` (prior `ff682850` = v4.0.0 R2; earlier `cf3e3ca1` / `72e4bf0b` = v3.8.0); `/health` `product_version` `4.0.0` (`ok: true`, `line_access_mode: all_friends`, `ai_required: false`, `broadcast_enabled: false`) |
+| Release & Verification | Branch `v4.0-ultra` / Draft PR #44 (`review/v4.0-ultra`); deterministic `--twice` package SHA-256 `7936a4decd5e22b695da4341ceacf8ce014018a8ec34113692a789d50e92dcfc` (`3,665` members, packaged commit `ebf5f69a`); Python `844 passed, 2 skipped, 0 failed` (`475` subtests), Cloud `51 passed` (`486 passed | 9 skipped`), `V352_UX="0"` `6 passed` (`64 passed | 2 skipped`); L1 sandbox `43/43` cases (`326/326` checks PASS, `0` loopback probes, `3` host-task skips); Dual Gemini Web R2 (`4 Carbon` Task + `4 Hydrogen` Chat, GitHub-synced `review/v4.0-ultra`) **`GO`** (`0 BLOCKER / 0 MAJOR / 0 MINOR`); Windows backup `20261204T102234Z-v500` (`10,271` runtime files, `7` tasks), KV pre-image `20261204T102234Z-v500\kv-pre-deploy` (`16` keys, `run_id: 20261204T090532Z-1a1afe42c8f7`), Install verify `40/40`, post-deploy `Verify` `40/40`, `kv_snapshot livecheck` `all_readable: true` (`writes: 0`), `OfflineCheck` `V345_OFFSLOT_CHECK_OK` (`13` fresh dirs, `stale: []`), local workbench (`--refresh --tickers AAOI,SIVE.ST --render-dashboard`) regenerated `29` receipt files (`top20`: US `20`, spotlight `AAOI` `DILUTION_BLOCK` & `SIVE.ST` `SE` `REVENUE_TTM_BELOW_MIN`, `22/22` 9-section dossiers `SEC9_OK=22, VERIFY_ERRORS=0`, `dashboard.html` `330,776` bytes, `public_kv: false`, `0` writes to runtime) |
+| Flags | `V352_UX = "1"` live (`V352_UX` unset in shipped template; carried from owner live config), `R5_TOP20` moved to v4 research (D1), `V21_SCHEDULED_PUSH_ENABLED = "false"`, `V213_LINE_ACCESS_MODE = "all_friends"`, `V21_OWNER_PAIRING_ENABLED = "true"` |
+| Cadence | Slots UTC 01, 09, 17 (start minute < 10); hourly off-slot collector `InvestorIntelligenceOffslotCollect` enabled (`:20`); 4 crons deployed on Worker (`0 2`, `0 10`, `0 18`, `40 * * * *`) |
+| Last slot | `09:00Z` slot verified (`InvestorIntelligenceSealedFreshness` `last_run=2026-12-04T18:00:02+08:00`, `last_res=0`), pointer `20261204T090532Z-1a1afe42c8f7` (`16` captured keys / `15` run keys), ledger `used` `48 / 549` cap `600` (`utc_day: 2026-12-04`) |
+| KV PUT cap | 549 per UTC day enforced by ledger (file cap 600); 630 market/other partition limit (D2); 102 retry-inclusive tries per cycle across up to 3 company shards (`active_pool.json` Top20+10, <= 65 max) |
+| Rollback | never the Worker alone: RUNBOOK B3 order (Contain, KV restore from `20261204T102234Z-v500\kv-pre-deploy` and verify, then Worker rollback to `ff682850-ee1f-4c2b-8bd2-54e11df01569` or `cf3e3ca1-d7a5-406f-9a95-e47859be1732`, then runtime restore from `20261204T102234Z-v500`) |
 
-- **Live Worker (master-reported):** version `18c0a22d-4e06-4f76-b687-423e524dba32`; deployed **2026-11-05T00:54:48Z** from source **`0c33b33`**; LINE access mode **`owner_only`**. These are the accepted deployment identifiers supplied by the master, not a new live readback performed in this repository.
-- **Combined all-friends rollout: PAUSED by the operator on 2026-11-08.** Do not silently switch to `all_friends` or treat a source build as deployed. Any new rollout requires a new plan, **master GO**, and **explicit current-session operator authorization**.
-- CI, an offline test, or a successful build does not qualify fresh sealed market evidence, confirm the current model endpoint or authorize LINE/KV/Worker changes.
+## Owner decisions (PLAN-V42 D1–D5) & open gates
 
-## Integrated source and acceptance scope
-
-- **UI-R3:** reviewed LINE display design pass, with Chinese human-facing labels and raw-code safeguards; no claim that every source renderer is live in the installed Worker.
-- **GAP-C:** completed MOD → THRM distribution on 2026-10-01 (0.44619 THRM shares per MOD share). Because adjusted entitlement prices are not independently proven, historical returns crossing the distribution are withheld as **unknown, not zero**, and the positive long-term history gate excludes MOD from V3 Top20 until qualified.
-- **MIN-1:** documented minimization of obsolete paths, preserving required tests, install/release boundaries and source evidence.
-- **Official-guides documentation:** README, AGENTS/CLAUDE, GitHub community files, SKILL and topic documents follow the official guides; every Markdown file is linked from `docs/README.md`.
-- The public-data/IBKR separation, paid-fallback refusal, rights/admission gates, sealed-object digest, snapshot freshness and rollback requirements remain mandatory. Source acceptance is not Production acceptance: `publication_eligible` stays false until a new rollout produces its own live evidence.
-
-## Release acceptance (v3.3.0)
-
-- **Writer:** complete H5 gate `rel1-g2` on `8ff4b07`: 346 modules, 326 PASS, 20 BLOCKED as ruled before launch (host-bound modules), 0 FAIL; verdict PASS_AS_RULED.
-- **Independent reviewer:** separate ChatGPT review in its own clone: four gates, `cloud` typecheck and 2204 Vitest tests, release-scope Python modules all exit 0; no P0/P1. Receipts are kept in the local audit archive.
-
-## Next actions
-
-1. Propose a **new rollout plan** for the combined product. Do not activate any deployment, schedule or `all_friends` access without the **master's GO and the operator's current-session approval**.
-
-## Open follow-ups
-
-- **MOD:** obtain verifiable entitlement-adjusted historical returns before allowing a crossing-window CAGR to count.
-- **AGLT:** follow the listed-company lead, but respect the **365-day history admission gate**; listing is not immediate ranking eligibility.
-- **Aschenbrenner 13F:** verify the **Q3 2026 13F after 2026-11-16**, using filing date and reporting period; do not infer current positions from an earlier filing.
-- **LITE/MRVL:** next deal-state review `review_by=2026-12-07`; the merger remains a pending state until primary evidence changes it.
-
-**Boundaries:** no secret, owner/portfolio/IBKR-to-LINE data, Production mutation, paid fallback, automated trading or unauthorized rollout. Prior evidence remains in Git (`git show 38860e7:state/STATUS.md`), not as competing current-status prose.
+- D1: `R5_TOP20` deferred to v4 research (`delisting_coverage` 0.154 < 0.80); D2: market/other partition cap 600 -> 630; D3: Yahoo fundamentals-timeseries rights-gated (`operator_accepted_unlicensed`); D4/D5: whole-market Serenity r4 Top20 + 10 buffer (`active_pool.json`), quality gates only, no score printed; **v5.0 Top1 Serenity** adds `precision_score_v5` continuous log-barrier + hysteresis + PIT supply-chain lead confidence, 24-suffix / 18-market global funnel + WAL PIT SQLite + dual spot/flow FX, zero-ML `discover_emerging_clusters`, 3-regime valuation + Section 9 Red-Team + HAC/DSR/Safe-Kelly, LINE `sr.{ue,fq,lc,vg,rt}` + `58,500B` trim, and SymPy Theorems 1–13 (`CE-1..CE-58`).
+- Live cutover (`206f2f5d` / `20261204T102234Z-v500`) and local Owner Workbench (`AAOI`, `SIVE.ST`) verified on `2026-12-04`.
+- GitHub `main`, tag and release change only on an explicit operator decision.

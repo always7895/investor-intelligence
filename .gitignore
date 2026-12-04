@@ -21,7 +21,9 @@ cloud/dist/
 data/cache/
 data/sources/**/*.pdf
 data/history/
-reports/
+reports/*
+!reports/V400-FORMAL-INVARIANTS-PROOF.md
+!reports/V500-TOP1-SERENITY-MASTER-PLAN.md
 
 # Tenant-private/local runtime data
 data/private/
@@ -104,3 +106,6 @@ cloud/test-live-replay-result.json
 # Local scratch (never tracked)
 .tmp/
 _tmp_*
+
+# v3.4.5 reference sources extracted by cloud/test/v35-payload-contract.test.ts
+cloud/test/.ref-v345/

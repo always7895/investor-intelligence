@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "purpose": "Fixed panel of AI/technology-focused 13F filers other than Situational Awareness LP. Used only to corroborate or contradict a position change independently (rule R13); never to size a position.",
+  "verified_on": "2026-11-28",
+  "verification": "Each CIK and conformed name was read from the SEC EDGAR company browse feed (type 13F-HR) on the verified_on date. The panel is fixed: a change needs a new version of this file.",
+  "min_filers_for_signal": 3,
+  "filers": [
+    {"cik": "0001135730", "name": "COATUE MANAGEMENT LLC"},
+    {"cik": "0001541617", "name": "Altimeter Capital Management, LP"},
+    {"cik": "0001387322", "name": "Whale Rock Capital Management LLC"},
+    {"cik": "0001569049", "name": "LIGHT STREET CAPITAL MANAGEMENT, LLC"},
+    {"cik": "0001777813", "name": "Atreides Management, LP"},
+    {"cik": "0001697748", "name": "ARK Investment Management LLC"},
+    {"cik": "0001602189", "name": "Dragoneer Investment Group, LLC"}
+  ]
+}

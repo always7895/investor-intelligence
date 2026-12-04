@@ -13,6 +13,33 @@
               "source": {"form": "20-F", "filed": "2026-04-01", "url": "https://www.sec.gov/Archives/edgar/data/1122411/000119312526135585/d50802d20f.htm",
                          "evidence": "American Depositary Shares (the ADSs), each representing two Common Shares"}}
  },
+ "workbench_rule": "v4.0 Workbench only (scripts/workbench_options_4way.py): liquid US-listed ADRs / interlisted ordinary shares of non-US listings. Kept OUT of `listings` on purpose so the public seal, the options universe and the LINE answers (which read `listings` only) do not change. Ratios are null until read from the issuer's latest 20-F / 40-F; every chain must still pass bid > 0 and open interest >= 100 at runtime before the route is used.",
+ "workbench_liquid_adrs": {
+   "2412.TW": {"adr": "CHT", "market": "TW", "kind": "ADR", "ratio": null},
+   "6758.T": {"adr": "SONY", "market": "JP", "kind": "ADR", "ratio": null}, "7203.T": {"adr": "TM", "market": "JP", "kind": "ADR", "ratio": null},
+   "8306.T": {"adr": "MUFG", "market": "JP", "kind": "ADR", "ratio": null}, "7267.T": {"adr": "HMC", "market": "JP", "kind": "ADR", "ratio": null},
+   "8316.T": {"adr": "SMFG", "market": "JP", "kind": "ADR", "ratio": null}, "8411.T": {"adr": "MFG", "market": "JP", "kind": "ADR", "ratio": null},
+   "005490.KS": {"adr": "PKX", "market": "KR", "kind": "ADR", "ratio": null}, "055550.KS": {"adr": "SHG", "market": "KR", "kind": "ADR", "ratio": null},
+   "105560.KS": {"adr": "KB", "market": "KR", "kind": "ADR", "ratio": null}, "017670.KS": {"adr": "SKM", "market": "KR", "kind": "ADR", "ratio": null},
+   "015760.KS": {"adr": "KEP", "market": "KR", "kind": "ADR", "ratio": null}, "030200.KS": {"adr": "KT", "market": "KR", "kind": "ADR", "ratio": null},
+   "ASML.AS": {"adr": "ASML", "market": "EU", "kind": "NY_REGISTRY_SHARE", "ratio": null}, "SAP.DE": {"adr": "SAP", "market": "DE", "kind": "ADR", "ratio": null},
+   "TTE.PA": {"adr": "TTE", "market": "EU", "kind": "ADR", "ratio": null}, "SAN.PA": {"adr": "SNY", "market": "EU", "kind": "ADR", "ratio": null},
+   "PHIA.AS": {"adr": "PHG", "market": "EU", "kind": "NY_REGISTRY_SHARE", "ratio": null}, "INGA.AS": {"adr": "ING", "market": "EU", "kind": "ADR", "ratio": null},
+   "ENI.MI": {"adr": "E", "market": "EU", "kind": "ADR", "ratio": null}, "STLAM.MI": {"adr": "STLA", "market": "EU", "kind": "INTERLISTED", "ratio": 1},
+   "AZN.L": {"adr": "AZN", "market": "UK", "kind": "ADR", "ratio": null}, "SHEL.L": {"adr": "SHEL", "market": "UK", "kind": "ADR", "ratio": null},
+   "HSBA.L": {"adr": "HSBC", "market": "UK", "kind": "ADR", "ratio": null}, "BP.L": {"adr": "BP", "market": "UK", "kind": "ADR", "ratio": null},
+   "ULVR.L": {"adr": "UL", "market": "UK", "kind": "ADR", "ratio": null}, "GSK.L": {"adr": "GSK", "market": "UK", "kind": "ADR", "ratio": null},
+   "RIO.L": {"adr": "RIO", "market": "UK", "kind": "ADR", "ratio": null}, "BARC.L": {"adr": "BCS", "market": "UK", "kind": "ADR", "ratio": null},
+   "DGE.L": {"adr": "DEO", "market": "UK", "kind": "ADR", "ratio": null}, "VOD.L": {"adr": "VOD", "market": "UK", "kind": "ADR", "ratio": null},
+   "SHOP.TO": {"adr": "SHOP", "market": "CA", "kind": "INTERLISTED", "ratio": 1}, "RY.TO": {"adr": "RY", "market": "CA", "kind": "INTERLISTED", "ratio": 1},
+   "TD.TO": {"adr": "TD", "market": "CA", "kind": "INTERLISTED", "ratio": 1}, "ENB.TO": {"adr": "ENB", "market": "CA", "kind": "INTERLISTED", "ratio": 1},
+   "CNQ.TO": {"adr": "CNQ", "market": "CA", "kind": "INTERLISTED", "ratio": 1}, "CP.TO": {"adr": "CP", "market": "CA", "kind": "INTERLISTED", "ratio": 1},
+   "CNR.TO": {"adr": "CNI", "market": "CA", "kind": "INTERLISTED", "ratio": 1}, "SU.TO": {"adr": "SU", "market": "CA", "kind": "INTERLISTED", "ratio": 1},
+   "9988.HK": {"adr": "BABA", "market": "HK", "kind": "ADR", "ratio": null}, "9618.HK": {"adr": "JD", "market": "HK", "kind": "ADR", "ratio": null},
+   "9999.HK": {"adr": "NTES", "market": "HK", "kind": "ADR", "ratio": null}, "9888.HK": {"adr": "BIDU", "market": "HK", "kind": "ADR", "ratio": null},
+   "2015.HK": {"adr": "LI", "market": "HK", "kind": "ADR", "ratio": null}, "9868.HK": {"adr": "XPEV", "market": "HK", "kind": "ADR", "ratio": null},
+   "9866.HK": {"adr": "NIO", "market": "HK", "kind": "ADR", "ratio": null}, "0005.HK": {"adr": "HSBC", "market": "HK", "kind": "ADR", "ratio": null}
+ },
  "covered_markets": {"US": "美股", "SWEDEN": "Nasdaq Stockholm"},
  "market_names": {"TAIWAN": "台灣", "JAPAN": "日本", "KOREA": "韓國", "UK": "英國（倫敦）", "EUROPE": "歐洲", "HK": "香港"}
 }

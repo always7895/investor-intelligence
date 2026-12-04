@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "verified_on": "2026-10-18",
-  "source": "13F information tables of Situational Awareness LP, periods 2026-03-31 and 2026-06-30; SEC company_tickers_exchange.json",
+  "verified_on": "2026-11-28",
+  "source": "13F information tables of Situational Awareness LP, all eight periods 2024-12-31 to 2026-09-30; SEC company_tickers_exchange.json; SEC submissions where a rename is stated",
   "entries": {
     "007903107": {
       "ticker": "AMD",
@@ -34,6 +34,12 @@
       "verification": "13F issuer name matched SEC company ticker list entry \"Bloom Energy Corp\" (BE), 2026-10-18",
       "note": ""
     },
+    "093712AH0": {
+      "ticker": "BE",
+      "issuer": "BLOOM ENERGY CORP",
+      "verification": "13F issuer name matched SEC company ticker list entry \"Bloom Energy Corp\" (BE), 2026-11-28. Convertible note of the same issuer.",
+      "note": ""
+    },
     "11135F101": {
       "ticker": "AVGO",
       "issuer": "BROADCOM INC",
@@ -46,10 +52,34 @@
       "verification": "13F issuer name matched SEC company ticker list entry \"Cerebras Systems Inc.\" (CBRS), 2026-10-18",
       "note": ""
     },
+    "17253J106": {
+      "ticker": "CIFR",
+      "issuer": "CIPHER MINING INC",
+      "verification": "SEC submissions CIK 0001819989 lists formerNames \"Cipher Mining Inc.\" (to 2026-02-23) and ticker CIFR; the 13F issuer name is the former name. (2026-11-28)",
+      "note": ""
+    },
+    "17253JAA4": {
+      "ticker": "CIFR",
+      "issuer": "CIPHER MINING INC",
+      "verification": "Convertible note CUSIP of the same issuer; SEC submissions CIK 0001819989 lists formerNames \"Cipher Mining Inc.\" and ticker CIFR. (2026-11-28)",
+      "note": ""
+    },
     "18452B209": {
       "ticker": "CLSK",
       "issuer": "CLEANSPARK INC",
       "verification": "13F issuer name matched SEC company ticker list entry \"CLEANSPARK, INC.\" (CLSK), 2026-10-18",
+      "note": ""
+    },
+    "19247G107": {
+      "ticker": "COHR",
+      "issuer": "COHERENT CORP",
+      "verification": "13F issuer name matched SEC company ticker list entry \"COHERENT CORP.\" (COHR), 2026-11-28.",
+      "note": ""
+    },
+    "21037T109": {
+      "ticker": "CEG",
+      "issuer": "CONSTELLATION ENERGY CORP",
+      "verification": "13F issuer name matched SEC company ticker list entry \"Constellation Energy Corp\" (CEG), 2026-11-28.",
       "note": ""
     },
     "21873S108": {
@@ -70,10 +100,28 @@
       "verification": "13F issuer name matched SEC company ticker list entry \"CORNING INC /NY\" (GLW), 2026-10-18",
       "note": "SEC list name is CORNING INC /NY."
     },
+    "26884L109": {
+      "ticker": "EQT",
+      "issuer": "EQT Corp",
+      "verification": "13F issuer name matched SEC company ticker list entry \"EQT Corp\" (EQT), 2026-11-28.",
+      "note": ""
+    },
+    "314911108": {
+      "ticker": "FRMI",
+      "issuer": "FERMI INC",
+      "verification": "13F issuer name matched SEC company ticker list entry \"Fermi Inc.\" (FRMI), 2026-11-28.",
+      "note": ""
+    },
     "35834F104": {
       "ticker": "TE",
       "issuer": "T1 ENERGY INC",
       "verification": "13F issuer name matched SEC company ticker list entry \"T1 Energy Inc.\" (TE), 2026-10-18",
+      "note": ""
+    },
+    "36317J209": {
+      "ticker": "GLXY",
+      "issuer": "GALAXY DIGITAL INC.",
+      "verification": "13F issuer name matched SEC company ticker list entry \"Galaxy Digital Inc.\" (GLXY), 2026-11-28.",
       "note": ""
     },
     "433921103": {
@@ -81,6 +129,12 @@
       "issuer": "HIVE DIGITAL TECHNOLOGIES LT",
       "verification": "13F issuer name matched SEC company ticker list entry \"HIVE Digital Technologies Ltd.\" (HIVE), 2026-10-18",
       "note": "Canadian issuer; Nasdaq-listed shares (HIVE)."
+    },
+    "44812J104": {
+      "ticker": "HUT",
+      "issuer": "HUT 8 CORP",
+      "verification": "13F issuer name matched SEC company ticker list entry \"Hut 8 Corp.\" (HUT), 2026-11-28.",
+      "note": ""
     },
     "456788108": {
       "ticker": "INFY",
@@ -100,16 +154,59 @@
       "verification": "13F issuer name matched SEC company ticker list entry \"Keel Infrastructure Corp.\" (KEEL), 2026-10-18",
       "note": ""
     },
+    "49427F108": {
+      "ticker": "KRC",
+      "issuer": "KILROY RLTY CORP",
+      "verification": "13F issuer name KILROY RLTY CORP (RLTY = REALTY) matches SEC entry KILROY REALTY CORP (KRC); SEC submissions CIK 0001025996 ticker KRC. (2026-11-28)",
+      "note": ""
+    },
+    "53115L104": {
+      "ticker": "LBRT",
+      "issuer": "LIBERTY ENERGY INC",
+      "verification": "13F issuer name matched SEC company ticker list entry \"Liberty Energy Inc.\" (LBRT), 2026-11-28.",
+      "note": ""
+    },
+    "55024U109": {
+      "ticker": "LITE",
+      "issuer": "LUMENTUM HLDGS INC",
+      "verification": "13F issuer name matched SEC company ticker list entry \"Lumentum Holdings Inc.\" (LITE), 2026-11-28.",
+      "note": ""
+    },
+    "55024UAD1": {
+      "ticker": "LITE",
+      "issuer": "LUMENTUM HLDGS INC",
+      "verification": "13F issuer name matched SEC company ticker list entry \"Lumentum Holdings Inc.\" (LITE), 2026-11-28. Convertible note of the same issuer.",
+      "note": ""
+    },
+    "573874104": {
+      "ticker": "MRVL",
+      "issuer": "MARVELL TECHNOLOGY INC",
+      "verification": "13F issuer name matched SEC company ticker list entry \"Marvell Technology, Inc.\" (MRVL), 2026-11-28.",
+      "note": ""
+    },
     "595112103": {
       "ticker": "MU",
       "issuer": "MICRON TECHNOLOGY INC",
       "verification": "13F issuer name matched SEC company ticker list entry \"MICRON TECHNOLOGY INC\" (MU), 2026-10-18",
       "note": ""
     },
+    "607828100": {
+      "ticker": null,
+      "issuer": "MODINE MFG CO",
+      "reason": "MODINE MFG CO is absent from the SEC company ticker list on 2026-11-28; the name fallback is not used for this CUSIP.",
+      "verification": "No operating-company match in the SEC company ticker list, 2026-11-28",
+      "note": "Unresolved on purpose; the name fallback is not used for this CUSIP."
+    },
     "67066G104": {
       "ticker": "NVDA",
       "issuer": "NVIDIA CORPORATION",
       "verification": "13F issuer name matched SEC company ticker list entry \"NVIDIA CORP\" (NVDA), 2026-10-18",
+      "note": ""
+    },
+    "683344105": {
+      "ticker": "ONTO",
+      "issuer": "Onto Innovation Inc",
+      "verification": "13F issuer name matched SEC company ticker list entry \"ONTO INNOVATION INC.\" (ONTO), 2026-11-28.",
       "note": ""
     },
     "68389X105": {
@@ -143,6 +240,13 @@
       "verification": "13F issuer name matched SEC company ticker list entry \"SharonAI Holdings Inc.\" (SHAZ), 2026-10-18",
       "note": ""
     },
+    "77926X320": {
+      "ticker": null,
+      "issuer": "ROUNDHILL ETF TRUST",
+      "reason": "ROUNDHILL ETF TRUST is a fund trust, not an operating company; no ticker is assigned from the trust name.",
+      "verification": "No operating-company match in the SEC company ticker list, 2026-11-28",
+      "note": "Unresolved on purpose; the name fallback is not used for this CUSIP."
+    },
     "80004C200": {
       "ticker": "SNDK",
       "issuer": "SANDISK CORP",
@@ -167,6 +271,19 @@
       "verification": "13F issuer name matched SEC company ticker list entry \"TAIWAN SEMICONDUCTOR MANUFACTURING CO LTD\" (TSM), 2026-10-18",
       "note": "Taiwan company; the 13F row is the NYSE ADS (TSM)."
     },
+    "87422Q109": {
+      "ticker": "TLN",
+      "issuer": "TALEN ENERGY CORP",
+      "verification": "13F issuer name matched SEC company ticker list entry \"Talen Energy Corp\" (TLN), 2026-11-28.",
+      "note": ""
+    },
+    "92189F106": {
+      "ticker": null,
+      "issuer": "VANECK ETF TRUST",
+      "reason": "VANECK ETF TRUST is a fund trust, not an operating company; no ticker is assigned from the trust name.",
+      "verification": "No operating-company match in the SEC company ticker list, 2026-11-28",
+      "note": "Unresolved on purpose; the name fallback is not used for this CUSIP."
+    },
     "92189F676": {
       "ticker": null,
       "issuer": "VANECK ETF TRUST",
@@ -174,10 +291,28 @@
       "verification": "No match in the SEC company ticker list, 2026-10-18",
       "note": "Unresolved on purpose; the name fallback is not used for this CUSIP."
     },
+    "92537N108": {
+      "ticker": "VRT",
+      "issuer": "VERTIV HOLDINGS CO",
+      "verification": "13F issuer name matched SEC company ticker list entry \"Vertiv Holdings Co\" (VRT), 2026-11-28.",
+      "note": ""
+    },
     "928298108": {
       "ticker": "VSH",
       "issuer": "VISHAY INTERTECHNOLOGY INC",
       "verification": "13F issuer name matched SEC company ticker list entry \"VISHAY INTERTECHNOLOGY INC\" (VSH), 2026-10-18",
+      "note": ""
+    },
+    "92840M102": {
+      "ticker": "VST",
+      "issuer": "VISTRA CORP",
+      "verification": "13F issuer name matched SEC company ticker list entry \"Vistra Corp.\" (VST), 2026-11-28.",
+      "note": ""
+    },
+    "958102AT2": {
+      "ticker": "WDC",
+      "issuer": "WESTERN DIGITAL CORP",
+      "verification": "13F issuer name matched SEC company ticker list entry \"WESTERN DIGITAL CORP\" (WDC), 2026-11-28. Convertible note of the same issuer.",
       "note": ""
     },
     "G11448100": {
@@ -186,11 +321,23 @@
       "verification": "13F issuer name matched SEC company ticker list entry \"Bitdeer Technologies Group\" (BTDR), 2026-10-18",
       "note": "Singapore-based issuer; Nasdaq-listed Class A shares (BTDR)."
     },
+    "G7997R103": {
+      "ticker": "STX",
+      "issuer": "SEAGATE TECHNOLOGY HLDNGS PL",
+      "verification": "13F issuer name matched SEC company ticker list entry \"Seagate Technology Holdings plc\" (STX), 2026-11-28.",
+      "note": ""
+    },
     "G96115103": {
       "ticker": "WYFI",
       "issuer": "WHITEFIBER INC",
       "verification": "13F issuer name matched SEC company ticker list entry \"WhiteFiber, Inc.\" (WYFI), 2026-10-18",
       "note": "Foreign-incorporated issuer; Nasdaq-listed shares (WYFI)."
+    },
+    "M87915274": {
+      "ticker": "TSEM",
+      "issuer": "TOWER SEMICONDUCTOR LTD",
+      "verification": "13F issuer name matched SEC company ticker list entry \"TOWER SEMICONDUCTOR LTD\" (TSEM), 2026-11-28.",
+      "note": ""
     },
     "N07059210": {
       "ticker": "ASML",

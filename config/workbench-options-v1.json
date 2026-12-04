@@ -1,0 +1,39 @@
+{
+  "schema": "workbench-options-v1",
+  "track": "WORKBENCH_LOCAL_ONLY",
+  "public_kv": false,
+  "note": "v4.0 Workbench option routing and 4-way gates (scripts/workbench_options_4way.py). Local research only: never sealed into public KV, never places orders. Public chains are delayed/indicative, TAIFEX rows are end-of-day, theoretical bands are model references and never quotes.",
+  "sources": {
+    "US": {"route": "US_PUBLIC_CHAIN", "providers": ["nasdaq_public_option_chain", "yahoo_finance_option_chain"], "quote_basis": "DELAYED_PUBLIC", "flags": ["INDICATIVE"], "executable": true},
+    "SE": {"route": "NORDIC_PUBLIC_CHAIN", "providers": ["nasdaq_nordic_option_chain"], "quote_basis": "DELAYED_PUBLIC", "flags": ["INDICATIVE"], "executable": true},
+    "TW": {"route": "TAIFEX_EOD_LOCAL", "providers": ["taifex_dataset_11320_eod", "taifex_dataset_11321_delta"], "quote_basis": "EOD_NON_EXECUTABLE", "flags": ["WORKBENCH_ONLY", "NEVER_PUBLIC_KV"], "executable": false}
+  },
+  "unlicensed_markets": ["EU", "DE", "JP", "KR", "HK", "UK", "CA", "AU", "IN", "GLOBAL"],
+  "adr_liquidity": {"min_bid_exclusive": 0, "min_open_interest": 100},
+  "contract_multiplier": 100,
+  "cap_risk_phases": ["EARLY_VALIDATION", "COMMERCIAL_VALIDATION"],
+  "sell": {"delta_band": [0.20, 0.30], "max_spread_mid": 0.25, "min_open_interest": 10},
+  "buy_call": {
+    "iv_rank_max": 35, "iv_hv30_max": 1.15,
+    "phases": ["DISCOVERY", "EARLY_VALIDATION", "COMMERCIAL_VALIDATION"],
+    "vetoes": ["BROKEN", "ATM_SALES_OVERHANG"],
+    "catalyst_max_days": 60,
+    "max_spread_mid": 0.15, "min_open_interest": 100, "min_volume": 10,
+    "delta_core": [0.35, 0.65], "delta_catalyst": [0.25, 0.45],
+    "breakeven_em_mult": 1.25
+  },
+  "buy_put": {
+    "iv_rank_max": 40, "iv_hv30_max": 1.20,
+    "bear_phases": ["BROKEN", "RELIEVING"],
+    "bear_flags": ["FALSIFIER", "BROKEN", "RELIEVING", "OVERHANG", "ATM_SALES_OVERHANG", "EQUITY_CAPTURE_OVERHANG", "8K_KILLER", "AUDITOR_CHANGE_8K_401", "IMPAIRMENT_8K_206"],
+    "max_spread_mid": 0.15, "min_open_interest": 100, "min_volume": 0,
+    "delta_abs": [0.25, 0.55],
+    "breakeven_em_mult": 1.25
+  },
+  "theoretical": {
+    "rate": 0.04, "weekly_dte": 7, "monthly_dte": 30,
+    "call_deltas": [0.30, 0.25, 0.20], "put_deltas": [0.30, 0.25, 0.20],
+    "hv_windows": [20, 30, 60], "parkinson_window": 20,
+    "vol_rule": "max(HV30, Parkinson20): the wider band is the conservative reference"
+  }
+}

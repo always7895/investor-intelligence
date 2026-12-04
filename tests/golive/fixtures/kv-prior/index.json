@@ -1,0 +1,135 @@
+{
+ "captured_utc": "2026-11-22T19:00:00Z",
+ "keys": [
+  {
+   "bytes": 20,
+   "expiration": null,
+   "file": "k000.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:last_successful_pipeline_timestamp",
+   "sha256": "5f3b9d51848529da04ad85a8146d3f35a527667b064f9b0c4230453fbfe5e4c9"
+  },
+  {
+   "bytes": 76,
+   "expiration": null,
+   "file": "k001.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:reports:evening:latest",
+   "sha256": "9b3da50a66d82930cc46b036ed3b0493e08a51e9a74c6931cee01617557f6cd7"
+  },
+  {
+   "bytes": 76,
+   "expiration": null,
+   "file": "k002.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:reports:latest",
+   "sha256": "9b3da50a66d82930cc46b036ed3b0493e08a51e9a74c6931cee01617557f6cd7"
+  },
+  {
+   "bytes": 76,
+   "expiration": null,
+   "file": "k003.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:reports:morning:latest",
+   "sha256": "9b3da50a66d82930cc46b036ed3b0493e08a51e9a74c6931cee01617557f6cd7"
+  },
+  {
+   "bytes": 2,
+   "expiration": null,
+   "file": "k004.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:scores:latest",
+   "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  },
+  {
+   "bytes": 2,
+   "expiration": null,
+   "file": "k005.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:source_plan:latest",
+   "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  {
+   "bytes": 2,
+   "expiration": null,
+   "file": "k006.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:source_views:latest",
+   "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  {
+   "bytes": 89,
+   "expiration": null,
+   "file": "k007.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:v212:top20-report:latest",
+   "sha256": "f4e77fc64c30f7ceb4b2bdba1059429343f012fe0235b90eef7e1f3699ef5dd9"
+  },
+  {
+   "bytes": 786,
+   "expiration": null,
+   "file": "k008.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:v213:activation-claim",
+   "sha256": "aa4fdf2eda931d24cc09388f248b79730bea37e77ac83e5e75b40d238545829f"
+  },
+  {
+   "bytes": 76,
+   "expiration": null,
+   "file": "k009.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:v213:macro-industry:latest",
+   "sha256": "9b3da50a66d82930cc46b036ed3b0493e08a51e9a74c6931cee01617557f6cd7"
+  },
+  {
+   "bytes": 1982,
+   "expiration": null,
+   "file": "k010.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:v213:snapshot-seal:v1",
+   "sha256": "835d91d0531e2c2eb2295e04501b42276bdae22c78267d9661e611a0f437feb8"
+  },
+  {
+   "bytes": 76,
+   "expiration": null,
+   "file": "k011.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:v213:source-federation:latest",
+   "sha256": "9b3da50a66d82930cc46b036ed3b0493e08a51e9a74c6931cee01617557f6cd7"
+  },
+  {
+   "bytes": 76,
+   "expiration": null,
+   "file": "k012.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:v213:source-independence:latest",
+   "sha256": "9b3da50a66d82930cc46b036ed3b0493e08a51e9a74c6931cee01617557f6cd7"
+  },
+  {
+   "bytes": 44322,
+   "expiration": null,
+   "file": "k013.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:v213:top20-report:latest",
+   "sha256": "fef81cc5078e3c8594cad6fbd390c082134cb26c09a6ed88dee5676ec9c8479d"
+  },
+  {
+   "bytes": 2,
+   "expiration": null,
+   "file": "k014.bin",
+   "metadata": null,
+   "name": "snapshot:20261122T190000Z-10e605d850da:v21:top20:latest",
+   "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  {
+   "bytes": 339,
+   "expiration": null,
+   "file": "k015.bin",
+   "metadata": null,
+   "name": "snapshot:current",
+   "sha256": "8c5aac2180356a05be8612a9969ae33088e134de61b8522273fb577a90a0c511"
+  }
+ ],
+ "run_id": "20261122T190000Z-10e605d850da",
+ "schema": "V342_KV_SNAPSHOT_V1"
+}

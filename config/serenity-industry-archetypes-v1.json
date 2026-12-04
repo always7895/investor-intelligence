@@ -1,0 +1,81 @@
+{
+ "schema": "serenity-industry-archetypes-v1",
+ "_comment": "v4.0 cross-industry Serenity archetypes (read by scripts/serenity_archetypes.py). Classification order: SIC longest prefix, then industry keywords, then metric shape, then default. Thresholds are evidence checks only; hard Tier-1 gates stay in config/dynamic-pool-v1.json. Missing inputs give named reason codes, never a synthetic pass.",
+ "default_archetype": "HARDWARE_SUPPLY_BOTTLENECK",
+ "sic_prefix": {
+  "01": "ENERGY_COMMODITY_CYCLICAL", "02": "ENERGY_COMMODITY_CYCLICAL", "07": "ENERGY_COMMODITY_CYCLICAL", "08": "ENERGY_COMMODITY_CYCLICAL", "09": "ENERGY_COMMODITY_CYCLICAL",
+  "10": "ENERGY_COMMODITY_CYCLICAL", "12": "ENERGY_COMMODITY_CYCLICAL", "13": "ENERGY_COMMODITY_CYCLICAL", "14": "ENERGY_COMMODITY_CYCLICAL",
+  "15": "ENERGY_COMMODITY_CYCLICAL", "16": "HARDWARE_SUPPLY_BOTTLENECK", "17": "HARDWARE_SUPPLY_BOTTLENECK",
+  "20": "CONSUMER_BRAND_PLATFORM", "21": "CONSUMER_BRAND_PLATFORM", "22": "CONSUMER_BRAND_PLATFORM", "23": "CONSUMER_BRAND_PLATFORM",
+  "24": "ENERGY_COMMODITY_CYCLICAL", "25": "CONSUMER_BRAND_PLATFORM", "26": "ENERGY_COMMODITY_CYCLICAL", "27": "CONSUMER_BRAND_PLATFORM",
+  "28": "ENERGY_COMMODITY_CYCLICAL", "283": "BIOTECH_PHARMA_MEDTECH", "2844": "CONSUMER_BRAND_PLATFORM",
+  "29": "ENERGY_COMMODITY_CYCLICAL", "30": "ENERGY_COMMODITY_CYCLICAL", "302": "CONSUMER_BRAND_PLATFORM", "31": "CONSUMER_BRAND_PLATFORM", "32": "ENERGY_COMMODITY_CYCLICAL", "33": "ENERGY_COMMODITY_CYCLICAL",
+  "34": "HARDWARE_SUPPLY_BOTTLENECK", "35": "HARDWARE_SUPPLY_BOTTLENECK", "36": "HARDWARE_SUPPLY_BOTTLENECK", "37": "HARDWARE_SUPPLY_BOTTLENECK",
+  "371": "CONSUMER_BRAND_PLATFORM", "3711": "HARDWARE_SUPPLY_BOTTLENECK", "38": "HARDWARE_SUPPLY_BOTTLENECK",
+  "384": "BIOTECH_PHARMA_MEDTECH", "3851": "BIOTECH_PHARMA_MEDTECH", "39": "CONSUMER_BRAND_PLATFORM",
+  "40": "ENERGY_COMMODITY_CYCLICAL", "41": "CONSUMER_BRAND_PLATFORM", "42": "ENERGY_COMMODITY_CYCLICAL", "44": "ENERGY_COMMODITY_CYCLICAL",
+  "45": "CONSUMER_BRAND_PLATFORM", "46": "ENERGY_COMMODITY_CYCLICAL", "47": "CONSUMER_BRAND_PLATFORM",
+  "48": "SOFTWARE_CLOUD_NETWORK", "49": "ENERGY_COMMODITY_CYCLICAL", "50": "CONSUMER_BRAND_PLATFORM", "5045": "HARDWARE_SUPPLY_BOTTLENECK", "51": "CONSUMER_BRAND_PLATFORM",
+  "52": "CONSUMER_BRAND_PLATFORM", "53": "CONSUMER_BRAND_PLATFORM", "54": "CONSUMER_BRAND_PLATFORM", "55": "CONSUMER_BRAND_PLATFORM", "56": "CONSUMER_BRAND_PLATFORM",
+  "57": "CONSUMER_BRAND_PLATFORM", "58": "CONSUMER_BRAND_PLATFORM", "59": "CONSUMER_BRAND_PLATFORM",
+  "60": "FINANCIAL_EXCHANGE_INFRA", "61": "FINANCIAL_EXCHANGE_INFRA", "62": "FINANCIAL_EXCHANGE_INFRA", "63": "FINANCIAL_EXCHANGE_INFRA",
+  "64": "FINANCIAL_EXCHANGE_INFRA", "65": "FINANCIAL_EXCHANGE_INFRA", "67": "FINANCIAL_EXCHANGE_INFRA",
+  "70": "CONSUMER_BRAND_PLATFORM", "72": "CONSUMER_BRAND_PLATFORM", "73": "SOFTWARE_CLOUD_NETWORK", "7389": "SOFTWARE_CLOUD_NETWORK",
+  "75": "CONSUMER_BRAND_PLATFORM", "78": "CONSUMER_BRAND_PLATFORM", "79": "CONSUMER_BRAND_PLATFORM",
+  "80": "BIOTECH_PHARMA_MEDTECH", "82": "CONSUMER_BRAND_PLATFORM", "87": "HARDWARE_SUPPLY_BOTTLENECK", "8731": "BIOTECH_PHARMA_MEDTECH"
+ },
+ "archetypes": {
+  "HARDWARE_SUPPLY_BOTTLENECK": {
+   "zh": "硬體供應瓶頸",
+   "keywords": ["semiconductor", "memory", "dram", "nand", "hbm", "optical", "photonic", "transceiver", "laser", "substrate", "gpu", "accelerator", "data center", "power", "grid", "transformer", "switchgear", "turbine", "defense", "aerospace", "robot", "automation", "半導體", "記憶體", "光通訊", "電網", "電機", "國防", "航太", "機器人", "電子"],
+   "thresholds": {"gm_expand_min": 0.02, "rpo_yoy_min": 0.20, "working_capital_gap_max": 0.25, "capex_to_revenue_min": 0.03}
+  },
+  "SOFTWARE_CLOUD_NETWORK": {
+   "zh": "軟體雲端網路",
+   "keywords": ["software", "saas", "cloud", "cybersecurity", "security platform", "database", "observability", "fintech", "payments", "network infrastructure", "cdn", "軟體", "雲端", "資安", "支付"],
+   "thresholds": {"rule_of_40_min": 0.40, "gross_margin_min": 0.65, "rpo_yoy_min": 0.20, "sbc_to_revenue_max": 0.25}
+  },
+  "BIOTECH_PHARMA_MEDTECH": {
+   "zh": "生技製藥醫材",
+   "keywords": ["biotech", "pharma", "therapeutic", "oncology", "biologic", "vaccine", "medical device", "diagnostic", "medtech", "clinical", "生技", "製藥", "醫材", "醫療"],
+   "thresholds": {"min_runway_quarters": 8.0, "commercial_step_change_min": 0.40, "toxic_dilution_yoy_max": 0.20}
+  },
+  "ENERGY_COMMODITY_CYCLICAL": {
+   "zh": "能源原物料循環",
+   "keywords": ["oil", "natural gas", "lng", "uranium", "nuclear", "copper", "lithium", "nickel", "steel", "aluminum", "coal", "mining", "shipping", "tanker", "refining", "chemical", "石油", "天然氣", "鈾", "核能", "鋼鐵", "航運", "礦", "化工", "塑膠"],
+   "thresholds": {"peak_gm_percentile": 0.80, "trough_gm_percentile": 0.35, "capex_growth_max": 0.25, "min_gm_history": 3}
+  },
+  "FINANCIAL_EXCHANGE_INFRA": {
+   "zh": "金融交易所基建",
+   "keywords": ["exchange", "clearing", "bank", "insurance", "reinsurance", "asset management", "broker", "custody", "交易所", "銀行", "保險", "證券", "金融"],
+   "thresholds": {"roe_min": 0.15, "net_revenue_yoy_min": 0.10, "operating_leverage_min": 0.0, "capital_ratio_min": 0.10}
+  },
+  "CONSUMER_BRAND_PLATFORM": {
+   "zh": "消費品牌平台",
+   "keywords": ["brand", "retail", "apparel", "footwear", "restaurant", "beverage", "luxury", "cosmetics", "marketplace", "e-commerce", "travel", "gaming", "streaming", "品牌", "零售", "餐飲", "電商", "觀光", "食品"],
+   "thresholds": {"gm_pricing_min": 0.40, "inventory_turns_min": 4.0, "cfo_to_ni_min": 0.90, "roic_min": 0.15, "net_buyback_yield_min": 0.0}
+  }
+ },
+ "forensic": {"sloan_accrual_max": 0.10, "divergence_gap": 0.25, "margin_anomaly_gm_jump": 0.10, "incremental_margin_lift": 0.10},
+ "lead_graph": {"lead_days_min": 15, "lead_days_max": 90, "max_confidence_boost": 0.15},
+ "phase": {"min_coverage": 0.6, "commercial_pct": 0.75, "early_pct": 0.55, "growth_dim_commercial_min": 15},
+ "precision_v5": {
+  "missing_prior": 0.35,
+  "core_weights": {"growth": 0.45, "unit_econ": 0.40, "lead": 0.15},
+  "growth_kernel": {
+   "rev_yoy": {"mu": 0.25, "tau": 0.35, "w": 0.50},
+   "rev_accel": {"mu": 0.05, "tau": 0.15, "w": 0.25},
+   "margin_lift": {"mu": 0.04, "tau": 0.10, "w": 0.25}
+  },
+  "dampers": {"dil_tau": 0.02, "dil_slope": 3.5, "atm_slope": 7.0, "dil_missing": 0.94, "sloan_tau": 0.05, "sloan_slope": 6.0, "sloan_missing": 0.88, "wc_tau": 0.15, "wc_slope": 2.5, "margin_anomaly_mult": 0.70, "organic_haircut_mult": 0.65},
+  "kernels": {
+   "HARDWARE_SUPPLY_BOTTLENECK": [["gross_margin_change", 0.02, 0.04, 0.30, 1.0], ["rpo_or_prepayment_yoy", 0.20, 0.25, 0.30, 1.0], ["_inv_gap", 0.0, 0.15, 0.20, -1.0], ["capex_to_revenue", 0.05, 0.05, 0.20, 1.0]],
+   "SOFTWARE_CLOUD_NETWORK": [["_rule40", 0.40, 0.15, 0.35, 1.0], ["gross_margin", 0.70, 0.08, 0.25, 1.0], ["rpo_or_crpo_yoy", 0.20, 0.20, 0.25, 1.0], ["sbc_to_revenue", 0.15, 0.08, 0.15, -1.0]],
+   "BIOTECH_PHARMA_MEDTECH": [["_runway", 8.0, 4.0, 0.35, 1.0], ["ramp_growth", 0.40, 0.30, 0.40, 1.0], ["shares_yoy", 0.05, 0.06, 0.25, -1.0]],
+   "ENERGY_COMMODITY_CYCLICAL": [["_gm_pct", 0.50, 0.20, 0.55, -1.0], ["capex_yoy", 0.10, 0.15, 0.45, -1.0]],
+   "FINANCIAL_EXCHANGE_INFRA": [["_roe", 0.18, 0.06, 0.35, 1.0], ["operating_leverage", 0.05, 0.08, 0.35, 1.0], ["capital_ratio", 0.12, 0.04, 0.30, 1.0]],
+   "CONSUMER_BRAND_PLATFORM": [["roic", 0.18, 0.07, 0.25, 1.0], ["gross_margin", 0.45, 0.10, 0.25, 1.0], ["_cfo_ni", 1.0, 0.25, 0.25, 1.0], ["_net_buyback_spread", 0.01, 0.03, 0.25, 1.0]]
+  }
+ },
+ "steady_state_eta": {"HARDWARE_SUPPLY_BOTTLENECK": 0.24, "SOFTWARE_CLOUD_NETWORK": 0.32, "BIOTECH_PHARMA_MEDTECH": 0.28, "ENERGY_COMMODITY_CYCLICAL": 0.22, "FINANCIAL_EXCHANGE_INFRA": 0.30, "CONSUMER_BRAND_PLATFORM": 0.26}
+}

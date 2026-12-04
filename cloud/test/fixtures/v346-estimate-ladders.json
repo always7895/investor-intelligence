@@ -1,0 +1,269 @@
+{
+ "MU": {
+  "schema": "estimate-ladders-v1",
+  "as_of": "2026-11-28",
+  "rev": {
+   "lv": 4,
+   "label": "歷史年增 HISTORY_YOY_V1",
+   "ccy": "USD",
+   "m12": 61300000000.0,
+   "m6": 27500000000.0,
+   "g12": 38.9,
+   "as_of": "2026-09-30",
+   "band": {
+    "pct": 3.63,
+    "n": 4,
+    "scope": "own",
+    "h": "1Q"
+   }
+  },
+  "ord": {
+   "lv": 1,
+   "label": "RPO乘公司揭露認列比例",
+   "ccy": "USD",
+   "m12": 29800000000.0,
+   "m6": 14600000000.0,
+   "m6_note": null,
+   "as_of": "2026-09-30",
+   "band": {
+    "pct": null,
+    "n": 0,
+    "scope": null,
+    "h": "1Q",
+    "why": "NO_ORDER_BACKTEST_HISTORY"
+   }
+  },
+  "px": {
+   "v": "QUOTED",
+   "why": null,
+   "sr": 0.9804,
+   "sr_ok": true,
+   "ps": 3.98,
+   "adr": null,
+   "h6": [
+    29.7,
+    53.7,
+    89.0
+   ],
+   "h12": [
+    53.3,
+    81.8,
+    124.0
+   ],
+   "label": "P/S 25/50/75百分位",
+   "as_of": "2026-11-27",
+   "band": {
+    "pct": 3.63,
+    "n": 4,
+    "scope": "own",
+    "h": "1Q"
+   }
+  },
+  "cov": {
+   "rev": [
+    58,
+    61
+   ],
+   "ord": [
+    58,
+    61
+   ],
+   "px": [
+    58,
+    61
+   ]
+  }
+ },
+ "POET": {
+  "schema": "estimate-ladders-v1",
+  "as_of": "2026-11-28",
+  "rev": {
+   "lv": null,
+   "reason": "NO_PERIODIC_REVENUE_SOURCE",
+   "tried": [
+    "L1:NO_REVENUE_BASE",
+    "L2:NO_REVENUE_BASE",
+    "L3:NO_REVENUE_BASE",
+    "L4:NO_REVENUE_BASE",
+    "L5:NO_REVENUE_BASE"
+   ]
+  },
+  "ord": {
+   "lv": null,
+   "reason": "NO_PERIODIC_REVENUE_SOURCE",
+   "tried": [
+    "L1:NO_STOCK",
+    "L3:NO_STOCK",
+    "L2:NO_CLAIM",
+    "L4:NO_LIABILITY_FLOOR",
+    "L5:NO_REVENUE_BASE"
+   ]
+  },
+  "px": {
+   "v": null,
+   "reason": "NO_PERIODIC_REVENUE_SOURCE"
+  },
+  "cov": {
+   "rev": [
+    58,
+    61
+   ],
+   "ord": [
+    58,
+    61
+   ],
+   "px": [
+    58,
+    61
+   ]
+  }
+ },
+ "SNDK": {
+  "schema": "estimate-ladders-v1",
+  "as_of": "2026-11-28",
+  "rev": {
+   "lv": 1,
+   "label": "公司財測",
+   "ccy": "USD",
+   "m12": 20900000000.0,
+   "m6": 10300000000.0,
+   "g12": 10.0,
+   "as_of": "2026-11-05",
+   "band": {
+    "pct": 2.81,
+    "n": 6,
+    "scope": "proxy_L3",
+    "h": "1Q"
+   }
+  },
+  "ord": {
+   "lv": 5,
+   "label": "營收推估需求量(非已簽約訂單)",
+   "ccy": "USD",
+   "m12": 20900000000.0,
+   "m6": 10300000000.0,
+   "m6_note": null,
+   "as_of": "2026-11-05",
+   "band": {
+    "pct": 2.81,
+    "n": 6,
+    "scope": "proxy_L3",
+    "h": "1Q"
+   }
+  },
+  "px": {
+   "v": "QUOTED",
+   "why": null,
+   "sr": 0.9804,
+   "sr_ok": true,
+   "ps": 36.7,
+   "adr": null,
+   "h6": [
+    -57.0,
+    -41.2,
+    -33.5
+   ],
+   "h12": [
+    -55.0,
+    -38.4,
+    -30.3
+   ],
+   "label": "P/S 25/50/75百分位",
+   "as_of": "2026-11-27",
+   "band": {
+    "pct": 2.81,
+    "n": 6,
+    "scope": "proxy_L3",
+    "h": "1Q"
+   }
+  },
+  "cov": {
+   "rev": [
+    58,
+    61
+   ],
+   "ord": [
+    58,
+    61
+   ],
+   "px": [
+    58,
+    61
+   ]
+  }
+ },
+ "000660.KS": {
+  "schema": "estimate-ladders-v1",
+  "as_of": "2026-11-28",
+  "rev": {
+   "lv": 2,
+   "label": "分析師共識(>=3家)",
+   "ccy": "KRW",
+   "m12": 31400000000000.0,
+   "m6": 14800000000000.0,
+   "g12": 8.0,
+   "as_of": "2026-11-27",
+   "band": {
+    "pct": 2.7,
+    "n": 6,
+    "scope": "proxy_L3",
+    "h": "1Q"
+   }
+  },
+  "ord": {
+   "lv": 5,
+   "label": "營收推估需求量(非已簽約訂單)",
+   "ccy": "KRW",
+   "m12": 31400000000000.0,
+   "m6": 14800000000000.0,
+   "m6_note": null,
+   "as_of": "2026-11-27",
+   "band": {
+    "pct": 2.7,
+    "n": 6,
+    "scope": "proxy_L3",
+    "h": "1Q"
+   }
+  },
+  "px": {
+   "v": "無報價情境",
+   "why": "NO_QUOTE",
+   "sr": 1.0,
+   "sr_ok": false,
+   "ps": null,
+   "adr": null,
+   "h6": [
+    0.968,
+    3.77,
+    6.57
+   ],
+   "h12": [
+    5.08,
+    8.0,
+    10.9
+   ],
+   "label": "固定倍數",
+   "as_of": "2026-11-27",
+   "band": {
+    "pct": 2.7,
+    "n": 6,
+    "scope": "proxy_L3",
+    "h": "1Q"
+   }
+  },
+  "cov": {
+   "rev": [
+    58,
+    61
+   ],
+   "ord": [
+    58,
+    61
+   ],
+   "px": [
+    58,
+    61
+   ]
+  }
+ }
+}

@@ -1,1547 +1,804 @@
 #!/usr/bin/env python3
-"""Quotes and listed-option observations for the watch universe (LINE stock lookup and options queries).
-
-Universe: the bottleneck Top20 v3 (top and watch), the carried seven-field Top20 and every layer capturer, plus (operator
-2026-09-26: more US names and Swedish large caps) the US_LARGEST largest US listings by market cap in the Nasdaq stock
-screener and every Nasdaq Stockholm Large Cap share in SEK with listed exchange options. The broad list is rebuilt daily
-(data/cache/options_universe.json); a failed rebuild keeps the previous list for up to BROAD_MAX_STALE_DAYS.
-- Quotes: Yahoo Finance last price, previous close and currency (unofficial, delayed; labelled). A US listing Yahoo cannot
-  quote falls back to Alpha Vantage GLOBAL_QUOTE (operator 2026-09-26) with the free key from the user's DPAPI file,
-  at most ALPHA_VANTAGE_DAILY_BUDGET calls a day (the free key allows 25); without a key there is no fallback call.
-- US-listed options: Yahoo Finance option chains (unofficial, delayed); a cycle Yahoo cannot read falls back to the
-  Nasdaq US option chain (operator 2026-09-26: Nasdaq data stays in use). Alpha Vantage option chains are premium-only.
-- Nasdaq Stockholm options (for example SIVE.ST): the exchange's public option-chain API (api.nasdaq.com/api/nordic).
-Per underlying and cycle (weekly = the CURRENT calendar week's expiry, monthly = the NEAREST standard monthly expiry, no minimum DTE):
-up to three covered-call sell suggestions for a holder of 100 shares (operator 2026-09-26: collect premium, keep the strike as high as possible so the
-shares are not called away; operator 2026-10-11: a middle tier and the current-week weekly):
-- HIGH_STRIKE: the highest out-of-the-money strike with a valid two-sided quote and delta <= MAX_HIGH_STRIKE_DELTA; there is no
-  annualized-yield floor (operator 2026-11-03), so a strike paying less than 2% a year is still listed and its annualized yield is
-  shown; strikes with a spread wider than the mid, or without a delta, are ignored;
-- BALANCED: a lower strike nearest delta BALANCED_DELTA (or BALANCED_MONEYNESS without a delta) for more premium;
-- MIDDLE (optional cycle key middle_suggestion): a strike strictly between the two, nearest MIDDLE_DELTA (or
-  MIDDLE_MONEYNESS); absent when no listed strike lies between. Defined in option_recommendation_rules.py.
-Weekly (operator 2026-10-11): the earliest listed expiry from the exchange-local as-of date through that calendar week's
-Sunday; only when none remains (weekend, after the week's last weekly, or after the expiry-day close) the earliest expiry of
-the next calendar week; never a later one. The as-of date is the exchange-local date (US: New York, Stockholm: Stockholm),
-recorded in each cycle as asof_date together with weekly_week (CURRENT or NEXT). Tiny DTE (0-2) annualizes over at least one
-day. The rules live in option_recommendation_rules.py (twin: cloud/src/v213/option-recommendation-rules.ts).
-Monthly (operator 2026-11-03): the nearest standard monthly expiry on or after the exchange-local as-of date, whatever its DTE: the
-listed expiry on the month's third Friday, else (holiday) the latest listed expiry of that Monday-Thursday before it; on the expiry day
-itself only before the session close, afterwards (or when the month's monthly is not listed) the earliest later standard monthly within
-60 DTE. The branch that applied is recorded in the cycle as the additive monthly_rule (THIRD_FRIDAY, HOLIDAY_SHIFT or LATER_LISTED).
-Each carries a sell limit (mid rounded down to the tick, or bid + a quarter of the spread when the spread exceeds 25% of
-the mid; never below the bid), premium per contract, period and
-annualized yield on the current price, the upside kept up to the strike, delta as the assignment reference, OI, volume
-and spread. Delta is Black-Scholes from the quoted implied volatility (a labelled model Greek); a chain without one
-(Nasdaq Stockholm, the Nasdaq US fallback) takes the volatility implied by the strike's own bid/ask mid instead
-(delta_basis QUOTE_IMPLIED), so every high strike carries the same assignment cap. Prices are never modelled. A cycle
-without two-sided quotes stays unavailable with its reason.
-V21 (operator 2026-10-19; the annualized-yield floor it set at 2% was removed on 2026-11-03): the same cycle row carries the optional additive
-object `strategies` from the same chain's put side (Yahoo option_chain().puts, Nasdaq US p_* fields, Nasdaq Nordic put rows; the same
-provider, label and quote_basis): csp (cash-secured put: |delta| in rules.CONSERVATIVE_DELTA_BAND, nearest 0.20 first) and collar (long stock,
-protective put |delta| nearest rules.PROTECTIVE_PUT_DELTA, the short call in the same band), each a block with rights_status, provider_id,
-quote_basis and timestamp, or {"unavailable": reason} when a leg lacks a valid two-sided quote or a delta. A cycle with no covered call but a
-real csp or collar block keeps suggestions == [] and strategies.cc = {"unavailable": reason}. Health stays call-based.
-
-Public admission (operator 2026-10-13): the Yahoo option-chain cycles claim the catalog identity YAHOO_OPTION_IDENTITY (provider_id,
-jurisdiction, venue, instrument_kind, publication_scope; quote_basis is the cycle's own). Only the audited catalog admits it
-(config/public-options-provider-candidates.json, scripts/public_options_provider_gate.py); the Nasdaq US fallback (operator
-2026-10-19, same terms) claims NASDAQ_US_OPTION_IDENTITY with the rights label operator_accepted_unlicensed, its own quote_basis "delayed",
-and is shown only when the chain's "AS OF" date is within NASDAQ_US_MAX_ASOF_AGE_DAYS of the run date; it is used only for cycles Yahoo
-could not read and is never carried forward. Outside the regular US session Yahoo returns zero bid and ask: a chain READ without any valid two-sided
-quote then takes the last valid in-session cycle of the same ticker, period and expiry (quote_basis previous_session_last, the capture's
-own timestamp, spot and dte) from the carry-forward state (scripts/options_carry_forward.py; --carry-state or V213_OPTIONS_CARRY_STATE,
-by default next to --output). A live valid cycle always wins.
-Nasdaq Nordic (Stockholm, operator 2026-10-17, same terms): the cycles claim NORDIC_OPTION_IDENTITY with their own quote_basis "delayed"
-and the rights label operator_accepted_unlicensed; they are never carried forward.
-
-Raw two-sided quote health is measured before strategy filtering per venue (US and STOCKHOLM). When coverage is depleted
-(R > 0 and 10*H < R for any venue), the candidate is rejected with OPTION_TWO_SIDED_COVERAGE_LOW and exit code 1 to
-preserve the previous observation file without modification.
-
-Output: data/cache/market_quotes_options.json. Observation only; nothing here is an order.
-"""
+"""Quotes and listed-option observations for the watch universe (LINE stock lookup and options queries)."""
 from __future__ import annotations
-
-import argparse
-import json
-import math
-import os
-import re
-import sys
-import threading
-import time
-import urllib.parse
-import urllib.request
-from decimal import Decimal
+import argparse, json, math, os, re, sys, threading, time, urllib.parse, urllib.request
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, Iterable
-
-import option_recommendation_rules as rules
-import options_carry_forward as carry_forward
+import nasdaq_open, option_delta_model as delta_math, option_delta_side_model as side_math
+import option_historical_volatility as history_vol, option_recommendation_rules as rules, options_carry_forward as carry_forward, options_core as core
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "data" / "cache" / "market_quotes_options.json"
-BROAD = ROOT / "data" / "cache" / "options_universe.json"
-V3 = ROOT / "data" / "cache" / "bottleneck_top20_v3.json"
-LAYERS = ROOT / "config" / "bottleneck-layers-v3.json"
-ADR_MAP = ROOT / "config" / "option-adr-map-v1.json"  # listings answered with their US ADR's options
-TOP20 = ROOT / "data" / "cache" / "top20-lkg"
-NORDIC_SEARCH = "https://api.nasdaq.com/api/nordic/search?searchText={symbol}"
-NORDIC_CHAIN = "https://api.nasdaq.com/api/nordic/instruments/{orderbook}/option-chain"
-US_SCREENER = "https://api.nasdaq.com/api/screener/stocks?tableonly=true&download=true"
-STOCKHOLM_LARGE_CAP = "https://api.nasdaq.com/api/nordic/screener/shares?category=MAIN_MARKET&tableonly=false&market=STO&segment=LARGE_CAP"
-NASDAQ_US_CHAIN = ("https://api.nasdaq.com/api/quote/{symbol}/option-chain?assetclass=stocks&limit=5000&fromdate={start}"
-                   "&todate={end}&excode=oprac&callput=callput&money=all&type=all")
-ALPHA_VANTAGE_QUOTE = "https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol={symbol}"  # the key is never part of it
-ALPHA_VANTAGE_DAILY_BUDGET = 20  # of the free key's 25 a day; a Yahoo outage would otherwise spend it in one run
-ALPHA_VANTAGE_BUDGET = ROOT / "data" / "cache" / "alphavantage-budget.json"
-ALPHA_VANTAGE_KEY_FILE = "alphavantage-key.local.txt"  # ConvertFrom-SecureString output under the user config root
-US_LARGEST = 200              # by market cap (operator 2026-09-27: wider than 100); share classes each keep their own chain
-BROAD_MAX_AGE_HOURS = 24
-BROAD_MAX_STALE_DAYS = 7
-WORKERS = 4
-# The whole run must end well inside the hourly refresh (the task starts at :12 and the next seal follows). One absolute
-# deadline; universe discovery gets the first DISCOVERY_SHARE of it and falls back to the cached list when it overruns. All
-# network work runs on daemon threads the process never waits for; each thread carries its own deadline; no request starts
-# after it, a request's timeout never exceeds the time left, and a response body that trickles is cut at the deadline.
-COLLECTION_DEADLINE_SECONDS = 20 * 60
-DISCOVERY_SHARE = 0.25
-REQUEST_TIMEOUT_SECONDS = 20
-_DEADLINE = [math.inf]  # the run's deadline (monotonic), for threads that carry none of their own
-_LOCAL = threading.local()  # .deadline: the deadline of the work this thread does
-_CARRY: list[Any] = [None]  # the run's previous-session carry-forward state (options_carry_forward.CarryForward), set by main
-# A run that finished fewer underlyings than this is not published: the previous file stays (the sealer bounds its age).
-MIN_COMPLETED_SHARE = 0.5
-# weekly: the current-week rule of option_recommendation_rules (the window is only the fetch/validator outer bound, 0-14 DTE);
-# monthly: the nearest standard monthly of option_recommendation_rules (the window is only the fetch/validator outer bound, 0-60 DTE)
+OUTPUT, BROAD = ROOT / "data/cache/market_quotes_options.json", ROOT / "data/cache/options_universe.json"
+V3, LAYERS, ADR_MAP, TOP20 = ROOT / "data/cache/bottleneck_top20_v3.json", ROOT / "config/bottleneck-layers-v3.json", ROOT / "config/option-adr-map-v1.json", ROOT / "data/cache/top20-lkg"
+NORDIC_SEARCH, NORDIC_CHAIN = "https://api.nasdaq.com/api/nordic/search?searchText={symbol}", "https://api.nasdaq.com/api/nordic/instruments/{orderbook}/option-chain"
+US_SCREENER, STOCKHOLM_LARGE_CAP = "https://api.nasdaq.com/api/screener/stocks?tableonly=true&download=true", "https://api.nasdaq.com/api/nordic/screener/shares?category=MAIN_MARKET&tableonly=false&market=STO&segment=LARGE_CAP"
+NASDAQ_US_CHAIN = "https://api.nasdaq.com/api/quote/{symbol}/option-chain?assetclass=stocks&limit=5000&fromdate={start}&todate={end}&excode=oprac&callput=callput&money=all&type=all"
+ALPHA_VANTAGE_QUOTE, ALPHA_VANTAGE_DAILY_BUDGET, ALPHA_VANTAGE_BUDGET, ALPHA_VANTAGE_KEY_FILE = "https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol={symbol}", 20, ROOT / "data/cache/alphavantage-budget.json", "alphavantage-key.local.txt"
+US_LARGEST, BROAD_MAX_AGE_HOURS, BROAD_MAX_STALE_DAYS, WORKERS = 200, 24, 7, 4
+COLLECTION_DEADLINE_SECONDS, DISCOVERY_SHARE, REQUEST_TIMEOUT_SECONDS, MIN_COMPLETED_SHARE = 20 * 60, 0.25, 20, 0.5
+_DEADLINE, _LOCAL, _CARRY, _BUDGET_LOCK = [math.inf], threading.local(), [None], threading.Lock()
 CYCLES = {"weekly": rules.WEEKLY_DTE_BUCKET, "monthly": rules.MONTHLY_DTE_BUCKET}
-RISK_FREE = 0.04
-MAX_HIGH_STRIKE_DELTA = 0.20  # the high-strike suggestion keeps the model assignment reference low
-BALANCED_DELTA = 0.30
-BALANCED_MONEYNESS = 1.05     # when a lower strike has no delta at all, about 5% out of the money
-MIDDLE_DELTA = rules.MIDDLE_DELTA          # the middle tier sits between HIGH_STRIKE (<= 0.20) and BALANCED (0.30)
-MIDDLE_MONEYNESS = rules.MIDDLE_MONEYNESS  # when the candidates between have no delta
-TICK = 0.01
-MAX_SPREAD_PCT = 1.0          # a spread wider than the mid is not a tradeable quote
-WIDE_SPREAD_PCT = 0.25        # beyond this the limit moves from the mid towards the bid
-# The identity a Yahoo US option-chain cycle CLAIMS for public admission (never authority: only the audited catalog admits it; a test pins
-# this equal to the catalog's admitted scope). The rights label is the honest one for a provider shown on the operator's decision.
-YAHOO_OPTION_IDENTITY = {"provider_id": "yahoo_finance_option_chain", "jurisdiction": "US", "venue": "US_LISTED_OPTIONS",
-                         "instrument_kind": "equity_option", "publication_scope": "public_line_quote"}
-YAHOO_RIGHTS_LABEL = "operator_accepted_unlicensed"
-# The identity a Nasdaq Nordic (Stockholm) option-chain cycle CLAIMS (operator 2026-10-17, same terms as Yahoo; never authority, a test pins
-# this equal to the catalog's admitted scope). The cycle keeps its own quote_basis "delayed": Nordic cycles are never carried forward.
-NORDIC_OPTION_IDENTITY = {"provider_id": "nasdaq_nordic_option_chain", "jurisdiction": "SE", "venue": "NASDAQ_STOCKHOLM_OPTIONS",
-                          "instrument_kind": "equity_option", "publication_scope": "public_line_quote"}
-NORDIC_RIGHTS_LABEL = "operator_accepted_unlicensed"
-# The identity a Nasdaq US option-chain cycle (the Yahoo fallback) CLAIMS (operator 2026-10-19, same terms as Yahoo and Nordic; never authority,
-# a test pins this equal to the catalog's admitted scope). The cycle keeps its own quote_basis "delayed": Nasdaq US cycles are never carried forward.
-NASDAQ_US_OPTION_IDENTITY = {"provider_id": "nasdaq_public_option_chain", "jurisdiction": "US", "venue": "US_LISTED_OPTIONS",
-                             "instrument_kind": "equity_option", "publication_scope": "public_line_quote"}
-NASDAQ_US_RIGHTS_LABEL = "operator_accepted_unlicensed"
-# The chain carries no per-quote time (table.asOf is null); data.lastTrade says "(AS OF OCT 15, 2026)". A cycle whose as-of date is absent,
-# unparsable, future-dated or older than this many calendar days (weekend plus a holiday) against the run date is not shown.
-NASDAQ_US_MAX_ASOF_AGE_DAYS = 4
-NASDAQ_US_STALE_TEXT = "Nasdaq 報價日期過舊或無法確認"
-# A month is a whole English month name or abbreviation and a year exactly four digits that end the date (then ")", whitespace or the end
-# of the text): "OCTOPUS", "20260", "2026JUNK" or "2026-10" is unparsable, never Oct or 2026.
-_ASOF_RE = re.compile(r"\bAS OF\s+([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})(?=[\s)]|$)", re.IGNORECASE)
-_ASOF_MONTHS = {name: number for number, names in enumerate((
-    ("JAN", "JANUARY"), ("FEB", "FEBRUARY"), ("MAR", "MARCH"), ("APR", "APRIL"), ("MAY",), ("JUN", "JUNE"), ("JUL", "JULY"),
-    ("AUG", "AUGUST"), ("SEP", "SEPT", "SEPTEMBER"), ("OCT", "OCTOBER"), ("NOV", "NOVEMBER"), ("DEC", "DECEMBER")), start=1) for name in names}
-OPTION_TWO_SIDED_COVERAGE_RATIO_NUMERATOR = 1
-OPTION_TWO_SIDED_COVERAGE_RATIO_DENOMINATOR = 10
-# Policy threshold: strictly below 1/10 (10%) two-sided coverage across read chains triggers guard
+MAX_HIGH_STRIKE_DELTA, BALANCED_DELTA, BALANCED_MONEYNESS, MIDDLE_DELTA, MIDDLE_MONEYNESS, TICK = 0.20, 0.30, 1.05, rules.MIDDLE_DELTA, rules.MIDDLE_MONEYNESS, 0.01
+_BASE_OPT = {"instrument_kind": "equity_option", "publication_scope": "public_line_quote"}
+YAHOO_OPTION_IDENTITY = {"provider_id": "yahoo_finance_option_chain", "jurisdiction": "US", "venue": "US_LISTED_OPTIONS", **_BASE_OPT}
+NORDIC_OPTION_IDENTITY = {"provider_id": "nasdaq_nordic_option_chain", "jurisdiction": "SE", "venue": "NASDAQ_STOCKHOLM_OPTIONS", **_BASE_OPT}
+NASDAQ_US_OPTION_IDENTITY = {"provider_id": "nasdaq_public_option_chain", "jurisdiction": "US", "venue": "US_LISTED_OPTIONS", **_BASE_OPT}
+YAHOO_RIGHTS_LABEL = NORDIC_RIGHTS_LABEL = NASDAQ_US_RIGHTS_LABEL = "operator_accepted_unlicensed"
+NASDAQ_US_MAX_ASOF_AGE_DAYS, NASDAQ_US_STALE_TEXT = 4, "Nasdaq 報價日期過舊或無法確認"
+_ASOF_RE = re.compile(r"\bAS OF\s+([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})(?=[\s)]|$)", re.I)
+_ASOF_MONTHS = {n: num for num, names in enumerate((("JAN", "JANUARY"), ("FEB", "FEBRUARY"), ("MAR", "MARCH"), ("APR", "APRIL"), ("MAY",), ("JUN", "JUNE"), ("JUL", "JULY"), ("AUG", "AUGUST"), ("SEP", "SEPT", "SEPTEMBER"), ("OCT", "OCTOBER"), ("NOV", "NOVEMBER"), ("DEC", "DECEMBER")), 1) for n in names}
+OPTION_TWO_SIDED_COVERAGE_RATIO_NUMERATOR, OPTION_TWO_SIDED_COVERAGE_RATIO_DENOMINATOR = 1, 10
 OPTION_TWO_SIDED_COVERAGE_THRESHOLD = OPTION_TWO_SIDED_COVERAGE_RATIO_NUMERATOR / OPTION_TWO_SIDED_COVERAGE_RATIO_DENOMINATOR
-
-
-def _is_finite_positive(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
-
-
-def _is_two_sided(bid: Any, ask: Any) -> bool:
-    return (isinstance(bid, (int, float)) and not isinstance(bid, bool)
-            and isinstance(ask, (int, float)) and not isinstance(ask, bool)
-            and math.isfinite(bid) and math.isfinite(ask)
-            and 0 < bid <= ask)
-
-
-def _cent_exact(strike: Any) -> bool:
-    """True when the strike is exactly representable with two decimals (15.5, 15.50, 15.5000, 0.07 yes; 15.505, 15.5049 no):
-    the immutable reader formats money with two decimals, so only such a strike may be RECOMMENDED; nothing is ever rounded."""
-    return (isinstance(strike, (int, float)) and not isinstance(strike, bool) and math.isfinite(strike) and strike == round(strike, 2))
-
-
-def is_venue_coverage_depleted(read_count: int, healthy_count: int) -> bool:
-    """True when read_count > 0 and healthy_count / read_count < 1/10 (strictly below 10%).
-
-    Exact integer ratio comparison avoids floating point imprecision:
-    healthy_count * DENOMINATOR < read_count * NUMERATOR.
-    1/10 (10/100) -> 1 * 10 < 10 * 1 is False (admitted).
-    1/11 -> 1 * 10 < 11 * 1 is True (10 < 11, rejected).
-    """
-    return (read_count > 0
-            and healthy_count * OPTION_TWO_SIDED_COVERAGE_RATIO_DENOMINATOR < read_count * OPTION_TWO_SIDED_COVERAGE_RATIO_NUMERATOR)
-
+SEK, _NO_SEARCH, _ABSENT, NORDIC_SOURCE, NORDIC_BLANK_CURRENCY = "SEK", object(), object(), "Nasdaq Nordic option chain (exchange public web API, delayed)", "BLANK_FOLLOWS_UNDERLYING"
+_NORDIC_PUT_NAME = re.compile(r"^([A-Z0-9]{1,12}) ([0-3][0-9])([A-Z]{3})([0-9]{2}) ([0-9]{1,6}(?:\.[0-9]{1,4})?)P$")
+_NORDIC_CALL_NAME = re.compile(r"^([A-Z0-9]{1,12}) ([0-3][0-9])([A-Z]{3})([0-9]{2}) ([0-9]{1,6}(?:\.[0-9]{1,4})?)C$")
+_MONTH_NUMBER = {n: i for i, n in enumerate(("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"), 1)}
+_CANONICAL_DECIMAL, _MAX_DECIMAL_TEXT, _HUNDRED = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?"), 32, Decimal(100)
+_CALL_MONTH_LETTERS, _PUT_MONTH_LETTERS, _SUPPORTED_WEEKLY_TAG = "ABCDEFGHIJKL", "MNOPQRSTUVWX", "Y"
+_STRIKE_TEXT = r"(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,4})?"
+_NORDIC_STRIKE_FIELD = re.compile(r"(?:" + _STRIKE_TEXT + r"|[1-9][0-9]{0,2},[0-9]{3}\.[0-9]{1,4})")
+_NATIVE_SYMBOL_SUFFIX = re.compile(r"([0-9])([A-L])(?:([0-9]{2})" + _SUPPORTED_WEEKLY_TAG + r")?(" + _STRIKE_TEXT + r")")
+_NATIVE_PUT_SUFFIX = re.compile(r"([0-9])([M-X])(?:([0-9]{2})" + _SUPPORTED_WEEKLY_TAG + r")?(" + _STRIKE_TEXT + r")")
+_is_finite_positive, _is_two_sided, _cent_exact = core.is_positive, core.is_two_sided, core.cent_exact
+utc_now, iso, _nasdaq_open = core.utc_now, core.iso_utc, nasdaq_open.open_nasdaq
+_int, _float = core.parse_int, (lambda v: core.parse_float(v, strip_commas=True))
+_sell_limit, _buy_limit = (lambda b, a: core.quote_limit_price(b, a, buy=False)), (lambda b, a: core.quote_limit_price(b, a, buy=True))
+_diag = lambda text: text if len(text) <= 180 else text[:180]
+_nearest = lambda rows, target: min(rows, key=lambda r: (abs(r["delta_exact"] - target), r["strike"]))
+_in_band = lambda row, band: row.get("delta_exact") is not None and band[0] - 1e-12 <= row["delta_exact"] <= band[1] + 1e-12
+_valid_model_tick = lambda row, spot, dte, put=False, buy=False: row.get("delta_basis") != "HISTORICAL_VOL" or side_math.limit_from_computed(row, spot, dte, put=put, buy=buy) is not None
+_leg = lambda row, limit: {"strike": row["strike"], "bid": row["bid"], "ask": row["ask"], "limit_price": limit, "delta": row.get("delta"), "delta_basis": row.get("delta_basis")}
+_leg_limit = lambda row, spot, dte, *, put, buy: lm if (lm := side_math.limit_from_computed(row, spot, dte, put=put, buy=buy)) is not None else (_buy_limit if buy else _sell_limit)(row["bid"], row["ask"])
+_market_cap = lambda row: _float(row.get("marketCap")) or 0.0
+_is_actual_date = lambda text: core.iso_date(text) is not None and core.iso_date(text).isoformat() == text
+_standard_yahoo_us_contract = lambda row: isinstance(s := getattr(row, "contractSize", None), str) and isinstance(c := getattr(row, "currency", None), str) and s == "REGULAR" and c == "USD"
+is_venue_coverage_depleted = lambda r, h: r > 0 and h * OPTION_TWO_SIDED_COVERAGE_RATIO_DENOMINATOR < r * OPTION_TWO_SIDED_COVERAGE_RATIO_NUMERATOR
+_ranking_rows = lambda rows, spot, *, put, cent_exact_only=True: [r for r in rows if _is_finite_positive(r.get("strike")) and (r["strike"] < spot if put else r["strike"] > spot) and _is_two_sided(r.get("bid"), r.get("ask")) and (not cent_exact_only or _cent_exact(r["strike"]))]
+http_json = lambda url: json.loads(_http_bytes(url).decode("utf-8"))
+cached_universe = lambda now, path=None: _read_broad(path or BROAD, now) or {"us": [], "sweden": {}}
+covered_call_suggestions = lambda rows, spot, dte, *, cent_exact_only=True, model=None: covered_call_tiers(rows, spot, dte, cent_exact_only=cent_exact_only, model=model)[0]
 
 class CyclesResult(dict):
-    """Cycle observation mapping carrying run-local raw chain health evidence."""
     def __init__(self, *args, health: list[dict[str, Any]] | None = None, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.health: list[dict[str, Any]] = list(health or [])
-
+        super().__init__(*args, **kwargs); self.health: list[dict[str, Any]] = list(health or [])
 
 class Observation(tuple):
-    """(quote, symbol, cycles) 3-tuple carrying run-local raw chain health evidence."""
-    def __new__(cls, quote: dict[str, Any], symbol: str, cycles: dict[str, Any],
-                health: list[dict[str, Any]] | None = None):
+    def __new__(cls, quote: dict[str, Any], symbol: str, cycles: dict[str, Any], health: list[dict[str, Any]] | None = None):
         return super().__new__(cls, (quote, symbol, cycles))
-
-    def __init__(self, quote: dict[str, Any], symbol: str, cycles: dict[str, Any],
-                 health: list[dict[str, Any]] | None = None):
-        self.quote = quote
-        self.symbol = symbol
-        self.cycles = cycles
+    def __init__(self, quote: dict[str, Any], symbol: str, cycles: dict[str, Any], health: list[dict[str, Any]] | None = None):
+        self.quote, self.symbol, self.cycles = quote, symbol, cycles
         self.health: list[dict[str, Any]] = list(health if health is not None else getattr(cycles, "health", []))
 
-
-def utc_now() -> datetime:
-    return datetime.now(timezone.utc).replace(microsecond=0)
-
-
-def iso(moment: datetime) -> str:
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def _request_until() -> float:
-    """The absolute end of a request started now: REQUEST_TIMEOUT_SECONDS, never past this thread's deadline; past the
-    deadline no request starts."""
-    now = time.monotonic()
-    until = min(now + REQUEST_TIMEOUT_SECONDS, getattr(_LOCAL, "deadline", _DEADLINE[0]))
-    if until <= now:
-        raise TimeoutError("COLLECTION_DEADLINE")
-    return until
+    now = time.monotonic(); until = min(now + REQUEST_TIMEOUT_SECONDS, getattr(_LOCAL, "deadline", _DEADLINE[0]))
+    core.req(until > now, "COLLECTION_DEADLINE", TimeoutError); return until
 
-
-def http_json(url: str) -> Any:
-    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (InvestorIntelligence public observation)"})
-    until = _request_until()
-    with urllib.request.urlopen(request, timeout=until - time.monotonic()) as response:  # noqa: S310 - fixed public hosts
+def _http_bytes(url: str, *, max_bytes: int | None = None, opener: Callable[..., Any] | None = None) -> bytes:
+    req_obj, until = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (InvestorIntelligence public observation)"}), _request_until()
+    opener = opener or (_nasdaq_open if urllib.parse.urlsplit(url).hostname == "api.nasdaq.com" else urllib.request.urlopen)
+    with opener(req_obj, timeout=until - time.monotonic()) as resp:  # noqa: S310
         body = bytearray()
-        while chunk := response.read(65536):  # a body that trickles is cut at the request's end, not only per read
-            body += chunk
-            if time.monotonic() > until:
-                raise TimeoutError("RESPONSE_BODY_DEADLINE")
-        return json.loads(bytes(body).decode("utf-8"))
+        while chunk := resp.read(65536):
+            body += chunk; core.req(max_bytes is None or len(body) <= max_bytes, "PUBLIC_RESPONSE_SIZE_LIMIT"); core.req(time.monotonic() <= until, "RESPONSE_BODY_DEADLINE", TimeoutError)
+        return bytes(body)
 
+class _HistoryRedirectDenied(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl): raise ValueError("PRICE_HISTORY_REDIRECT_DENIED")
+
+def load_historical_volatility(symbol: str, currency: str, stamp: str) -> dict[str, Any] | None:
+    if currency not in ("USD", "SEK") or not re.fullmatch(r"[A-Z0-9][A-Z0-9.\-]{0,31}", symbol) or ".." in symbol: return None
+    try:
+        cap, src, root = rules.exchange_date(rules.parse_utc_instant(stamp), "STOCKHOLM" if currency == "SEK" else "US"), f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}", ROOT / "data" / "cache"
+        for folder in (root / "yahoo/chart", root / "v3/yahoo/chart"):
+            for fn in (symbol, symbol + ".json"):
+                path = folder / fn
+                try:
+                    if any(p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction()) for p in (path, *path.parents)): continue
+                    if path.is_file() and path.stat().st_size <= 8 * 1024 * 1024 and (val := history_vol.from_yahoo_chart(path.read_bytes(), symbol, currency, cap, src)) is not None: return val
+                except OSError: continue
+        end = int(datetime(cap.year, cap.month, cap.day, tzinfo=timezone.utc).timestamp())
+        url = f"{src}?period1={end - 120 * 86400}&period2={end}&interval=1d&events=div%2Csplits&includeAdjustedClose=true"
+        return history_vol.from_yahoo_chart(_http_bytes(url, max_bytes=8 * 1024 * 1024, opener=urllib.request.build_opener(urllib.request.ProxyHandler({}), _HistoryRedirectDenied()).open), symbol, currency, cap, url)
+    except (OSError, ValueError, TypeError, OverflowError, TimeoutError): return None
+
+def _checked_history(value: Any, ticker: str, currency: str, stamp: str) -> dict[str, Any] | None:
+    try: return None if value is None else (value if history_vol.valid_historical_volatility(value, ticker, currency, rules.exchange_date(rules.parse_utc_instant(stamp), "STOCKHOLM" if currency == "SEK" else "US")) else None)
+    except (TypeError, ValueError): return None
 
 def universe() -> list[str]:
     symbols: list[str] = []
+    try: doc = json.loads(V3.read_text("utf-8")); symbols += [r["symbol"] for r in doc["top"]] + [r["symbol"] for r in doc.get("watch", [])]
+    except (OSError, ValueError, KeyError): pass
     try:
-        doc = json.loads(V3.read_text(encoding="utf-8"))
-        symbols += [row["symbol"] for row in doc["top"]] + [row["symbol"] for row in doc.get("watch", [])]
-    except (OSError, ValueError, KeyError):
-        pass
+        import active_pool
+        symbols += [r["symbol"] for layer in active_pool.layers_doc(ROOT, LAYERS)["layers"] for r in layer["capturers"]]
+        symbols += [s for s in active_pool.symbols(ROOT, LAYERS) if "." not in s]
+        symbols += [s for s in sorted(active_pool.evicted(ROOT, date.today())) if "." not in s][:20]
+    except (OSError, ValueError, KeyError): pass
     try:
-        for layer in json.loads(LAYERS.read_text(encoding="utf-8"))["layers"]:
-            symbols += [row["symbol"] for row in layer["capturers"]]
-    except (OSError, ValueError, KeyError):
-        pass
-    try:
-        import top20_carry_forward  # the newest LKG by run id (refresh-state.json is not a bundle)
-        newest = top20_carry_forward.newest_lkg(TOP20)
-        if newest:
-            bundle = json.loads(newest.read_text(encoding="utf-8"))
-            symbols += [row["ticker"] for row in json.loads(bundle["payloads"]["top20_json"])]
-    except (OSError, ValueError, KeyError, IndexError):
-        pass
-    try:  # the US ADRs that answer option queries for their home listings (TSMC -> TSM)
-        symbols += [row["adr"] for row in json.loads(ADR_MAP.read_text(encoding="utf-8"))["listings"].values()]
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    seen: dict[str, None] = {}
-    for symbol in symbols:
-        seen.setdefault(str(symbol).upper(), None)
-    return list(seen)
-
-
-def _market_cap(row: dict[str, Any]) -> float:
-    return _float(row.get("marketCap")) or 0.0
-
+        import top20_carry_forward
+        if newest := top20_carry_forward.newest_lkg(TOP20): symbols += [r["ticker"] for r in json.loads(json.loads(newest.read_text("utf-8"))["payloads"]["top20_json"])]
+    except (OSError, ValueError, KeyError, IndexError): pass
+    try: symbols += [r["adr"] for r in json.loads(ADR_MAP.read_text("utf-8"))["listings"].values()]
+    except (OSError, ValueError, KeyError, TypeError): pass
+    return list(dict.fromkeys(str(s).upper() for s in symbols))
 
 def _has_listed_options(orderbook: str) -> bool | None:
-    """True or False from the exchange option chain; None when the chain could not be read."""
-    try:
-        rows = ((http_json(NORDIC_CHAIN.format(orderbook=orderbook)).get("data") or {}).get("instrumentListing") or {}).get("rows") or []
-    except Exception:
-        return None
-    return any(row.get("assetClass") == "OPTIONS" for row in rows)
-
+    try: return any(r.get("assetClass") == "OPTIONS" for r in (((http_json(NORDIC_CHAIN.format(orderbook=orderbook)).get("data") or {}).get("instrumentListing") or {}).get("rows") or []))
+    except Exception: return None
 
 def build_broad(now: datetime) -> dict[str, Any]:
-    """The US_LARGEST US listings by market cap (Yahoo symbols: BRK/B -> BRK-B) and the Stockholm Large Cap shares in SEK
-    whose exchange option chain lists options (Yahoo symbol VOLV-B.ST, Nasdaq Nordic order book kept for the chain)."""
-    rows = http_json(US_SCREENER)["data"]["rows"]
-    largest = sorted((row for row in rows if _market_cap(row) > 0), key=_market_cap, reverse=True)[:US_LARGEST]
-    us = [str(row["symbol"]).strip().upper().replace("/", "-") for row in largest]
-    shares = http_json(STOCKHOLM_LARGE_CAP)["data"]["instrumentListing"]["rows"]
-    shares = [row for row in shares if row.get("assetClass") == "SHARES" and row.get("currency") == "SEK" and row.get("orderbookId")]
-    # Daemon workers under this thread's deadline: a check that never finishes counts as unreadable.
-    checked = collect([row["orderbookId"] for row in shares], _has_listed_options, getattr(_LOCAL, "deadline", _DEADLINE[0]))
-    listed = [checked.get(row["orderbookId"]) for row in shares]
-    if sum(1 for ok in listed if ok is None) * 10 > len(shares):
-        raise ValueError("BROAD_OPTION_CHECK_FAILED")  # more than 10% unreadable: keep the previous list instead
-    sweden = {str(row["symbol"]).strip().upper().replace(" ", "-") + ".ST": row["orderbookId"] for row, ok in zip(shares, listed) if ok}
-    if len(us) < US_LARGEST // 2 or not sweden:
-        raise ValueError("BROAD_UNIVERSE_TOO_SMALL")
-    return {"schema": "v213-options-universe-v1", "generated_at": iso(now), "us": us, "sweden": sweden,
-            "sources": [US_SCREENER, STOCKHOLM_LARGE_CAP, NORDIC_CHAIN]}
+    us = [str(r["symbol"]).strip().upper().replace("/", "-") for r in sorted((r for r in http_json(US_SCREENER)["data"]["rows"] if _market_cap(r) > 0), key=_market_cap, reverse=True)[:US_LARGEST]]
+    shares = [r for r in http_json(STOCKHOLM_LARGE_CAP)["data"]["instrumentListing"]["rows"] if r.get("assetClass") == "SHARES" and r.get("currency") == "SEK" and r.get("orderbookId")]
+    checked = collect([r["orderbookId"] for r in shares], _has_listed_options, getattr(_LOCAL, "deadline", _DEADLINE[0]))
+    listed = [checked.get(r["orderbookId"]) for r in shares]; core.req(sum(1 for ok in listed if ok is None) * 10 <= len(shares), "BROAD_OPTION_CHECK_FAILED")
+    sweden = {str(r["symbol"]).strip().upper().replace(" ", "-") + ".ST": r["orderbookId"] for r, ok in zip(shares, listed) if ok}
+    core.req(len(us) >= US_LARGEST // 2 and sweden, "BROAD_UNIVERSE_TOO_SMALL")
+    return {"schema": "v213-options-universe-v1", "generated_at": iso(now), "us": us, "sweden": sweden, "sources": [US_SCREENER, STOCKHOLM_LARGE_CAP, NORDIC_CHAIN]}
 
-
-def cached_universe(now: datetime, path: Path | None = None) -> dict[str, Any]:
-    """The cached broad list while it is younger than BROAD_MAX_STALE_DAYS, else an empty list (no network)."""
+def _read_broad(path: Path, now: datetime, *, max_hours: float | None = None) -> dict[str, Any] | None:
     try:
-        cached = json.loads((path or BROAD).read_text(encoding="utf-8"))
-        age = now - datetime.strptime(cached["generated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-        if cached.get("schema") == "v213-options-universe-v1" and isinstance(cached.get("us"), list) \
-                and isinstance(cached.get("sweden"), dict) and age.days < BROAD_MAX_STALE_DAYS:
-            return cached
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return {"us": [], "sweden": {}}
-
+        c = json.loads(path.read_text("utf-8")); age = now - datetime.strptime(c["generated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        if c.get("schema") == "v213-options-universe-v1" and isinstance(c.get("us"), list) and isinstance(c.get("sweden"), dict) and age.days < BROAD_MAX_STALE_DAYS and (max_hours is None or (c["us"] and c["sweden"] and age.total_seconds() < max_hours * 3600)): return c
+    except (OSError, ValueError, KeyError, TypeError): pass
+    return None
 
 def broad_universe(now: datetime, path: Path | None = None) -> dict[str, Any]:
-    """The cached broad list when younger than BROAD_MAX_AGE_HOURS; otherwise a rebuild, falling back to the cached list
-    while it is younger than BROAD_MAX_STALE_DAYS, else an empty list (the watch universe still runs)."""
     path = path or BROAD
-    cached: dict[str, Any] | None = None
-    try:
-        cached = json.loads(path.read_text(encoding="utf-8"))
-        age = now - datetime.strptime(cached["generated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-        if (cached.get("schema") != "v213-options-universe-v1" or not isinstance(cached.get("us"), list)
-                or not isinstance(cached.get("sweden"), dict) or not cached["us"] or not cached["sweden"]):
-            cached = None
-        elif age.total_seconds() < BROAD_MAX_AGE_HOURS * 3600:
-            return cached
-        elif age.days >= BROAD_MAX_STALE_DAYS:
-            cached = None
-    except (OSError, ValueError, KeyError, TypeError):
-        cached = None
-    try:
-        document = build_broad(now)
-    except Exception:
-        return cached or {"us": [], "sweden": {}}
-    try:  # the cache only saves the next rebuild; a write failure never blocks this run
-        temp = path.with_name(path.name + ".tmp")
-        temp.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
-        temp.replace(path)
-    except OSError:
-        pass
-    return document
+    if fresh := _read_broad(path, now, max_hours=BROAD_MAX_AGE_HOURS): return fresh
+    cached = c if (c := _read_broad(path, now)) and c.get("us") and c.get("sweden") else None
+    try: doc = build_broad(now)
+    except Exception: return cached or {"us": [], "sweden": {}}
+    try: core.atomic_write_json(path, doc, ensure_ascii=False)
+    except OSError: pass
+    return doc
 
+def _quote_value(value: Any, parser: Callable[[Any], float | None] = _float) -> Any:
+    if value is None or (isinstance(value, str) and value.strip() in ("", "-", "--", "N/A")): return None
+    return value if (parsed := parser(value)) is None else (None if parsed == 0 else parsed)
 
-def bs_call_delta(spot: float, strike: float, years: float, vol: float | None, digits: int | None = 3) -> float | None:
-    """Black-Scholes call delta, rounded for display; digits=None keeps full precision for limit checks."""
-    if not vol or vol <= 0 or years <= 0 or spot <= 0 or strike <= 0:
-        return None
-    d1 = (math.log(spot / strike) + (RISK_FREE + vol * vol / 2) * years) / (vol * math.sqrt(years))
-    delta = 0.5 * (1 + math.erf(d1 / math.sqrt(2)))
-    return round(delta, digits) if digits is not None else delta
-
-
-def bs_call_price(spot: float, strike: float, years: float, vol: float) -> float:
-    d1 = (math.log(spot / strike) + (RISK_FREE + vol * vol / 2) * years) / (vol * math.sqrt(years))
-    d2 = d1 - vol * math.sqrt(years)
-    cdf = lambda x: 0.5 * (1 + math.erf(x / math.sqrt(2)))  # noqa: E731
-    return spot * cdf(d1) - strike * math.exp(-RISK_FREE * years) * cdf(d2)
-
-
-def implied_vol(price: float, spot: float, strike: float, years: float) -> float | None:
-    """The Black-Scholes volatility that reproduces a quoted call price (bisection between 1% and 500%); None when the
-    quote lies outside that range."""
-    low, high = 0.01, 5.0
-    if price <= 0 or years <= 0 or spot <= 0 or strike <= 0 or not bs_call_price(spot, strike, years, low) < price < bs_call_price(spot, strike, years, high):
-        return None
-    for _ in range(60):
-        mid = (low + high) / 2
-        if bs_call_price(spot, strike, years, mid) < price:
-            low = mid
-        else:
-            high = mid
-    return (low + high) / 2
-
-
-def bs_put_price(spot: float, strike: float, years: float, vol: float) -> float:
-    d1 = (math.log(spot / strike) + (RISK_FREE + vol * vol / 2) * years) / (vol * math.sqrt(years))
-    d2 = d1 - vol * math.sqrt(years)
-    cdf = lambda x: 0.5 * (1 + math.erf(x / math.sqrt(2)))  # noqa: E731
-    return strike * math.exp(-RISK_FREE * years) * cdf(-d2) - spot * cdf(-d1)
-
-
-def implied_vol_put(price: float, spot: float, strike: float, years: float) -> float | None:
-    """The Black-Scholes volatility that reproduces a quoted put price (bisection between 1% and 500%); None outside that range."""
-    low, high = 0.01, 5.0
-    if price <= 0 or years <= 0 or spot <= 0 or strike <= 0 or not bs_put_price(spot, strike, years, low) < price < bs_put_price(spot, strike, years, high):
-        return None
-    for _ in range(60):
-        mid = (low + high) / 2
-        if bs_put_price(spot, strike, years, mid) < price:
-            low = mid
-        else:
-            high = mid
-    return (low + high) / 2
-
-
-def with_put_delta(row: dict[str, Any], spot: float, dte: int) -> dict[str, Any]:
-    """The put row with its ABSOLUTE delta (|put delta| = 1 - call delta): Black-Scholes from the quoted implied volatility, else from the
-    volatility implied by its own bid/ask mid (QUOTE_IMPLIED). delta_exact keeps full precision for the band check. No delta, no
-    delta_basis: the row is then not eligible for any put strategy."""
-    years = rules.effective_days(dte) / 365
-    if row.get("iv"):
-        call = bs_call_delta(spot, row["strike"], years, row["iv"], digits=None)
-        if call is not None:
-            exact = 1 - call
-            return {**row, "delta": round(exact, 3), "delta_exact": exact, "delta_basis": "QUOTED_IV"}
-    vol = implied_vol_put((row["bid"] + row["ask"]) / 2, spot, row["strike"], years)
-    if vol is None:
-        return {**row, "delta": None, "delta_exact": None, "delta_basis": None}
-    exact = 1 - bs_call_delta(spot, row["strike"], years, vol, digits=None)
-    return {**row, "iv": round(vol, 4), "delta": round(exact, 3), "delta_exact": exact, "delta_basis": "QUOTE_IMPLIED"}
-
-
-def with_delta(row: dict[str, Any], spot: float, dte: int) -> dict[str, Any]:
-    """The row with its assignment reference: the quoted delta, else Black-Scholes from the quoted implied volatility,
-    else from the volatility implied by its own bid/ask mid (labelled QUOTE_IMPLIED). delta_exact keeps full precision
-    for the limit check (a rounded 0.200 must not admit 0.2003); delta and iv are rounded for display."""
-    years = rules.effective_days(dte) / 365  # a same-day expiry is modelled over one day, never zero
-    if row.get("delta") is not None:  # the Yahoo path computes it from the quoted IV when parsing
-        exact = bs_call_delta(spot, row["strike"], years, row["iv"], digits=None) if row.get("iv") else row["delta"]
-        return {**row, "delta_exact": exact, "delta_basis": "QUOTED_IV" if row.get("iv") else "QUOTED"}
-    if row.get("iv"):
-        exact = bs_call_delta(spot, row["strike"], years, row["iv"], digits=None)
-        return {**row, "delta": round(exact, 3) if exact is not None else None, "delta_exact": exact, "delta_basis": "QUOTED_IV"}
-    vol = implied_vol((row["bid"] + row["ask"]) / 2, spot, row["strike"], years)
-    if vol is None:
-        return {**row, "delta_basis": None}
-    exact = bs_call_delta(spot, row["strike"], years, vol, digits=None)
-    return {**row, "iv": round(vol, 4), "delta": round(exact, 3), "delta_exact": exact, "delta_basis": "QUOTE_IMPLIED"}
-
-
-def _int(value: Any) -> int | None:
-    try:
-        text = str(value).replace(",", "").strip()
-        return int(float(text)) if text and math.isfinite(float(text)) else None
-    except ValueError:
-        return None
-
-
-def _float(value: Any) -> float | None:
-    try:
-        text = str(value).replace(",", "").strip()
-        number = float(text) if text else None
-        return number if number is not None and math.isfinite(number) else None
-    except ValueError:
-        return None
-
+def _prepare_side(rows: list[dict[str, Any]], spot: float, dte: int, *, put: bool = False, buy: bool = False, band: tuple[float, float] | None = None,
+                  model: dict[str, Any] | None = None, prepared: list[dict[str, Any]] | None = None, cent_exact_only: bool = True, need_reason: bool = False):
+    if prepared is not None: usable, reason = prepared, None
+    elif model is not None: raise ValueError("STAGE1F_PRODUCER_LEGACY_COMMON_SIGMA_MODEL_REJECTED")
+    else: res = side_math.calculate_side(rows, spot, dte, None, put=put, cent_exact_only=cent_exact_only); usable, reason = res["computed"], res["reason"]
+    if band is not None: usable = [r for r in usable if _in_band(r, band)]
+    usable = [r for r in usable if _valid_model_tick(r, spot, dte, put=put, buy=buy)]
+    return (usable, reason) if need_reason else usable
 
 def _suggestion(role: str, row: dict[str, Any], spot: float, dte: int) -> dict[str, Any]:
-    days = rules.effective_days(dte)  # annualization never uses fewer than one day (DTE 0 is the expiry day)
-    bid, ask = row["bid"], row["ask"]
-    mid = round((bid + ask) / 2, 4)
-    spread_pct = (ask - bid) / mid if mid > 0 else 0.0
-    target = mid if spread_pct <= WIDE_SPREAD_PCT else bid + (ask - bid) / 4
-    limit = round(max(bid, math.floor(target / TICK + 1e-9) * TICK), 2)
-    period_yield = limit / spot
-    return {"role": role, "strike": row["strike"], "bid": bid, "ask": ask, "mid": mid, "limit_price": limit,
-            "premium_per_contract": round(limit * 100, 2), "period_yield": round(period_yield, 6),
-            "annualized_yield": round(period_yield * 365 / days, 6), "upside_to_strike": round(row["strike"] / spot - 1, 6),
+    days, bid, ask = rules.effective_days(dte), row["bid"], row["ask"]
+    mid, limit = ((bid + ask) / 2 if ask is not None else None), _leg_limit(row, spot, dte, put=False, buy=False); py = limit / spot
+    return {"role": role, "strike": row["strike"], "bid": bid, "ask": ask, "mid": mid, "limit_price": limit, "premium_per_contract": round(limit * 100, 2),
+            "period_yield": round(py, 6), "annualized_yield": round(py * 365 / days, 6), "upside_to_strike": round(row["strike"] / spot - 1, 6),
             "delta": row.get("delta"), "delta_basis": row.get("delta_basis"), "iv": row.get("iv") or None, "oi": row.get("oi"), "volume": row.get("volume"),
-            "spread_pct": round((ask - bid) / mid, 4) if mid > 0 else None}
+            "spread_pct": round((ask - bid) / mid, 4) if mid is not None else None}
 
-
-def covered_call_tiers(rows: list[dict[str, Any]], spot: float, dte: int, *,
-                       cent_exact_only: bool = True) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """(suggestions, middle): the highest usable strike (HIGH_STRIKE; no yield floor), a balanced strike below it (BALANCED), and
-    the optional MIDDLE strike strictly between the two (never padded, never a duplicate strike). Only out-of-the-money
-    strikes with a two-sided quote qualify, and the high strike needs a delta (quoted or implied by its quote) within
-    MAX_HIGH_STRIKE_DELTA. Only a strike the two-decimal display represents exactly is recommended (cent_exact_only); health
-    is computed before and never depends on this fence. DTE 0 (the expiry day) annualizes over one day."""
-    if dte < 0:
-        return [], None
-    days = rules.effective_days(dte)
-    usable = [with_delta(row, spot, dte) for row in rows if row.get("strike") and row["strike"] > spot and row.get("bid")
-              and row.get("ask") and row["ask"] >= row["bid"] > 0
-              and (row["ask"] - row["bid"]) / ((row["ask"] + row["bid"]) / 2) <= MAX_SPREAD_PCT
-              and (not cent_exact_only or _cent_exact(row["strike"]))]
-    if not usable:
-        return [], None
-    annual = lambda row: row["bid"] / spot * 365 / days  # noqa: E731 - on the bid: premium that is actually collectable
-    high = [row for row in usable if row.get("delta_exact") is not None and row["delta_exact"] <= MAX_HIGH_STRIKE_DELTA]
-    if not high:
-        return [], None
-    first = max(high, key=lambda row: row["strike"])
-    suggestions = [_suggestion("HIGH_STRIKE", first, spot, dte)]
-    lower = [row for row in usable if row["strike"] < first["strike"] and annual(row) > annual(first)]
-    middle: dict[str, Any] | None = None
-    if lower:
-        if all(row.get("delta") is not None for row in lower):
-            second = min(lower, key=lambda row: abs(row["delta"] - BALANCED_DELTA))
-        else:
-            second = min(lower, key=lambda row: abs(row["strike"] / spot - BALANCED_MONEYNESS))
-        suggestions.append(_suggestion("BALANCED", second, spot, dte))
-        between = rules.pick_middle(lower, first["strike"], second["strike"], spot)
-        if between is not None:
-            middle = _suggestion("MIDDLE", between, spot, dte)
+def covered_call_tiers(rows: list[dict[str, Any]], spot: float, dte: int, *, cent_exact_only: bool = True,
+                       model: dict[str, Any] | None = None, prepared: list[dict[str, Any]] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    if dte < 0: return [], None
+    usable = _prepare_side(rows, spot, dte, put=False, model=model, prepared=prepared, cent_exact_only=cent_exact_only)
+    if not usable or not (high := [r for r in usable if r.get("delta_exact") is not None and r["delta_exact"] <= MAX_HIGH_STRIKE_DELTA]): return [], None
+    days, first = rules.effective_days(dte), max(high, key=lambda r: r["strike"]); suggestions, middle = [_suggestion("HIGH_STRIKE", first, spot, dte)], None
+    if lower := [r for r in usable if r["strike"] < first["strike"] and r["bid"] / spot * 365 / days > first["bid"] / spot * 365 / days]:
+        second = min(lower, key=lambda r: abs(r["delta_exact"] - BALANCED_DELTA)); suggestions.append(_suggestion("BALANCED", second, spot, dte))
+        if (between := rules.pick_middle(lower, first["strike"], second["strike"], spot)) is not None: middle = _suggestion("MIDDLE", between, spot, dte)
     return suggestions, middle
 
+def _leg_quote_unavailable(rows: list[dict[str, Any]], spot: float, *, put: bool, buy: bool = False, cent_exact_only: bool = True) -> str | None:
+    side = "賣權" if put else "買權"
+    if not rows: return f"本次回應無該到期的{side}報價"
+    if not (otm := [r for r in rows if _is_finite_positive(r.get("strike")) and (r["strike"] < spot if put else r["strike"] > spot)]): return f"所選到期無有效履約價的價外{side}"
+    if not (exact := [r for r in otm if not cent_exact_only or _cent_exact(r["strike"])]): return f"所選到期價外{side}履約價含超過兩位小數，顯示無法如實呈現；不提供建議"
+    if not any(_is_two_sided(r.get("bid"), r.get("ask")) for r in exact) and any((_is_finite_positive(r.get("bid")) and r.get("ask") in (None, 0)) or (_is_finite_positive(r.get("ask")) and r.get("bid") in (None, 0)) for r in exact):
+        return f"所選到期價外{side}僅有單邊報價，缺少買賣報價 IV 區間；不提供建議"
+    if not (executable := [r for r in exact if _is_finite_positive(r.get("ask" if buy else "bid"))]): return f"所選到期價外{side}缺少有效{'買入 Ask' if buy else '賣出 Bid'}（須為有限正數）"
+    return f"所選到期價外{side}報價格式無效、非有限值、負值或買賣價倒掛" if not any(_is_two_sided(r.get("bid"), r.get("ask")) for r in executable) else None
 
-def covered_call_suggestions(rows: list[dict[str, Any]], spot: float, dte: int, *, cent_exact_only: bool = True) -> list[dict[str, Any]]:
-    """The HIGH_STRIKE and BALANCED suggestions of covered_call_tiers (the contract of `suggestions`: one or two entries)."""
-    return covered_call_tiers(rows, spot, dte, cent_exact_only=cent_exact_only)[0]
+_conservative_pair = lambda band, low, high, *, higher: [("CONSERVATIVE", first := _nearest(band, low)), *([("BALANCED", _nearest(rest, high))] if (rest := [r for r in band if (r["strike"] > first["strike"] if higher else r["strike"] < first["strike"])]) else [])]
 
-
-# ---- V21 (operator 2026-10-19): cash-secured put and collar beside the covered call, conservative first ----------------------------------
-
-def _quote_usable(row: dict[str, Any]) -> bool:
-    """A two-sided quote whose spread is at most the mid (the covered-call rule): the only quote a strategy leg may stand on."""
-    bid, ask = row.get("bid"), row.get("ask")
-    return (_is_two_sided(bid, ask) and (ask - bid) / ((ask + bid) / 2) <= MAX_SPREAD_PCT)
-
-
-def _sell_limit(bid: float, ask: float) -> float:
-    """The sell limit of a covered call: the mid rounded DOWN to the tick (the bid plus a quarter of a wide spread), never below the bid."""
-    mid = round((bid + ask) / 2, 4)
-    target = mid if (ask - bid) / mid <= WIDE_SPREAD_PCT else bid + (ask - bid) / 4
-    return round(max(bid, math.floor(target / TICK + 1e-9) * TICK), 2)
-
-
-def _buy_limit(bid: float, ask: float) -> float:
-    """The buy limit of a protective put: the mid rounded UP to the tick (the ask minus a quarter of a wide spread), never above the ask."""
-    mid = round((bid + ask) / 2, 4)
-    target = mid if (ask - bid) / mid <= WIDE_SPREAD_PCT else ask - (ask - bid) / 4
-    return round(min(ask, math.ceil(target / TICK - 1e-9) * TICK), 4)
-
-
-def _leg(row: dict[str, Any], limit: float) -> dict[str, Any]:
-    """One quoted leg, kept small (the options object has a hard size cap): strike, bid, ask, limit and the absolute delta with its basis.
-    The mid, spread and liquidity are not repeated; a reader derives the mid from bid and ask."""
-    return {"strike": row["strike"], "bid": row["bid"], "ask": row["ask"], "limit_price": limit, "delta": row.get("delta"),
-            "delta_basis": row.get("delta_basis")}
-
-
-def _nearest(rows: list[dict[str, Any]], target: float) -> dict[str, Any]:
-    return min(rows, key=lambda row: (abs(row["delta_exact"] - target), row["strike"]))
-
-
-def _in_band(row: dict[str, Any], band: tuple[float, float]) -> bool:
-    return row.get("delta_exact") is not None and band[0] - 1e-12 <= row["delta_exact"] <= band[1] + 1e-12
-
-
-def _otm_puts(puts: list[dict[str, Any]], spot: float, dte: int, cent_exact_only: bool) -> list[dict[str, Any]]:
-    rows = [with_put_delta(row, spot, dte) for row in puts if _is_finite_positive(row.get("strike")) and row["strike"] < spot and _quote_usable(row)
-            and (not cent_exact_only or _cent_exact(row["strike"]))]
-    return [row for row in rows if row.get("delta_exact") is not None]
-
-
-def _otm_calls(rows: list[dict[str, Any]], spot: float, dte: int, cent_exact_only: bool) -> list[dict[str, Any]]:
-    usable = [with_delta(row, spot, dte) for row in rows if _is_finite_positive(row.get("strike")) and row["strike"] > spot and _quote_usable(row)
-              and (not cent_exact_only or _cent_exact(row["strike"]))]
-    return [row for row in usable if row.get("delta_exact") is not None]
-
-
-def cash_secured_put_tiers(puts: list[dict[str, Any]], spot: float, dte: int, *,
-                           cent_exact_only: bool = True) -> tuple[list[dict[str, Any]], str | None]:
-    """(items, reason): out-of-the-money puts with a two-sided quote and an absolute delta inside CONSERVATIVE_DELTA_BAND (there is
-    no yield floor); CONSERVATIVE = the delta nearest the band's lower edge, optional BALANCED =
-    the delta nearest its upper edge among the higher strikes. Nothing is modelled: with no such strike the reason says which step failed."""
-    if dte < 0 or not puts:
-        return [], "本次回應無該到期的賣權報價"
+def cash_secured_put_tiers(puts: list[dict[str, Any]], spot: float, dte: int, *, cent_exact_only: bool = True, model: dict[str, Any] | None = None, prepared: list[dict[str, Any]] | None = None) -> tuple[list[dict[str, Any]], str | None]:
+    if dte < 0: return [], "所選到期已過期，不提供現金擔保賣權建議"
+    if reason := _leg_quote_unavailable(puts, spot, put=True, cent_exact_only=cent_exact_only): return [], reason
+    usable, reason = _prepare_side(puts, spot, dte, put=True, model=model, prepared=prepared, need_reason=True)
+    if not usable and reason: return [], reason
+    low, high = rules.CONSERVATIVE_DELTA_BAND
+    if not (band := [r for r in usable if _in_band(r, (low, high))]): return [], f"所選到期價外賣權中，沒有 delta 絕對值介於 {low:.2f}–{high:.2f} 的履約價"
     days = rules.effective_days(dte)
-    if not any(_quote_usable(row) for row in puts):
-        return [], "所選到期賣權無有效雙邊報價（買賣價須為正且不倒掛）"
-    usable = _otm_puts(puts, spot, dte, cent_exact_only)
-    band = [row for row in usable if _in_band(row, rules.CONSERVATIVE_DELTA_BAND)]
-    if not band:
-        low, high = rules.CONSERVATIVE_DELTA_BAND
-        return [], f"沒有 delta 絕對值介於 {low:.2f}–{high:.2f} 且有雙邊報價的價外賣權"
-    first = _nearest(band, rules.CONSERVATIVE_DELTA_BAND[0])
-    chosen = [("CONSERVATIVE", first)]
-    higher = [row for row in band if row["strike"] > first["strike"]]
-    if higher:
-        chosen.append(("BALANCED", _nearest(higher, rules.CONSERVATIVE_DELTA_BAND[1])))
-    items = []
-    for role, row in chosen:
-        limit = _sell_limit(row["bid"], row["ask"])
-        items.append({"role": role, **_leg(row, limit), "premium_per_contract": round(limit * 100, 2),
-                      "cash_required": round(row["strike"] * 100, 2), "annualized_yield": round(limit / row["strike"] * 365 / days, 6),
-                      "breakeven": round(row["strike"] - limit, 4), "downside_buffer": round(1 - row["strike"] / spot, 6)})
-    return items, None
+    return [{"role": role, **_leg(row, limit := _leg_limit(row, spot, dte, put=True, buy=False)), "premium_per_contract": round(limit * 100, 2), "cash_required": round(row["strike"] * 100, 2),
+             "annualized_yield": round(limit / row["strike"] * 365 / days, 6), "breakeven": round(row["strike"] - limit, 4), "downside_buffer": round(1 - row["strike"] / spot, 6)} for role, row in _conservative_pair(band, low, high, higher=True)], None
 
-
-def collar_tiers(calls: list[dict[str, Any]], puts: list[dict[str, Any]], spot: float, dte: int, *,
-                 cent_exact_only: bool = True) -> tuple[dict[str, Any] | None, str | None]:
-    """({put, items}, reason): long stock + a protective put (absolute delta nearest PROTECTIVE_PUT_DELTA inside its window; buy limit = mid
-    rounded up, never above the ask) + the short call in CONSERVATIVE_DELTA_BAND (the delta nearest the lower edge first, optional
-    BALANCED nearest the upper edge). Every leg needs its own two-sided quote and a delta; there is no yield floor on a collar."""
-    if dte < 0 or not puts:
-        return None, "本次回應無該到期的賣權報價"
-    if not any(_quote_usable(row) for row in puts):
-        return None, "所選到期賣權無有效雙邊報價（買賣價須為正且不倒掛）"
-    window = rules.PROTECTIVE_PUT_DELTA_BAND
-    protective = [row for row in _otm_puts(puts, spot, dte, cent_exact_only) if _in_band(row, window)]
-    if not protective:
-        return None, f"沒有 delta 絕對值約 {rules.PROTECTIVE_PUT_DELTA:.2f}（{window[0]:.2f}–{window[1]:.2f}）且有雙邊報價的價外賣權"
-    band = [row for row in _otm_calls(calls, spot, dte, cent_exact_only) if _in_band(row, rules.CONSERVATIVE_DELTA_BAND)]
-    if not band:
-        low, high = rules.CONSERVATIVE_DELTA_BAND
-        return None, f"沒有 delta 介於 {low:.2f}–{high:.2f} 且有雙邊報價的價外買權"
-    put_row = _nearest(protective, rules.PROTECTIVE_PUT_DELTA)
-    put_leg = _leg(put_row, _buy_limit(put_row["bid"], put_row["ask"]))
-    first = _nearest(band, rules.CONSERVATIVE_DELTA_BAND[0])
-    chosen = [("CONSERVATIVE", first)]
-    lower = [row for row in band if row["strike"] < first["strike"]]
-    if lower:
-        chosen.append(("BALANCED", _nearest(lower, rules.CONSERVATIVE_DELTA_BAND[1])))
-    items = []
-    for role, row in chosen:
-        call_leg = _leg(row, _sell_limit(row["bid"], row["ask"]))
-        net = round(call_leg["limit_price"] - put_leg["limit_price"], 4)
-        loss = round(spot - put_leg["strike"] - net, 4)
-        gain = round(call_leg["strike"] - spot + net, 4)
-        items.append({"role": role, "call": call_leg, "net_premium_per_share": net, "max_loss_per_share": loss, "max_gain_per_share": gain,
-                      "break_even": round(spot - net, 4), "worst_case_net_per_share": round(call_leg["bid"] - put_leg["ask"], 4)})
+def collar_tiers(calls: list[dict[str, Any]], puts: list[dict[str, Any]], spot: float, dte: int, *, cent_exact_only: bool = True,
+                 model: dict[str, Any] | None = None, prepared_calls: list[dict[str, Any]] | None = None, prepared_puts: list[dict[str, Any]] | None = None) -> tuple[dict[str, Any] | None, str | None]:
+    if dte < 0: return None, "所選到期已過期，不提供領口策略建議"
+    if reason := _leg_quote_unavailable(puts, spot, put=True, buy=True, cent_exact_only=cent_exact_only): return None, reason
+    window, (low, high) = rules.PROTECTIVE_PUT_DELTA_BAND, rules.CONSERVATIVE_DELTA_BAND
+    if not (protective := _prepare_side(puts, spot, dte, put=True, buy=True, band=window, model=model, prepared=prepared_puts)):
+        return None, f"所選到期價外賣權中，沒有 delta 絕對值約 {rules.PROTECTIVE_PUT_DELTA:.2f}（{window[0]:.2f}–{window[1]:.2f}）的履約價"
+    if reason := _leg_quote_unavailable(calls, spot, put=False, cent_exact_only=cent_exact_only): return None, reason
+    if not (band := _prepare_side(calls, spot, dte, put=False, band=(low, high), model=model, prepared=prepared_calls)):
+        return None, f"所選到期價外買權中，沒有 delta 介於 {low:.2f}–{high:.2f} 的履約價"
+    put_row = _nearest(protective, rules.PROTECTIVE_PUT_DELTA); put_leg = _leg(put_row, _leg_limit(put_row, spot, dte, put=True, buy=True))
+    items = [{"role": role, "call": (cl := _leg(row, _leg_limit(row, spot, dte, put=False, buy=False))), "net_premium_per_share": (net := round(cl["limit_price"] - put_leg["limit_price"], 4)),
+              "max_loss_per_share": round(spot - put_leg["strike"] - net, 4), "max_gain_per_share": round(cl["strike"] - spot + net, 4),
+              "break_even": round(spot - net, 4), "worst_case_net_per_share": round(cl["bid"] - put_leg["ask"], 4)} for role, row in _conservative_pair(band, low, high, higher=False)]
     return {"put": put_leg, "items": items}, None
 
+def strategy_blocks(calls: list[dict[str, Any]], puts: list[dict[str, Any]], spot: float, dte: int, label: dict[str, Any], *, model: dict[str, Any] | None = None,
+                    prepared_calls: list[dict[str, Any]] | None = None, prepared_puts: list[dict[str, Any]] | None = None, call_reason: str | None = None, put_reason: str | None = None) -> dict[str, Any]:
+    csp, csp_r = cash_secured_put_tiers(puts, spot, dte, model=model, prepared=prepared_puts)
+    collar, col_r = collar_tiers(calls, puts, spot, dte, model=model, prepared_calls=prepared_calls, prepared_puts=prepared_puts)
+    if not csp and put_reason: csp_r = put_reason
+    if not collar and put_reason: col_r = put_reason
+    elif not collar and call_reason and not prepared_calls: col_r = call_reason
+    return {"csp": {"suggestions": csp, **label} if csp else {"unavailable": _diag(csp_r or "")}, "collar": {**collar, **label} if collar else {"unavailable": _diag(col_r or "")}}
 
-def strategy_blocks(calls: list[dict[str, Any]], puts: list[dict[str, Any]], spot: float, dte: int, label: dict[str, Any]) -> dict[str, Any]:
-    """The additive `strategies` blocks beyond the covered call: csp and collar, each {suggestions|items, label} or {unavailable}."""
-    csp, csp_reason = cash_secured_put_tiers(puts, spot, dte)
-    collar, collar_reason = collar_tiers(calls, puts, spot, dte)
-    return {"csp": {"suggestions": csp, **label} if csp else {"unavailable": _diag(csp_reason or "")},
-            "collar": {**collar, **label} if collar else {"unavailable": _diag(collar_reason or "")}}
+def _covered_call_unavailable(rows: list[dict[str, Any]], spot: float, dte: int, expiry: str, *, model: dict[str, Any] | None, model_reason: str | None = None) -> str:
+    if dte < 0: return f"{expiry} 到期已過期，不提供備兌買權建議"
+    if not rows: return f"{expiry} 到期未取得可核驗買權報價，不提供備兌買權建議"
+    if reason := _leg_quote_unavailable(rows, spot, put=False):
+        return _diag(f"{expiry}：{reason}{f'；{carry_forward.NO_TWO_SIDED_REASON}' if not any(_is_two_sided(r.get('bid'), r.get('ask')) for r in rows) else ''}")
+    return _diag(f"{expiry}：{model_reason or '缺少可核驗的共同 Delta 模型'}；不提供備兌買權建議") if model is None else f"{expiry} 到期的價外買權中，沒有 Delta 不超過 {MAX_HIGH_STRIKE_DELTA:.2f} 的履約價"
 
+def _collect_strategy_rows(strategies: dict[str, Any] | None, call_side: dict[str, Any], put_side: dict[str, Any], initial_calls: Iterable[dict[str, Any]] = (), *, strict: bool = True) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    def find(analysis: dict[str, Any], q: dict[str, Any]) -> list[dict[str, Any]]:
+        matches = [r for r in analysis["computed"] if r["strike"] == q["strike"] and r["bid"] == q["bid"] and r["ask"] == q["ask"]]
+        core.req(not strict or len(matches) == 1, "STAGE1E_SELECTED_LEG_HAS_NO_UNIQUE_SOURCE"); return matches
+    calls, puts = [row for item in initial_calls for row in find(call_side, item)], []
+    if strategies is not None:
+        if "suggestions" in (csp := strategies.get("csp", {})): puts.extend(row for item in csp["suggestions"] for row in find(put_side, item))
+        if "items" in (collar := strategies.get("collar", {})):
+            puts.extend(find(put_side, collar["put"])); calls.extend(row for item in collar["items"] for row in find(call_side, item["call"]))
+    return calls, puts
 
-def cycle_result(ticker: str, expiry: str, dte: int, spot: float, rows: list[dict[str, Any]], *, currency: str, source: str,
-                 provenance: str, rights: str, stamp: str, asof: str | None = None, week: str | None = None,
-                 identity: dict[str, str] | None = None, puts: list[dict[str, Any]] | None = None,
-                 monthly_rule: str | None = None) -> dict[str, Any]:
-    """puts (V21): the same expiry's put rows when the source answered a put side (None: the response carried none, so no `strategies`)."""
-    suggestions, middle = covered_call_tiers(rows, spot, dte)
-    strategies: dict[str, Any] | None = None
-    if puts is not None and identity is not None:
-        label = {"rights_status": rights, "provider_id": identity["provider_id"], "quote_basis": "delayed", "timestamp": stamp}
-        strategies = strategy_blocks(rows, puts, spot, dte, label)
+def cycle_result(ticker: str, expiry: str, dte: int, spot: float, rows: list[dict[str, Any]], *, currency: str, source: str, provenance: str, rights: str, stamp: str,
+                 asof: str | None = None, week: str | None = None, identity: dict[str, str] | None = None, puts: list[dict[str, Any]] | None = None,
+                 monthly_rule: str | None = None, historical_volatility: dict[str, Any] | None = None) -> dict[str, Any]:
+    history = _checked_history(historical_volatility, ticker, currency, stamp)
+    call_side, put_side = side_math.calculate_side(rows, spot, dte, history), side_math.calculate_side(puts or [], spot, dte, history, put=True)
+    suggestions, middle = covered_call_tiers(rows, spot, dte, prepared=call_side["computed"])
+    strategies = strategy_blocks(rows, puts, spot, dte, {"rights_status": rights, "provider_id": identity["provider_id"], "quote_basis": "delayed", "timestamp": stamp},
+                                 prepared_calls=call_side["computed"], prepared_puts=put_side["computed"], call_reason=call_side["reason"], put_reason=put_side["reason"]) if puts is not None and identity is not None else None
     cc_reason = ""
     if not suggestions:
-        if not any(_is_two_sided(row.get("bid"), row.get("ask")) for row in rows):
-            cc_reason = _diag(f"本次回應有 {expiry}（{dte}天）買權，但{carry_forward.NO_TWO_SIDED_REASON}（買賣價須為正且不倒掛）")
-        elif covered_call_suggestions(rows, spot, dte, cent_exact_only=False):  # the unchanged filters accept it; only the display precision cannot
-            cc_reason = _diag(f"本次回應有 {expiry}（{dte}天）有效雙邊報價，但符合條件之履約價含兩位以上小數，顯示無法如實呈現；不提供建議")
-        else:
-            cc_reason = f"{expiry} 到期的價外買權中，沒有 Delta 不超過 {MAX_HIGH_STRIKE_DELTA:.2f} 且有雙邊報價的履約價"
-        if strategies is None or all("unavailable" in block for block in strategies.values()):
-            return {"unavailable": cc_reason}
-    result = {"ticker": ticker, "strategy": "COVERED_CALL", "expiry": expiry, "dte": dte, "spot": spot, "currency": currency,
-              "multiplier": 100, "quote_basis": "delayed", "timestamp": stamp, "source": source, "provenance": provenance,
-              "rights_status": rights, "suggestions": suggestions}
-    if strategies is not None:  # additive and optional: an older reader ignores it; a cycle without a covered call keeps suggestions == []
-        result["strategies"] = {"cc": {"unavailable": cc_reason}, **strategies} if not suggestions else strategies
-    if identity is not None:  # the CLAIMED catalog join identity (additive; an older reader ignores it and its catalog does not admit it)
-        result.update(identity)
-    if middle is not None:  # additive and optional: older readers ignore it and still render the two original tiers
-        result["middle_suggestion"] = middle
-    if asof is not None:  # the exchange-local as-of date the expiry rule was applied on (YYYY-MM-DD)
-        result["asof_date"] = asof
-    if week is not None:  # weekly only: CURRENT (this calendar week) or NEXT (this week has no remaining weekly)
-        result["weekly_week"] = week
-    if monthly_rule is not None:  # monthly only: which branch of the standard-monthly rule chose the expiry (additive; old readers ignore it)
-        result["monthly_rule"] = monthly_rule
+        cc_reason = (f"{expiry} 到期的價外買權中，沒有 Delta 不超過 {MAX_HIGH_STRIKE_DELTA:.2f} 的履約價" if call_side["computed"]
+                     else _covered_call_unavailable(rows, spot, dte, expiry, model=None, model_reason=call_side["reason"] or "本側缺少可核驗的有效雙邊期權腿"))
+        if strategies is None: return {"unavailable": cc_reason}
+        if all("unavailable" in b for b in strategies.values()):
+            return {"unavailable": "本到期日三種期權策略均未符合條件；各策略拒絕原因分別列示", "strategy_reasons": {"cc": _diag(cc_reason), "csp": _diag(strategies["csp"]["unavailable"]), "collar": _diag(strategies["collar"]["unavailable"])}}
+    sc, sp = _collect_strategy_rows(strategies, call_side, put_side, [*suggestions, *([middle] if middle is not None else [])], strict=True)
+    result = {"ticker": ticker, "strategy": "COVERED_CALL", "expiry": expiry, "dte": dte, "spot": spot, "currency": currency, "multiplier": 100, "quote_basis": "delayed",
+              "timestamp": stamp, "source": source, "provenance": provenance, "rights_status": rights, "suggestions": suggestions, "delta_model": side_math.cycle_model_wire(call_side, put_side, sc, sp)}
+    if strategies is not None: result["strategies"] = {"cc": {"unavailable": cc_reason}, **strategies} if not suggestions else strategies
+    if identity is not None: result.update(identity)
+    for k, v in (("middle_suggestion", middle), ("asof_date", asof), ("weekly_week", week), ("monthly_rule", monthly_rule), ("historical_volatility", history)):
+        if v is not None: result[k] = v
     return result
 
-
 def _missing_text(template: str, cycle: str, low: int, high: int) -> str:
-    """A 'no listed expiry' reason: the weekly cycle is the calendar week (this one, else next) and the monthly cycle the standard
-    monthly (third Friday), not a DTE range."""
     text = template.format(low=low, high=high)
-    if cycle == "weekly":
-        return text.replace(f" {low}-{high} 天", "本週或下週")
-    return text.replace(f" {low}-{high} 天", "標準月選") if cycle == "monthly" else text
+    return text.replace(f" {low}-{high} 天", "本週或下週") if cycle == "weekly" else (text.replace(f" {low}-{high} 天", "標準月選") if cycle == "monthly" else text)
 
-
-def _weekly_choice(expiries: Iterable[str], today: date | None, stamp: str, venue: str) -> "rules.WeeklyChoice | None":
-    """The weekly rule on listed expiry dates: today is the exchange-local as-of date; the expiry day counts only before the
-    venue's session close at the stamp's instant."""
-    if today is None:
-        return None
+def _parse_expiries(expiries: Iterable[str]) -> set[date]:
     days: set[date] = set()
     for text in expiries:
-        try:
-            days.add(date.fromisoformat(str(text)))
-        except ValueError:
-            continue
-    return rules.select_weekly_expiry(days, today, expiry_day_open_now=rules.expiry_day_open(rules.parse_utc_instant(stamp), venue))
+        try: days.add(date.fromisoformat(str(text)))
+        except ValueError: continue
+    return days
 
+_weekly_choice = lambda expiries, today, stamp, venue: None if today is None else rules.select_weekly_expiry(_parse_expiries(expiries), today, expiry_day_open_now=rules.expiry_day_open(rules.parse_utc_instant(stamp), venue))
+_monthly_choice = lambda expiries, today, stamp, venue, verified_monthly_expiries=(): None if today is None else rules.select_monthly(_parse_expiries(expiries), today, expiry_day_open_now=rules.expiry_day_open(rules.parse_utc_instant(stamp), venue), verified_monthly_expiries=verified_monthly_expiries)
+_monthly_candidates = lambda expiries, today, stamp, venue, verified_monthly_expiries=(): [c] if (c := _monthly_choice(expiries, today, stamp, venue, verified_monthly_expiries)) else []
 
-def _monthly_choice(expiries: Iterable[str], today: date | None, stamp: str, venue: str) -> "rules.MonthlyChoice | None":
-    """The monthly rule on listed expiry dates: today is the exchange-local as-of date; the expiry day counts only before the venue's
-    session close at the stamp's instant (same cut-off as the weekly)."""
-    if today is None:
-        return None
-    days: set[date] = set()
-    for text in expiries:
-        try:
-            days.add(date.fromisoformat(str(text)))
-        except ValueError:
-            continue
-    return rules.select_monthly(days, today, expiry_day_open_now=rules.expiry_day_open(rules.parse_utc_instant(stamp), venue))
+def _calendar_standard_monthlies(today: date, stamp: str, venue: str) -> list[tuple[str, int]]:
+    for offset in range(4):
+        year, month_zero = divmod(today.year * 12 + today.month - 1 + offset, 12)
+        third = rules.third_friday(year, month_zero + 1); dte = (third - today).days
+        if dte > 0 or (dte == 0 and rules.expiry_day_open(rules.parse_utc_instant(stamp), venue)): return [(third.isoformat(), dte)] if dte <= rules.MONTHLY_DTE_BUCKET[1] else []
+    return []
 
+def _missing_monthly_date(today: date | None, stamp: str, venue: str) -> str:
+    t = _calendar_standard_monthlies(today, stamp, venue) if today is not None else []
+    return f"最近標準月選 {t[0][0]} 未取得可核驗合約資料" if t else "最近標準月選未取得可核驗合約資料"
 
-def _any_put_two_sided(puts: list[dict[str, Any]] | None) -> bool:
-    return bool(puts) and any(_is_two_sided(row.get("bid"), row.get("ask")) for row in puts)
+def _monthly_quote_observation(ticker: str, spot: float, choices: list["rules.MonthlyChoice"], calls: list[dict[str, Any]], stamp: str, today: date, *,
+                               currency: str, source: str, provenance: str, rights: str, identity: dict[str, str] | None, cc_reason: str,
+                               puts: list[dict[str, Any]] | None = None, historical_volatility: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    if not _is_finite_positive(spot) or not choices: return None
+    by_expiry = {c.expiry.isoformat(): c for c in choices}
+    if not (available := [r for r in calls if r.get("expiry") in by_expiry and r.get("size") == 100 and _cent_exact(r.get("strike")) and r["strike"] > spot and isinstance(r.get("dte"), int) and 0 <= r["dte"] <= 60]): return None
+    both = [r for r in available if _is_two_sided(r.get("bid"), r.get("ask"))]
+    best = (max(both, key=lambda r: r["bid"] / spot * 365 / rules.effective_days(r["dte"])) if both
+            else (max(wl, key=lambda r: r["last"] / spot * 365 / rules.effective_days(r["dte"])) if (wl := [r for r in available if _is_finite_positive(r.get("last"))]) else min(available, key=lambda r: (r["dte"], r["strike"]))))
+    dte, is_both, last = best["dte"], best in both, (best.get("last") if _is_finite_positive(best.get("last")) else None); annual = best["bid"] if is_both else last
+    obs = {"kind": "TWO_SIDED" if is_both else "NO_TWO_SIDED", "strike": best["strike"], "bid": best["bid"] if is_both else None, "ask": best["ask"] if is_both else None,
+           "last": last if not is_both else None, "annualized_yield": round(annual / spot * 365 / rules.effective_days(dte), 6) if annual is not None else None,
+           "oi": best.get("oi") if isinstance(best.get("oi"), int) and best["oi"] >= 0 else None, "volume": best.get("volume") if isinstance(best.get("volume"), int) and best["volume"] >= 0 else None}
+    result = {"ticker": ticker, "strategy": "COVERED_CALL", "expiry": best["expiry"], "dte": dte, "spot": spot, "currency": currency, "multiplier": 100, "quote_basis": "delayed",
+              "timestamp": stamp, "source": source, "provenance": provenance, "rights_status": rights, "suggestions": [], "quote_observation": obs, "asof_date": today.isoformat(), "monthly_rule": by_expiry[best["expiry"]].rule}
+    if identity is not None: result.update(identity)
+    same_calls, same_puts = [r for r in calls if r.get("expiry") == best["expiry"] and r.get("size") == 100], [r for r in (puts or []) if r.get("expiry") == best["expiry"] and r.get("size") == 100]
+    if identity is not None and puts is not None:
+        label, history = {"rights_status": rights, "provider_id": identity["provider_id"], "quote_basis": "delayed", "timestamp": stamp}, _checked_history(historical_volatility, ticker, currency, stamp)
+        cs, ps = side_math.calculate_side(same_calls, spot, dte, history), side_math.calculate_side(same_puts, spot, dte, history, put=True)
+        blocks = strategy_blocks(same_calls, same_puts, spot, dte, label, prepared_calls=cs["computed"], prepared_puts=ps["computed"], call_reason=cs["reason"], put_reason=ps["reason"])
+        sc, sp = _collect_strategy_rows(blocks, cs, ps, strict=False)
+        if sc or sp: result["delta_model"] = side_math.cycle_model_wire(cs, ps, sc, sp)
+        if history is not None: result["historical_volatility"] = history
+    else: blocks = {name: {"unavailable": "本輪來源未提供可核驗的賣權資料，無法判定賣權鏈是否缺漏" if puts is None else "本輪來源缺少策略報價身分標記，無法核驗賣權策略"} for name in ("csp", "collar")}
+    result["strategies"] = {"cc": {"unavailable": cc_reason}, **blocks}; return result
 
-
-def _cycles_from_calls(calls: list[dict[str, Any]], ticker: str, spot: float, stamp: str, *, currency: str, source: str,
-                       provenance: str, rights: str, missing: str, venue: str = "US",
-                       underlying: str | None = None,
-                       no_window: Callable[[str, int, int], tuple[str, str]] | None = None,
-                       today: date | None = None, week_expiries: Iterable[str] | None = None,
-                       identity: dict[str, str] | None = None, puts: list[dict[str, Any]] | None = None) -> CyclesResult:
-    """Weekly: the current calendar week's earliest listed expiry (the next week's only when this week has none left; see
-    option_recommendation_rules); monthly: the nearest standard monthly (shared rule). Standard 100-share contracts only.
-    today is the exchange-local as-of date (derived from the rows' expiry and dte when absent); week_expiries lets the caller
-    decide the week from every listed expiry, so a contract with refused terms is never silently skipped for the next week. A
-    cycle without a qualifying expiry takes its reason and health status from no_window(cycle, low, high) when the caller
-    proved more about its source than 'nothing listed'."""
-    out: dict[str, Any] = {}
-    health_records: list[dict[str, Any]] = []
-    und = underlying or ticker
-    if today is None and calls:
-        today = date.fromisoformat(calls[0]["expiry"]) - timedelta(days=int(calls[0]["dte"]))
+def _cycles_from_calls(calls: list[dict[str, Any]], ticker: str, spot: float, stamp: str, *, currency: str, source: str, provenance: str,
+                       rights: str, missing: str, venue: str = "US", underlying: str | None = None, no_window: Callable[[str, int, int], tuple[str, str]] | None = None,
+                       today: date | None = None, week_expiries: Iterable[str] | None = None, identity: dict[str, str] | None = None,
+                       puts: list[dict[str, Any]] | None = None, verified_monthly_expiries: Iterable[date] = (), historical_volatility: dict[str, Any] | None = None) -> CyclesResult:
+    out: dict[str, Any] = {}; health_records: list[dict[str, Any]] = []; und = underlying or ticker; history = _checked_history(historical_volatility, ticker, currency, stamp)
+    if today is None and calls: today = date.fromisoformat(calls[0]["expiry"]) - timedelta(days=int(calls[0]["dte"]))
     for cycle, (low, high) in CYCLES.items():
-        week: str | None = None
-        monthly_rule: str | None = None
+        week = monthly_rule = monthly = None
         if cycle == "weekly":
-            choice = _weekly_choice(week_expiries if week_expiries is not None
-                                    else [row["expiry"] for row in calls if row["strike"] and row["size"] == 100], today, stamp, venue)
-            week = choice.week if choice else None
-            window = [row for row in calls if choice and row["expiry"] == choice.expiry.isoformat() and row["strike"] and row["size"] == 100]
+            choice = _weekly_choice(week_expiries if week_expiries is not None else [r["expiry"] for r in calls if r["strike"] and r["size"] == 100], today, stamp, venue)
+            exp_iso, week = (choice.expiry.isoformat() if choice else None), (choice.week if choice else None)
         else:
-            monthly = _monthly_choice(week_expiries if week_expiries is not None else [row["expiry"] for row in calls], today, stamp, venue)
-            monthly_rule = monthly.rule if monthly else None
-            window = [row for row in calls if monthly and row["expiry"] == monthly.expiry.isoformat() and row["strike"] and row["size"] == 100]
+            mc = _monthly_candidates(week_expiries if week_expiries is not None else [r["expiry"] for r in calls + (puts or [])], today, stamp, venue, verified_monthly_expiries)
+            monthly = mc[0] if mc else None; exp_iso, monthly_rule = (monthly.expiry.isoformat() if monthly else None), (monthly.rule if monthly else None)
+        window = [r for r in calls if exp_iso and r["expiry"] == exp_iso and r["strike"] and r["size"] == 100]
+        if not window and cycle == "monthly" and monthly is not None and puts is not None:
+            if put_rows := [r for r in puts if r.get("expiry") == exp_iso and r.get("size") == 100]:
+                out[cycle] = cycle_result(ticker, exp_iso, (monthly.expiry - today).days, spot, [], currency=currency, source=source, provenance=provenance, rights=rights, stamp=stamp, asof=today.isoformat(), identity=identity, puts=put_rows, monthly_rule=monthly_rule, historical_volatility=history)
+                health_records.append(core.health_entry(venue, und, cycle, "READ", expiry=exp_iso, read=True, two_sided=any(_is_two_sided(r.get("bid"), r.get("ask")) for r in put_rows))); continue
         if not window:
             message, status = no_window(cycle, low, high) if no_window else (_missing_text(missing, cycle, low, high), "NO_EXPIRY")
-            health_records.append({"venue": venue, "underlying": und, "expiry": None, "cycle": cycle,
-                                   "status": status, "read": False, "two_sided": False})
-            out[cycle] = {"unavailable": _diag(message)}
-            continue
-        target = window[0]["dte"]
-        chosen = [row for row in window if row["dte"] == target]
-        chosen_expiry = chosen[0]["expiry"]
-        eligible = [r for r in chosen if _is_finite_positive(r.get("strike")) and r.get("size") == 100]
-        if not eligible:
-            health_records.append({"venue": venue, "underlying": und, "expiry": chosen_expiry, "cycle": cycle,
-                                   "status": "EMPTY", "read": False, "two_sided": False})
-            out[cycle] = {"unavailable": _diag(f"{chosen_expiry} 到期之上市買權無有效履約價")}
-            continue
-        two_sided = any(_is_two_sided(r.get("bid"), r.get("ask")) for r in eligible)
-        health_records.append({"venue": venue, "underlying": und, "expiry": chosen_expiry, "cycle": cycle,
-                               "status": "READ", "read": True, "two_sided": two_sided, "eligible_rows": len(eligible)})
-        chosen_puts = None if puts is None else [r for r in puts if r.get("expiry") == chosen_expiry and r.get("size") == 100]
-        if not two_sided and not _any_put_two_sided(chosen_puts):
-            out[cycle] = {"unavailable": _diag(f"本次回應有 {chosen_expiry}（{target}天）標準買權上市，但所選到期無有效雙邊報價（買賣價須為正且不倒掛）")}
-        else:
-            out[cycle] = cycle_result(ticker, chosen_expiry, target, spot, chosen, currency=currency, source=source,
-                                      provenance=provenance, rights=rights, stamp=stamp,
-                                      asof=today.isoformat() if today else None, week=week, identity=identity, puts=chosen_puts,
-                                      monthly_rule=monthly_rule)
+            if cycle == "monthly": message = f"{(f'最近標準月選 {exp_iso} 未取得可核驗合約資料' if monthly else _missing_monthly_date(today, stamp, venue))}；{message}"
+            health_records.append(core.health_entry(venue, und, cycle, status)); out[cycle] = {"unavailable": _diag(message)}; continue
+        target, chosen_expiry = window[0]["dte"], window[0]["expiry"]; chosen = [r for r in window if r["dte"] == target]
+        if not (eligible := [r for r in chosen if _is_finite_positive(r.get("strike")) and r.get("size") == 100]):
+            health_records.append(core.health_entry(venue, und, cycle, "EMPTY", expiry=chosen_expiry)); out[cycle] = {"unavailable": _diag(f"{chosen_expiry} 到期之上市買權無有效履約價")}; continue
+        health_records.append(core.health_entry(venue, und, cycle, "READ", expiry=chosen_expiry, read=True, two_sided=any(_is_two_sided(r.get("bid"), r.get("ask")) for r in eligible), eligible_rows=len(eligible)))
+        out[cycle] = cycle_result(ticker, chosen_expiry, target, spot, chosen, currency=currency, source=source, provenance=provenance, rights=rights, stamp=stamp, asof=today.isoformat() if today else None,
+                                  week=week, identity=identity, puts=None if puts is None else [r for r in puts if r.get("expiry") == chosen_expiry and r.get("size") == 100], monthly_rule=monthly_rule, historical_volatility=history)
+        if cycle == "monthly" and monthly is not None and not out[cycle].get("suggestions"):
+            cc_b = out[cycle].get("strategies", {}).get("cc") if isinstance(out[cycle].get("strategies"), dict) else None
+            cc_r = (cc_b.get("unavailable") if isinstance(cc_b, dict) else None) or out[cycle].get("strategy_reasons", {}).get("cc") or out[cycle].get("unavailable")
+            if (obs := _monthly_quote_observation(ticker, spot, [monthly], calls, stamp, today, currency=currency, source=source, provenance=provenance, rights=rights, identity=identity, cc_reason=cc_r, puts=puts, historical_volatility=history)) is not None:
+                out[cycle] = obs; health_records[-1]["two_sided"] = obs["quote_observation"]["kind"] == "TWO_SIDED"
     return CyclesResult(out, health=health_records)
-
 
 def _nasdaq_us_asof(payload: Any) -> date | None:
-    """The 'AS OF <MON DD, YYYY>' date of data.lastTrade, or None when absent or unparsable."""
     try:
-        text = payload["data"]["lastTrade"]
-        match = _ASOF_RE.search(text) if isinstance(text, str) else None
-        month = _ASOF_MONTHS.get(match.group(1).upper()) if match else None
-        if month is None:
-            return None
-        return date(int(match.group(3)), month, int(match.group(2)))
-    except Exception:
-        return None
+        data, days = payload["data"], set()
+        for idx, text in enumerate((data.get("lastTrade"), (data.get("table") or {}).get("asOf"))):
+            if text in (None, ""): continue
+            if not isinstance(text, str) or len(text) > 180: return None
+            markers = re.findall(r"\bAS OF\b", text, re.I)
+            if idx == 0 and not markers and not re.match(r"^\d{4}-", text): continue
+            if len(ms := list(_ASOF_RE.finditer(text))) == 1 and len(markers) == 1:
+                if (m := _ASOF_MONTHS.get(ms[0].group(1).upper())) is None: return None
+                days.add(date(int(ms[0].group(3)), m, int(ms[0].group(2))))
+            elif _is_actual_date(text): days.add(date.fromisoformat(text))
+            else: return None
+        return next(iter(days)) if len(days) == 1 else None
+    except (KeyError, TypeError, ValueError, AttributeError): return None
 
+def _nasdaq_us_group_date(value: Any) -> date | None:
+    if not isinstance(value, str) or not 8 <= len(text := value.strip()) <= 40: return None
+    for fmt in ("%B %d, %Y", "%b %d, %Y", "%Y-%m-%d"):
+        try: return datetime.strptime(text, fmt).date()
+        except ValueError: continue
+    return None
 
-def nasdaq_us_options(symbol: str, spot: float, today: date, stamp: str) -> CyclesResult:
-    """Fallback US chain from Nasdaq's public quote-page API: two-sided call quotes without implied volatility, so no
-    delta (as for Nasdaq Stockholm). Class shares use a dot there (BRK-B -> brk.b)."""
-    low, high = min(window[0] for window in CYCLES.values()), max(window[1] for window in CYCLES.values())
-    url = NASDAQ_US_CHAIN.format(symbol=urllib.parse.quote(symbol.replace("-", ".").lower()),
-                                 start=(today + timedelta(days=low)).isoformat(), end=(today + timedelta(days=high)).isoformat())
-    try:
-        payload = http_json(url)
-        rows = payload["data"]["table"]["rows"]
-        if rows is None:
-            rows = []
-    except Exception:
-        err_health = [{"venue": "US", "underlying": symbol, "expiry": None, "cycle": c,
-                       "status": "READ_ERROR", "read": False, "two_sided": False} for c in CYCLES]
-        return CyclesResult({cycle: {"unavailable": "Nasdaq 期權鏈讀取失敗"} for cycle in CYCLES}, health=err_health)
-    if not rows:
-        empty_health = [{"venue": "US", "underlying": symbol, "expiry": None, "cycle": c,
-                         "status": "EMPTY_RESPONSE", "read": False, "two_sided": False} for c in CYCLES]
-        return CyclesResult({c: {"unavailable": _missing_text("Nasdaq 無 {low}-{high} 天到期的上市期權", c, *CYCLES[c])} for c in CYCLES},
-                            health=empty_health)
-    asof = _nasdaq_us_asof(payload)
-    if asof is None or not 0 <= (today - asof).days <= NASDAQ_US_MAX_ASOF_AGE_DAYS:
-        stale_health = [{"venue": "US", "underlying": symbol, "expiry": None, "cycle": c,
-                         "status": "STALE_ASOF", "read": False, "two_sided": False} for c in CYCLES]
-        return CyclesResult({c: {"unavailable": NASDAQ_US_STALE_TEXT} for c in CYCLES}, health=stale_health)
-    calls: list[dict[str, Any]] = []
-    puts: list[dict[str, Any]] = []
-    saw_put_side = False
-    expiry: date | None = None
-    for row in rows:
-        if row.get("expirygroup"):  # a header row ("October 2, 2026") precedes the strikes of each expiry
+def _nasdaq_us_quote(value: Any) -> float | None:
+    if isinstance(value, str):
+        if len(t := value.strip()) > 32 or not re.fullmatch(r"\$?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,4})?", t): return None
+        value = t.lstrip("$").replace(",", "")
+    return _float(value)
+
+def _monthly_refetch_failure(result: CyclesResult, today: date, stamp: str, venue: str) -> CyclesResult:
+    if "unavailable" in result.get("monthly", {}):
+        result["monthly"] = {"unavailable": _diag(f"{_missing_monthly_date(today, stamp, venue)}；補查讀取失敗；是否上市未確認")}
+        for h in result.health:
+            if h["cycle"] == "monthly": h.update(status="READ_ERROR", read=False, two_sided=False)
+    return result
+
+def _nasdaq_us_fetch(url: str) -> tuple[list, date | None]:
+    payload = http_json(url); rows = [] if payload["data"]["table"]["rows"] is None else payload["data"]["table"]["rows"]
+    core.req(isinstance(rows, list), "UNREADABLE_OPTION_ROWS"); return rows, _nasdaq_us_asof(payload)
+
+def nasdaq_us_options(symbol: str, spot: float, today: date, stamp: str, *, historical_volatility: dict[str, Any] | None = None) -> CyclesResult:
+    low, high = min(w[0] for w in CYCLES.values()), max(w[1] for w in CYCLES.values()); qsym = urllib.parse.quote(symbol.replace("-", ".").lower())
+    try: rows, asof = _nasdaq_us_fetch(NASDAQ_US_CHAIN.format(symbol=qsym, start=(today + timedelta(days=low)).isoformat(), end=(today + timedelta(days=high)).isoformat()))
+    except Exception: return CyclesResult({c: {"unavailable": "Nasdaq 期權鏈讀取失敗"} for c in CYCLES}, health=[core.health_entry("US", symbol, c, "READ_ERROR") for c in CYCLES])
+    capture_day = rules.exchange_date(rules.parse_utc_instant(stamp), "US"); valid_asof = lambda d: d is not None and d <= capture_day and 0 <= (today - d).days <= NASDAQ_US_MAX_ASOF_AGE_DAYS
+    if rows and not valid_asof(asof): return CyclesResult({c: {"unavailable": NASDAQ_US_STALE_TEXT} for c in CYCLES}, health=[core.health_entry("US", symbol, c, "STALE_ASOF") for c in CYCLES])
+    calls: list[dict[str, Any]] = []; puts: list[dict[str, Any]] = []; saw_put_side, saw_source_rows, source_dates, refetch_failed = False, bool(rows), {}, False
+
+    def decode_rows(src_rows: list, src_day: date | None, expected_expiry: str | None = None) -> None:
+        nonlocal saw_put_side; active: date | None = None
+        for row in src_rows:
+            if not isinstance(row, dict): continue
+            if row.get("expirygroup"): active = _nasdaq_us_group_date(row["expirygroup"]); continue
+            resolved = _nasdaq_us_group_date(row.get("expirationDate")) or active
+            if resolved is None or (expected_expiry is not None and resolved.isoformat() != expected_expiry) or not _is_finite_positive(strike := _nasdaq_us_quote(row.get("strike"))): continue
+            exp_s, dte = resolved.isoformat(), (resolved - today).days
+            if src_day is not None: source_dates[exp_s] = src_day.isoformat()
+            base_leg = lambda s: {"expiry": exp_s, "dte": dte, "strike": strike, "bid": _quote_value(row.get(f"{s}_Bid"), _nasdaq_us_quote), "ask": _quote_value(row.get(f"{s}_Ask"), _nasdaq_us_quote), "iv": None, "oi": _int(row.get(f"{s}_Openinterest")), "volume": _int(row.get(f"{s}_Volume")), "size": 100}
+            calls.append({**base_leg("c"), "last": _nasdaq_us_quote(row.get("c_Last")), "delta": None})
+            if "p_Bid" in row or "p_Ask" in row: saw_put_side = True; puts.append(base_leg("p"))
+
+    decode_rows(rows, asof)
+    if not _monthly_candidates([r["expiry"] for r in calls + puts], today, stamp, "US"):
+        for std_day, _ in _calendar_standard_monthlies(today, stamp, "US"):
+            if any(r["expiry"] == std_day for r in calls + puts): break
             try:
-                expiry = datetime.strptime(str(row["expirygroup"]), "%B %d, %Y").date()
-            except ValueError:
-                expiry = None
-            continue
-        if expiry is None:
-            continue
-        calls.append({"expiry": expiry.isoformat(), "dte": (expiry - today).days, "strike": _float(row.get("strike")),
-                      "bid": _float(row.get("c_Bid")), "ask": _float(row.get("c_Ask")), "iv": None, "delta": None,
-                      "oi": _int(row.get("c_Openinterest")), "volume": _int(row.get("c_Volume")), "size": 100})
-        if any(key in row for key in ("p_Bid", "p_Ask")):  # V21: the same row's put side (p_* fields); absent fields mean no put side was answered
-            saw_put_side = True
-            puts.append({"expiry": expiry.isoformat(), "dte": (expiry - today).days, "strike": _float(row.get("strike")),
-                         "bid": _float(row.get("p_Bid")), "ask": _float(row.get("p_Ask")), "iv": None,
-                         "oi": _int(row.get("p_Openinterest")), "volume": _int(row.get("p_Volume")), "size": 100})
-    return _cycles_from_calls(calls, symbol, spot, stamp, currency="USD",
-                              source="Nasdaq US option chain (public quote page API, delayed; Yahoo fallback)",
-                              provenance=f"https://www.nasdaq.com/market-activity/stocks/{symbol.replace('-', '.').lower()}/option-chain",
-                              rights=NASDAQ_US_RIGHTS_LABEL, missing="Nasdaq 無 {low}-{high} 天到期的上市期權",
-                              venue="US", underlying=symbol, today=today, identity=NASDAQ_US_OPTION_IDENTITY,
-                              puts=puts if saw_put_side else None)
+                src_rows, src_asof = _nasdaq_us_fetch(NASDAQ_US_CHAIN.format(symbol=qsym, start=std_day, end=std_day)); saw_source_rows = saw_source_rows or bool(src_rows)
+                if valid_asof(src_asof): decode_rows(src_rows, src_asof, expected_expiry=std_day)
+            except (ValueError, TypeError, KeyError, AttributeError, OSError): refetch_failed = True; continue
+            if any(r["expiry"] == std_day for r in calls + puts): break
+    if not calls and not puts:
+        msg = "Nasdaq US 已回應鏈資料，但到期日／履約價／買賣欄位無法解析為經核驗標準契約（非證明未上市）" if saw_source_rows else "Nasdaq US 本次回應無期權鏈資料；是否上市未確認"
+        res = CyclesResult({c: {"unavailable": _diag(f"{_missing_monthly_date(today, stamp, 'US')}；{msg}") if c == "monthly" else msg} for c in CYCLES}, health=[core.health_entry("US", symbol, c, "SOURCE_ROWS_NOT_TYPED" if saw_source_rows else "EMPTY_RESPONSE") for c in CYCLES])
+        return _monthly_refetch_failure(res, today, stamp, "US") if refetch_failed else res
+    res = _cycles_from_calls(calls, symbol, spot, stamp, currency="USD", source="Nasdaq US option chain (public quote page API, delayed; Yahoo fallback)",
+                             provenance=f"https://www.nasdaq.com/market-activity/stocks/{symbol.replace('-', '.').lower()}/option-chain", rights=NASDAQ_US_RIGHTS_LABEL, missing="Nasdaq 無 {low}-{high} 天到期的上市期權",
+                             venue="US", underlying=symbol, today=today, identity=NASDAQ_US_OPTION_IDENTITY, puts=puts if saw_put_side else None, historical_volatility=historical_volatility)
+    for c in res.values():
+        if "unavailable" not in c and c.get("expiry") in source_dates: c["source_quote_date"] = source_dates[c["expiry"]]
+    return _monthly_refetch_failure(res, today, stamp, "US") if refetch_failed else res
 
+_yahoo_unread = lambda value: any(tok in str((value or {"unavailable": "讀取失敗"}).get("unavailable", "")) for tok in ("讀取失敗", "Yahoo Finance 期權到期日清單", "標準月選鏈無可驗證合約資料"))
 
-def _yahoo_unread(value: dict[str, Any] | None) -> bool:
-    reason = str((value or {"unavailable": "讀取失敗"}).get("unavailable", ""))
-    return "讀取失敗" in reason or "Yahoo Finance 期權到期日清單" in reason
-
-
-def us_cycles(symbol: str, spot: float, today: date, stamp: str) -> CyclesResult:
-    """Yahoo first; only the cycles Yahoo could not read (no expiry list, a failed chain) try the Nasdaq chain once.
-    A cycle Yahoo read without a qualifying strike keeps that reason."""
-    try:
-        out = us_options(symbol, spot, today, stamp)
-    except Exception:
-        out = CyclesResult({cycle: {"unavailable": "期權鏈讀取失敗"} for cycle in CYCLES},
-                           health=[{"venue": "US", "underlying": symbol, "expiry": None, "cycle": c,
-                                    "status": "READ_ERROR", "read": False, "two_sided": False} for c in CYCLES])
-    yahoo_health = list(getattr(out, "health", []) or [])
-    retry = [cycle for cycle in CYCLES if _yahoo_unread(out.get(cycle))]
-    if not retry:
-        return out if isinstance(out, CyclesResult) else CyclesResult(out, health=yahoo_health)
-    fallback = nasdaq_us_options(symbol, spot, today, stamp)
-    fallback_health = list(getattr(fallback, "health", []) or [])
-    combined_health = [h for h in yahoo_health if h.get("cycle") not in retry]
-    combined_health += [h for h in fallback_health if h.get("cycle") in retry]
-    for cycle in retry:
-        value = fallback.get(cycle) or {"unavailable": ""}
-        if "unavailable" not in value:
-            out[cycle] = value
-        elif "讀取失敗" in str((out.get(cycle) or {}).get("unavailable", "讀取失敗")):
-            out[cycle] = {"unavailable": "期權鏈讀取失敗（Yahoo 與 Nasdaq 備援）"}
-        else:
-            out[cycle] = {"unavailable": str(value["unavailable"])}
-    return CyclesResult(out, health=combined_health)
-
+def us_cycles(symbol: str, spot: float, today: date, stamp: str, *, historical_volatility: dict[str, Any] | None = None) -> CyclesResult:
+    try: out = us_options(symbol, spot, today, stamp, historical_volatility=historical_volatility)
+    except Exception: out = CyclesResult({c: {"unavailable": "期權鏈讀取失敗"} for c in CYCLES}, health=[core.health_entry("US", symbol, c, "READ_ERROR") for c in CYCLES])
+    yh = list(getattr(out, "health", []) or [])
+    if not (retry := [c for c in CYCLES if _yahoo_unread(out.get(c))]): return out if isinstance(out, CyclesResult) else CyclesResult(out, health=yh)
+    fb = nasdaq_us_options(symbol, spot, today, stamp, historical_volatility=historical_volatility); fh = list(getattr(fb, "health", []) or [])
+    combined = [h for h in yh if h.get("cycle") not in retry] + [h for h in fh if h.get("cycle") in retry]
+    for c in retry:
+        val = fb.get(c) or {"unavailable": ""}
+        if "unavailable" not in val: out[c] = val
+        elif any(h.get("cycle") == c and h.get("status") in ("READ_ERROR", "EXPIRY_LIST_ERROR") for h in yh) and any(h.get("cycle") == c and h.get("status") == "READ_ERROR" for h in fh): out[c] = {"unavailable": "期權鏈讀取失敗（Yahoo 與 Nasdaq 備援）"}
+        else: out[c] = {"unavailable": str(val["unavailable"])}
+    return CyclesResult(out, health=combined)
 
 def _dpapi_unprotect(blob: bytes) -> str:
-    import ctypes
-    from ctypes import wintypes
-
-    class Blob(ctypes.Structure):
-        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
-    buffer = ctypes.create_string_buffer(blob, len(blob))  # kept referenced until the call returns
-    source = Blob(len(blob), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)))
-    target = Blob()
-    if not ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(source), None, None, None, None, 0, ctypes.byref(target)):
-        raise OSError("DPAPI_UNPROTECT_FAILED")
-    try:
-        return ctypes.string_at(target.pbData, target.cbData).decode("utf-16-le")
-    finally:
-        ctypes.windll.kernel32.LocalFree(target.pbData)
-
+    import ctypes; from ctypes import wintypes
+    class Blob(ctypes.Structure): _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+    buf = ctypes.create_string_buffer(blob, len(blob)); src, tgt = Blob(len(blob), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), Blob()
+    core.req(ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(src), None, None, None, None, 0, ctypes.byref(tgt)), "DPAPI_UNPROTECT_FAILED", OSError)
+    try: return ctypes.string_at(tgt.pbData, tgt.cbData).decode("utf-16-le")
+    finally: ctypes.windll.kernel32.LocalFree(tgt.pbData)
 
 def alpha_vantage_key() -> str | None:
-    """ALPHAVANTAGE_API_KEY, else the user's DPAPI file named by install-state.json; decrypted into this process only
-    (never printed, logged or written). None when neither exists."""
-    explicit = os.getenv("ALPHAVANTAGE_API_KEY", "").strip()
-    if explicit:
-        return explicit
-    try:
-        state = json.loads(Path(os.environ["LOCALAPPDATA"], "InvestorIntelligence", "install-state.json").read_text(encoding="utf-8-sig"))
-        text = (Path(state["user_config_root"]) / ALPHA_VANTAGE_KEY_FILE).read_text(encoding="utf-8-sig").strip()
-        return _dpapi_unprotect(bytes.fromhex(text)).strip() or None
-    except Exception:
-        return None
-
-
-_BUDGET_LOCK = threading.Lock()
-
+    if explicit := os.getenv("ALPHAVANTAGE_API_KEY", "").strip(): return explicit
+    try: return _dpapi_unprotect(bytes.fromhex((Path(json.loads(Path(os.environ["LOCALAPPDATA"], "InvestorIntelligence", "install-state.json").read_text("utf-8-sig"))["user_config_root"]) / ALPHA_VANTAGE_KEY_FILE).read_text("utf-8-sig").strip())).strip() or None
+    except Exception: return None
 
 def _alpha_vantage_budget(day: str, exhaust: bool = False) -> bool:
-    """Takes one call from today's budget (UTC day); exhaust=True marks the day spent after a rate-limit reply."""
     with _BUDGET_LOCK:
-        try:
-            state = json.loads(ALPHA_VANTAGE_BUDGET.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            state = {}
+        try: state = json.loads(ALPHA_VANTAGE_BUDGET.read_text("utf-8"))
+        except (OSError, ValueError): state = {}
         used = int(state.get("calls", 0)) if isinstance(state, dict) and state.get("date") == day else 0
-        if not exhaust and used >= ALPHA_VANTAGE_DAILY_BUDGET:
-            return False
-        ALPHA_VANTAGE_BUDGET.parent.mkdir(parents=True, exist_ok=True)
-        calls = ALPHA_VANTAGE_DAILY_BUDGET if exhaust else used + 1
-        ALPHA_VANTAGE_BUDGET.write_text(json.dumps({"date": day, "calls": calls}), encoding="utf-8")
-        return True
-
+        if not exhaust and used >= ALPHA_VANTAGE_DAILY_BUDGET: return False
+        ALPHA_VANTAGE_BUDGET.parent.mkdir(parents=True, exist_ok=True); ALPHA_VANTAGE_BUDGET.write_text(json.dumps({"date": day, "calls": ALPHA_VANTAGE_DAILY_BUDGET if exhaust else used + 1}), "utf-8"); return True
 
 def alpha_vantage_quote(symbol: str, stamp: str) -> dict[str, Any] | None:
-    """Fallback US quote (latest trading day's price and previous close). None without a key, beyond the day's budget,
-    on a rate-limit or error reply; the key never appears in the output or in an error."""
-    key = alpha_vantage_key()
-    if not key or not _alpha_vantage_budget(stamp[:10]):
-        return None
+    if not (key := alpha_vantage_key()) or not _alpha_vantage_budget(stamp[:10]): return None
     public_url = ALPHA_VANTAGE_QUOTE.format(symbol=urllib.parse.quote(symbol))
-    try:
-        document = http_json(public_url + "&" + urllib.parse.urlencode({"apikey": key}))
-    except Exception:
-        return None
-    if not isinstance(document, dict):
-        return None
-    if "Information" in document or "Note" in document:  # the free key's daily or per-minute limit
-        _alpha_vantage_budget(stamp[:10], exhaust=True)
-        return None
-    row = document.get("Global Quote") or {}
-    price, previous = _float(row.get("05. price")), _float(row.get("08. previous close"))
-    day = str(row.get("07. latest trading day") or "")
-    if not price or price <= 0 or len(day) != 10:
-        return None
-    return {"symbol": symbol, "display": symbol, "price": price, "previous_close": previous,
-            "change_pct": (price / previous - 1) if previous else None, "currency": "USD", "asof": day,
-            "source": "Alpha Vantage GLOBAL_QUOTE（免費金鑰，最近交易日；Yahoo 備援）", "source_url": public_url}
+    try: doc = http_json(public_url + "&" + urllib.parse.urlencode({"apikey": key}))
+    except Exception: return None
+    if not isinstance(doc, dict): return None
+    if "Information" in doc or "Note" in doc: _alpha_vantage_budget(stamp[:10], exhaust=True); return None
+    row = doc.get("Global Quote") or {}; price, previous, day = _float(row.get("05. price")), _float(row.get("08. previous close")), row.get("07. latest trading day")
+    if core.iso_date(day) is None or not price or price <= 0: return None
+    return {"symbol": symbol, "display": symbol, "price": price, "previous_close": previous, "change_pct": (price / previous - 1) if previous else None,
+            "currency": "USD", "asof": day, "fetched_at": iso(utc_now()), "source": "Alpha Vantage GLOBAL_QUOTE（免費金鑰，最近交易日；Yahoo 備援）", "source_url": public_url}
 
-
-def _standard_yahoo_us_contract(row: Any) -> bool:
-    """Yahoo REGULAR explicitly denotes the standard US contract; unknown terms never imply 100 USD shares."""
-    size, currency = getattr(row, "contractSize", None), getattr(row, "currency", None)
-    return isinstance(size, str) and isinstance(currency, str) and size == "REGULAR" and currency == "USD"
-
+def _yahoo_rows(table: Any, *, expiry: str | None = None, dte: int | None = None, include_last: bool = False) -> list[dict[str, Any]]:
+    out = []
+    for row in table.itertuples():
+        if not _standard_yahoo_us_contract(row) or (strike := _float(getattr(row, "strike", None))) is None or not _is_finite_positive(strike): continue
+        item: dict[str, Any] = {"strike": float(strike), "bid": _quote_value(getattr(row, "bid", None)), "ask": _quote_value(getattr(row, "ask", None)), "iv": _float(getattr(row, "impliedVolatility", None)), "oi": _int(getattr(row, "openInterest", None)), "volume": _int(getattr(row, "volume", None))}
+        if include_last: item["last"] = _float(getattr(row, "lastPrice", None))
+        if expiry is not None: item.update(expiry=expiry, dte=dte, size=100)
+        out.append(item)
+    return out
 
 def _yahoo_put_rows(option_chain: Any) -> list[dict[str, Any]] | None:
-    """The put rows of a Yahoo chain (strike, bid, ask, quoted IV, open interest, volume); None when the chain object has no put table."""
-    try:
-        table = getattr(option_chain, "puts", None)
-        if table is None:
-            return None
-        out = []
-        for row in table.itertuples():
-            if not _standard_yahoo_us_contract(row):
-                continue
-            strike = _float(getattr(row, "strike", None))
-            if strike is not None and _is_finite_positive(strike):
-                out.append({"strike": float(strike), "bid": _float(getattr(row, "bid", None)), "ask": _float(getattr(row, "ask", None)),
-                            "iv": _float(getattr(row, "impliedVolatility", None)), "oi": _int(getattr(row, "openInterest", None)),
-                            "volume": _int(getattr(row, "volume", None))})
-        return out
-    except Exception:
-        return None
+    try: return None if (t := getattr(option_chain, "puts", None)) is None else _yahoo_rows(t)
+    except Exception: return None
 
-
-def us_options(symbol: str, spot: float, today: date, stamp: str) -> CyclesResult:
+def us_options(symbol: str, spot: float, today: date, stamp: str, *, historical_volatility: dict[str, Any] | None = None) -> CyclesResult:
     import yfinance as yf
-    ticker = yf.Ticker(symbol)
-    out: dict[str, Any] = {}
-    health_records: list[dict[str, Any]] = []
-    try:
-        expiries_raw = ticker.options
-        expiries = list(expiries_raw) if expiries_raw is not None else []
-        expiry_list_error = False
-    except Exception:
-        expiries = []
-        expiry_list_error = True
+    ticker, out, health_records = yf.Ticker(symbol), {}, []
+    try: raw_exp = ticker.options; expiries, expiry_list_error = (list(raw_exp) if raw_exp is not None else []), False
+    except Exception: expiries, expiry_list_error = [], True
+    src, prov = "Yahoo Finance option chain (unofficial, delayed)", f"https://finance.yahoo.com/quote/{symbol}/options"
     for cycle, (low, high) in CYCLES.items():
-        if expiry_list_error:
-            health_records.append({"venue": "US", "underlying": symbol, "expiry": None, "cycle": cycle,
-                                   "status": "EXPIRY_LIST_ERROR", "read": False, "two_sided": False})
-            out[cycle] = {"unavailable": _missing_text("無 {low}-{high} 天到期的上市期權（Yahoo Finance 期權到期日清單）", cycle, low, high)}
-            continue
-        if not expiries:
-            health_records.append({"venue": "US", "underlying": symbol, "expiry": None, "cycle": cycle,
-                                   "status": "EMPTY_RESPONSE", "read": False, "two_sided": False})
-            out[cycle] = {"unavailable": _missing_text("無 {low}-{high} 天到期的上市期權（Yahoo Finance 期權到期日清單）", cycle, low, high)}
-            continue
-        week: str | None = None
-        monthly_rule: str | None = None
-        candidates = []
-        if cycle == "weekly":  # the current calendar week's earliest listed expiry, else next week's (never a later one)
-            choice = _weekly_choice(expiries, today, stamp, "US")
-            if choice:
-                week = choice.week
-                candidates = [(choice.expiry.isoformat(), (choice.expiry - today).days)]
+        if cycle == "weekly" and (expiry_list_error or not expiries):
+            health_records.append(core.health_entry("US", symbol, cycle, "EXPIRY_LIST_ERROR" if expiry_list_error else "EMPTY_RESPONSE"))
+            out[cycle] = {"unavailable": "Yahoo 週選到期日清單讀取失敗；是否上市尚無法驗證" if expiry_list_error else _missing_text("無 {low}-{high} 天到期的上市期權（Yahoo Finance 期權到期日清單）", cycle, low, high)}; continue
+        week = monthly_rule = None; candidates = []
+        if cycle == "weekly":
+            if choice := _weekly_choice(expiries, today, stamp, "US"): week, candidates = choice.week, [(choice.expiry.isoformat(), (choice.expiry - today).days)]
         else:
-            monthly = _monthly_choice(expiries, today, stamp, "US")
-            if monthly:
-                monthly_rule = monthly.rule
-                candidates = [(monthly.expiry.isoformat(), (monthly.expiry - today).days)]
-        if not candidates:
-            health_records.append({"venue": "US", "underlying": symbol, "expiry": None, "cycle": cycle,
-                                   "status": "NO_EXPIRY", "read": False, "two_sided": False})
-            out[cycle] = {"unavailable": _missing_text("無 {low}-{high} 天到期的上市期權（Yahoo Finance 期權到期日清單）", cycle, low, high)}
-            continue
+            mc = _monthly_candidates(expiries, today, stamp, "US"); candidates = [(s.expiry.isoformat(), (s.expiry - today).days) for s in mc] or _calendar_standard_monthlies(today, stamp, "US")
+            if mc: monthly_rule = mc[0].rule
+        if not candidates: health_records.append(core.health_entry("US", symbol, cycle, "NO_EXPIRY")); out[cycle] = {"unavailable": _missing_text("無 {low}-{high} 天到期的上市期權（Yahoo Finance 期權到期日清單）", cycle, low, high)}; continue
+        if cycle == "monthly":
+            all_calls: list[dict[str, Any]] = []; all_puts: list[dict[str, Any]] = []; put_seen, fails = False, 0
+            for m_exp, m_dte in candidates:
+                try: chain_obj = ticker.option_chain(m_exp); all_calls.extend(_yahoo_rows(chain_obj.calls, expiry=m_exp, dte=m_dte, include_last=True))
+                except Exception: fails += 1; continue
+                if (puts := _yahoo_put_rows(chain_obj)) is not None: put_seen = True; all_puts.extend({**r, "expiry": m_exp, "dte": m_dte, "size": 100} for r in puts)
+            if not all_calls and not all_puts:
+                known = any(_is_actual_date(r) and 0 <= (date.fromisoformat(r) - today).days <= 60 for r in expiries)
+                st = "EXPIRY_LIST_ERROR" if expiry_list_error else ("EMPTY_RESPONSE" if not expiries else "NO_EXPIRY" if not known else "READ_ERROR" if fails > 0 else "EMPTY_RESPONSE")
+                health_records.append(core.health_entry("US", symbol, "monthly", st, expiry=None if st in ("EXPIRY_LIST_ERROR", "NO_EXPIRY") or not expiries else candidates[0][0]))
+                reason = "Yahoo 到期日清單讀取失敗；已獨立補查標準月到期日但未取得可核驗合約" if expiry_list_error else "Yahoo 標準月選鏈無可驗證合約資料；已補查標準到期日但來源未回傳可核驗合約（不能推定未上市）"
+                out["monthly"] = {"unavailable": f"{_missing_monthly_date(today, stamp, 'US')}；{reason}"}; continue
+            mr = _cycles_from_calls(all_calls, symbol, spot, stamp, currency="USD", source=src, provenance=prov, rights=YAHOO_RIGHTS_LABEL, missing="Yahoo 交易所到期清單沒有最近標準月選", venue="US", underlying=symbol, today=today, week_expiries=sorted({r["expiry"] for r in all_calls + all_puts}), identity=YAHOO_OPTION_IDENTITY, puts=all_puts if put_seen else None, historical_volatility=historical_volatility)
+            out["monthly"] = mr["monthly"]; health_records.extend(h for h in mr.health if h.get("cycle") == "monthly"); continue
         expiry, dte = candidates[0]
-        try:
-            option_chain = ticker.option_chain(expiry)
-            chain = option_chain.calls
-        except Exception:
-            health_records.append({"venue": "US", "underlying": symbol, "expiry": expiry, "cycle": cycle,
-                                   "status": "READ_ERROR", "read": False, "two_sided": False})
-            out[cycle] = {"unavailable": "期權鏈讀取失敗"}
-            continue
-        rows = []
-        eligible_rows = []
-        for row in chain.itertuples():
-            if not _standard_yahoo_us_contract(row):
-                continue
-            strike = _float(getattr(row, "strike", None))
-            bid = _float(getattr(row, "bid", None))
-            ask = _float(getattr(row, "ask", None))
-            iv = _float(getattr(row, "impliedVolatility", None))
-            oi = _int(getattr(row, "openInterest", None))
-            vol = _int(getattr(row, "volume", None))
-            if strike is not None and _is_finite_positive(strike):
-                r_dict = {"strike": float(strike), "bid": bid, "ask": ask, "iv": iv,
-                          "delta": bs_call_delta(spot, float(strike), rules.effective_days(dte) / 365, iv), "oi": oi, "volume": vol}
-                rows.append(r_dict)
-                eligible_rows.append(r_dict)
+        try: option_chain = ticker.option_chain(expiry); rows = _yahoo_rows(option_chain.calls)
+        except Exception: health_records.append(core.health_entry("US", symbol, cycle, "READ_ERROR", expiry=expiry)); out[cycle] = {"unavailable": "期權鏈讀取失敗"}; continue
         put_rows = _yahoo_put_rows(option_chain)
-        if not eligible_rows:
-            health_records.append({"venue": "US", "underlying": symbol, "expiry": expiry, "cycle": cycle,
-                                   "status": "EMPTY", "read": False, "two_sided": False})
-        else:
-            two_sided = any(_is_two_sided(r["bid"], r["ask"]) for r in eligible_rows)
-            health_records.append({"venue": "US", "underlying": symbol, "expiry": expiry, "cycle": cycle,
-                                   "status": "READ", "read": True, "two_sided": two_sided, "eligible_rows": len(eligible_rows)})
-        if eligible_rows and not two_sided and not _any_put_two_sided(put_rows):  # read chain, no usable quote: say so, not a strategy-yield failure
-            out[cycle] = {"unavailable": _diag(f"本次回應有 {expiry}（{dte}天）買權，但{carry_forward.NO_TWO_SIDED_REASON}（買賣價須為正且不倒掛）")}
-            continue
-        out[cycle] = cycle_result(symbol, expiry, dte, spot, rows, currency="USD",
-                                  source="Yahoo Finance option chain (unofficial, delayed)",
-                                  provenance=f"https://finance.yahoo.com/quote/{symbol}/options?date={expiry}; delta=Black-Scholes(quoted IV)",
-                                  rights=YAHOO_RIGHTS_LABEL, stamp=stamp, asof=today.isoformat(), week=week, identity=YAHOO_OPTION_IDENTITY,
-                                  puts=put_rows, monthly_rule=monthly_rule)
+        if not rows: health_records.append(core.health_entry("US", symbol, cycle, "EMPTY_RESPONSE", expiry=expiry)); out[cycle] = {"unavailable": "Yahoo 本次有鏈回應但買權欄位／標準100股美元合約無法解析（非證明未上市）"}; continue
+        health_records.append(core.health_entry("US", symbol, cycle, "READ", expiry=expiry, read=True, two_sided=any(_is_two_sided(r["bid"], r["ask"]) for r in rows), eligible_rows=len(rows)))
+        out[cycle] = cycle_result(symbol, expiry, dte, spot, rows, currency="USD", source=src, provenance=f"{prov}?date={expiry}", rights=YAHOO_RIGHTS_LABEL, stamp=stamp, asof=today.isoformat(), week=week, identity=YAHOO_OPTION_IDENTITY, puts=put_rows, monthly_rule=monthly_rule, historical_volatility=historical_volatility)
     return CyclesResult(out, health=health_records)
 
-
-SEK = "SEK"
-_NO_SEARCH = object()
-_NORDIC_PUT_NAME = re.compile(r"^([A-Z0-9]{1,12}) ([0-3][0-9])([A-Z]{3})([0-9]{2}) ([0-9]{1,6}(?:\.[0-9]{1,4})?)P$")
-_NORDIC_CALL_NAME = re.compile(r"^([A-Z0-9]{1,12}) ([0-3][0-9])([A-Z]{3})([0-9]{2}) ([0-9]{1,6}(?:\.[0-9]{1,4})?)C$")
-_MONTH_NUMBER = {name: number for number, name in enumerate(("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"), 1)}
-NORDIC_SOURCE = "Nasdaq Nordic option chain (exchange public web API, delayed)"
-# V13: the chain sends every option row with currency "" (retained 2026-10-17, R/v13-evidence-a43bef58). Nasdaq's contract
-# specification for options on Swedish shares: the premium "Shall be expressed in Swedish Kronor or Euro depending on the
-# underlying shares". A blank (exactly "" or an absent key) contract currency therefore follows the underlying, which
-# nordic_options confirms as SEK before any row is read; every other unconfirmed form stays UNKNOWN.
-NORDIC_BLANK_CURRENCY = "BLANK_FOLLOWS_UNDERLYING"
-_ABSENT = object()
-
-
-def _diag(text: str) -> str:
-    """Generated diagnostics are bounded (the sealer and the Worker both cap strings at 200; the reason stays first)."""
-    return text if len(text) <= 180 else text[:180]
-
-
-def _typed_currency(value: Any) -> str:
-    """OK only for the exact canonical SEK string. CONFLICT for another canonical three-letter currency. UNKNOWN for
-    everything else: missing, null, empty, whitespace, non-canonical text, bool, number (incl. non-finite), list, dict."""
-    if not isinstance(value, str) or not value.strip():
-        return "UNKNOWN"
-    if value == SEK:
-        return "OK"
-    return "CONFLICT" if re.fullmatch(r"[A-Z]{3}", value) else "UNKNOWN"
-
-
-_CANONICAL_DECIMAL = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
-_MAX_DECIMAL_TEXT = 32  # bounded lexical size: a longer decimal is an unsupported precision, refused, never rounded
-_HUNDRED = Decimal(100)
-
+_typed_currency = lambda v: "UNKNOWN" if not isinstance(v, str) or not v.strip() else ("OK" if v == SEK else ("CONFLICT" if re.fullmatch(r"[A-Z]{3}", v) else "UNKNOWN"))
+_nordic_contract_currency = lambda value: NORDIC_BLANK_CURRENCY if value is _ABSENT or (isinstance(value, str) and value == "") else _typed_currency(value)
+_nordic_row_evidence = lambda row, root, today: _nordic_side_evidence(row, root, today, put=False)
+_nordic_put_evidence = lambda row, root, today: d if (td := _nordic_side_evidence(row, root, today, put=True))[0] == "OK" and (d := td[1]) is not None else td[0]
+_nordic_unavailable = lambda symbol, status, message: CyclesResult({c: {"unavailable": _diag(message)} for c in CYCLES}, health=[core.health_entry("STOCKHOLM", symbol, c, status) for c in CYCLES])
 
 def _typed_size(value: Any) -> str:
-    """OK only for a validated exact quantity of 100 shares: int 100 (exact integer comparison, never a float conversion), float
-    100.0, or canonical bounded decimal text compared EXACTLY as a Decimal ("100", "100.0", "100.00" are 100;
-    "100.000000000000000001" is not). NONSTANDARD only for another positive exact quantity in a supported representation (never
-    truncated or rounded: 100.5 is not 100). UNKNOWN for a missing, empty, non-canonical ("0100", "1e2", padded, signed), over-long
-    (unsupported precision), malformed or non-numeric size: an unsupported encoding is unconfirmed, never a proven share count."""
-    if value is None or isinstance(value, bool):
-        return "UNKNOWN"
-    if isinstance(value, int):
-        return "OK" if value == 100 else ("NONSTANDARD" if value > 0 else "UNKNOWN")
-    if isinstance(value, float):
-        if not math.isfinite(value) or value <= 0:
-            return "UNKNOWN"
-        return "OK" if value == 100.0 else "NONSTANDARD"
-    if isinstance(value, str) and len(value) <= _MAX_DECIMAL_TEXT and _CANONICAL_DECIMAL.fullmatch(value):
-        number = Decimal(value)
-        if number <= 0:
-            return "UNKNOWN"
-        return "OK" if number == _HUNDRED else "NONSTANDARD"
+    if value is None or isinstance(value, bool): return "UNKNOWN"
+    if isinstance(value, int): return "OK" if value == 100 else ("NONSTANDARD" if value > 0 else "UNKNOWN")
+    if isinstance(value, float): return "UNKNOWN" if not math.isfinite(value) or value <= 0 else ("OK" if value == 100.0 else "NONSTANDARD")
+    if isinstance(value, str) and len(value) <= _MAX_DECIMAL_TEXT and _CANONICAL_DECIMAL.fullmatch(value): return "UNKNOWN" if (n := Decimal(value)) <= 0 else ("OK" if n == _HUNDRED else "NONSTANDARD")
     return "UNKNOWN"
 
-
-_CALL_MONTH_LETTERS = "ABCDEFGHIJKL"  # the source's call series letter: January .. December (puts use M..X)
-_PUT_MONTH_LETTERS = "MNOPQRSTUVWX"  # the put series letter: January .. December
-_SUPPORTED_WEEKLY_TAG = "Y"  # the ONLY weekly series tag the retained VOLVB receipt proves; any other tag is unproven, not a free slot
-_STRIKE_TEXT = r"(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,4})?"  # bounded strike text shared by call names and native symbols
-_NATIVE_SYMBOL_SUFFIX = re.compile(r"([0-9])([A-L])(?:([0-9]{2})" + _SUPPORTED_WEEKLY_TAG + r")?(" + _STRIKE_TEXT + r")")
-
-
-_NATIVE_PUT_SUFFIX = re.compile(r"([0-9])([M-X])(?:([0-9]{2})" + _SUPPORTED_WEEKLY_TAG + r")?(" + _STRIKE_TEXT + r")")
-
-
 def _native_symbol_matches(symbol: str, root: str, expiry: date, strike: Decimal, *, put: bool = False) -> bool:
-    """The COMPLETE encoded identity of the two source forms the retained receipts prove: ROOT + year digit + call-month
-    letter + strike (SIVE6J15.50, SIVE6J16) and the weekly ROOT + year digit + call-month letter + day + tag Y + strike
-    (VOLVB6J02Y280). Root, year, month/type, day (weekly) and the EXACT decimal strike (no float tolerance) must ALL agree with
-    the row's expiry and strike; a prefix, another contract of the same root, a put letter, any other weekly tag, an unsupported
-    encoding or precision is not identity."""
-    if not symbol.startswith(root):
-        return False
-    match = (_NATIVE_PUT_SUFFIX if put else _NATIVE_SYMBOL_SUFFIX).fullmatch(symbol[len(root):])
-    if not match:
-        return False
-    year_digit, month_letter, day, strike_text = match.groups()
-    if int(year_digit) != expiry.year % 10 or month_letter != (_PUT_MONTH_LETTERS if put else _CALL_MONTH_LETTERS)[expiry.month - 1]:
-        return False
-    if day is not None and int(day) != expiry.day:
-        return False
-    return Decimal(strike_text) == strike
+    if not symbol.startswith(root) or not (m := (_NATIVE_PUT_SUFFIX if put else _NATIVE_SYMBOL_SUFFIX).fullmatch(symbol[len(root):])): return False
+    yr, mo, day, st = m.groups(); return int(yr) == expiry.year % 10 and mo == (_PUT_MONTH_LETTERS if put else _CALL_MONTH_LETTERS)[expiry.month - 1] and (day is None or int(day) == expiry.day) and Decimal(st) == strike
 
+def _nordic_price(value: Any) -> float | None:
+    if isinstance(value, str) and "," in value:
+        if "." in value or len(value) > 24 or not re.fullmatch(r"(?:0|[1-9][0-9]{0,6}),[0-9]{1,4}", value): return None
+        value = value.replace(",", ".")
+    return _float(value)
 
-def _nordic_row_evidence(row: Any, root: str, today: date) -> tuple[str, dict[str, Any] | None]:
-    """('IGNORE'|'MALFORMED'|'CALL', call). A call is proven only by assetClass OPTIONS and a call name whose underlying
-    root, date and strike agree with the row's own expiry and strike fields and with the requested underlying; a trailing
-    'C' alone (FUTC, futures, combinations, a missing or unknown class) proves nothing."""
-    if not isinstance(row, dict):
-        return "MALFORMED", None
-    if row.get("assetClass") != "OPTIONS":
-        return "IGNORE", None
-    name = row.get("fullName")
-    if not isinstance(name, str):
-        return "MALFORMED", None
-    if not name.endswith("C") or name.endswith("FUTC"):
-        return "IGNORE", None
-    match = _NORDIC_CALL_NAME.match(name)
-    if not match or match.group(1) != root or match.group(3) not in _MONTH_NUMBER:
-        return "MALFORMED", None
-    raw_strike = row.get("strikePrice")  # exact decimal text (bounded) or an int; a float has already lost the source's digits
-    if isinstance(raw_strike, bool) or not (isinstance(raw_strike, int) or (isinstance(raw_strike, str) and len(raw_strike) <= 16
-                                                                          and _CANONICAL_DECIMAL.fullmatch(raw_strike))):
-        return "MALFORMED", None
-    try:
-        name_date = date(2000 + int(match.group(4)), _MONTH_NUMBER[match.group(3)], int(match.group(2)))
-        expiry_text = row.get("expirationDate")
-        if not isinstance(expiry_text, str) or len(expiry_text) != 10:
-            return "MALFORMED", None
-        expiry = date.fromisoformat(expiry_text)
-    except ValueError:
-        return "MALFORMED", None
-    strike_exact = Decimal(raw_strike)
-    if expiry != name_date or strike_exact <= 0 or strike_exact != Decimal(match.group(5)):
-        return "MALFORMED", None
-    native_symbol = row.get("symbol")
-    if not isinstance(native_symbol, str) or not _native_symbol_matches(native_symbol, root, expiry, strike_exact):
-        return "MALFORMED", None  # a missing, unsupported or contradictory native identity proves nothing
-    strike = float(strike_exact)
-    return "CALL", {"expiry": expiry_text, "dte": (expiry - today).days, "strike": strike,
-                    "ccy": _nordic_contract_currency(row.get("currency", _ABSENT)), "size": _typed_size(row.get("contractSize")),
-                    "bid": _float(row.get("bidPrice")), "ask": _float(row.get("askPrice")),
-                    "oi": _int(row.get("openInterest")), "volume": _int(row.get("volume"))}
+def _nordic_strike(value: Any) -> Decimal | None:
+    if isinstance(value, bool): return None
+    if isinstance(value, int): return Decimal(value) if 0 < value < 1_000_000 else None
+    return s if isinstance(value, str) and len(value) <= 12 and _NORDIC_STRIKE_FIELD.fullmatch(value) and (s := Decimal(value.replace(",", ""))) > 0 else None
 
+def _nordic_contract_identity(row: Any, *, put: bool = False) -> tuple[str, date, Decimal] | None:
+    if not isinstance(row, dict) or not isinstance(row.get("assetClass"), str) or row["assetClass"].strip().upper() != "OPTIONS": return None
+    if not isinstance(name := row.get("fullName"), str) or len(name) > 120 or not (m := (_NORDIC_PUT_NAME if put else _NORDIC_CALL_NAME).fullmatch(name)) or m.group(3) not in _MONTH_NUMBER: return None
+    if (strike := _nordic_strike(row.get("strikePrice"))) is None or strike != Decimal(m.group(5)) or not isinstance(exp_s := row.get("expirationDate"), str) or len(exp_s) != 10: return None
+    try: name_date, expiry = date(2000 + int(m.group(4)), _MONTH_NUMBER[m.group(3)], int(m.group(2))), date.fromisoformat(exp_s)
+    except ValueError: return None
+    root, native = m.group(1), row.get("symbol")
+    return (root, expiry, strike) if expiry == name_date and isinstance(native, str) and _native_symbol_matches(native, root, expiry, strike, put=put) else None
 
-def _nordic_put_evidence(row: Any, root: str, today: date) -> str | dict[str, Any]:
-    """V21: 'NONE' (not a put row at all), 'MALFORMED' (a put-shaped row whose name, date, strike or native symbol disagree; dropped, it
-    never touches the call path) or the put dict. The same proof as a call, with the put name suffix P and the put series letters M..X."""
-    if not isinstance(row, dict) or row.get("assetClass") != "OPTIONS":
-        return "NONE"
-    name = row.get("fullName")
-    if not isinstance(name, str) or not name.endswith("P") or name.endswith("FUTP"):
-        return "NONE"
-    match = _NORDIC_PUT_NAME.match(name)
-    if not match or match.group(1) != root or match.group(3) not in _MONTH_NUMBER:
-        return "MALFORMED"
-    raw_strike = row.get("strikePrice")
-    if isinstance(raw_strike, bool) or not (isinstance(raw_strike, int) or (isinstance(raw_strike, str) and len(raw_strike) <= 16
-                                                                          and _CANONICAL_DECIMAL.fullmatch(raw_strike))):
-        return "MALFORMED"
-    try:
-        name_date = date(2000 + int(match.group(4)), _MONTH_NUMBER[match.group(3)], int(match.group(2)))
-        expiry_text = row.get("expirationDate")
-        if not isinstance(expiry_text, str) or len(expiry_text) != 10:
-            return "MALFORMED"
-        expiry = date.fromisoformat(expiry_text)
-    except ValueError:
-        return "MALFORMED"
-    strike_exact = Decimal(raw_strike)
-    if expiry != name_date or strike_exact <= 0 or strike_exact != Decimal(match.group(5)):
-        return "MALFORMED"
-    native_symbol = row.get("symbol")
-    if not isinstance(native_symbol, str) or not _native_symbol_matches(native_symbol, root, expiry, strike_exact, put=True):
-        return "MALFORMED"
-    return {"expiry": expiry_text, "dte": (expiry - today).days, "strike": float(strike_exact),
-            "ccy": _nordic_contract_currency(row.get("currency", _ABSENT)), "size": _typed_size(row.get("contractSize")),
-            "bid": _float(row.get("bidPrice")), "ask": _float(row.get("askPrice")),
-            "oi": _int(row.get("openInterest")), "volume": _int(row.get("volume"))}
+def _nordic_chain_root(rows: Iterable[Any]) -> str | None:
+    root = None
+    for row in rows:
+        if (ident := _nordic_contract_identity(row) or _nordic_contract_identity(row, put=True)) is None: continue
+        if root is not None and root != ident[0]: return None
+        root = ident[0]
+    return root
 
+def _nordic_side_evidence(row: Any, root: str | None, today: date, *, put: bool) -> tuple[str, dict[str, Any] | None]:
+    other = "NONE" if put else "IGNORE"
+    if not isinstance(row, dict): return ("NONE" if put else "MALFORMED"), None
+    if not isinstance(row.get("assetClass"), str) or row["assetClass"].strip().upper() != "OPTIONS": return other, None
+    if not isinstance(name := row.get("fullName"), str) or len(name) > 120: return "MALFORMED", None
+    if not name.endswith("P" if put else "C") or name.endswith("FUTP" if put else "FUTC"): return other, None
+    if (ident := _nordic_contract_identity(row, put=put)) is None or ident[0] != root: return "MALFORMED", None
+    _, expiry, strike_exact = ident
+    data: dict[str, Any] = {"expiry": row["expirationDate"], "dte": (expiry - today).days, "strike": float(strike_exact), "ccy": _nordic_contract_currency(row.get("currency", _ABSENT)),
+                            "size": _typed_size(row.get("contractSize")), "bid": _quote_value(row.get("bidPrice"), _nordic_price), "ask": _quote_value(row.get("askPrice"), _nordic_price),
+                            "oi": _int(row.get("openInterest")), "volume": _int(row.get("volume"))}
+    if not put: data["last"] = _nordic_price(row.get("lastPrice") or row.get("lastSalePrice"))
+    return ("OK" if put else "CALL"), data
 
-def _nordic_contract_currency(value: Any) -> str:
-    """A contract's own currency: the typed SEK states, or NORDIC_BLANK_CURRENCY for exactly "" or an absent key (the
-    exchange rule ties the premium currency to the underlying share). None, whitespace and every other form stay UNKNOWN."""
-    if value is _ABSENT or (isinstance(value, str) and value == ""):
-        return NORDIC_BLANK_CURRENCY
-    return _typed_currency(value)
+def _nordic_x_refusals(result: CyclesResult, rows: list[Any], listed: list[dict[str, Any]], root: str | None, spot: float, today: date, stamp: str) -> CyclesResult:
+    if root is None and any(_nordic_contract_identity(r) or _nordic_contract_identity(r, put=True) for r in rows): return result
+    x_dates = {ident[1].isoformat() for r in rows if isinstance(r, dict) and isinstance(nat := r.get("symbol"), str) and nat.endswith("X")
+               and (ident := _nordic_contract_identity({**r, "symbol": nat[:-1]})) is not None and (root is None or ident[0] == root) and float(ident[2]) > spot}
+    x_dates.difference_update(c["expiry"] for c in listed if c["strike"] > spot); dates, reason = x_dates | {c["expiry"] for c in listed}, "價外買權僅有原生代號帶X之系列，未核驗是否為調整後系列；不提供建議"
+    for period, cycle in result.items():
+        if (choice := (_weekly_choice if period == "weekly" else _monthly_choice)(dates, today, stamp, "STOCKHOLM")) is None or choice.expiry.isoformat() not in x_dates or cycle.get("suggestions"): continue
+        if "unavailable" in cycle: cycle["unavailable"] = reason
+        elif isinstance(cycle.get("strategies"), dict):
+            cycle["strategies"]["cc"] = {"unavailable": reason}
+            if "unavailable" in cycle["strategies"].get("collar", {}): cycle["strategies"]["collar"] = {"unavailable": reason}
+    return result
 
+def _fetch_nordic_rows(orderbook: str, *, strict_no_inst: bool = False) -> tuple[list | None, str | None, str | None]:
+    resp = http_json(NORDIC_CHAIN.format(orderbook=orderbook)); rows, msg = resp["data"]["instrumentListing"]["rows"], resp.get("messages")
+    no_inst = isinstance(msg, dict) and msg.get("code") == "NO_INST_FOUND"
+    if strict_no_inst and no_inst: return None, ("NO_INST_FOUND" if not rows else "READ_ERROR"), ("Nasdaq Nordic 回應查無此標的期權商品；是否上市未確認" if not rows else "Nasdaq Nordic 回應狀態與期權鏈內容矛盾，無法核驗")
+    if rows is None and no_inst: rows = []
+    return (None, "READ_ERROR", "Nasdaq Nordic 期權鏈回應格式無效（讀取或解析失敗）") if not isinstance(rows, list) else (rows, None, None)
 
-def _nordic_unavailable(symbol: str, status: str, message: str) -> CyclesResult:
-    health = [{"venue": "STOCKHOLM", "underlying": symbol, "expiry": None, "cycle": c, "status": status, "read": False,
-               "two_sided": False} for c in CYCLES]
-    return CyclesResult({cycle: {"unavailable": _diag(message)} for cycle in CYCLES}, health=health)
-
-
-def nordic_options(symbol: str, base: str, spot: float, today: date, stamp: str, orderbook: str | None = None,
-                   *, spot_currency: Any = None) -> CyclesResult:
-    """Stockholm covered calls. Every claim rests on typed source evidence: the underlying's quote currency (spot_currency,
-    and the search result's share currency when the search ran) and each CONTRACT's own currency and size must all be the
-    canonical SEK / 100 before a strategy is offered; an unknown or conflicting term is a source-scoped unavailable reason,
-    never a SEK recommendation that merely ends in .ST."""
-    native = base.replace("-", " ")  # VOLV-B is listed as "VOLV B"
-    root = re.sub(r"[^A-Z0-9]", "", base.upper())
-    share_currency: Any = _NO_SEARCH
+def nordic_options(symbol: str, base: str, spot: float, today: date, stamp: str, orderbook: str | None = None, *,
+                   spot_currency: Any = None, historical_volatility: dict[str, Any] | None = None) -> CyclesResult:
+    native, share_currency = base.replace("-", " "), _NO_SEARCH
     try:
         if not orderbook:
             groups = http_json(NORDIC_SEARCH.format(symbol=urllib.parse.quote(native)))["data"] or []
-            share = next(item for group in groups for item in group["instruments"]
-                         if item.get("assetClass") == "SHARES" and item.get("symbol", "").upper() == native.upper())
-            orderbook = share["orderbookId"]
-            share_currency = share.get("currency")
-        rows = http_json(NORDIC_CHAIN.format(orderbook=orderbook))["data"]["instrumentListing"]["rows"]
-    except Exception:
-        return _nordic_unavailable(symbol, "READ_ERROR", "Nasdaq Nordic 期權鏈讀取或解析失敗")
-    if not isinstance(rows, list):
-        return _nordic_unavailable(symbol, "READ_ERROR", "Nasdaq Nordic 期權鏈回應格式無效（讀取或解析失敗）")
+            share = next(i for g in groups for i in g["instruments"] if i.get("assetClass") == "SHARES" and i.get("symbol", "").upper() == native.upper())
+            orderbook, share_currency = share["orderbookId"], share.get("currency")
+        rows, err_st, err_msg = _fetch_nordic_rows(orderbook, strict_no_inst=True)
+    except StopIteration: return _nordic_unavailable(symbol, "UNDERLYING_NOT_FOUND", "Nasdaq Nordic 回應未找到可核驗標的股票商品；是否上市未確認")
+    except Exception: return _nordic_unavailable(symbol, "READ_ERROR", "Nasdaq Nordic 期權鏈讀取或解析失敗")
+    if err_st: return _nordic_unavailable(symbol, err_st, err_msg or "")
     states = [_typed_currency(spot_currency)] + ([] if share_currency is _NO_SEARCH else [_typed_currency(share_currency)])
-    if "CONFLICT" in states:
-        return _nordic_unavailable(symbol, "UNDERLYING_CURRENCY_CONFLICT", "標的報價或上市幣別與 SEK 不符；不推薦")
-    if any(state != "OK" for state in states):
-        return _nordic_unavailable(symbol, "UNDERLYING_CURRENCY_UNCONFIRMED", "標的報價或上市幣別未確認為 SEK；不推薦")
+    if "CONFLICT" in states: return _nordic_unavailable(symbol, "UNDERLYING_CURRENCY_CONFLICT", "標的報價或上市幣別與 SEK 不符；不推薦")
+    if any(s != "OK" for s in states): return _nordic_unavailable(symbol, "UNDERLYING_CURRENCY_UNCONFIRMED", "標的報價或上市幣別未確認為 SEK；不推薦")
+    monthly_refetched = refetch_failed = False
     if not rows:
-        return _nordic_unavailable(symbol, "EMPTY_RESPONSE", "本次來源回應無可用之買權紀錄；是否上市未確認")
-    listed: list[dict[str, Any]] = []
-    listed_puts: list[dict[str, Any]] = []
-    saw_put_side = False
-    malformed = 0
+        monthly_refetched = True
+        try: refreshed, rst, _ = _fetch_nordic_rows(orderbook); core.req(rst is None and refreshed is not None, "UNREADABLE_TARGETED_OPTION_ROWS"); rows = refreshed
+        except (TypeError, ValueError, KeyError, AttributeError, OSError): refetch_failed = True
+        if not rows:
+            res = _nordic_unavailable(symbol, "EMPTY_RESPONSE", "本次來源回應無可用之買權紀錄；是否上市未確認")
+            res["monthly"]["unavailable"] = _diag(f"{_missing_monthly_date(today, stamp, 'STOCKHOLM')}；{res['monthly']['unavailable']}")
+            return _monthly_refetch_failure(res, today, stamp, "STOCKHOLM") if refetch_failed else res
+    root, listed, listed_puts, saw_put, malformed = _nordic_chain_root(rows), [], [], False, 0
     for row in rows:
-        put = _nordic_put_evidence(row, root, today)
-        if put != "NONE":
-            saw_put_side = True
-            if isinstance(put, dict):
-                listed_puts.append(put)
-            continue  # a put row, valid or not, never counts for the call path
-        kind, call = _nordic_row_evidence(row, root, today)
-        if kind == "CALL":
-            listed.append(call)
-        elif kind == "MALFORMED":
-            malformed += 1
+        if (put := _nordic_put_evidence(row, root, today)) != "NONE":
+            saw_put = True
+            if isinstance(put, dict): listed_puts.append(put)
+        else:
+            kind, call = _nordic_row_evidence(row, root, today)
+            if kind == "CALL": listed.append(call)
+            elif kind == "MALFORMED": malformed += 1
     if not listed:
-        if malformed:
-            return _nordic_unavailable(symbol, "MALFORMED_ROWS", "本次來源回應之買權資料無法解析；不推斷是否上市")
-        return _nordic_unavailable(symbol, "NO_EXPIRY", "本次來源回應無可用之買權紀錄；是否上市未確認")
-
+        return (_nordic_x_refusals(_nordic_unavailable(symbol, "MALFORMED_ROWS", "Nasdaq Nordic 已回應買權列，但合約名稱／原生代號／履約價與到期日未能同時核驗；未解析者不可推定未上市"), rows, listed, root, spot, today, stamp)
+                if malformed else _nordic_unavailable(symbol, "NO_EXPIRY", "本次來源回應無可用之買權紀錄；是否上市未確認"))
+    std_targets = {e for e, _ in _calendar_standard_monthlies(today, stamp, "STOCKHOLM")}
+    if not monthly_refetched and std_targets and not _monthly_candidates([x["expiry"] for x in listed], today, stamp, "STOCKHOLM"):
+        try:
+            refreshed, rst, _ = _fetch_nordic_rows(orderbook); core.req(rst is None and refreshed is not None, "UNREADABLE_TARGETED_OPTION_ROWS")
+            if _nordic_chain_root([*rows, *refreshed]) != root: return _nordic_unavailable(symbol, "MALFORMED_ROWS", "Nasdaq Nordic 有互相衝突之合約根代號；同一標的訂單簿的跨次鏈回應未能同時核驗")
+            used_c, used_p = {(x["expiry"], x["strike"]) for x in listed}, {(x["expiry"], x["strike"]) for x in listed_puts}
+            for sr in refreshed:
+                if isinstance(vp := _nordic_put_evidence(sr, root, today), dict) and vp["expiry"] in std_targets and (k := (vp["expiry"], vp["strike"])) not in used_p: listed_puts.append(vp); used_p.add(k); saw_put = True
+                elif (vc := _nordic_row_evidence(sr, root, today))[0] == "CALL" and vc[1]["expiry"] in std_targets and (k := (vc[1]["expiry"], vc[1]["strike"])) not in used_c: listed.append(vc[1]); used_c.add(k)
+            rows = [*rows, *refreshed]
+        except (TypeError, ValueError, KeyError, AttributeError, OSError): refetch_failed = True
     session_open = rules.expiry_day_open(rules.parse_utc_instant(stamp), "STOCKHOLM")
-
     def no_window(cycle: str, low: int, high: int) -> tuple[str, str]:
-        if cycle == "weekly":  # the week is decided from every listed expiry; its contracts then need confirmed terms
-            choice = _weekly_choice([call["expiry"] for call in listed], today, stamp, "STOCKHOLM")
-            inside = [call for call in listed if choice and call["expiry"] == choice.expiry.isoformat()]
-            label = f"{choice.expiry.isoformat()}（{inside[0]['dte']}天）週選" if choice else ""
-            low, high = 0, (rules.weekly_window_end(today) - today).days
-        else:  # the monthly is decided from every listed expiry, like the weekly; its contracts then need confirmed terms
-            choice = _monthly_choice([call["expiry"] for call in listed], today, stamp, "STOCKHOLM")
-            inside = [call for call in listed if choice and call["expiry"] == choice.expiry.isoformat()]
-            label = f"{choice.expiry.isoformat()}（{inside[0]['dte']}天）標準月選" if choice else ""
-        if inside:  # listed in the window, but no contract with confirmed standard terms
-            parts = []
-            if any(call["size"] == "NONSTANDARD" for call in inside):
-                parts.append("合約單位非標準100股")
-            if any(call["ccy"] == "CONFLICT" for call in inside):
-                parts.append("合約幣別與 SEK 不符")
-            if any(call["size"] == "UNKNOWN" or call["ccy"] == "UNKNOWN" for call in inside):
-                parts.append("合約單位或幣別來源未確認")
+        choice = (_weekly_choice if cycle == "weekly" else _monthly_choice)([c["expiry"] for c in listed], today, stamp, "STOCKHOLM")
+        inside = [c for c in listed if choice and c["expiry"] == choice.expiry.isoformat()]
+        if cycle == "weekly": low, high = 0, (rules.weekly_window_end(today) - today).days
+        if inside:
+            label = f"{choice.expiry.isoformat()}（{inside[0]['dte']}天）{'週選' if cycle == 'weekly' else '標準月選'}"
+            parts = [m for cond, m in ((any(c["size"] == "NONSTANDARD" for c in inside), "合約單位非標準100股"), (any(c["ccy"] == "CONFLICT" for c in inside), "合約幣別與 SEK 不符"), (any(c["size"] == "UNKNOWN" or c["ccy"] == "UNKNOWN" for c in inside), "合約單位或幣別來源未確認")) if cond]
             return f"本次回應有 {label}上市買權；{'、'.join(parts)}，不推薦", "TERMS_REFUSED"
-        if malformed:
-            return f"本次來源回應含無法解析之列；無法確認{'本週或下週' if cycle == 'weekly' else '標準月選'}是否有買權", "MALFORMED_ROWS"
-        upcoming = {call["expiry"]: call["dte"] for call in listed if call["dte"] >= (0 if session_open else 1)}
-        nearest = sorted(upcoming.items(), key=lambda item: (min(abs(item[1] - low), abs(item[1] - high)) if cycle == "weekly" else 0, item[1]))[:2]
-        context = "、".join(f"{expiry}（{days}天）" for expiry, days in nearest)
-        head = "所列到期不在本週或下週策略範圍" if cycle == "weekly" else "所列到期無標準月選（第三個星期五）"
-        return f"本次回應有上市買權；{head}" + (f"（最近到期 {context}）" if context else ""), "NO_EXPIRY"
+        if malformed: return f"本次來源回應含無法解析之列；無法確認{'本週或下週' if cycle == 'weekly' else '標準月選'}是否有買權", "MALFORMED_ROWS"
+        nearest = sorted({c["expiry"]: c["dte"] for c in listed if c["dte"] >= (0 if session_open else 1)}.items(), key=lambda i: (min(abs(i[1] - low), abs(i[1] - high)) if cycle == "weekly" else 0, i[1]))[:2]
+        ctx = "、".join(f"{e}（{d}天）" for e, d in nearest)
+        return f"本次回應有上市買權；{'所列到期不在本週或下週策略範圍' if cycle == 'weekly' else '所列到期無標準月選（第三個星期五）'}" + (f"（最近到期 {ctx}）" if ctx else ""), "NO_EXPIRY"
+    keep, ok_row = ("expiry", "dte", "strike", "bid", "ask", "oi", "volume"), (lambda r: r["ccy"] in ("OK", NORDIC_BLANK_CURRENCY) and r["size"] == "OK")
+    usable, usable_puts = [{**{k: c[k] for k in keep}, "size": 100, "last": c.get("last")} for c in listed if ok_row(c)], [{**{k: p[k] for k in keep}, "size": 100} for p in listed_puts if ok_row(p)]
+    res = _nordic_x_refusals(_cycles_from_calls(usable, symbol, spot, stamp, currency=SEK, source=NORDIC_SOURCE, provenance=NORDIC_CHAIN.format(orderbook=orderbook), rights=NORDIC_RIGHTS_LABEL,
+                                                missing="", venue="STOCKHOLM", underlying=symbol, no_window=no_window, today=today, week_expiries=[c["expiry"] for c in listed], identity=NORDIC_OPTION_IDENTITY, puts=usable_puts if saw_put else None, historical_volatility=historical_volatility), rows, listed, root, spot, today, stamp)
+    return _monthly_refetch_failure(res, today, stamp, "STOCKHOLM") if refetch_failed else res
 
-    usable = [{"expiry": call["expiry"], "dte": call["dte"], "strike": call["strike"], "bid": call["bid"], "ask": call["ask"],
-               "oi": call["oi"], "volume": call["volume"], "size": 100}
-              for call in listed if call["ccy"] in ("OK", NORDIC_BLANK_CURRENCY) and call["size"] == "OK"]  # underlying SEK confirmed above
-    usable_puts = [{"expiry": put["expiry"], "dte": put["dte"], "strike": put["strike"], "bid": put["bid"], "ask": put["ask"],
-                    "oi": put["oi"], "volume": put["volume"], "size": 100}
-                   for put in listed_puts if put["ccy"] in ("OK", NORDIC_BLANK_CURRENCY) and put["size"] == "OK"]
-    return _cycles_from_calls(usable, symbol, spot, stamp, currency=SEK, source=NORDIC_SOURCE,
-                              provenance=NORDIC_CHAIN.format(orderbook=orderbook), rights=NORDIC_RIGHTS_LABEL,
-                              missing="", venue="STOCKHOLM", underlying=symbol, no_window=no_window, today=today,
-                              week_expiries=[call["expiry"] for call in listed], identity=NORDIC_OPTION_IDENTITY,
-                              puts=usable_puts if saw_put_side else None)
-
+def _yahoo_regular_market_time(value: Any) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0: return None
+    try: return iso(datetime.fromtimestamp(value, timezone.utc))
+    except (ValueError, OverflowError, OSError): return None
 
 def observe(symbol: str, today: date, stamp: str, orderbook: str | None = None) -> Observation | None:
-    """One underlying: the delayed quote and, for US and Stockholm listings, its covered-call cycles. Options keys never
-    collide across markets: US listings by their Yahoo symbol (class shares use "-": BRK-B; dotted symbols are other
-    markets such as 2330.TW), Stockholm listings with the suffix (SIVE.ST, VOLV-B.ST, AZN.ST next to the US AZN)."""
     import yfinance as yf
+    price = previous = currency = asof = None
     try:
-        info = yf.Ticker(symbol).fast_info
-        price, previous = _float(info.get("lastPrice")), _float(info.get("previousClose"))
-        currency = info.get("currency")
-    except Exception:
-        price = None
+        ticker = yf.Ticker(symbol); info = ticker.fast_info; price, previous, currency = _float(info.get("lastPrice")), _float(info.get("previousClose")), info.get("currency")
+        try:
+            if (rp := _float((meta := ticker.get_history_metadata()).get("regularMarketPrice"))) and rp > 0:
+                price, currency, asof = rp, meta.get("currency") or currency, _yahoo_regular_market_time(meta.get("regularMarketTime"))
+        except Exception: pass
+    except Exception: price = None
     base = symbol.split(".")[0] if symbol.endswith(".ST") else symbol
-    if price:
-        quote = {"symbol": symbol, "display": base, "price": price, "previous_close": previous,
-                 "change_pct": (price / previous - 1) if previous else None, "currency": currency,
-                 "asof": stamp, "source": "Yahoo Finance (unofficial, delayed)", "source_url": f"https://finance.yahoo.com/quote/{symbol}"}
+    if price: quote = {"symbol": symbol, "display": base, "price": price, "previous_close": previous, "change_pct": (price / previous - 1) if previous else None, "currency": currency, "asof": asof, "fetched_at": iso(utc_now()), "source": "Yahoo Finance (unofficial, delayed)", "source_url": f"https://finance.yahoo.com/quote/{symbol}"}
     else:
-        fallback = alpha_vantage_quote(symbol, stamp) if "." not in symbol else None  # US listings only
-        if not fallback:
-            return None
-        quote, price = fallback, fallback["price"]
+        if not (fb := alpha_vantage_quote(symbol, stamp) if "." not in symbol else None): return None
+        quote, price = fb, fb["price"]
     try:
-        if "." not in symbol:
-            cycles = us_cycles(symbol, price, today, stamp)
-            return Observation(quote, symbol, cycles)
-        if symbol.endswith(".ST"):
-            cycles = nordic_options(symbol, base, price, today, stamp, orderbook, spot_currency=quote.get("currency"))
-            return Observation(quote, symbol, cycles)
-    except Exception:  # one malformed chain never aborts the other underlyings
-        venue = "STOCKHOLM" if symbol.endswith(".ST") else "US"
-        err_health = [{"venue": venue, "underlying": symbol, "expiry": None, "cycle": c,
-                       "status": "READ_ERROR", "read": False, "two_sided": False} for c in CYCLES]
-        return Observation(quote, symbol, CyclesResult({cycle: {"unavailable": "期權鏈讀取失敗"} for cycle in CYCLES}, health=err_health))
+        if "." not in symbol: return Observation(quote, symbol, us_cycles(symbol, price, today, stamp, historical_volatility=load_historical_volatility(symbol, quote.get("currency"), stamp)))
+        if symbol.endswith(".ST"): return Observation(quote, symbol, nordic_options(symbol, base, price, today, stamp, orderbook, spot_currency=quote.get("currency"), historical_volatility=load_historical_volatility(symbol, quote.get("currency"), stamp)))
+    except Exception: return Observation(quote, symbol, CyclesResult({c: {"unavailable": "期權鏈讀取失敗"} for c in CYCLES}, health=[core.health_entry("STOCKHOLM" if symbol.endswith(".ST") else "US", symbol, c, "READ_ERROR") for c in CYCLES]))
     return Observation(quote, symbol, {})
 
-
-def _observe_safely(symbol: str, today: date, stamp: str, orderbook: str | None,
-                    deadline: float = math.inf) -> tuple[dict[str, Any], str, dict[str, Any]] | None:
-    if time.monotonic() > deadline:
-        return None
-    try:
-        return observe(symbol, today, stamp, orderbook)
-    except Exception:
-        return None
-
+def _observe_safely(symbol: str, today: date, stamp: str, orderbook: str | None, deadline: float = math.inf) -> Observation | None:
+    if time.monotonic() > deadline: return None
+    try: return observe(symbol, today, stamp, orderbook)
+    except Exception: return None
 
 def collect(symbols: list[str], work: Callable[[str], Any], deadline: float) -> dict[str, Any]:
-    """Runs work(symbol) on WORKERS daemon threads until every symbol is done or the deadline passes, then returns a
-    snapshot of the finished results. A worker stuck in a request is abandoned (never joined, never blocks the exit); a
-    result arriving after the deadline is discarded, so the snapshot and the unfinished count always agree."""
-    pending = list(reversed(symbols))
-    results: dict[str, Any] = {}
-    lock = threading.Lock()
-
+    pending, results, lock = list(reversed(symbols)), {}, threading.Lock()
     def worker() -> None:
         _LOCAL.deadline = deadline
         while True:
             with lock:
-                if not pending or time.monotonic() > deadline:
-                    return
-                symbol = pending.pop()
-            result = work(symbol)
+                if not pending or time.monotonic() > deadline: return
+                sym = pending.pop()
+            res = work(sym)
             with lock:
-                if time.monotonic() <= deadline:
-                    results[symbol] = result
-    threads = [threading.Thread(target=worker, name=f"observe-{index}", daemon=True) for index in range(WORKERS)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(None if math.isinf(deadline) else max(0.0, deadline - time.monotonic()))
-    with lock:
-        return dict(results)
-
+                if time.monotonic() <= deadline: results[sym] = res
+    threads = [threading.Thread(target=worker, name=f"observe-{i}", daemon=True) for i in range(min(WORKERS, len(symbols)))]
+    for t in threads: t.start()
+    for t in threads: t.join(None if math.isinf(deadline) else max(0.0, deadline - time.monotonic()))
+    with lock: return dict(results)
 
 def build(now: datetime, deadline_seconds: float | None = None) -> dict[str, Any]:
-    try:
-        return _build(now, COLLECTION_DEADLINE_SECONDS if deadline_seconds is None else deadline_seconds)
-    finally:
-        _DEADLINE[0] = math.inf  # the next run (or a direct call) never inherits this run's deadline
-
+    try: return _build(now, COLLECTION_DEADLINE_SECONDS if deadline_seconds is None else deadline_seconds)
+    finally: _DEADLINE[0] = math.inf
 
 def _build(now: datetime, deadline_seconds: float) -> dict[str, Any]:
-    carry = _CARRY[0]  # set by main for the run (None for a direct call: nothing is carried and nothing is written)
-    started = time.monotonic()
-    deadline = started + deadline_seconds
-    _DEADLINE[0] = deadline
-    stamp = iso(now)
-    # The as-of date of the expiry rules is the EXCHANGE-LOCAL date (not the UTC date): New York for US listings, Stockholm for .ST.
-    today_for = lambda symbol: rules.exchange_date(now, "STOCKHOLM" if symbol.endswith(".ST") else "US")  # noqa: E731
-    # Universe discovery on its own daemon thread within the first share of the budget; an overrun uses the cached list.
-    found = collect(["universe"], lambda _: broad_universe(now), started + deadline_seconds * DISCOVERY_SHARE)
-    broad = found.get("universe") or cached_universe(now)
+    carry, started = _CARRY[0], time.monotonic(); deadline = _DEADLINE[0] = started + deadline_seconds; stamp = iso(now)
+    broad = collect(["universe"], lambda _: broad_universe(now), started + deadline_seconds * DISCOVERY_SHARE).get("universe") or cached_universe(now)
     orderbooks: dict[str, str] = dict(broad.get("sweden") or {})
     symbols = list(dict.fromkeys(universe() + list(broad.get("us") or []) + list(orderbooks)))
-    finished = collect(symbols, lambda symbol: _observe_safely(symbol, today_for(symbol), stamp, orderbooks.get(symbol), deadline), deadline)
-    results = [finished.get(symbol) for symbol in symbols]
-    unfinished = len(symbols) - len(finished)
-    quotes: dict[str, Any] = {}
-    options: dict[str, Any] = {}
-    all_health: list[dict[str, Any]] = []
-    for symbol, result in zip(symbols, results):
-        if result is None:
-            continue
-        quote, key, cycles = result[0], result[1], result[2]
-        quotes[symbol] = quote
-        if cycles:
-            options[key] = cycles
-        item_health = getattr(result, "health", None)
-        if item_health is None:
-            item_health = getattr(cycles, "health", None)
-        if item_health is None and len(result) >= 4:
-            item_health = result[3]
-        if item_health:
-            all_health.extend(item_health)
-
-    deduped_chains: dict[tuple[str, str, str], bool] = {}
-    chain_health = {
-        "US": {"read": 0, "healthy": 0, "expiry_list_error": 0, "empty_response": 0, "no_expiry": 0, "read_error": 0, "empty": 0},
-        "STOCKHOLM": {"read": 0, "healthy": 0, "expiry_list_error": 0, "empty_response": 0, "no_expiry": 0, "read_error": 0, "empty": 0},
-    }
+    finished = collect(symbols, lambda s: _observe_safely(s, rules.exchange_date(now, "STOCKHOLM" if s.endswith(".ST") else "US"), stamp, orderbooks.get(s), deadline), deadline)
+    quotes, options, all_health = {}, {}, []
+    for sym in symbols:
+        if (r := finished.get(sym)) is None: continue
+        quotes[sym] = r[0]
+        if r[2]: options[r[1]] = r[2]
+        if ih := getattr(r, "health", None) or getattr(r[2], "health", None) or (r[3] if len(r) >= 4 else None): all_health.extend(ih)
+    deduped: dict[tuple[str, str, str], bool] = {}
+    chain_health = {v: {"read": 0, "healthy": 0, "expiry_list_error": 0, "empty_response": 0, "no_expiry": 0, "read_error": 0, "empty": 0} for v in ("US", "STOCKHOLM")}
     for item in all_health:
-        venue = item.get("venue")
-        if venue not in chain_health:
-            continue
-        status = item.get("status")
-        if status == "EXPIRY_LIST_ERROR":
-            chain_health[venue]["expiry_list_error"] += 1
-        elif status == "EMPTY_RESPONSE":
-            chain_health[venue]["empty_response"] += 1
-        elif status == "NO_EXPIRY":
-            chain_health[venue]["no_expiry"] += 1
-        elif status == "READ_ERROR":
-            chain_health[venue]["read_error"] += 1
-        elif status == "EMPTY":
-            chain_health[venue]["empty"] += 1
-        if item.get("read") and item.get("expiry"):
-            k = (venue, item["underlying"], item["expiry"])
-            deduped_chains[k] = deduped_chains.get(k, False) or bool(item.get("two_sided"))
-
-    for (venue, _, _), two_sided in deduped_chains.items():
-        chain_health[venue]["read"] += 1
-        if two_sided:
-            chain_health[venue]["healthy"] += 1
-
-    # Raw chain health above is measured on the LIVE chains only; carried cycles never count as healthy chains or hide a depleted run.
+        if (v := item.get("venue")) not in chain_health: continue
+        if (st := item.get("status")) in ("EXPIRY_LIST_ERROR", "EMPTY_RESPONSE", "NO_EXPIRY", "READ_ERROR", "EMPTY"): chain_health[v][st.lower()] += 1
+        if item.get("read") and item.get("expiry"): k = (v, item["underlying"], item["expiry"]); deduped[k] = deduped.get(k, False) or bool(item.get("two_sided"))
+    for (v, _, _), two_sided in deduped.items():
+        chain_health[v]["read"] += 1
+        if two_sided: chain_health[v]["healthy"] += 1
     if carry is not None:
-        try:
-            carry.update(options, all_health, now)
-        except Exception:  # a carry-forward fault must never break the live observations
-            pass
-
-    return {"schema": "v213-market-observations-v2", "generated_at": stamp, "quotes": quotes, "options": options,
-            "note": "Delayed public observations; not an order, not a recommendation to trade.",
-            "collection": {"underlyings": len(symbols), "unfinished": unfinished, "deadline_seconds": deadline_seconds,
-                           "chain_health": chain_health}}
-
+        try: carry.update(options, all_health, now)
+        except Exception: pass
+    return {"schema": "v213-market-observations-v2", "generated_at": stamp, "quotes": quotes, "options": options, "note": "Delayed public observations; not an order, not a recommendation to trade.",
+            "collection": {"underlyings": len(symbols), "unfinished": len(symbols) - len(finished), "deadline_seconds": deadline_seconds, "chain_health": chain_health}}
 
 def main(argv: Iterable[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--output", type=Path, default=OUTPUT)
-    parser.add_argument("--if-older-than-hours", type=float, default=0.0)
-    parser.add_argument("--carry-state", type=Path, default=None,
-                        help="previous-session carry-forward state file (default: V213_OPTIONS_CARRY_STATE, else next to --output)")
-    parser.add_argument("--no-carry", action="store_true", help="disable the previous-session carry-forward (nothing is carried or written)")
-    args = parser.parse_args(list(argv) if argv is not None else None)
-    output_path = Path(args.output)
-    carry = None if args.no_carry else carry_forward.CarryForward(
-        args.carry_state if args.carry_state is not None else carry_forward.default_state_path(output_path))
-    now = utc_now()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--output", type=Path, default=OUTPUT); ap.add_argument("--if-older-than-hours", type=float, default=0.0)
+    ap.add_argument("--carry-state", type=Path, default=None); ap.add_argument("--no-carry", action="store_true")
+    args = ap.parse_args(list(argv) if argv is not None else None); output_path, now = Path(args.output), utc_now()
+    carry = None if args.no_carry else carry_forward.CarryForward(args.carry_state if args.carry_state is not None else carry_forward.default_state_path(output_path))
     if args.if_older_than_hours > 0 and output_path.exists():
         try:
-            previous = json.loads(output_path.read_text(encoding="utf-8"))
-            age = (now - datetime.strptime(previous["generated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).total_seconds() / 3600
-            if age < args.if_older_than_hours:
-                print(json.dumps({"status": "SKIPPED_FRESH", "age_hours": round(age, 1)}))
-                return 0
-        except (OSError, ValueError, KeyError):
-            pass
-    try:
-        _CARRY[0] = carry
-        document = build(now)
-    except Exception as error:
-        print(json.dumps({"status": "FAILED", "error": type(error).__name__}))
-        return 1
-    finally:
-        _CARRY[0] = None  # the next run (or a direct call) never inherits this run's state
-    collection = document["collection"]
-    if collection["underlyings"] and collection["unfinished"] > collection["underlyings"] * (1 - MIN_COMPLETED_SHARE):
-        print(json.dumps({"status": "FAILED", "error": "DEADLINE_INCOMPLETE", **collection}))
-        return 1
-    if len(document["quotes"]) < 10:
-        print(json.dumps({"status": "FAILED", "error": "TOO_FEW_QUOTES", "quotes": len(document["quotes"])}))
-        return 1
-    chain_health = collection.get("chain_health") or {}
-    venues_data = {}
-    affected_venues = []
-    for venue in ("US", "STOCKHOLM"):
-        v_data = chain_health.get(venue) or {}
-        r = v_data.get("read", 0)
-        h = v_data.get("healthy", 0)
-        venues_data[venue] = {"read": r, "healthy": h}
-        if is_venue_coverage_depleted(r, h):
-            affected_venues.append(venue)
-    if affected_venues:
-        available = sum(1 for cycles in document["options"].values() for value in cycles.values() if "unavailable" not in value)
-        print(json.dumps({
-            "status": "FAILED",
-            "error": "OPTION_TWO_SIDED_COVERAGE_LOW",
-            "venues": venues_data,
-            "affected_venues": affected_venues,
-            "quotes": len(document["quotes"]),
-            "available_cycles": available,
-            "previous_file_present": output_path.exists(),
-        }, ensure_ascii=False))
-        return 1
-    temp = output_path.with_name(output_path.name + ".tmp")
-    temp.write_bytes(json.dumps(document, ensure_ascii=False, allow_nan=False).encode("utf-8"))
-    temp.replace(output_path)
-    if carry is not None:
-        carry.save(now)  # only a run that was accepted and published updates the carry-forward state
-    available = sum(1 for cycles in document["options"].values() for value in cycles.values() if "unavailable" not in value)
-    print(json.dumps({"status": "OK", **collection, "quotes": len(document["quotes"]), "option_underlyings": len(document["options"]),
-                      "option_observations": available, **({"carry_forward": carry.summary} if carry is not None else {}),
-                      "sive": {cycle: ("AVAILABLE" if "unavailable" not in value else str(value["unavailable"])[:160])
-                               for cycle, value in (document["options"].get("SIVE.ST") or {}).items() if isinstance(value, dict)}},
-                     ensure_ascii=False)[:1500])
+            if (age := (now - datetime.strptime(json.loads(output_path.read_text("utf-8"))["generated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).total_seconds() / 3600) < args.if_older_than_hours:
+                print(json.dumps({"status": "SKIPPED_FRESH", "age_hours": round(age, 1)})); return 0
+        except (OSError, ValueError, KeyError): pass
+    try: _CARRY[0] = carry; document = build(now)
+    except Exception as error: print(json.dumps({"status": "FAILED", "error": type(error).__name__})); return 1
+    finally: _CARRY[0] = None
+    col = document["collection"]
+    if col["underlyings"] and col["unfinished"] > col["underlyings"] * (1 - MIN_COMPLETED_SHARE): print(json.dumps({"status": "FAILED", "error": "DEADLINE_INCOMPLETE", **col})); return 1
+    if len(document["quotes"]) < 10: print(json.dumps({"status": "FAILED", "error": "TOO_FEW_QUOTES", "quotes": len(document["quotes"])})); return 1
+    ch = col.get("chain_health") or {}
+    venues_data = {v: {"read": (ch.get(v) or {}).get("read", 0), "healthy": (ch.get(v) or {}).get("healthy", 0)} for v in ("US", "STOCKHOLM")}
+    available = sum(1 for cycles in document["options"].values() for val in cycles.values() if "unavailable" not in val)
+    if affected := [v for v, d in venues_data.items() if is_venue_coverage_depleted(d["read"], d["healthy"])]:
+        print(json.dumps({"status": "FAILED", "error": "OPTION_TWO_SIDED_COVERAGE_LOW", "venues": venues_data, "affected_venues": affected, "quotes": len(document["quotes"]), "available_cycles": available, "previous_file_present": output_path.exists()}, ensure_ascii=False)); return 1
+    core.atomic_write_json(output_path, document, ensure_ascii=False, allow_nan=False)
+    if carry is not None: carry.save(now)
+    print(json.dumps({"status": "OK", **col, "quotes": len(document["quotes"]), "option_underlyings": len(document["options"]), "option_observations": available, **({"carry_forward": carry.summary} if carry is not None else {}),
+                      "sive": {c: ("AVAILABLE" if "unavailable" not in v else str(v["unavailable"])[:160]) for c, v in (document["options"].get("SIVE.ST") or {}).items() if isinstance(v, dict)}}, ensure_ascii=False)[:1500])
     return 0
 
-
-if __name__ == "__main__":
-    sys.exit(main())
+if __name__ == "__main__": sys.exit(main())
