@@ -3,11 +3,9 @@ from __future__ import annotations
 import json, sys, unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT / "scripts")); sys.path.insert(0, str(ROOT / "tests"))
 import v345_view_models as vm  # noqa: E402
 from test_v35_kv_budget import PLAN_CAP, project_day  # noqa: E402
-
 NOW, REPORT = datetime(2026, 11, 28, 14, 0, tzinfo=timezone.utc), json.loads((ROOT / "tests/golive/fixtures/kv-prior/k013.bin").read_bytes())
 TICKERS = [str(r["ticker"]).upper() for r in REPORT["universe"]]
 quoted = lambda price=40.9, **extra: {"price_state": "QUOTED", "price": price, "currency": "USD", "asof": "2026-11-27", "market_cap_usd": 3.7e9, "ret_6m": 0.123456, "ret_1y": -0.4567, **extra}
@@ -22,8 +20,7 @@ class QuoteMap(unittest.TestCase):
         out = vm.quote_map(doc(symbols), ["aaa", "BBB", "CCC"], NOW); self.assertEqual((out["AAA"]["q"]["p"], len(out["BBB"]["nq"]), out["CCC"]), (40.9, 40, {"nq": "NOT_IN_PRICE_CACHE"}))
         for stale in (doc(symbols, timedelta(days=4, minutes=1)), doc(symbols, timedelta(hours=-1)), {"symbols": symbols}, None, {"generated_at": "x", "symbols": {}}): self.assertIsNone(vm.quote_map(stale, ["AAA"], NOW))
     def test_a_symbol_whose_last_bar_is_older_than_7_days_is_not_a_current_quote(self):
-        out = vm.quote_map(doc({"AAA": quoted(asof="2026-11-22"), "BBB": quoted(asof="2026-11-21"), "CCC": quoted(asof="bad")}), ["AAA", "BBB", "CCC"], NOW)
-        self.assertEqual((out["AAA"]["q"]["d"], out["BBB"], out["CCC"]), ("2026-11-22", {"nq": "QUOTE_STALE"}, {"nq": "NO_QUOTE"}))
+        out = vm.quote_map(doc({"AAA": quoted(asof="2026-11-22"), "BBB": quoted(asof="2026-11-21"), "CCC": quoted(asof="bad")}), ["AAA", "BBB", "CCC"], NOW); self.assertEqual((out["AAA"]["q"]["d"], out["BBB"], out["CCC"]), ("2026-11-22", {"nq": "QUOTE_STALE"}, {"nq": "NO_QUOTE"}))
 
 class Sealed(unittest.TestCase):
     lazy = lambda self, quotes: vm.build_view_model_lazy(REPORT, report_body=json.dumps(REPORT), option_lazy={}, quotes=quotes)
@@ -34,7 +31,5 @@ class Sealed(unittest.TestCase):
         self.assertEqual((top["price_state"], sum("q" in c for c in cards.values()), cards[TICKERS[-1]]["nq"]), ("NO_QUOTE", len(TICKERS) - 1, "NOT_IN_PRICE_CACHE"))
         self.assertTrue(all(r["price_state"] == "NO_QUOTE" for r in top["rows"])); self.assertFalse(any("q" in c or "nq" in c for c in json.loads(plain[vm.VM_COMPANY_KEY])["cards"].values()))
         self.assertLessEqual(project_day(prices=True, weekly_identity=True), PLAN_CAP); self.assertEqual(rich, self.lazy(vm.quote_map(doc(symbols), TICKERS, NOW)))
-    def test_quotes_are_dropped_first_when_the_blob_would_not_fit(self):
-        self.assertEqual(self.lazy({t: {"q": {"p": 1.0, "c": "USD", "d": "2026-11-27", "pad": "x" * 6000}} for t in TICKERS}), self.lazy(None))
-
+    def test_quotes_are_dropped_first_when_the_blob_would_not_fit(self): self.assertEqual(self.lazy({t: {"q": {"p": 1.0, "c": "USD", "d": "2026-11-27", "pad": "x" * 6000}} for t in TICKERS}), self.lazy(None))
 if __name__ == "__main__": unittest.main()

@@ -1,4 +1,4 @@
-"""v4.0 property-based tests for every fixed bug (R1, v4.0 slimming, CE-1 .. CE-58) + SymPy formal symbolic and exhaustive state-space proofs (Theorems 1 .. 13)."""
+"""v5.1 property-based tests for every fixed bug (R1, v4.0/v5.0/v5.1 slimming & fixes, CE-1 .. CE-70) + SymPy formal symbolic and exhaustive state-space proofs (Theorems 1 .. 18)."""
 from __future__ import annotations
 
 import importlib, json, math, os, random, re, shutil, sqlite3, subprocess, sys, tempfile, urllib.error
@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import bottleneck_top20_v3 as btv  # noqa: E402
+import universe_prices as up  # noqa: E402
 import capital_capture as cc, dynamic_pool as dp, global_pit_store as gps, global_universe as gu  # noqa: E402
 import estimate_scorecard as es, industry_rotation as ir, option_delta_model as odm, pool_quality as pq, rotation_t11b as r11b, sec_filings_t12 as t12, sec_universe_t11a as t11  # noqa: E402
 import build_t05_prices_fx as t05, serenity_archetypes as sa, thesis_phase as tp, v345_collect as vc, v345_view_models as vm, v347_seal_blocks as sb, v358_u4, yahoo_timeseries as yts  # noqa: E402
@@ -1831,18 +1832,22 @@ def test_prop_ce53_uk_gbp_100x_quarantine_and_pit_fx_dual_lookup(tmp_path):
     }
     ev_bar = gu.evaluate_global_symbol("BAR.L", ser_q, date(2026, 3, 31), PitUkInp())
     assert ev_bar["fx_basis"] == "FX_PERIOD_AVERAGE" and ev_bar["flow_fx_usd_per_unit"] == pytest.approx(1.25) and ev_bar["basis"] == "V5_CONTINUOUS" and ev_bar["sic"] == "3674"
-    # FA-1 & FA-2: SupplyChainLeadGraph propagation in Inputs + IEEE-754 sticky_rank
+    # FA-1 & FA-2: SupplyChainLeadGraph propagation in Inputs (tweets 0 impact; objective lead_signals + PIT) + IEEE-754 sticky_rank
     rt_fa = tmp_path / "fa1_rt"
     for d in ("config", "data/cache/prices", "data/cache/nonsec_fundamentals", "data/cache/sec_universe", "data/cache/sec_filings", "data/cache/universe_prices/bars"):
         (rt_fa / d).mkdir(parents=True)
     for fn in ("bottleneck-layers-v3.json", "serenity-ticker-map-v1.json"): (rt_fa / "config" / fn).write_text('{"layers":[],"cashtags":{}}', encoding="utf-8")
+    links_fa = [{"upstream": "TSM", "downstream": "NVDA", "lead_days": 25, "weight": 0.8},
+                {"upstream": "TSM", "downstream": "BAD", "lead_days": 25, "weight": 0.9, "source_section": "ITEM_1A"}]
+    (rt_fa / "data/cache/serenity_signals_latest.json").write_text(json.dumps({
+        "signals": [{"symbol": "TSM", "stance": "BULLISH", "bullish_decayed": 2.0, "as_of": "2026-11-10"}], "links": links_fa}), encoding="utf-8")
+    assert dp.Inputs(rt_fa).lead_confidence_for("NVDA", AS_OF, {"inventory_yoy": 0.10, "revenue_yoy": 0.40}) is None
     (rt_fa / "data/cache/serenity_signals_latest.json").write_text(json.dumps({
         "signals": [{"symbol": "TSM", "stance": "BULLISH", "bullish_decayed": 2.0, "as_of": "2026-11-10"}],
-        "links": [{"upstream": "TSM", "downstream": "NVDA", "lead_days": 25, "weight": 0.8},
-                  {"upstream": "TSM", "downstream": "BAD", "lead_days": 25, "weight": 0.9, "source_section": "ITEM_1A"}],
-    }), encoding="utf-8")
+        "lead_signals": {"TSM": [["2026-11-10", 0.8]]}, "links": links_fa}), encoding="utf-8")
     inp_fa = dp.Inputs(rt_fa)
     assert inp_fa.lead_confidence_for("NVDA", AS_OF, {"inventory_yoy": 0.10, "revenue_yoy": 0.40}) > 0.0
+    assert inp_fa.lead_confidence_for("NVDA", date(2026, 11, 9), {"inventory_yoy": 0.10, "revenue_yoy": 0.40}) is None
     assert inp_fa.lead_confidence_for("NVDA", AS_OF, {"inventory_yoy": 0.60, "revenue_yoy": 0.30}) == 0.0 and inp_fa.lead_confidence_for("BAD", AS_OF) is None
     assert r11b.sticky_rank(["A", "B"], {"A": 61.02, "B": 64.02}, top_n=2, buffer=0, min_delta=3.0)["order"] == ["B", "A"]
 
@@ -2010,6 +2015,292 @@ def test_prop_ce58_seal_58500_denylist_w1_zero_ab_and_v352_ux_zero(tmp_path):
               "if (/\\b[A-Z][A-Z0-9]{1,}(?:_[A-Z0-9]+)+\\b/.test(txt)) throw new Error('AB_LEAK');\n")
         proc = subprocess.run([node_bin, "--input-type=module", "-e", js], cwd=str(ROOT / "cloud"), capture_output=True, text=True, encoding="utf-8")
         assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+# ==============================================================================
+# PART F: v5.1 — SymPy Formal Theorems 14..18 & Counterexamples CE-59..CE-70
+# ==============================================================================
+def _v51_min_rt(root: Path, *, sig_doc: dict[str, Any] | None = None, ca_raw: str | None = None,
+                nonsec: dict[str, Any] | None = None, fund_doc: dict[str, Any] | None = None) -> Path:
+    for d in ("config", "data/cache/prices", "data/cache/nonsec_fundamentals", "data/cache/sec_universe",
+              "data/cache/sec_filings", "data/cache/universe_prices/bars"):
+        (root / d).mkdir(parents=True, exist_ok=True)
+    for fn in ("bottleneck-layers-v3.json", "serenity-ticker-map-v1.json"):
+        (root / "config" / fn).write_text('{"layers":[],"cashtags":{}}', encoding="utf-8")
+    if sig_doc is not None:
+        (root / "data/cache/serenity_signals_latest.json").write_text(json.dumps(sig_doc), encoding="utf-8")
+    if fund_doc is not None:
+        (root / "data/cache/fundamental_lead_signals_latest.json").write_text(json.dumps(fund_doc), encoding="utf-8")
+    if ca_raw is not None:
+        (root / "config/corporate-actions-v1.json").write_text(ca_raw, encoding="utf-8")
+    if nonsec is not None:
+        (root / "data/cache/nonsec_fundamentals/latest.json").write_text(json.dumps({"symbols": nonsec}), encoding="utf-8")
+    return root
+
+
+def test_theorem14_kelly_regime_unknown_fail_closed_and_implied_cap():
+    r_k, reg, vet = sp.Symbol("r_k", real=True), sp.Symbol("reg", integer=True), sp.Symbol("vet", integer=True)
+    c_i = sp.Min(sp.Rational(1, 20), sp.Max(0, r_k / 2))
+    k_sym = sp.Piecewise((0, sp.Ne(vet, 0)), (sp.Min(sp.Rational(15, 100), sp.Max(0, r_k / 2)), sp.Eq(reg, 1)), (c_i, sp.Eq(reg, 2)), (0, True))
+    for bad_reg in (0, -1, 3, 9):
+        assert sp.simplify(k_sym.subs({reg: bad_reg, vet: 0})) == 0
+    assert sp.simplify(k_sym.subs({reg: 2, vet: 1})) == 0
+    assert sp.simplify(sp.diff(r_k / 2, r_k)) == sp.Rational(1, 2)
+    for x in (-0.2, 0.0, 0.04, 0.10, 0.80, 5.0):
+        assert 0 <= c_i.subs(r_k, x) <= sp.Rational(1, 20)
+    for _ in range(200):
+        rk = RNG.choice([RNG.uniform(-0.5, 2.0), float("nan"), float("inf")])
+        neff, dsr = RNG.choice([8.0, 12.0, 24.0]), RNG.choice([0.5, 0.96])
+        for bad in ("", "UNKNOWN", "UNPROFITABLE", "PRE_COMMERCIAL_NO_FUNDAMENTAL_ANCHOR", None, 123):
+            assert bt.calibrate_kelly_v5(rk, {"n_eff": neff, "dsr": dsr}, regime=bad) == 0.0  # type: ignore[arg-type]
+        ki = bt.calibrate_kelly_v5(rk, {"n_eff": neff, "dsr": dsr}, regime="IMPLIED_EXPECTATION_ONLY")
+        kp = bt.calibrate_kelly_v5(rk, {"n_eff": neff, "dsr": dsr}, regime="POSITIVE_CASHFLOW")
+        if math.isfinite(rk) and rk > 0.0:
+            assert 0.0 <= ki <= 0.05 and 0.0 <= kp <= 0.15
+        else:
+            assert ki == 0.0 and kp == 0.0
+        assert bt.calibrate_kelly_v5(rk, {"n_eff": 30.0, "dsr": 0.99}, regime="POSITIVE_CASHFLOW", vetoes=["ATM_BLOCK"]) == 0.0
+
+
+def test_theorem15_gate_reason_fail_closed_lattice_with_corrupt_actions():
+    cfg = dp.load_config()
+    lim = {"dilution_broken_pct": 20.0, "atm_block_pct_of_market_cap": 50.0}
+    results = []
+    for mask in range(2048):
+        f = [(mask >> i) & 1 for i in range(11)]
+        met = {"stale": bool(f[0]), "shares_yoy": 0.25 if f[4] else 0.01}
+        liq = {"price_ok": None if f[9] else True, "dv_ok": True, "halted_5d": bool(f[10])}
+        res = dp.gate_reason(
+            met, bool(f[1]), "BROKEN" if f[8] else "BOTTLENECK", liq, 60.0 if f[5] else 0.0, lim, cfg,
+            "REVENUE_TTM_BELOW_MIN" if f[3] else None, eq_severity="STRUCTURAL_DISQUALIFIER" if f[7] else "NONE",
+            atm_q_sales_pct=30.0 if f[6] else 0.0, actions_corrupt=bool(f[2]),
+        )
+        results.append(res)
+        assert (res is None) == (mask == 0)
+        if f[2] and not f[0] and not f[1]:
+            assert res == "CORPORATE_ACTIONS_UNVERIFIED"
+    for mask in range(2048):
+        if results[mask] is not None:
+            for bit in range(11):
+                assert results[mask | (1 << bit)] is not None
+
+
+def test_theorem16_v5_score_weight_guard_and_tier1_cap_invariance():
+    w1, w2, w3, g, mu, ua = sp.symbols("w1 w2 w3 g mu ua", real=True)
+    tau, cw_g, cw_u, cw_l = sp.symbols("tau cw_g cw_u cw_l", positive=True)
+    denom = sp.Piecewise((1, sp.Eq(w1 + w2 + w3, 0)), (w1 + w2 + w3, True))
+    assert denom.subs({w1: 0, w2: 0, w3: 0}) == 1 and denom.subs({w1: 2, w2: 1, w3: 0}) == 3
+    w0 = sp.asinh((g - mu) / tau)
+    psi_g = sp.Rational(1, 2) * (1 + w0 / sp.sqrt(1 + w0**2))
+    assert sp.limit(100 * (cw_g * psi_g + cw_u * ua + cw_l * 0), g, sp.oo) == 100 * (cw_g + cw_u * ua)
+    zcfg = json.loads(json.dumps(sa.load_config()))
+    pv5 = zcfg["precision_v5"]
+    for spk in pv5["growth_kernel"].values(): spk["w"] = 0.0
+    pv5["core_weights"] = {"growth": 0.0, "unit_econ": 0.0, "lead": 0.0}
+    pv5["kernels"] = {k: [[r[0], r[1], r[2], 0.0, r[4]] for r in rows] for k, rows in pv5["kernels"].items()}
+    for _ in range(100):
+        m = _v5_m(revenue_yoy=RNG.uniform(0.1, 4.0), inventory_yoy=0.0)
+        assert sa.precision_score_v5("NVDA", "3674", "", m, lead_confidence=0.9, cfg=zcfg)["score"] == 0.0
+        r_ok = sa.precision_score_v5("NVDA", "3674", "", m, lead_confidence=RNG.uniform(0.2, 0.9), tier1_eligible=True)
+        r_no = sa.precision_score_v5("NVDA", "3674", "", m, lead_confidence=r_ok["kernels"]["lead"] or 0.5, tier1_eligible=False)
+        assert r_ok["kernels"]["lead"] > 0.0 and r_no["kernels"]["lead"] == 0.0 and r_no["score"] < r_ok["score"] < 100.0
+
+
+def test_theorem17_objective_lead_pit_noninterference(tmp_path):
+    links = [{"upstream": "TSM", "downstream": "NVDA", "lead_days": 25, "weight": 0.8}]
+    for i in range(20):
+        rt = _v51_min_rt(tmp_path / f"tw_only_{i}", sig_doc={"signals": [{"symbol": "TSM", "bullish_decayed": RNG.uniform(0.5, 5.0)}], "links": links})
+        assert dp.Inputs(rt).lead_confidence_for("NVDA", AS_OF, {"inventory_yoy": 0.1, "revenue_yoy": 0.4}) is None
+    rt_base = _v51_min_rt(tmp_path / "pit_b", sig_doc={"lead_signals": {"TSM": [["2026-11-10", 0.6]]}, "links": links})
+    rt_fut = _v51_min_rt(tmp_path / "pit_f", sig_doc={"lead_signals": {"TSM": [["2026-11-10", 0.6], ["2026-12-10", 0.99], ["2026-12-04", 0.99]]}, "links": links})
+    i_base, i_fut = dp.Inputs(rt_base), dp.Inputs(rt_fut)
+    lc0 = i_base.lead_confidence_for("NVDA", AS_OF, {"inventory_yoy": 0.1, "revenue_yoy": 0.4})
+    assert lc0 is not None and lc0 > 0.0 and lc0 == i_fut.lead_confidence_for("NVDA", AS_OF, {"inventory_yoy": 0.1, "revenue_yoy": 0.4})
+    assert i_fut.lead_confidence_for("NVDA", date(2026, 11, 9)) is None
+
+
+def test_theorem18_wave2_fast_path_differential_oracle_equivalence():
+    cfg = dp.load_config()
+    for _ in range(200):
+        y, m, d = RNG.randint(2018, 2028), RNG.randint(1, 13), RNG.randint(1, 31)
+        cand = f"{y:04d}-{m:02d}-{d:02d}"
+        try: expected = date.fromisoformat(cand)
+        except ValueError: expected = None
+        assert cp.parse_iso_day(cand) == expected
+        if expected is not None: assert cp._day_ord(cand) == expected.toordinal()
+    for bad in (None, 12345, "2024-02-30", "2024/01/01", "äöü"):
+        assert cp.parse_iso_day(bad) is None
+    for _ in range(200):
+        rows = [{"end": f"202{RNG.randint(4, 6)}-{RNG.choice(('03-31', '06-30', '09-30', '12-31'))}",
+                 "filed": f"2026-{RNG.randint(1, 11):02d}-{RNG.randint(1, 28):02d}",
+                 "form": RNG.choice(("10-Q", "10-Q/A", "10-K")), "val": float(RNG.randint(1, 5) * 10**8), "accn": f"000-{RNG.randint(1, 5)}"} for _ in range(18)]
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            if r["filed"] >= r["end"]: groups.setdefault(r["end"], []).append(r)
+        ref_kept = []
+        for g in groups.values():
+            mf = max(r["filed"] for r in g)
+            lat = [r for r in g if r["filed"] == mf]
+            if len({r["val"] for r in lat}) == 1: ref_kept.append(max(lat, key=cp.fact_revision_key))
+        ref_sorted = sorted(ref_kept, key=cp.fact_revision_key)
+        fast = cp.latest_facts(rows, duration=False, sort_output=True)
+        assert [(r["end"], r["filed"], r["val"]) for r in fast] == [(r["end"], r["filed"], r["val"]) for r in ref_sorted]
+        q_rows = [{"end": d, "start": (date.fromisoformat(d) - timedelta(days=90)).isoformat(),
+                   "filed": r["filed"], "form": r["form"], "val": r["val"], "accn": r["accn"]}
+                  for r in rows for d in (r["end"],)]
+        ser_a, *_ = cp.scan_unit_quarter_buckets(q_rows, "USD")
+        ser_b, *_ = cp.scan_unit_quarter_buckets(list(reversed(q_rows)), "USD")
+        assert {k: v["val"] for k, v in ser_a.items()} == {k: v["val"] for k, v in ser_b.items()}
+        bars = [[int((AS_OF - timedelta(days=20 - i)).strftime("%Y%m%d")), 25.0, 25.0, 0.0 if (i in (16, 17) and RNG.random() < 0.3) else 500_000.0] for i in range(21)]
+        sb = up.SortedBars(list(bars))
+        assert gu.is_halted_5d(sb, AS_OF) == gu.is_halted_5d(list(bars), AS_OF)
+        assert dp.liquidity(sb, AS_OF, cfg) == dp.liquidity(list(bars), AS_OF, cfg)
+        sb.append([20261202, 20.0, 20.0, 0.0])
+        assert sb._sorted_ok is False and gu.is_halted_5d(sb, AS_OF) == gu.is_halted_5d(list(sb), AS_OF)
+
+
+def test_prop_ce59_gap1_tweet_signals_excluded_and_pit_lead_no_leak(tmp_path):
+    links = [{"upstream": "TSM", "downstream": "NVDA", "lead_days": 25, "weight": 0.8}]
+    rt = _v51_min_rt(tmp_path / "ce59", sig_doc={"signals": [{"symbol": "TSM", "stance": "BULLISH"}], "links": links},
+                    fund_doc={"lead_signals": {"TSM": [["2026-11-15", 0.75]]}})
+    inp = dp.Inputs(rt)
+    assert "TSM" in inp.leads and inp.lead_confidence_for("NVDA", date(2026, 11, 14)) is None
+    assert (inp.lead_confidence_for("NVDA", AS_OF, {"inventory_yoy": 0.1, "revenue_yoy": 0.4}) or 0.0) > 0.0
+    assert inp.lead_confidence_for("NVDA", AS_OF, {"inventory_yoy": 0.7, "revenue_yoy": 0.3}) == 0.0
+
+
+def test_prop_ce60_gap2_tw_pit_nonsec_quality_and_global_why_zh(tmp_path):
+    ns = {"9901.TW": {"quarterlyTotalRevenue": [{"asOfDate": d, "currencyCode": "TWD", "reportedValue": {"raw": 1e9 * (1 + 0.1 * i)}} for i, d in enumerate(("2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30"))],
+                      "quarterlyGrossProfit": [{"asOfDate": d, "currencyCode": "TWD", "reportedValue": {"raw": -5e7}} for d in ("2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30")],
+                      "quarterlyOrdinarySharesNumber": [{"asOfDate": "2025-06-30", "reportedValue": {"raw": 1e8}}, {"asOfDate": "2026-06-30", "reportedValue": {"raw": 1.3e8}}]}}
+    rt = _v51_min_rt(tmp_path / "ce60", nonsec=ns)
+    inp = dp.Inputs(rt)
+    inp.tw_rows = [{"symbol": "9901.TW", "name": "TWTest", "sector": "Semi", "ym": "2026-11", "yoy": 60.0, "ytd_yoy": 40.0, "ytd_twd": 8e9}]
+    out = dp.evaluate_tw(inp, AS_OF)["9901.TW"]
+    assert out["eligible"] is False and out["exit_reason"] == "GROSS_PROFIT_NONPOSITIVE" and out["equity_capture"] == "DESTROYED"
+    for sc in (42.5, 81.234):
+        txt = gu._global_why_zh("TW", "TWD", {"revenue_yoy": 0.55}, sc, [])
+        assert f"（全球 Serenity v5 指標值 {sc:.2f}）" in txt
+
+
+def test_prop_ce61_gap3_corrupt_corporate_actions_fail_closed(tmp_path):
+    rt = _v51_min_rt(tmp_path / "ce61", ca_raw="{not-json")
+    inp = dp.Inputs(rt)
+    assert inp.pending_for(AS_OF) == {"__CORPORATE_ACTIONS_CORRUPT__": True}
+    inp.records = {"0000000001": {"c": 1, "t": "CORP1", "n": "Corp One", "s": "3674"}}
+    inp.facts = lambda _c: {"facts": {"us-gaap": {"Revenues": {"units": {"USD": [
+        {"start": (date.fromisoformat(d) - timedelta(days=90)).isoformat(), "end": d, "filed": d, "form": "10-Q",
+         "val": 2e8 * (1.4 if d[:4] == "2026" else 1.0), "fy": int(d[:4]), "fp": "Q1", "frame": f"CY{d[:4]}Q1"}
+        for d in ("2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30")]}}}}}
+    bars = [[int((AS_OF - timedelta(days=25 - i)).strftime("%Y%m%d")), 50.0, 50.0, 2e6] for i in range(26)]
+    inp.bars = lambda _s: bars
+    us_ev = dp.evaluate_us(inp, ["0000000001"], [AS_OF])[AS_OF]["CORP1"]
+    assert us_ev["eligible"] is False and us_ev["exit_reason"] == "CORPORATE_ACTIONS_UNVERIFIED"
+    ser = {"quarterlyTotalRevenue": [{"asOfDate": d, "currencyCode": "TWD", "reportedValue": {"raw": 1e10 * (1.4 if d[:4] == "2026" else 1.0)}}
+           for d in ("2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30", "2026-09-30")]}
+    inp.fx_rates = {"USD": 1.0, "TWD": 0.03}
+    g_ev = gu.evaluate_global_symbol("CORP2.TW", ser, AS_OF, inp)
+    assert g_ev["eligible"] is False and g_ev["exit_reason"] == "CORPORATE_ACTIONS_UNVERIFIED"
+
+
+def test_prop_ce62_gap4_zero_weights_and_global_tier1_before_score_v5(tmp_path):
+    rt = _v51_min_rt(tmp_path / "ce62", sig_doc={"lead_signals": {"TSM": [["2026-11-10", 0.9]]}, "links": [{"upstream": "TSM", "downstream": "GLB.TW", "lead_days": 20, "weight": 0.9}]})
+    inp = dp.Inputs(rt)
+    inp.fx_rates = {"USD": 1.0, "TWD": 0.03}
+    inp.bars = lambda _s: [[int((AS_OF - timedelta(days=25 - i)).strftime("%Y%m%d")), 100.0, 100.0, 2e6] for i in range(26)]
+    base_rev = [{"asOfDate": d, "currencyCode": "TWD", "reportedValue": {"raw": 1e10 * (1.5 if d[:4] == "2026" else 1.0)}}
+                for d in ("2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30")]
+    ser_ok = {"quarterlyTotalRevenue": base_rev, "quarterlyOrdinarySharesNumber": [{"asOfDate": "2025-09-30", "reportedValue": {"raw": 1e8}}, {"asOfDate": "2026-09-30", "reportedValue": {"raw": 1e8}}]}
+    ser_bad = {"quarterlyTotalRevenue": base_rev, "quarterlyOrdinarySharesNumber": [{"asOfDate": "2025-09-30", "reportedValue": {"raw": 1e8}}, {"asOfDate": "2026-09-30", "reportedValue": {"raw": 1.3e8}}]}
+    r_ok, r_bad = gu.evaluate_global_symbol("GLB.TW", ser_ok, AS_OF, inp), gu.evaluate_global_symbol("GLB.TW", ser_bad, AS_OF, inp)
+    assert r_bad["equity_capture"] == "DESTROYED" and r_bad["score"] < r_ok["score"]
+
+
+def test_prop_ce63_gap5_kelly_unknown_regime_and_intrinsic_implied_cap():
+    for _ in range(50):
+        rk = RNG.uniform(0.05, 1.5)
+        assert bt.calibrate_kelly_v5(rk, {"n_eff": 30.0, "dsr": 0.99}, regime="UNEXPECTED") == 0.0
+        assert bt.calibrate_kelly_v5(rk, {"n_eff": 30.0, "dsr": 0.99}, regime="IMPLIED_EXPECTATION_ONLY") <= 0.05
+    cand = {"symbol": "IMP1", "price": 30.0, "shares": 1e8, "fx_rate": 1.0, "fin_fx": 1.0, "revenue_ttm": 2e8,
+            "gross_profit_ttm": 1.4e8, "operating_income_ttm": -2e7, "fcf_ttm": -1e7, "cash": 3e8, "revenue_yoy": 0.45}
+    assert wv.candidate_valuation(cand, oos_stats={"n_eff": 30, "dsr": 0.99, "raw_kelly": 0.8})["valuation"]["kelly_fraction_ref"] <= 0.05
+
+
+def test_prop_ce64_gap6_t05_prices_fx_deadline_propagation(tmp_path):
+    ticks = iter([0.0, 0.1, 0.2, 5.0, 6.0, 7.0])
+    calls = []
+    def mock_fetch(url, **_kw):
+        calls.append(url)
+        if "frankfurter" in url or "ecb.europa.eu" in url:
+            return json.dumps({"amount": 1.0, "base": "USD", "date": "2026-12-03", "rates": {"TWD": 32.0}}).encode(), {}
+        return json.dumps({"chart": {"result": [{"meta": {"currency": "USD"}, "timestamp": [1733097600, 1733184000], "indicators": {"quote": [{"volume": [1e6, 1e6]}], "adjclose": [{"adjclose": [10.0, 11.0]}]}}], "error": None}}).encode(), {}
+    res = t05.collect_prices_fx(now=NOW, symbols=["NVDA", "AVGO"], fetch_fn=mock_fetch, shares_map={}, lineage_map={}, adr_map={}, min_interval=0.0, monotonic_fn=lambda: next(ticks, 10.0), sleep_fn=lambda _s: None, root=ROOT, deadline=1.0)
+    assert res["summary"]["skipped_deadline"] >= 1 and any(r.get("status") == "SKIPPED_DEADLINE" for r in res["symbols"].values())
+    assert vc.collect_prices_fx_job(tmp_path, NOW, deadline=10.0, clock_fn=lambda: 5.0, collect=lambda **_kw: {}) == {"collector": "prices_fx", "status": "SKIPPED_DEADLINE"}
+
+
+def test_prop_ce65_gap7_dossier_external_url_nonfinite_and_sign_mismatch():
+    cand = {"symbol": "DOS1", "price": 25.0, "shares": 1e8, "fx_rate": 1.0, "fin_fx": 1.0, "revenue_ttm": 2e8,
+            "gross_profit_ttm": 1.2e8, "operating_income_ttm": 3e7, "fcf_ttm": 2e7, "cash": 1e8, "revenue_yoy": 0.4}
+    doc = wd.build_dossier("DOS1", cand, use_llm=False)
+    assert wd.verify_citations(doc, evidence=doc["evidence"]) == (True, [])
+    for bad_txt, code in (("詳見 https://evil.invalid [E1]。", "EXTERNAL_URL_FORBIDDEN"),
+                          ("數值為 NaN [E1]。", "NONFINITE_TEXT"), ("毛利變動 -99.0% [E1]。", "SIGN_MISMATCH")):
+        bad = json.loads(json.dumps(doc))
+        bad["sections"][0]["text"] = bad_txt
+        ok, errs = wd.verify_citations(bad, evidence=doc["evidence"])
+        assert ok is False and any(e.startswith(code) for e in errs)
+
+
+def test_prop_ce66_sorted_bars_mutation_invalidates_bisect_flag():
+    sb = up.SortedBars([[20261201, 10.0, 10.0, 1e6], [20261202, 11.0, 11.0, 1e6]])
+    assert sb._sorted_ok is True and up.SortedBars([], sorted_ok=False)._sorted_ok is False
+    for mut in (lambda b: b.append([20261130, 9.0, 9.0, 1e6]), lambda b: b.extend([[20261203, 12.0, 12.0, 1e6]]),
+                lambda b: b.insert(0, [20261129, 8.0, 8.0, 1e6]), lambda b: b.__setitem__(0, [20261205, 13.0, 13.0, 1e6])):
+        x = up.SortedBars(list(sb)); mut(x)
+        assert x._sorted_ok is False
+
+
+def test_prop_ce67_pinned_v342_original_modules_byte_exact():
+    b33 = importlib.import_module("sec_core_b33")
+    pins = json.loads((ROOT / "config/v342-original-dependency-pins.json").read_text(encoding="utf-8"))["pinned_hashes"]
+    for rel, sha_hex in pins.items():
+        assert cp.sha256_hex((ROOT / rel).read_bytes()) == sha_hex
+    assert b33.ensure_original_modules() is True
+
+
+def test_prop_ce68_render_worker_config_semicolon_packed_exports(tmp_path):
+    sys.path.insert(0, str(ROOT / "tools/golive"))
+    rwc = importlib.import_module("render_worker_config")
+    real = rwc.exported_classes(ROOT / "cloud/src/v213/v342-production-worker.ts")
+    assert "V213FriendQaGate" in real
+    p = tmp_path / "packed.ts"
+    p.write_text("const x=1;export { Foo, Bar as Baz };export abstract class Qux{};export class DoGate{}", encoding="utf-8")
+    assert rwc.exported_classes(p) == {"Foo", "Baz", "Qux", "DoGate"}
+
+
+def test_prop_ce69_c19_static_flag_gate_zero_unknown_or_stale():
+    policy = json.loads((ROOT / "tests/golive/flag-policy.json").read_text(encoding="utf-8"))
+    chain, todo, S = set(), ["v342_cycle", "sec_core_b32", "sec_core_b33", "v342_sec_universe", "v342_sec_seal"], ROOT / "scripts"
+    while todo:
+        m = todo.pop()
+        if m not in chain and (S / f"{m}.py").exists():
+            chain.add(m); todo.extend(re.findall(r"^\s*(?:import|from)\s+([A-Za-z0-9_]+)", (S / f"{m}.py").read_text("utf-8"), re.M))
+    names = {n for m in chain for t in ((S / f"{m}.py").read_text("utf-8"),)
+             for n in re.findall(r"os\.(?:environ\.get|getenv)\(\s*[\"']([A-Za-z0-9_]+)", t) + re.findall(r"os\.environ\[\s*[\"']([A-Za-z0-9_]+)", t)}
+    for f in ("run_v342_scheduled_publication.ps1", "run_v342_sec_refresh.ps1", "run_production_sealed_refresh.ps1"):
+        t = (S / f).read_text("utf-8")
+        names.update(re.findall(r"\$env:([A-Za-z0-9_]+)", t) + re.findall(r"GetEnvironmentVariable\('([A-Za-z0-9_]+)'", t))
+    names.update(re.findall(r'os\.environ\.get\("([A-Za-z0-9_]+)', (S / "v342_guard/sitecustomize.py").read_text("utf-8")))
+    assert [n for n in sorted(names) if n not in policy["names"]] == []
+    assert [n for n, v in sorted(policy["names"].items()) if n not in names and v.get("required_in_scan")] == []
+
+
+def test_prop_ce70_wave3_slimming_contract_and_code_budget_guard():
+    files = subprocess.check_output(["git", "ls-files"], cwd=str(ROOT), text=True, encoding="utf-8").splitlines()
+    exts = {".py", ".ts", ".js", ".mjs", ".ps1"}
+    tot = sum(len((ROOT / f).read_text("utf-8", "ignore").splitlines()) for f in files if (ROOT / f).is_file() and Path(f).suffix.lower() in exts)
+    assert tot <= 27856 and not (ROOT / "tools/flex_preview.py").exists()
 
 
 

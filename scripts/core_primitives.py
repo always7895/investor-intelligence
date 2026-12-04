@@ -9,6 +9,10 @@ from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import urlsplit
 
 _UTC_Z_RE, _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"), re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_MISSING = object()
+_DAY_CACHE: dict[str, date | None] = {}
+_ORD_CACHE: dict[str, int] = {}
+_MAX_DAY_CACHE = 16384
 
 def utc_now(*, floor_sec: bool = False) -> datetime:
     now = datetime.now(timezone.utc)
@@ -33,20 +37,49 @@ def parse_utc_flex(raw: Any) -> datetime | None:
         return (dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)) if dt else None
     return None
 
+def _cache_day(val: str) -> date | None:
+    if len(val) == 10 and val[4] == "-" and val[7] == "-" and val.isascii():
+        y_s, m_s, d_s = val[:4], val[5:7], val[8:10]
+        if y_s.isdigit() and m_s.isdigit() and d_s.isdigit():
+            try:
+                dt = date(int(y_s), int(m_s), int(d_s))
+                if len(_DAY_CACHE) >= _MAX_DAY_CACHE:
+                    _DAY_CACHE.clear(); _ORD_CACHE.clear()
+                _DAY_CACHE[val] = dt; _ORD_CACHE[val] = dt.toordinal()
+                return dt
+            except ValueError: pass
+    if len(_DAY_CACHE) >= _MAX_DAY_CACHE:
+        _DAY_CACHE.clear(); _ORD_CACHE.clear()
+    _DAY_CACHE[val] = None
+    return None
+
 def parse_iso_day(val: Any) -> date | None:
-    if not isinstance(val, str) or not _DAY_RE.fullmatch(val): return None
-    try: return date.fromisoformat(val)
-    except ValueError: return None
+    if not isinstance(val, str): return None
+    dt = _DAY_CACHE.get(val, _MISSING)
+    if dt is not _MISSING: return dt  # type: ignore[return-value]
+    return _cache_day(val)
+
+def _day_ord(val: str) -> int:
+    o = _ORD_CACHE.get(val)
+    if o is not None: return o
+    dt = parse_iso_day(val)
+    return dt.toordinal() if dt is not None else date.fromisoformat(val).toordinal()
 
 def canonical_day(val: Any) -> bool: return parse_iso_day(val) is not None
 
 def finite_float(val: Any, *, allow_str: bool = False) -> float | None:
+    tv = type(val)
+    if tv is float: return val if math.isfinite(val) else None
+    if tv is int: return float(val)
     if val is None or isinstance(val, bool) or (not allow_str and not isinstance(val, (int, float))): return None
     try: x = float(val)
     except (TypeError, ValueError, OverflowError): return None
     return x if math.isfinite(x) else None
 
 def pos_float(val: Any, *, allow_str: bool = False) -> float | None:
+    tv = type(val)
+    if tv is float: return val if val > 0.0 and math.isfinite(val) else None
+    if tv is int: return float(val) if val > 0 else None
     x = finite_float(val, allow_str=allow_str)
     return x if x is not None and x > 0 else None
 
@@ -176,53 +209,114 @@ def fact_operand(row: Mapping[str, Any], unit: str) -> dict[str, Any]:
     return {k: row[k] for k in ("start", "end", "filed", "val")} | {"unit": unit}
 
 def valid_filed_fact(row: Any) -> bool:
-    return isinstance(row, dict) and canonical_day(row.get("end")) and canonical_day(row.get("filed")) and row["filed"] >= row["end"] and finite_float(row.get("val")) is not None
+    if not isinstance(row, dict): return False
+    end_s, filed_s = row.get("end"), row.get("filed")
+    return isinstance(end_s, str) and isinstance(filed_s, str) and filed_s >= end_s and parse_iso_day(end_s) is not None and parse_iso_day(filed_s) is not None and finite_float(row.get("val")) is not None
 
-def latest_facts(rows: Iterable[dict[str, Any]], *, duration: bool, conflicted_ends: set[str] | None = None) -> list[dict[str, Any]]:
+def _sort_by_rev(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if len(rows) <= 1: return rows
+    rows.sort(key=lambda r: str(r.get("filed") or ""))
+    i, n = 0, len(rows)
+    while i < n - 1:
+        f_i = rows[i].get("filed") or ""
+        if (rows[i + 1].get("filed") or "") == f_i:
+            j = i + 2
+            while j < n and (rows[j].get("filed") or "") == f_i: j += 1
+            rows[i:j] = sorted(rows[i:j], key=fact_revision_key)
+            i = j
+        else: i += 1
+    return rows
+
+def latest_facts(rows: Iterable[dict[str, Any]], *, duration: bool, conflicted_ends: set[str] | None = None, sort_output: bool = True) -> list[dict[str, Any]]:
     groups: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+    dcache, cday, ff, miss = _DAY_CACHE, _cache_day, finite_float, _MISSING
     for row in rows:
-        if valid_filed_fact(row) and (not duration or canonical_day(row.get("start"))):
-            groups.setdefault((row["start"], row["end"]) if duration else (row["end"],), []).append(row)
+        if not isinstance(row, dict): continue
+        end_s, filed_s = row.get("end"), row.get("filed")
+        if not (isinstance(end_s, str) and isinstance(filed_s, str) and filed_s >= end_s): continue
+        de = dcache.get(end_s, miss)
+        if (cday(end_s) if de is miss else de) is None: continue
+        df = dcache.get(filed_s, miss)
+        if (cday(filed_s) if df is miss else df) is None: continue
+        if ff(row.get("val")) is None: continue
+        if duration:
+            start_s = row.get("start")
+            if not isinstance(start_s, str): continue
+            ds = dcache.get(start_s, miss)
+            if (cday(start_s) if ds is miss else ds) is None: continue
+            key: tuple[str, ...] = (start_s, end_s)
+        else:
+            key = (end_s,)
+        groups.setdefault(key, []).append(row)
     result: list[dict[str, Any]] = []
+    append = result.append
     for group in groups.values():
-        filed = max(row["filed"] for row in group); latest = [row for row in group if row["filed"] == filed]
-        if any(row["val"] != latest[0]["val"] for row in latest):
+        if len(group) == 1:
+            append(group[0]); continue
+        filed = max(r["filed"] for r in group)
+        latest = [r for r in group if r["filed"] == filed]
+        v0 = latest[0]["val"]
+        if any(r["val"] != v0 for r in latest[1:]):
             if conflicted_ends is not None: conflicted_ends.add(latest[0]["end"])
-        else: result.append(max(latest, key=fact_revision_key))
-    return sorted(result, key=fact_revision_key)
+        elif len(latest) == 1:
+            append(latest[0])
+        else:
+            append(max(latest, key=fact_revision_key))
+    return _sort_by_rev(result) if sort_output else result
 
 def near_period(series: Mapping[str, dict[str, Any]], end: str, days: int, tol: int = 20) -> dict[str, Any] | None:
-    target = date.fromisoformat(end) - timedelta(days=days)
-    cands = [k for k in series if abs((date.fromisoformat(k) - target).days) <= tol]
-    return series[min(cands, key=lambda k: abs((date.fromisoformat(k) - target).days))] if cands else None
+    if not series: return None
+    ord_of = _day_ord
+    target = ord_of(end) - days
+    best_k, best_diff = None, tol + 1
+    for k in series:
+        diff = abs(ord_of(k) - target)
+        if diff <= tol and diff < best_diff:
+            best_k, best_diff = k, diff
+    return series[best_k] if best_k is not None else None
 
 def scan_unit_quarter_buckets(rows: Iterable[dict[str, Any]], unit: str):
     series, six_m, nine_m, annual, conflicted = {}, {}, {}, [], set()
-    for row in latest_facts(rows, duration=True, conflicted_ends=conflicted):
-        days = (date.fromisoformat(row["end"]) - date.fromisoformat(row["start"])).days
-        if 80 <= days <= 100 and (row["end"] not in series or fact_revision_key(row) > fact_revision_key(series[row["end"]])): series[row["end"]] = {**row, "unit": unit}
-        elif 170 <= days <= 195: six_m[(row["start"], row["end"])] = row
-        elif 260 <= days <= 285: nine_m[(row["start"], row["end"])] = row
+    ord_of = _day_ord
+    for row in latest_facts(rows, duration=True, conflicted_ends=conflicted, sort_output=False):
+        end_s, start_s = row["end"], row["start"]
+        days = ord_of(end_s) - ord_of(start_s)
+        if 80 <= days <= 100:
+            prev = series.get(end_s)
+            if prev is None:
+                series[end_s] = {**row, "unit": unit}
+            else:
+                rf, pf = row["filed"], prev["filed"]
+                if rf > pf or (rf == pf and fact_revision_key(row) > fact_revision_key(prev)):
+                    series[end_s] = {**row, "unit": unit}
+        elif 170 <= days <= 195: six_m[(start_s, end_s)] = row
+        elif 260 <= days <= 285: nine_m[(start_s, end_s)] = row
         elif 350 <= days <= 380: annual.append(row)
     return series, six_m, nine_m, annual, conflicted
 
 def derive_q4_candidates(series: Mapping[str, dict[str, Any]], annual: Iterable[dict[str, Any]], nine_month: Mapping[tuple[str, str], dict[str, Any]], conflicted_ends: set[str], unit: str) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
-    for year in sorted(annual, key=fact_revision_key):
-        cands = [r for r in nine_month.values() if r["start"] == year["start"] and 80 <= (date.fromisoformat(year["end"]) - date.fromisoformat(r["end"])).days <= 100]
-        if (ytd := max(cands, key=fact_revision_key) if cands else None) and year["end"] not in conflicted_ends and (year["end"] not in series or series[year["end"]].get("derived") == "annual_minus_9m"):
-            row = {**year, "val": year["val"] - ytd["val"], "unit": unit, "derived": "annual_minus_9m", "start": (date.fromisoformat(ytd["end"]) + timedelta(days=1)).isoformat(), "filed": max(year["filed"], ytd["filed"]), "operands": [fact_operand(year, unit), fact_operand(ytd, unit)]}
-            if valid_filed_fact(row): out[year["end"]] = row
+    ord_of, ann_list = _day_ord, _sort_by_rev(list(annual))
+    for year in ann_list:
+        y_start, y_end = year["start"], year["end"]
+        y_end_ord = ord_of(y_end)
+        cands = [r for r in nine_month.values() if r["start"] == y_start and 80 <= y_end_ord - ord_of(r["end"]) <= 100]
+        if not cands: continue
+        ytd = cands[0] if len(cands) == 1 else max(cands, key=fact_revision_key)
+        if y_end not in conflicted_ends and (y_end not in series or series[y_end].get("derived") == "annual_minus_9m"):
+            row = {**year, "val": year["val"] - ytd["val"], "unit": unit, "derived": "annual_minus_9m", "start": date.fromordinal(ord_of(ytd["end"]) + 1).isoformat(), "filed": max(year["filed"], ytd["filed"]), "operands": [fact_operand(year, unit), fact_operand(ytd, unit)]}
+            if valid_filed_fact(row): out[y_end] = row
     return out
 
 def derive_q1_candidates(series: Mapping[str, dict[str, Any]], six_month: Mapping[tuple[str, str], dict[str, Any]], conflicted_ends: set[str], unit: str) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
-    for ytd6 in sorted(six_month.values(), key=fact_revision_key):
+    ord_of, six_list = _day_ord, _sort_by_rev(list(six_month.values()))
+    for ytd6 in six_list:
         q2 = series.get(ytd6["end"])
-        if not q2 or q2.get("derived") or not (80 <= (date.fromisoformat(q2["end"]) - date.fromisoformat(q2["start"])).days <= 100): continue
-        q1_end_dt = date.fromisoformat(q2["start"]) - timedelta(days=1)
-        if not (80 <= (q1_end_dt - date.fromisoformat(ytd6["start"])).days <= 100): continue
-        q1_end = q1_end_dt.isoformat()
+        if not q2 or q2.get("derived") or not (80 <= ord_of(q2["end"]) - ord_of(q2["start"]) <= 100): continue
+        q1_end_ord = ord_of(q2["start"]) - 1
+        if not (80 <= q1_end_ord - ord_of(ytd6["start"]) <= 100): continue
+        q1_end = date.fromordinal(q1_end_ord).isoformat()
         if q1_end not in conflicted_ends and (q1_end not in series or series[q1_end].get("derived") == "6m_minus_q2"):
             row = {**ytd6, "start": ytd6["start"], "end": q1_end, "filed": max(ytd6["filed"], q2["filed"]), "val": ytd6["val"] - q2["val"], "unit": unit, "derived": "6m_minus_q2", "operands": [fact_operand(ytd6, unit), fact_operand(q2, unit)]}
             if valid_filed_fact(row): out[q1_end] = row

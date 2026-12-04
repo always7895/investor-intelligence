@@ -1,5 +1,4 @@
 from __future__ import annotations
-
 import os, re, shutil, subprocess, unittest, zipfile
 from pathlib import Path
 from tests.runtime_test_directory import RuntimeTemporaryDirectory
@@ -20,8 +19,7 @@ class CiPythonBootstrapPolicyTests(unittest.TestCase):
         for sh in native_shells(self):
             with self.subTest(shell=sh), RuntimeTemporaryDirectory(prefix="ii-bootstrap-safety-") as tmp:
                 root = Path(tmp); foreign, shared = root / "foreign", root / ".portable-python-downloads"; foreign.mkdir(); shared.mkdir()
-                (foreign / "sentinel").write_text("keep", encoding="utf-8"); (shared / "sentinel").write_text("shared", encoding="utf-8")
-                script = root / "check.ps1"
+                (foreign / "sentinel").write_text("keep", encoding="utf-8"); (shared / "sentinel").write_text("shared", encoding="utf-8"); script = root / "check.ps1"
                 script.write_text(r'''param([string]$Bootstrap, [string]$Root, [string]$Checkout)
 $ErrorActionPreference='Stop'; $global:downloads=0
 function Invoke-WebRequest { $global:downloads++; throw 'OFFLINE_TEST' }
@@ -42,15 +40,13 @@ if ((Get-Content (Join-Path $Root 'foreign/sentinel')) -ne 'keep' -or (Get-Conte
 Write-Output 'SAFE_DESTINATION_PASS' ''', encoding="utf-8")
                 res = subprocess.run([sh, "-NoProfile", "-NonInteractive", "-File", str(script), str(BOOTSTRAP), str(root), str(ROOT)], capture_output=True, text=True, errors="backslashreplace", timeout=45)
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr); self.assertIn("SAFE_DESTINATION_PASS", res.stdout)
-
     @unittest.skipUnless(os.name == "nt", "Windows PowerShell runtime contract")
     def test_unique_ci_caller_paths_allow_repeat_success_without_deleting_prior_runtime(self):
         shells = native_shells(self)
         with RuntimeTemporaryDirectory(prefix="ii-bootstrap-repeat-") as tmp:
             root = Path(tmp); cs, exe = root / "compile.ps1", root / "fake-python.exe"
             cs.write_text("param($Output)\nAdd-Type -TypeDefinition 'public class FakePython { public static int Main(string[] a) { return 0; } }' -OutputAssembly $Output -OutputType ConsoleApplication", encoding="utf-8")
-            built = subprocess.run([shells[0], "-NoProfile", "-NonInteractive", "-File", str(cs), str(exe)], capture_output=True, text=True, errors="backslashreplace", timeout=45)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            built = subprocess.run([shells[0], "-NoProfile", "-NonInteractive", "-File", str(cs), str(exe)], capture_output=True, text=True, errors="backslashreplace", timeout=45); self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             with zipfile.ZipFile(root / "python.zip", "w") as z: z.write(exe, "python.exe"); z.writestr("python312._pth", ".\n#import site\n")
             with zipfile.ZipFile(root / "pip.zip", "w") as z: z.writestr("pip/__init__.py", "__version__='mock'\n")
             script = root / "repeat.ps1"
@@ -77,15 +73,12 @@ if(-not (Test-Path (Join-Path $orphan 'python.exe'))){throw 'VERIFIED_RUNTIME_RE
             for sh in shells:
                 res = subprocess.run([sh, "-NoProfile", "-NonInteractive", "-File", str(script), str(BOOTSTRAP), str(root), str(ROOT)], capture_output=True, text=True, errors="backslashreplace", timeout=45)
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr); self.assertIn("REPEAT_CALLER_SUCCESS_HASH_AND_IDENTITY_MOCKED", res.stdout)
-
     def test_resolver_and_bootstrap_contracts(self):
         rt, bt = RESOLVER.read_text(encoding="utf-8"), BOOTSTRAP.read_text(encoding="utf-8")
-        for tok in ('$env:GITHUB_ACTIONS -eq "true"', 'bootstrap_portable_python.ps1', '-ExportGitHubEnvironment', 'portable-python-3.12.10-', 'PROJECT_PYTHON configured from reviewed portable CPython 3.12.10', 'PYTHON_FOR_RUNNER', 'C:\\Users\\*\\AppData\\Local\\Programs\\Python', '-m venv --copies', '[switch]$InstallLockedDependencies'):
-            self.assertIn(tok, rt)
+        for tok in ('$env:GITHUB_ACTIONS -eq "true"', 'bootstrap_portable_python.ps1', '-ExportGitHubEnvironment', 'portable-python-3.12.10-', 'PROJECT_PYTHON configured from reviewed portable CPython 3.12.10', 'PYTHON_FOR_RUNNER', 'C:\\Users\\*\\AppData\\Local\\Programs\\Python', '-m venv --copies', '[switch]$InstallLockedDependencies'): self.assertIn(tok, rt)
         self.assertNotRegex(rt, r"Remove-Item[^\n]*-Recurse")
         self.assertEqual(len(re.findall(r"-m pip install --isolated --disable-pip-version-check `\s+--only-binary=:all: --index-url https://pypi\.org/simple `\s+--require-hashes -r \$requirements", rt)), 2)
         for tok in ("$PythonVersion = '3.12.10'", "$PipVersion = '26.1.2'", 'Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256', 'SHA-256 verification failed'): self.assertIn(tok, bt)
         for pat in (r"\$PythonArchiveSha256 = '[0-9a-f]{64}'", r"\$PipWheelSha256 = '[0-9a-f]{64}'"): self.assertRegex(bt, pat)
         urls = re.findall(r"https://[^\"']+", bt); self.assertTrue(urls and all(u.startswith(('https://www.python.org/', 'https://files.pythonhosted.org/')) for u in urls))
-
 if __name__ == "__main__": unittest.main()

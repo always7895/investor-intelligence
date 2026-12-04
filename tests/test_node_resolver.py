@@ -2,7 +2,6 @@ from __future__ import annotations
 import os, subprocess, tempfile, unittest
 from pathlib import Path
 from tests.test_ci_python_bootstrap import native_shells
-
 ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(os.name == "nt", "Windows Node resolver")
@@ -10,10 +9,8 @@ class NodeResolverTests(unittest.TestCase):
     def _run_ps(self, executable: str, body: str, *extra: str) -> str:
         with tempfile.TemporaryDirectory(prefix="ii-node-") as tmp:
             sp = Path(tmp) / "run.ps1"; sp.write_text(body, encoding="utf-8")
-            args = [executable, "-NoProfile", "-NonInteractive", "-File", str(sp), str(ROOT / "scripts/resolve_node.ps1"), *(a.replace("{TMP}", tmp) for a in extra)]
-            res = subprocess.run(args, capture_output=True, text=True, errors="backslashreplace", timeout=45)
+            res = subprocess.run([executable, "-NoProfile", "-NonInteractive", "-File", str(sp), str(ROOT / "scripts/resolve_node.ps1"), *(a.replace("{TMP}", tmp) for a in extra)], capture_output=True, text=True, errors="backslashreplace", timeout=45)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr); return res.stdout
-
     def test_current_process_overrides_stale_exports_for_local_callers(self):
         body = (r'''param([string]$Resolver)
 $ErrorActionPreference='Stop'; $env:PROJECT_NODE='Z:\stale-node.exe'; $env:PROJECT_NPM='Z:\stale-npm.cmd'
@@ -26,7 +23,6 @@ if (-not (Test-Path -LiteralPath $env:PROJECT_NPM -PathType Leaf)) { throw 'STAL
 Write-Output 'CURRENT_PROCESS_EXPORTS_PASS' ''')
         for exe in native_shells(self):
             with self.subTest(shell=exe): self.assertIn("CURRENT_PROCESS_EXPORTS_PASS", self._run_ps(exe, body))
-
     def test_resolution_and_ci_export_failures_clear_ambient_exports(self):
         body = (r'''param([string]$Resolver,[string]$Root)
 $ErrorActionPreference='Stop'

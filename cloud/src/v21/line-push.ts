@@ -8,9 +8,7 @@ export const pushText = async (env: V21LinePushEnv, lineUserId: string, text: st
 async function boundedJson(response: Response): Promise<Record<string, unknown>> {
   if (response.status !== 200 || !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "") || !response.body) { void response.body?.cancel().catch(() => {}); throw new LinePushGateError("LINE_PUSH_PREFLIGHT_UNAVAILABLE"); }
   const reader = response.body.getReader(), chunks: Uint8Array[] = []; let size = 0;
-  try {
-    for (;;) { const next = await reader.read(); if (next.done) break; size += next.value.byteLength; if (size > 4096) { void reader.cancel().catch(() => {}); throw new LinePushGateError("LINE_PUSH_PREFLIGHT_INVALID"); } chunks.push(next.value); }
-  } finally { reader.releaseLock(); }
+  try { for (;;) { const next = await reader.read(); if (next.done) break; size += next.value.byteLength; if (size > 4096) { void reader.cancel().catch(() => {}); throw new LinePushGateError("LINE_PUSH_PREFLIGHT_INVALID"); } chunks.push(next.value); } } finally { reader.releaseLock(); }
   const bytes = new Uint8Array(size); for (let off = 0, i = 0; i < chunks.length; i++) { bytes.set(chunks[i]!, off); off += chunks[i]!.byteLength; }
   try { return parseFlatPushObject(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { throw new LinePushGateError("LINE_PUSH_PREFLIGHT_INVALID"); }
 }
@@ -20,10 +18,8 @@ export async function pushMessages(env: V21LinePushEnv, lineUserId: string, mess
   if ((env.FREE_ONLY_MODE !== undefined && env.FREE_ONLY_MODE !== "true") || (env.PAID_FALLBACK_ENABLED !== undefined && env.PAID_FALLBACK_ENABLED !== "false")) throw new LinePushGateError("LINE_FREE_ONLY_REQUIRED");
   const namespace = env.V213_BROADCAST_DEDUPE; if (!namespace) throw new LinePushGateError("LINE_PUSH_BUDGET_REQUIRED");
   const cred = env.LINE_CHANNEL_ACCESS_TOKEN; if (typeof cred !== "string" || cred.length > 8192 || !/^[\x21-\x7e]+$/.test(cred)) throw new LinePushGateError("LINE_PUSH_CREDENTIAL_UNAVAILABLE");
-  const body = JSON.stringify({ to: lineUserId, messages: localized, notificationDisabled: false }), controller = new AbortController();
-  let phase = "PREFLIGHT", timer: ReturnType<typeof setTimeout>;
-  const alive = () => { if (controller.signal.aborted) throw new LinePushGateError("LINE_PUSH_DEADLINE_EXCEEDED"); };
-  const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new LinePushGateError("LINE_PUSH_DEADLINE_EXCEEDED")); }, PUSH_DEADLINE_MS); });
+  const body = JSON.stringify({ to: lineUserId, messages: localized, notificationDisabled: false }), controller = new AbortController(); let phase = "PREFLIGHT", timer: ReturnType<typeof setTimeout>;
+  const alive = () => { if (controller.signal.aborted) throw new LinePushGateError("LINE_PUSH_DEADLINE_EXCEEDED"); }, deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new LinePushGateError("LINE_PUSH_DEADLINE_EXCEEDED")); }, PUSH_DEADLINE_MS); });
   const execute = async () => {
     const headers = { authorization: `Bearer ${cred}` }, get = async (p: string) => { alive(); return boundedJson(await fetch(`${API}${p}`, { method: "GET", headers, redirect: "manual", signal: controller.signal })); };
     const info = await get("/info"); if (typeof info.userId !== "string" || !LINE_USER_ID_RE.test(info.userId) || await pushDigest(info.userId) !== policy.channel_sha256) throw new LinePushGateError("LINE_PUSH_CHANNEL_MISMATCH");

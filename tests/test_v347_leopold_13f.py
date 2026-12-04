@@ -4,99 +4,38 @@ import json, os, sys, unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest import mock
-
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT / "scripts")); sys.path.insert(0, str(ROOT / "tests"))
 import leopold_13f_t10 as lp  # noqa: E402
 from test_leopold_positions import ACC_CORZ, ACC_Q1, ACC_Q2, ACC_SHAZ, BASE, FIXTURES, INDEX, NOW, events_files, make_fetch  # noqa: E402
-
-NS, CUSIPS = "http://www.sec.gov/edgar/document/thirteenf/informationtable", {"AAA": "00846U101", "BBB": "037833100", "CCC": "594918104", "DDD": "67066G104"}
-CMAP = {c: {"ticker": t, "issuer": t, "verification": "test", "note": ""} for t, c in CUSIPS.items()}
-table = lambda rows: f'<informationTable xmlns="{NS}">{"".join(f"<infoTable><nameOfIssuer>{t} INC</nameOfIssuer><cusip>{CUSIPS[t]}</cusip><value>{v}</value><shrsOrPrnAmt><sshPrnamt>{s}</sshPrnamt><sshPrnamtType>SH</sshPrnamtType></shrsOrPrnAmt>" + (f"<putCall>{pc}</putCall>" if pc else "") + "</infoTable>" for t, s, v, pc in rows)}</informationTable>'.encode()
-
+NS, CUSIPS = "http://www.sec.gov/edgar/document/thirteenf/informationtable", {"AAA": "00846U101", "BBB": "037833100", "CCC": "594918104", "DDD": "67066G104"}; CMAP = {c: {"ticker": t, "issuer": t, "verification": "test", "note": ""} for t, c in CUSIPS.items()}; table = lambda rows: f'<informationTable xmlns="{NS}">{"".join(f"<infoTable><nameOfIssuer>{t} INC</nameOfIssuer><cusip>{CUSIPS[t]}</cusip><value>{v}</value><shrsOrPrnAmt><sshPrnamt>{s}</sshPrnamt><sshPrnamtType>SH</sshPrnamtType></shrsOrPrnAmt>" + (f"<putCall>{pc}</putCall>" if pc else "") + "</infoTable>" for t, s, v, pc in rows)}</informationTable>'.encode()
 class QoqTests(unittest.TestCase):
-    def test_actions(self):
-        self.assertEqual([lp.qoq_action(b, a) for b, a in ((None, 10), (100, 0), (100, 150), (100, 40), (100, 100.5), (None, 0))], ["NEW", "EXIT", "ADD", "TRIM", "UNCHANGED", "UNCHANGED"])
-    def test_transitions_include_exits_and_options(self):
-        rows = lambda *items: lp.aggregate_positions(lp.parse_info_table(table(items)), INDEX, CMAP)[0]
-        before = rows(("AAA", 100, 1000, None), ("BBB", 50, 500, None), ("CCC", 10, 100, None), ("DDD", 5, 50, "Put"))
-        after = rows(("AAA", 160, 1600, None), ("BBB", 20, 200, None), ("DDD", 5, 70, "Put"), ("DDD", 9, 90, "Call"), ("CCC", 10, 100, None))
-        got = {r["ticker"]: r for r in lp.qoq_transitions(before, after)}
-        self.assertEqual(({k: v["action"] for k, v in got.items()}, got["DDD"]["put_before_usd"], got["DDD"]["put_after_usd"], got["DDD"]["call_after_usd"]), ({"AAA": "ADD", "BBB": "TRIM", "CCC": "UNCHANGED", "DDD": "NEW"}, 50.0, 70.0, 90.0))
-        shape = lp.qoq_transitions(rows(("AAA", 100, 1000, None), ("BBB", 10, 100, None)), rows(("AAA", 100, 900, "Call"), ("BBB", 10, 100, "Put"), ("CCC", 5, 50, "Call")))
-        self.assertEqual(({r["ticker"]: r["action"] for r in shape}, {r["ticker"] for r in lp.qoq_transitions(before, {}) if r["action"] == "EXIT"}), ({"AAA": "UNCHANGED", "BBB": "EXIT", "CCC": "NEW"}, {"AAA", "BBB", "CCC"}))
-    def test_status_follows_long_plus_call_exposure(self):
-        filings = [("13F-HR", "0000000001-26-000002", "2026-08-14", "2026-06-30"), ("13F-HR", "0000000001-26-000001", "2026-05-15", "2026-03-31")]
-        tables = {"0000000001-26-000001": table([("AAA", 100, 1000, None)]), "0000000001-26-000002": table([("AAA", 100, 1000, None), ("CCC", 7, 70, "Call"), ("DDD", 3, 30, "Put")])}
-        self.assertEqual({p["ticker"]: p["status"] for p in lp.build(make_fetch(filings, tables), INDEX, NOW.replace(month=11, day=28), cusip_map=CMAP, regime_events=[])["positions"]}, {"AAA": "HELD", "CCC": "NEW", "DDD": "HELD"})
-    def test_lag_deadline_rolls_off_the_weekend(self):
-        on = lp.filing_lag("2026-09-30", "2026-11-16")
-        self.assertEqual((on["deadline"], on["days"], on["late_days"], on["usable_from"], lp.filing_lag("2026-09-30", "2026-11-17")["late_days"], lp.filing_lag("2025-06-30", "2025-08-14")["late_days"]), ("2026-11-16", 47, 0, "2026-11-16", 1, 0))
-
+    def test_actions(self): self.assertEqual([lp.qoq_action(b, a) for b, a in ((None, 10), (100, 0), (100, 150), (100, 40), (100, 100.5), (None, 0))], ["NEW", "EXIT", "ADD", "TRIM", "UNCHANGED", "UNCHANGED"])
+    def test_transitions_include_exits_and_options(self): rows = lambda *items: lp.aggregate_positions(lp.parse_info_table(table(items)), INDEX, CMAP)[0]; before = rows(("AAA", 100, 1000, None), ("BBB", 50, 500, None), ("CCC", 10, 100, None), ("DDD", 5, 50, "Put")); after = rows(("AAA", 160, 1600, None), ("BBB", 20, 200, None), ("DDD", 5, 70, "Put"), ("DDD", 9, 90, "Call"), ("CCC", 10, 100, None)); got = {r["ticker"]: r for r in lp.qoq_transitions(before, after)}; self.assertEqual(({k: v["action"] for k, v in got.items()}, got["DDD"]["put_before_usd"], got["DDD"]["put_after_usd"], got["DDD"]["call_after_usd"]), ({"AAA": "ADD", "BBB": "TRIM", "CCC": "UNCHANGED", "DDD": "NEW"}, 50.0, 70.0, 90.0)); shape = lp.qoq_transitions(rows(("AAA", 100, 1000, None), ("BBB", 10, 100, None)), rows(("AAA", 100, 900, "Call"), ("BBB", 10, 100, "Put"), ("CCC", 5, 50, "Call"))); self.assertEqual(({r["ticker"]: r["action"] for r in shape}, {r["ticker"] for r in lp.qoq_transitions(before, {}) if r["action"] == "EXIT"}), ({"AAA": "UNCHANGED", "BBB": "EXIT", "CCC": "NEW"}, {"AAA", "BBB", "CCC"}))
+    def test_status_follows_long_plus_call_exposure(self): filings = [("13F-HR", "0000000001-26-000002", "2026-08-14", "2026-06-30"), ("13F-HR", "0000000001-26-000001", "2026-05-15", "2026-03-31")]; tables = {"0000000001-26-000001": table([("AAA", 100, 1000, None)]), "0000000001-26-000002": table([("AAA", 100, 1000, None), ("CCC", 7, 70, "Call"), ("DDD", 3, 30, "Put")])}; self.assertEqual({p["ticker"]: p["status"] for p in lp.build(make_fetch(filings, tables), INDEX, NOW.replace(month=11, day=28), cusip_map=CMAP, regime_events=[])["positions"]}, {"AAA": "HELD", "CCC": "NEW", "DDD": "HELD"})
+    def test_lag_deadline_rolls_off_the_weekend(self): on = lp.filing_lag("2026-09-30", "2026-11-16"); self.assertEqual((on["deadline"], on["days"], on["late_days"], on["usable_from"], lp.filing_lag("2026-09-30", "2026-11-17")["late_days"], lp.filing_lag("2025-06-30", "2025-08-14")["late_days"]), ("2026-11-16", 47, 0, "2026-11-16", 1, 0))
 class HistoryTests(unittest.TestCase):
     PERIODS = [("13F-HR", "0000000001-26-000003", "2026-11-16", "2026-09-30"), ("13F-HR", "0000000001-26-000002", "2026-08-14", "2026-06-30"), ("13F-HR", "0000000001-26-000001", "2026-05-15", "2026-03-31")]
-    def history(self, cmap=CMAP):
-        tables = {"0000000001-26-000001": table([("AAA", 100, 1000, None), ("BBB", 10, 100, None), ("DDD", 4, 40, "Put")]), "0000000001-26-000002": table([("AAA", 200, 2000, None), ("CCC", 7, 70, None), ("DDD", 4, 44, "Put")]), "0000000001-26-000003": table([("AAA", 100, 900, None), ("CCC", 7, 70, None), ("DDD", 4, 50, "Call")])}
-        fetch = make_fetch(self.PERIODS, tables)
-        return lp.build_history(fetch, lp._full_recent(fetch, json.loads(fetch(lp.SUBMISSIONS)), date(2026, 11, 28)), INDEX, cmap, NOW.replace(month=11, day=28))
-    def test_every_period_oldest_first_with_counts_and_lag(self):
-        h, by_p = self.history()
-        self.assertEqual(([p["period"] for p in h["periods"]], h["periods"][0]["qoq"], h["periods"][1]["qoq"], h["periods"][2]["qoq"], h["periods"][2]["put_notional_usd"], h["periods"][2]["call_notional_usd"], h["periods"][2]["lag"]["usable_from"], sorted(by_p)),
-                         (["2026-03-31", "2026-06-30", "2026-09-30"], dict.fromkeys(("NEW", "ADD", "TRIM", "EXIT", "UNCHANGED"), 0), {"NEW": 1, "ADD": 1, "TRIM": 0, "EXIT": 1, "UNCHANGED": 1}, {"NEW": 1, "ADD": 0, "TRIM": 1, "EXIT": 0, "UNCHANGED": 1}, 0.0, 50.0, "2026-11-16", ["2026-03-31", "2026-06-30", "2026-09-30"]))
-    def test_cusip_coverage_reports_every_missing_cusip(self):
-        self.assertTrue(self.history()[0]["cusip_coverage"]["map_complete"])
-        gap = self.history({k: v for k, v in CMAP.items() if k != CUSIPS["CCC"]})[0]["cusip_coverage"]
-        self.assertEqual((gap["map_complete"], [r["cusip"] for r in gap["not_in_map"]]), (False, [CUSIPS["CCC"]]))
-    def test_shipped_cusip_map_is_valid_and_complete_for_the_fixture_periods(self):
-        cmap, rows = lp.load_cusip_map(), lp.parse_info_table((FIXTURES / "info_table_q1_trimmed.xml").read_bytes()) + lp.parse_info_table((FIXTURES / "info_table_q2_trimmed.xml").read_bytes())
-        self.assertTrue(all(r["cusip"] in cmap for r in rows)); self.assertEqual(sum(1 for e in cmap.values() if not e["ticker"] and not e.get("reason")), 0)
-
+    def history(self, cmap=CMAP): tables = {"0000000001-26-000001": table([("AAA", 100, 1000, None), ("BBB", 10, 100, None), ("DDD", 4, 40, "Put")]), "0000000001-26-000002": table([("AAA", 200, 2000, None), ("CCC", 7, 70, None), ("DDD", 4, 44, "Put")]), "0000000001-26-000003": table([("AAA", 100, 900, None), ("CCC", 7, 70, None), ("DDD", 4, 50, "Call")])}; fetch = make_fetch(self.PERIODS, tables); return lp.build_history(fetch, lp._full_recent(fetch, json.loads(fetch(lp.SUBMISSIONS)), date(2026, 11, 28)), INDEX, cmap, NOW.replace(month=11, day=28))
+    def test_every_period_oldest_first_with_counts_and_lag(self): h, by_p = self.history(); self.assertEqual(([p["period"] for p in h["periods"]], h["periods"][0]["qoq"], h["periods"][1]["qoq"], h["periods"][2]["qoq"], h["periods"][2]["put_notional_usd"], h["periods"][2]["call_notional_usd"], h["periods"][2]["lag"]["usable_from"], sorted(by_p)), (["2026-03-31", "2026-06-30", "2026-09-30"], dict.fromkeys(("NEW", "ADD", "TRIM", "EXIT", "UNCHANGED"), 0), {"NEW": 1, "ADD": 1, "TRIM": 0, "EXIT": 1, "UNCHANGED": 1}, {"NEW": 1, "ADD": 0, "TRIM": 1, "EXIT": 0, "UNCHANGED": 1}, 0.0, 50.0, "2026-11-16", ["2026-03-31", "2026-06-30", "2026-09-30"]))
+    def test_cusip_coverage_reports_every_missing_cusip(self): self.assertTrue(self.history()[0]["cusip_coverage"]["map_complete"]); gap = self.history({k: v for k, v in CMAP.items() if k != CUSIPS["CCC"]})[0]["cusip_coverage"]; self.assertEqual((gap["map_complete"], [r["cusip"] for r in gap["not_in_map"]]), (False, [CUSIPS["CCC"]]))
+    def test_shipped_cusip_map_is_valid_and_complete_for_the_fixture_periods(self): cmap, rows = lp.load_cusip_map(), lp.parse_info_table((FIXTURES / "info_table_q1_trimmed.xml").read_bytes()) + lp.parse_info_table((FIXTURES / "info_table_q2_trimmed.xml").read_bytes()); self.assertTrue(all(r["cusip"] in cmap for r in rows)); self.assertEqual(sum(1 for e in cmap.values() if not e["ticker"] and not e.get("reason")), 0)
 class OwnershipTests(unittest.TestCase):
     def test_13dg_against_13f_rows(self):
         q1, q2, q3_acc = (FIXTURES / "info_table_q1_trimmed.xml").read_bytes(), (FIXTURES / "info_table_q2_trimmed.xml").read_bytes(), "0000000001-26-000003"
-        for extra, exp in (((), "PENDING_13F"), ((("13F-HR", q3_acc, "2026-11-16", "2026-09-30"),), "DIVERGENT")):
-            fetch = make_fetch([*extra, *BASE], {ACC_Q1: q1, ACC_Q2: q2, **({q3_acc: q2} if extra else {})}, events_files())
-            recent = lp._full_recent(fetch, json.loads(fetch(lp.SUBMISSIONS)), date(2026, 11, 28))
-            _, by_p = lp.build_history(fetch, recent, INDEX, lp.load_cusip_map(), datetime(2026, 11, 28, tzinfo=timezone.utc))
-            st = {r["accession"]: r["status"] for r in lp.reconcile_ownership(fetch, recent, by_p, INDEX, lp.load_cusip_map())}
-            self.assertEqual((st[ACC_CORZ], st[ACC_SHAZ]), (exp, exp))
-    def test_schedule_13g_names_the_fund_in_the_reporting_block(self):
-        raw = (b'<edgarSubmission xmlns="http://www.sec.gov/edgar/schedule13g"><headerData><filerInfo><filer><filerCredentials><cik>0002045724</cik></filerCredentials></filer></filerInfo></headerData>'
-               b'<formData><coverPageHeader><eventDateRequiresFilingThisStatement>09/30/2026</eventDateRequiresFilingThisStatement><issuerInfo><issuerName>Nebius Group N.V.</issuerName><issuerCusips><issuerCusipNumber>N97284108</issuerCusipNumber></issuerCusips></issuerInfo></coverPageHeader>'
-               b'<coverPageHeaderReportingPersonDetails><reportingPersonName>Situational Awareness LP</reportingPersonName><reportingPersonBeneficiallyOwnedAggregateNumberOfShares>8010000</reportingPersonBeneficiallyOwnedAggregateNumberOfShares><classPercent>3.4</classPercent></coverPageHeaderReportingPersonDetails>'
-               b'<coverPageHeaderReportingPersonDetails><reportingPersonName>SAF AI GP LP</reportingPersonName><reportingPersonBeneficiallyOwnedAggregateNumberOfShares>9</reportingPersonBeneficiallyOwnedAggregateNumberOfShares></coverPageHeaderReportingPersonDetails></formData></edgarSubmission>')
-        parsed = lp.parse_event_document(raw)
-        self.assertEqual((parsed["shares"], parsed["percent_of_class"], parsed["reporting_owner_verified"], parsed["event_date"]), (8010000.0, 3.4, True, "2026-09-30"))
-        self.assertFalse(lp.parse_event_document(raw.replace(b"<cik>0002045724</cik>", b"<cik>0000000001</cik>"))["reporting_owner_verified"])
-
+        for extra, exp in (((), "PENDING_13F"), ((("13F-HR", q3_acc, "2026-11-16", "2026-09-30"),), "DIVERGENT")): fetch = make_fetch([*extra, *BASE], {ACC_Q1: q1, ACC_Q2: q2, **({q3_acc: q2} if extra else {})}, events_files()); recent = lp._full_recent(fetch, json.loads(fetch(lp.SUBMISSIONS)), date(2026, 11, 28)); _, by_p = lp.build_history(fetch, recent, INDEX, lp.load_cusip_map(), datetime(2026, 11, 28, tzinfo=timezone.utc)); st = {r["accession"]: r["status"] for r in lp.reconcile_ownership(fetch, recent, by_p, INDEX, lp.load_cusip_map())}; self.assertEqual((st[ACC_CORZ], st[ACC_SHAZ]), (exp, exp))
+    def test_schedule_13g_names_the_fund_in_the_reporting_block(self): raw = b'<edgarSubmission xmlns="http://www.sec.gov/edgar/schedule13g"><headerData><filerInfo><filer><filerCredentials><cik>0002045724</cik></filerCredentials></filer></filerInfo></headerData><formData><coverPageHeader><eventDateRequiresFilingThisStatement>09/30/2026</eventDateRequiresFilingThisStatement><issuerInfo><issuerName>Nebius Group N.V.</issuerName><issuerCusips><issuerCusipNumber>N97284108</issuerCusipNumber></issuerCusips></issuerInfo></coverPageHeader><coverPageHeaderReportingPersonDetails><reportingPersonName>Situational Awareness LP</reportingPersonName><reportingPersonBeneficiallyOwnedAggregateNumberOfShares>8010000</reportingPersonBeneficiallyOwnedAggregateNumberOfShares><classPercent>3.4</classPercent></coverPageHeaderReportingPersonDetails><coverPageHeaderReportingPersonDetails><reportingPersonName>SAF AI GP LP</reportingPersonName><reportingPersonBeneficiallyOwnedAggregateNumberOfShares>9</reportingPersonBeneficiallyOwnedAggregateNumberOfShares></coverPageHeaderReportingPersonDetails></formData></edgarSubmission>'; parsed = lp.parse_event_document(raw); self.assertEqual((parsed["shares"], parsed["percent_of_class"], parsed["reporting_owner_verified"], parsed["event_date"]), (8010000.0, 3.4, True, "2026-09-30")); self.assertFalse(lp.parse_event_document(raw.replace(b"<cik>0002045724</cik>", b"<cik>0000000001</cik>"))["reporting_owner_verified"])
 class PanelTests(unittest.TestCase):
     def test_panel_reports_each_filer_and_names_an_outage(self):
-        panel = {"schema_version": 1, "min_filers_for_signal": 2, "filers": [{"cik": "0000000111", "name": "ONE"}, {"cik": "0000000222", "name": "TWO"}]}
-        sub = lambda cik, rows: json.dumps({"cik": cik, "filings": {"recent": {"form": [r[0] for r in rows], "accessionNumber": [r[1] for r in rows], "filingDate": [r[2] for r in rows], "reportDate": [r[3] for r in rows]}}}).encode()
-        files = {"https://data.sec.gov/submissions/CIK0000000111.json": sub("111", [("13F-HR", "0000000111-26-000002", "2026-11-10", "2026-09-30"), ("13F-HR", "0000000111-26-000001", "2026-08-10", "2026-06-30")])}
-        for acc, raw in (("0000000111-26-000001", table([("AAA", 100, 1000, None), ("BBB", 5, 50, None)])), ("0000000111-26-000002", table([("AAA", 40, 400, None), ("BBB", 5, 50, None), ("CCC", 3, 30, None)]))):
-            folder = lp.folder_url(acc, "0000000111"); files[folder + "index.json"] = json.dumps({"directory": {"item": [{"name": "primary_doc.xml"}, {"name": "t.xml"}]}}).encode(); files[folder + "t.xml"] = raw
-        res = lp.build_panel(lambda url: files[url] if url in files else (_ for _ in ()).throw(OSError("outage")), panel, {"AAA", "CCC"}, INDEX, CMAP, NOW.replace(month=11, day=28))
-        self.assertEqual((res["filers_ok"], res["filers_total"], [f["status"] for f in res["filers"]], res["filers"][1]["reason"], res["by_ticker"]["AAA"]["trims"], res["by_ticker"]["CCC"]["adds"]), (1, 2, ["OK", "UNAVAILABLE"], "OSError", 1, 1))
-        self.assertNotIn("BBB", res["by_ticker"])
-    def test_shipped_panel_is_fixed_and_well_formed(self):
-        panel = lp.load_panel()
-        self.assertEqual((len(panel["filers"]), panel["min_filers_for_signal"], len({f["cik"] for f in panel["filers"]})), (7, 3, 7)); self.assertNotIn(lp.CIK, [f["cik"] for f in panel["filers"]])
-
+        panel = {"schema_version": 1, "min_filers_for_signal": 2, "filers": [{"cik": "0000000111", "name": "ONE"}, {"cik": "0000000222", "name": "TWO"}]}; sub = lambda cik, rows: json.dumps({"cik": cik, "filings": {"recent": {"form": [r[0] for r in rows], "accessionNumber": [r[1] for r in rows], "filingDate": [r[2] for r in rows], "reportDate": [r[3] for r in rows]}}}).encode(); files = {"https://data.sec.gov/submissions/CIK0000000111.json": sub("111", [("13F-HR", "0000000111-26-000002", "2026-11-10", "2026-09-30"), ("13F-HR", "0000000111-26-000001", "2026-08-10", "2026-06-30")])}
+        for acc, raw in (("0000000111-26-000001", table([("AAA", 100, 1000, None), ("BBB", 5, 50, None)])), ("0000000111-26-000002", table([("AAA", 40, 400, None), ("BBB", 5, 50, None), ("CCC", 3, 30, None)]))): folder = lp.folder_url(acc, "0000000111"); files[folder + "index.json"] = json.dumps({"directory": {"item": [{"name": "primary_doc.xml"}, {"name": "t.xml"}]}}).encode(); files[folder + "t.xml"] = raw
+        res = lp.build_panel(lambda url: files[url] if url in files else (_ for _ in ()).throw(OSError("outage")), panel, {"AAA", "CCC"}, INDEX, CMAP, NOW.replace(month=11, day=28)); self.assertEqual((res["filers_ok"], res["filers_total"], [f["status"] for f in res["filers"]], res["filers"][1]["reason"], res["by_ticker"]["AAA"]["trims"], res["by_ticker"]["CCC"]["adds"]), (1, 2, ["OK", "UNAVAILABLE"], "OSError", 1, 1)); self.assertNotIn("BBB", res["by_ticker"])
+    def test_shipped_panel_is_fixed_and_well_formed(self): panel = lp.load_panel(); self.assertEqual((len(panel["filers"]), panel["min_filers_for_signal"], len({f["cik"] for f in panel["filers"]})), (7, 3, 7)); self.assertNotIn(lp.CIK, [f["cik"] for f in panel["filers"]])
 class FetcherTests(unittest.TestCase):
     def test_archives_are_limited_to_the_fund_and_the_declared_panel(self):
         with mock.patch.dict(os.environ, {"SEC_CONTACT_EMAIL": "no-reply@invalid.example"}):
             fetch = lp.sec_fetcher(("0000000111",))
             for url in ("https://www.sec.gov/Archives/edgar/data/999/000000000126000001/x.xml", "https://www.sec.gov/Archives/edgar/data/111/000000000126000001/x.xml?a=1", "http://www.sec.gov/Archives/edgar/data/111/x.xml", "https://example.com/Archives/edgar/data/111/x.xml"):
                 with self.assertRaisesRegex(ValueError, "LEOPOLD_SEC_URL_REFUSED"): fetch(url)
-
 class ReviewTests(unittest.TestCase):
-    def test_review_is_not_overdue_once_the_q3_13f_supersedes_the_event(self):
-        self.assertEqual(lp.load_regime_events()[0]["review"]["status"], "RESOLVED_BY_13F")
-        doc = lp.build(make_fetch([("13F-HR", "0000000001-26-000003", "2026-11-16", "2026-09-30"), ("13F-HR", ACC_Q2, "2026-08-14", "2026-06-30")],
-                                  {"0000000001-26-000003": (FIXTURES / "info_table_q2_trimmed.xml").read_bytes(), ACC_Q2: (FIXTURES / "info_table_q1_trimmed.xml").read_bytes()}),
-                       INDEX, datetime(2026, 11, 28, 12, tzinfo=timezone.utc))
-        self.assertEqual((doc["regime"], doc["regime_review_overdue"], doc["filing_lag"]["late_days"], sum(doc["qoq_counts"].values())),
-                         ({"id": "SALP-2026-07-30-BOOK-SALE", "applies": False, "factor": 1.0, "review_overdue": False}, False, 0, len(doc["qoq_counts"]) and sum(doc["qoq_counts"].values())))
-        self.assertTrue(all("qoq" in p for p in doc["positions"]))
-
+    def test_review_is_not_overdue_once_the_q3_13f_supersedes_the_event(self): self.assertEqual(lp.load_regime_events()[0]["review"]["status"], "RESOLVED_BY_13F"); doc = lp.build(make_fetch([("13F-HR", "0000000001-26-000003", "2026-11-16", "2026-09-30"), ("13F-HR", ACC_Q2, "2026-08-14", "2026-06-30")], {"0000000001-26-000003": (FIXTURES / "info_table_q2_trimmed.xml").read_bytes(), ACC_Q2: (FIXTURES / "info_table_q1_trimmed.xml").read_bytes()}), INDEX, datetime(2026, 11, 28, 12, tzinfo=timezone.utc)); self.assertEqual((doc["regime"], doc["regime_review_overdue"], doc["filing_lag"]["late_days"], sum(doc["qoq_counts"].values())), ({"id": "SALP-2026-07-30-BOOK-SALE", "applies": False, "factor": 1.0, "review_overdue": False}, False, 0, len(doc["qoq_counts"]) and sum(doc["qoq_counts"].values()))); self.assertTrue(all("qoq" in p for p in doc["positions"]))
 if __name__ == "__main__": unittest.main()

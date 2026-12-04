@@ -1,70 +1,36 @@
-"""W1 guard: the legacy thesis phase is displayed only as the labelled legacy admission gate (WORKER05 pattern).
-
-Inventory 2026-10-10: in cloud/src only deep-analysis.ts and potential-ranking.ts render phase labels, both behind
-舊版准入狀態, and line-theme.ts paints the phase ladder without text labels. The remaining displayed bare legacy label
-was the Python deep-report 資料階段 section, which now names the gate, the operating phase and the financing view
-apart. Source reads only; no network, subprocess or file write.
-"""
+"""W1 guard: the legacy thesis phase is displayed only as the labelled legacy admission gate (WORKER05 pattern)."""
 from __future__ import annotations
-
 import unittest
 from pathlib import Path
-
 from tests.test_thesis_phase import STORY, sig, tp
 
-ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "cloud" / "src"
-LABEL_RENDERERS = {"v213/deep-analysis.ts", "v213/potential-ranking.ts"}
-LADDER = "v213/line-theme.ts"
+ROOT = Path(__file__).resolve().parents[1]; SRC = ROOT / "cloud" / "src"
+LABEL_RENDERERS, LADDER = {"v213/deep-analysis.ts", "v213/potential-ranking.ts"}, "v213/line-theme.ts"
 PHASE_TEXT = ("已失效", "資料階段", "受阻（", "初現（", "驗證中（", "商業驗證（", "法人進場", "共識擁擠", "緩解中")
 PHASE_ENUMS = ("BROKEN", "RELIEVING", "EARLY_VALIDATION", "COMMERCIAL_VALIDATION", "INSTITUTIONAL_VALIDATION")
 GATE = "舊版准入狀態"
-
-
-def worker_sources():
-    return {path.relative_to(SRC).as_posix(): path.read_text(encoding="utf-8") for path in sorted(SRC.rglob("*.ts"))}
-
+def worker_sources(): return {path.relative_to(SRC).as_posix(): path.read_text(encoding="utf-8") for path in sorted(SRC.rglob("*.ts"))}
 
 class WorkerLabelInventoryTests(unittest.TestCase):
     def test_no_worker_file_outside_the_reviewed_renderers_shows_a_phase_label(self):
-        sources = worker_sources()
-        self.assertTrue(LABEL_RENDERERS | {LADDER} <= set(sources))
+        sources = worker_sources(); self.assertTrue(LABEL_RENDERERS | {LADDER} <= set(sources))
         for name, text in sources.items():
-            if name in LABEL_RENDERERS:
-                continue
+            if name in LABEL_RENDERERS: continue
             with self.subTest(file=name):
                 self.assertEqual([token for token in PHASE_TEXT if token in text], [])
-                if name != LADDER:
-                    self.assertEqual([token for token in PHASE_ENUMS if token in text], [])
-
+                if name != LADDER: self.assertEqual([token for token in PHASE_ENUMS if token in text], [])
     def test_bare_legacy_labels_are_gone_and_every_render_site_names_the_gate(self):
         sources = worker_sources()
         for name, text in sources.items():
-            with self.subTest(file=name):
-                self.assertNotIn("已失效", text)
-                self.assertNotIn("資料階段", text)
+            with self.subTest(file=name): self.assertNotIn("已失效", text); self.assertNotIn("資料階段", text)
         for name in sorted(LABEL_RENDERERS):
-            text = sources[name]
-            sites = [line for line in text.splitlines()
-                     if ("PHASE_ZH[" in line or "legacyGateLabel(" in line) and "function legacyGateLabel(" not in line]
-            with self.subTest(file=name):
-                self.assertTrue(sites)
-                self.assertEqual([line.strip() for line in sites if GATE not in line], [])
-        deep = sources["v213/deep-analysis.ts"]
-        self.assertEqual(deep.count("PHASE_NAME["), 1)  # read only inside the closed own-key helper
-        self.assertIn("Object.prototype.hasOwnProperty.call(PHASE_NAME, phase)", deep)
-
+            sites = [line for line in sources[name].splitlines() if ("PHASE_ZH[" in line or "legacyGateLabel(" in line) and "function legacyGateLabel(" not in line]
+            with self.subTest(file=name): self.assertTrue(sites); self.assertEqual([line.strip() for line in sites if GATE not in line], [])
+        deep = sources["v213/deep-analysis.ts"]; self.assertEqual(deep.count("PHASE_NAME["), 1); self.assertIn("Object.prototype.hasOwnProperty.call(PHASE_NAME, phase)", deep)
 
 class PythonLabelSourceTests(unittest.TestCase):
     def test_industry_outlook_label_can_never_carry_a_broken_gate(self):
-        # industry_rotation's own 資料階段 outlook stays a bare label: industry scope excludes falsifiers entirely.
-        signals = STORY + [sig("DILUTION", "2025-09-30", "issuer", value=40), sig("ATM_CAPACITY", "2025-09-30", "issuer", value=90),
-                           sig("THESIS_KILLER", "2025-09-30", "issuer"), sig("CUSTOMER_LOSS", "2025-09-30", "issuer")]
-        policy = tp.load_policy()
+        signals, policy = STORY + [sig("DILUTION", "2025-09-30", "issuer", value=40), sig("ATM_CAPACITY", "2025-09-30", "issuer", value=90), sig("THESIS_KILLER", "2025-09-30", "issuer"), sig("CUSTOMER_LOSS", "2025-09-30", "issuer")], tp.load_policy()
         for when in ("2025-03-05", "2025-10-03", "2026-02-05"):
-            with self.subTest(when=when):
-                self.assertNotEqual(tp.assess_phase(signals, when, policy=policy, scope="industry")["phase"], "BROKEN")
-
-
-if __name__ == "__main__":
-    unittest.main()
+            with self.subTest(when=when): self.assertNotEqual(tp.assess_phase(signals, when, policy=policy, scope="industry")["phase"], "BROKEN")
+if __name__ == "__main__": unittest.main()

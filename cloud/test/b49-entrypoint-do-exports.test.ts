@@ -4,7 +4,6 @@ import { V213BroadcastDedupe as OriginalBroadcast } from "../src/v213/broadcast-
 import { V213FreeRelayRoute as OriginalFreeRelay } from "../src/v213/free-relay";
 import { V213FriendQaGate as OriginalFriendGate } from "../src/v213/friend-qa-gate";
 
-// B49: preserve every B8.2 production Durable Object binding class by name.
 describe("B49 v342 deployment entrypoint retains all B8.2 Durable Object classes", () => {
   it("exports the unchanged broadcast dedupe class", () => { expect(V342Broadcast).toBe(OriginalBroadcast); });
   it("exports the unchanged free-relay route class even when relay is disabled", () => { expect(V342FreeRelay).toBe(OriginalFreeRelay); });

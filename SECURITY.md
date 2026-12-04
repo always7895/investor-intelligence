@@ -51,3 +51,10 @@ Only `disabled` and `allowlist` are supported admission modes. Events from a non
 
 The ephemeral calculator accepts a closed `key=value` schema; the quote is not written to public KV and not sent to the local model. Every answer is marked USER_SUPPLIED_NOT_VERIFIED, and it does not fetch or verify a quote.
 
+## 繁體中文安全政策與不可逾越邊界摘要
+
+- **支援範圍**：僅對在 [STATUS](state/STATUS.md) 記載且具不可變發布憑據的「當期已驗收正式版本」適用運作保證；原始碼分支或歷史封存壓縮檔不自動視為受支援的正式線版本。
+- **私密通報漏洞**：如發現安全性問題，請優先透過 GitHub Private Vulnerability Reporting 或經核可的私人管道通報，**嚴禁**在公開 Issue 或 PR 中張貼憑證、帳號或 KV 識別碼、個人投資組合／LINE 資訊或完整可利用之攻擊載荷。
+- **系統安全紅線**：LINE 與 Cloudflare Worker 僅處理公開研究資料；IBKR 僅限本機唯讀，嚴禁連結至 LINE、公開 KV 或模型推論上下文；系統採用零雲端推論（`CLOUD_INFERENCE=DISABLED`）與免費模式 Fail-Closed 機制，絕不自動啟用付費回退或自主下單；正式環境憑證、KV 寫入、排程、實機推播與部署一律須當次明確授權。
+- **手動期權試算邊界**：臨時計算器僅接受封閉鍵值格式且不寫入公開 KV 亦不送入本機模型，每筆回覆均標註 `USER_SUPPLIED_NOT_VERIFIED`，不代表即時報價驗證。
+

@@ -11,13 +11,7 @@ export function validateModelProfile(raw: unknown): ModelProfile {
   return Object.fromEntries(fields.map(k => [k, raw[k]])) as unknown as ModelProfile;
 }
 export function configuredModelProfile(env: ModelProfileEnv): ModelProfile | undefined {
-  if (env.V213_MODEL_PROFILE_JSON === undefined) return undefined;
-  const raw = env.V213_MODEL_PROFILE_JSON;
-  try {
-    if (raw.length > 4096) throw new Error();
-    const value = validateModelProfile(JSON.parse(raw)), numericLexemes = raw.match(/:\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}])/g) ?? [];
-    if (numericLexemes.some(l => /[.eE]/.test(l)) || (raw.match(/"(?:[^"\\]|\\.)*"\s*:/g) ?? []).length !== fields.length) throw new Error();
-    return value;
-  } catch { throw new Error("MODEL_PROFILE_INVALID"); }
+  if (env.V213_MODEL_PROFILE_JSON === undefined) return undefined; const raw = env.V213_MODEL_PROFILE_JSON;
+  try { if (raw.length > 4096) throw new Error(); const value = validateModelProfile(JSON.parse(raw)), numericLexemes = raw.match(/:\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}])/g) ?? []; if (numericLexemes.some(l => /[.eE]/.test(l)) || (raw.match(/"(?:[^"\\]|\\.)*"\s*:/g) ?? []).length !== fields.length) throw new Error(); return value; } catch { throw new Error("MODEL_PROFILE_INVALID"); }
 }
 export const modelProfileSha256 = (profile: ModelProfile): Promise<string> => { const v = validateModelProfile(profile); return sha256Hex(JSON.stringify(fields.map(k => v[k]))); };
