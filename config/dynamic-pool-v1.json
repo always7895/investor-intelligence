@@ -20,6 +20,27 @@
   "_evicted_keep_days": "an evicted name stays in active_pool.json evicted[] this many calendar days (Worker shows the 移出觀察池 text)",
   "ledger_keep_days": 40
  },
+ "portfolio": {
+  "_comment": "v5.3 ST-3 portfolio guardrails: seat ordering and exit discipline only, never score points",
+  "max_archetype_top20": 8,
+  "_max_archetype_top20": "the Top-20 seats hold at most this many names of one Serenity archetype while a diversified eligible pool member remains; seats left unfilled relax back to pure rank order",
+  "max_sic2_top20": 8,
+  "_max_sic2_top20": "same cap per 2-digit SIC major group; names without a SIC group (most non-US) are uncapped",
+  "diversify_max_score_gap": 6.0,
+  "_diversify_max_score_gap": "a diversified name takes a capped seat only while its score is within this many points of the best deferred (capped) name; weaker alternatives never displace a stronger bottleneck, the cap relaxes instead; 6.0 (was 15.0) so a far weaker name never takes a bottleneck seat (ST-7 G7: BB 43.14 displaced MKSI 51.39)",
+  "early_erosion_fast_exit_flags": [
+   "INVENTORY_OUTPACING_REVENUE",
+   "RECEIVABLES_OUTPACING_REVENUE",
+   "INTEREST_COVERAGE_WEAK",
+   "ATM_SALES_OVERHANG",
+   "CASH_CONVERSION_WEAK",
+   "GROSS_MARGIN_CONTRACTING",
+   "AUDITOR_CHANGE_8K_401",
+   "IMPAIRMENT_8K_206"
+  ],
+  "early_erosion_min_flags": 2,
+  "_early_erosion": "asymmetric exit: an incumbent carrying at least early_erosion_min_flags of these forensic flags is replaced the same day (exit FORENSIC_EROSION_FAST_EXIT, no confirm_days wait, no min_delta) by a higher-scored ready challenger carrying none of them; healthy incumbents keep min_delta + confirm_days; the daily and weekly change budgets still apply; MARGIN_ANOMALY stays a flag but is not listed: it fires only together with an inventory / receivables outpacing flag, so counting it would turn one upcycle signal into two (ST-7 G8, SNDK)"
+ },
  "gates": {
   "dilution_pct_policy_key": "dilution_broken_pct",
   "atm_pct_policy_key": "atm_block_pct_of_market_cap",
@@ -189,6 +210,10 @@
   "inventory_outpacing_gap": 0.25,
   "_inventory_outpacing_gap": "flag (INVENTORY_OUTPACING_REVENUE): SERENITY_LOGIC relief/channel-stuffing falsifier when inventory YoY exceeds revenue YoY by more than 25pp",
   "receivables_outpacing_gap": 0.25,
+  "margin_anomaly_gm_jump": 0.10,
+  "_margin_anomaly_gm_jump": "flag (MARGIN_ANOMALY): gross margin jumps by at least this year over year while inventory or receivables outpace revenue (the forensic engine's margin anomaly, mirrored into pool flags)",
+  "interest_coverage_weak_max": 2.0,
+  "_interest_coverage_weak_max": "flag (INTEREST_COVERAGE_WEAK): TTM operating income / TTM interest expense below this; missing interest data never flags",
   "excluded_shell_sics": [
    "6770"
   ],

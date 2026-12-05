@@ -1,6 +1,6 @@
 """Tests for 100x Serenity global dynamic Top 20 selection, thesis killers, FX parity, collector backfill, and sealed gt20 contract."""
 from __future__ import annotations
-import io, json, shutil, sys, tempfile, unittest
+import io, json, shutil, sys, tempfile, unittest, unittest.mock as um
 from contextlib import redirect_stdout
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -136,5 +136,36 @@ class GlobalCollectorAndRankingTests(unittest.TestCase):
         docs = {f"{t12.EDGAR}5/000000000126000004/plain.htm": b"<p>Ordinary underwritten offering of common stock.</p>", f"{t12.EDGAR}5/000000000126000003/toxic.htm": b"<p>Registered direct offering with a variable conversion price and full-ratchet reset provision.</p>"}
         sp = t12.shelf_and_prospectus(sub_rows, 5, DAY, lambda u: docs[u])
         self.assertEqual((sp["tx"][0], len(t12.killers_meta(sub_rows, 5, DAY)), dp.liquidity(_bars(10.0, 1_000_000), DAY, CFG, fx_rate=float("inf"))["px"], dp._atm_details(SimpleNamespace(filings={"ZATM": {"atm": {"q": ["2026-11-05", None, 0.0, "tag", None]}}}), "ZATM", _sec_facts(shares=(100_000_000, 100_000_000)), 10.0, DAY)["q_sales_pct"]), ("2026-09-01", 2, None, 0.0))
+
+class St3FunnelPortfolioTests(unittest.TestCase):
+    def test_pit_enrichment_and_cross_market_residual_parity(self):
+        f = _sec_facts(gp=[v * 0.6 for v in GROWING_8Q], oi=[v * 0.2 for v in GROWING_8Q], capex=[v * 0.05 for v in GROWING_8Q]); g = f["facts"]["us-gaap"]; g["InterestExpense"] = {"units": _sec_q_rows([v * 0.01 for v in GROWING_8Q])}
+        g.update({k: {"units": {"USD": [{"end": "2026-09-30", "filed": "2026-10-30", "val": v, "form": "10-Q"}]}} for k, v in (("DebtCurrent", 5e6), ("LongTermDebtNoncurrent", 5e7))}); m, rv = t11.facts_metrics_bundle(f, 1001, DAY); ex = dp._v5_extra_metrics(f, m, DAY.isoformat(), rv)
+        want = {"gross_profit": 156e6, "gross_profit_prior": 78e6, "interest_expense": 7.95e6, "interest_coverage": 20.0, "short_term_debt": 5e6, "long_term_debt": 5e7, "capex_yoy": round(795 / 460 - 1, 4)}
+        self.assertEqual(({k: round(ex[k], 4) for k in want}, ex["disclosure_regime"], ex["sbc_ttm"], [round(x, 4) for x in ex["gm_history"]]), (want, "US_SEC", None, [0.6] * 7))
+        ys = _yahoo_series("EUR", GROWING_8Q, gp_vals=[v * 0.5 for v in GROWING_8Q], oi_vals=[v * 0.25 for v in GROWING_8Q]) | {"quarterlyCapitalExpenditure": ypack("EUR", [-v * 0.1 for v in GROWING_8Q]), "quarterlyInterestExpense": ypack("EUR", [v * 0.05 for v in GROWING_8Q]), "quarterlyLongTermDebt": ypack("EUR", [9e7], ENDS_8Q[-1:])}
+        x = gu._nonsec_ttm_pack(ys, DAY.isoformat(), ENDS_8Q[-4:], ENDS_8Q[:4], gu._pit_rows(ys, "quarterlyTotalRevenue", DAY.isoformat()))[-1]; want = {"gross_profit": 397.5e6, "gross_profit_prior": 230e6, "capex_yoy": round(795 / 460 - 1, 4), "capex_to_revenue": 0.1, "interest_coverage": 5.0, "long_term_debt": 9e7}
+        self.assertEqual(({k: round(x[k], 4) for k in want}, len(x["gm_history"]), x["short_term_debt"], x["sbc_ttm"]), (want, 7, None, None))
+        q4 = lambda ccy, qs, fy_end, fy: {"quarterlyTotalRevenue": ypack(ccy, [v * 1e9 for v in qs], ENDS_8Q[-4:]), "annualTotalRevenue": ypack(ccy, [fy * 1e9], [fy_end])}  # 4Q + 1A: the dominant non-US shape
+        ns = {"2330.TW": q4("TWD", [300, 900, 950, 1000], "2025-12-31", 1000), "6758.T": q4("JPY", [120, 130, 200, 220], "2026-03-31", 400), "ASML.AS": q4("EUR", [10, 12, 13, 14], "2025-12-31", 40), "SPIKE.KS": q4("KRW", [100, 100, 100, 400], "2025-12-31", 400)}
+        seen, fx = {}, {"USD": 1.0, "TWD": 0.031, "JPY": 0.0065, "EUR": 1.08, "KRW": 0.00075}; inp = SimpleNamespace(cfg=CFG, limits=LIMITS, fx_rates=fx, nonsec_symbols=ns, nonus_bases_full={}, tw_rows=[], global_identity={s: {"name": s, "market": gu.market_code_of(s), "currency": "USD"} for s in ns}, static_layers={}, phases={}, leads=set(), pending={}, bars=lambda s: _bars(1000.0, 1_000_000), fallback_names={}, lead_confidence_for=lambda s, d, m: seen.setdefault(s, m) and None)
+        r = gu.evaluate_global(inp, [DAY])[DAY]; self.assertAlmostEqual(r["6758.T"]["yoy"], 420 / 150 - 1)
+        self.assertEqual(({s: (c["eligible"], c["basis"], c["revenue_basis"]) for s, c in r.items()}, seen["2330.TW"]["disclosure_regime"], seen["6758.T"]["disclosure_regime"]), ({"2330.TW": (True, "V5_CONTINUOUS", "AUDITED_RESIDUAL_BRIDGE"), "6758.T": (True, "V5_CONTINUOUS", "AUDITED_RESIDUAL_BRIDGE"), "ASML.AS": (False, "NO_REVENUE_BASIS", "QUARTERLY"), "SPIKE.KS": (False, "NO_REVENUE_BASIS", "QUARTERLY")}, "TW_MONTHLY_PIT", "NONUS_IFRS_OR_LOCAL"))
+    def test_concentration_guardrail_asymmetric_exit_and_hot_path(self):
+        c = lambda s, sc, arch, flags=(): {"symbol": s, "cik": 1, "name": s, "market": "US", "sic": None, "sic_group": None, "layer": None, "industry": "x", "score": sc, "basis": "FULL", "eligible": True, "exit_reason": None, "flags": list(flags), "phase": None, "yoy": 0.5, "quarter": "2026-09-30", "ready": True, "wait_reason": None, "why_zh": "x", "archetype": arch}
+        pool = {**{f"H{i:02d}": c(f"H{i:02d}", 90.0 - i, "HARDWARE_SUPPLY_BOTTLENECK") for i in range(30)}, "SW1": c("SW1", 80.0, "SOFTWARE_CLOUD_NETWORK"), "SW2": c("SW2", 79.0, "SOFTWARE_CLOUD_NETWORK"), "SW3": c("SW3", 50.0, "SOFTWARE_CLOUD_NETWORK")}
+        e0, wide = dp.advance(None, "2026-12-01", pool, 0, CFG), dp.advance(None, "2026-12-01", pool, 0, {**CFG, "portfolio": {**CFG["portfolio"], "diversify_max_score_gap": 100.0}})
+        self.assertEqual((e0["order"][7:11], "SW3" in e0["order"], wide["order"][8:11], sum(pool[s]["archetype"] == "HARDWARE_SUPPLY_BOTTLENECK" for s in e0["order"][:20]), dp._diversify([*map("H{:02d}".format, range(8)), "MKSI", "BB"], {**pool, "MKSI": {"score": 51.39, "archetype": "HARDWARE_SUPPLY_BOTTLENECK"}, "BB": {"score": 43.14, "archetype": "SOFTWARE_CLOUD_NETWORK"}}, CFG)[8:]), (["H07", "SW1", "SW2", "H08"], False, ["SW1", "SW2", "SW3"], 18, ["MKSI", "BB"]))  # G7: an 8.25-point-weaker name never takes a capped bottleneck seat
+        step = lambda h05_flags, new_flags=(): dp.advance(e0, "2026-12-02", {**pool, "H05": c("H05", 85.0, "HARDWARE_SUPPLY_BOTTLENECK", h05_flags), "H07": c("H07", 81.0, "HARDWARE_SUPPLY_BOTTLENECK"), "NEWC": c("NEWC", 86.0, "SOFTWARE_CLOUD_NETWORK", new_flags)}, 0, CFG)
+        fast, one_flag, dirty = step(("INVENTORY_OUTPACING_REVENUE", "INTEREST_COVERAGE_WEAK")), step(("MARGIN_ANOMALY", "INVENTORY_OUTPACING_REVENUE")), step(("INTEREST_COVERAGE_WEAK", "ATM_SALES_OVERHANG"), ("CASH_CONVERSION_WEAK",))  # G8: MARGIN_ANOMALY rides on an outpacing flag, so it never counts as a second one
+        self.assertEqual([(e["exited"], e["entered"], e["changes"]) for e in (fast, one_flag, dirty)], [({"H05": "FORENSIC_EROSION_FAST_EXIT"}, {"NEWC": "ENTER_OUTSCORED"}, 1), ({}, {}, 0), ({}, {}, 0)])
+        self.assertEqual((gu.erosion_flags({"gross_margin_change": 0.12, "interest_coverage": 1.5, "long_term_debt": 500.0, "cash": 100.0}, ["RECEIVABLES_OUTPACING_REVENUE"], CFG["quality"]), gu.erosion_flags({"gross_margin_change": 0.12}, [], CFG["quality"]), gu.erosion_flags({"interest_coverage": 1.5, "cash": 1.34e9}, [], CFG["quality"]), gu.erosion_flags({"interest_coverage": 1.5, "long_term_debt": 500.0, "cash": 100.0, "short_term_investments": 450.0}, [], CFG["quality"])), (["MARGIN_ANOMALY", "INTEREST_COVERAGE_WEAK"], [], [], []))  # G12: unknown debt (SHAZ-like cash-rich issuer) or cash + STI >= debt never flags
+        view, ser = gu._PitView(SimpleNamespace(cfg=CFG, limits=LIMITS, fx_rates={"USD": 1.0, "KRW": 0.00075}, global_identity={}, static_layers={}, phases={}, leads=set(), pending={}, bars=lambda s: _bars(1000.0, 1_000_000), fallback_names={}), None, DAY.isoformat(), {}), _yahoo_series("KRW", GROWING_8Q)
+        with um.patch.object(gu.gps, "fx_usd", wraps=gu.gps.fx_usd) as spy: [gu.evaluate_global_symbol(f"{i:06d}.KS", ser, DAY, view) for i in range(5)]
+        self.assertEqual(spy.call_count, 1)  # per-day FX memo: one lookup per currency, not two per symbol
+        with tempfile.TemporaryDirectory() as td:
+            inp = dp.Inputs.__new__(dp.Inputs); inp._facts, inp._bulk_acq, inp.facts_dir = {}, {}, Path(td); (Path(td) / "CIK0000000001.json").write_text('{"facts":{"us-gaap":{"Revenues":{}}}}', encoding="utf-8"); (Path(td) / "CIK0000000002.json").write_text(json.dumps({"facts": {"us-gaap": {"PaymentsToAcquireBusinessesNetOfCashAcquired": {"units": {}}}}}), encoding="utf-8")
+            with um.patch.object(dp, "_acq_nodes", side_effect=AssertionError("decoded")): self.assertIsNone(inp.bulk_acq_facts(1))  # byte pre-scan skips any decode
+            self.assertEqual(inp.bulk_acq_facts(2), {"cik": 2, "facts": {"us-gaap": {"PaymentsToAcquireBusinessesNetOfCashAcquired": {"units": {}}}}})
 
 if __name__ == "__main__": unittest.main()

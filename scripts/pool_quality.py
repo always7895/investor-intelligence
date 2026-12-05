@@ -4,6 +4,8 @@ from datetime import date, timedelta
 from typing import Any
 import bottleneck_top20_v3 as top, core_primitives as cp, sec_universe_t11a as t11
 ACQUIREE_TAG = ("us-gaap", "BusinessCombinationRevenueOfAcquireeSinceAcquisitionDateActual"); ACQ_SPEND_TAGS = (("us-gaap", "PaymentsToAcquireBusinessesNetOfCashAcquired"), ("us-gaap", "BusinessCombinationConsiderationTransferred1")); NI_TAGS, OI_TAGS = [("us-gaap", "NetIncomeLoss"), ("ifrs-full", "ProfitLoss")], [("us-gaap", "OperatingIncomeLoss"), ("ifrs-full", "ProfitLossFromOperatingActivities")]; CFO_TAGS, CAPEX_TAGS = [("us-gaap", "NetCashProvidedByUsedInOperatingActivities"), ("ifrs-full", "CashFlowsFromUsedInOperatingActivities")], [("us-gaap", "PaymentsToAcquirePropertyPlantAndEquipment"), ("ifrs-full", "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities")]; CASH_TAGS, AR_TAGS, INV_TAGS = [("us-gaap", "CashAndCashEquivalentsAtCarryingValue"), ("us-gaap", "CashCashEquivalentsAndShortTermInvestments"), ("ifrs-full", "CashAndCashEquivalents")], [("us-gaap", "AccountsReceivableNetCurrent"), ("ifrs-full", "TradeAndOtherCurrentReceivables")], [("us-gaap", "InventoryNet"), ("ifrs-full", "Inventories")]; QUALITY_TAGS = tuple(top.REVENUE_TAGS) + tuple(top.GROSS_TAGS) + tuple(NI_TAGS) + (ACQUIREE_TAG,) + ACQ_SPEND_TAGS + tuple(OI_TAGS) + tuple(CFO_TAGS) + tuple(CAPEX_TAGS) + tuple(CASH_TAGS) + tuple(AR_TAGS) + tuple(INV_TAGS); _days = lambda row: (date.fromisoformat(row["end"]) - date.fromisoformat(row["start"])).days; _near = lambda series, end, back_days: top._near(series, end, back_days)
+IE_TAGS, STD_TAGS, LTD_TAGS, STI_TAGS, RCF_TAGS, GW_TAGS, TA_TAGS, SBC_TAGS, DA_TAGS = [("us-gaap", "InterestExpense"), ("us-gaap", "InterestExpenseNonoperating"), ("us-gaap", "InterestExpenseDebt"), ("ifrs-full", "InterestExpense"), ("ifrs-full", "FinanceCosts")], [("us-gaap", "DebtCurrent"), ("us-gaap", "LongTermDebtCurrent"), ("us-gaap", "ShortTermBorrowings"), ("ifrs-full", "CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings"), ("ifrs-full", "ShorttermBorrowings")], [("us-gaap", "LongTermDebtNoncurrent"), ("us-gaap", "LongTermDebt"), ("ifrs-full", "LongtermBorrowings"), *(("us-gaap", t) for t in ("ConvertibleDebtNoncurrent", "ConvertibleNotesPayable", "ConvertibleDebt", "SeniorNotes", "NotesPayable"))], [("us-gaap", "ShortTermInvestments"), ("us-gaap", "MarketableSecuritiesCurrent"), ("us-gaap", "AvailableForSaleSecuritiesDebtSecuritiesCurrent")], [("us-gaap", "LineOfCreditFacilityRemainingBorrowingCapacity")], [("us-gaap", "Goodwill"), ("ifrs-full", "Goodwill")], [("us-gaap", "Assets"), ("ifrs-full", "Assets")], [("us-gaap", "ShareBasedCompensation"), ("us-gaap", "AllocatedShareBasedCompensationExpense"), ("ifrs-full", "AdjustmentsForSharebasedPayments")], [("us-gaap", "DepreciationDepletionAndAmortization"), ("us-gaap", "DepreciationAndAmortization"), ("us-gaap", "DepreciationAmortizationAndAccretionNet"), ("ifrs-full", "DepreciationAndAmortisationExpense")]
+QUALITY_TAGS += tuple(IE_TAGS + STD_TAGS + LTD_TAGS + STI_TAGS + RCF_TAGS + GW_TAGS + TA_TAGS + SBC_TAGS + DA_TAGS)
 def period_consistent(series: dict[str, dict[str, Any]], end: str, q: dict[str, Any]) -> bool:
     now, ago = series.get(end), _near(series, end, 365)
     if not now or not ago: return False
@@ -42,6 +44,12 @@ def _latest_instant_near(rows: list[dict[str, Any]], end: str) -> float | None:
 def _facts_for_unit(pit: dict[str, Any], target_unit: str | None) -> dict[str, Any]:
     if not target_unit: return pit
     out = {tax: sub for tax, concepts in (pit.get("facts") or {}).items() if (sub := {n: {**b, "units": {target_unit: u[target_unit]}} for n, b in (concepts or {}).items() if target_unit in (u := (b or {}).get("units") or {})})}; return {**pit, "facts": out}
+def _recent(pit: dict[str, Any], tags: list[tuple[str, str]], floor: str) -> dict[str, Any]:
+    out: dict[str, dict[str, Any]] = {}  # rows ending before floor never reach a TTM or instant read at the quarter end, so skip their costly dedup
+    for tax, tag in tags:
+        if node := ((pit.get("facts") or {}).get(tax) or {}).get(tag): out.setdefault(tax, {})[tag] = {"units": {u: [r for r in rows if str(r.get("end", "")) >= floor] for u, rows in (node.get("units") or {}).items()}}
+    return {"facts": out}
+def _ser(memo: dict[str, Any], pit_u: dict[str, Any], end: str, pk: str, tags: list[tuple[str, str]], inst: bool = False, recent: bool = False) -> Any: return memo[pk] if pk in memo else memo.setdefault(pk, (top._instant_series if inst else top._quarter_series)(_recent(pit_u, tags, (date.fromisoformat(end) - timedelta(days=800)).isoformat()) if recent else pit_u, tags)[1])  # recent (~2 years) serves income-statement TTMs and balance-sheet reads; YTD-only cash-flow items (CFO, capex, D&A) keep full history, since _quarter_series derives only Q1 and Q4 for them; memo is the caller's pre, so no series is derived twice
 def check(facts: dict[str, Any], metrics: dict[str, Any], k8: list[list[Any]] | None, day: date, cfg: dict[str, Any], acq_facts: Any = None, *, rev_series: dict[str, dict[str, Any]] | None = None, fx_rates: dict[str, float] | None = None, filing_rec: dict[str, Any] | None = None, sic: str | None = None, has_verified_layer: bool = False, pre: dict[str, Any] | None = None) -> tuple[str | None, list[str]]:
     q, flags = cfg["quality"], []
     if sic and not has_verified_layer:
@@ -59,9 +67,11 @@ def check(facts: dict[str, Any], metrics: dict[str, Any], k8: list[list[Any]] | 
     rev_yoy, prev = metrics.get("revenue_yoy"), metrics.get("revenue_yoy_prev")
     if rev_yoy is None or prev is None or rev_yoy < q["yoy_confirm_min"] or prev < q["yoy_confirm_min"]: return "YOY_NOT_CONFIRMED_2Q", flags
     if not period_consistent(series, end, q): return "PERIOD_LENGTH_MISMATCH", flags
-    pre_ok = isinstance(pre, dict) and pre.get("pit_u") is not None and pre.get("unit") == unit; pit_unit = pre["pit_u"] if pre_ok else _facts_for_unit(pit, unit); ni_s = pre["ni_s"] if pre_ok and "ni_s" in pre else top._quarter_series(pit_unit, NI_TAGS)[1]; gp_ttm = None
-    for val, limit, is_gp in ((_ttm(ni_s, end), q["net_income_to_revenue_max"], False), (_ttm(top._quarter_series(pit_unit, top.GROSS_TAGS)[1], end), q["gross_profit_to_revenue_max"], True)):
-        if is_gp: gp_ttm = val
+    pre_ok = isinstance(pre, dict) and pre.get("pit_u") is not None and pre.get("unit") == unit; pit_unit, memo = (pre["pit_u"], pre) if pre_ok else (_facts_for_unit(pit, unit), {})
+    ser = lambda pk, tags, inst=False, recent=False: _ser(memo, pit_unit, end, pk, tags, inst, recent)
+    ttm_at, near = (lambda pk, tags: _ttm(s, end) if end in (s := ser(pk, tags, recent=True)) else None), (lambda pk, tags, mk=None, recent=True: v if mk and (v := cp.finite_float(metrics.get(mk))) is not None else _latest_instant_near(ser(pk, tags, True, recent), end))
+    gp_s = ser("pq_gp", top.GROSS_TAGS); gp_ttm = _ttm(gp_s, end)
+    for val, limit in ((_ttm(ser("ni_s", NI_TAGS, recent=True), end), q["net_income_to_revenue_max"]), (gp_ttm, q["gross_profit_to_revenue_max"])):
         if val is not None and val > limit * ttm: return "REVENUE_CONCEPT_PARTIAL", flags
     if gp_ttm is not None and gp_ttm * fx_rate <= float(q.get("gross_profit_min_usd", 0.0)): return "GROSS_PROFIT_NONPOSITIVE", flags
     if (gm_chg := metrics.get("gross_margin_change")) is not None and gm_chg <= float(q.get("gross_margin_collapse_max", -0.10)): return "SEVERE_MARGIN_COLLAPSE", flags
@@ -73,20 +83,25 @@ def check(facts: dict[str, Any], metrics: dict[str, Any], k8: list[list[Any]] | 
     if acquired is None and (has_item_2_01(k8, end, day, q) or (spend is not None and ttm > 0 and spend > q.get("acquisition_spend_ttm_ratio", 0.1) * ttm)): flags.append("ACQUISITION_UNQUANTIFIED")
     elif acquired is None and not k8: flags.append("ACQUISITION_UNKNOWN")
     if gm_chg is not None and gm_chg <= float(q.get("gross_margin_contract_flag", -0.03)): flags.append("GROSS_MARGIN_CONTRACTING")
-    oi_s, cfo_s = (pre[pk] if pre_ok and pk in pre else top._quarter_series(pit_unit, tags)[1] for pk, tags in (("oi_s", OI_TAGS), ("cfo_s", CFO_TAGS))); oi_ttm, cfo_ttm = (_ttm(oi_s, end) if oi_s else None), (_ttm(cfo_s, end) if cfo_s else None)
-    if oi_ttm is not None and oi_ttm < 0 and cfo_ttm is not None and cfo_ttm < 0:
-        cash_i = pre["cash_i"] if pre_ok and "cash_i" in pre else top._instant_series(pit_unit, CASH_TAGS)[1]
-        if (cv := _latest_instant_near(cash_i, end)) is not None and cv >= 0 and 4.0 * cv / abs(cfo_ttm) < float(q.get("funding_runway_min_quarters", 4.0)): return "FUNDING_RUNWAY_CRITICAL", flags
+    oi_s, cfo_s = ser("oi_s", OI_TAGS, recent=True), ser("cfo_s", CFO_TAGS); oi_ttm, cfo_ttm = _ttm(oi_s, end), _ttm(cfo_s, end)
+    if oi_ttm is not None and oi_ttm < 0 and cfo_ttm is not None and cfo_ttm < 0 and (cv := near("cash_i", CASH_TAGS, "cash")) is not None and cv >= 0 and 4.0 * cv / abs(cfo_ttm) < float(q.get("funding_runway_min_quarters", 4.0)): return "FUNDING_RUNWAY_CRITICAL", flags
+    pe = _near(series, end, 365); pr = _ttm(series, pe["end"]) if pe else None; mg = lambda s, at, rev: v / rev if rev and rev > 0 and (v := _ttm(s, at)) is not None else None
+    gm, gm0, om, om0 = mg(gp_s, end, ttm), mg(gp_s, pe and pe["end"], pr), mg(oi_s, end, ttm), mg(oi_s, pe and pe["end"], pr)
     if oi_ttm is not None:
-        pe = _near(series, end, 365); pr, po = (_ttm(series, pe["end"]), _ttm(oi_s, pe["end"])) if pe else (None, None)
-        if oi_ttm > 0 and ttm > 0 and (rev_yoy or 0.0) >= 0.20 and pr and pr > 0 and po is not None and (po <= 0 or oi_ttm / ttm - po / pr >= 0.01): flags.append("OPERATING_LEVERAGE_CONFIRMED")
+        if oi_ttm > 0 and rev_yoy >= 0.20 and om0 is not None and (om0 <= 0 or om - om0 >= 0.01): flags.append("OPERATING_LEVERAGE_CONFIRMED")
         if oi_ttm > 0 and cfo_ttm is not None and cfo_ttm < 0: flags.append("CASH_CONVERSION_WEAK")
-    if cfo_ttm is not None and cfo_ttm > 0:
-        cap_s = pre["cap_s"] if pre_ok and "cap_s" in pre else top._quarter_series(pit_unit, CAPEX_TAGS)[1]
-        if cap_s and (cap := _ttm(cap_s, end)) is not None and cfo_ttm - abs(cap) > 0: flags.append("FCF_POSITIVE_CONFIRMED")
+        # liquidity = cash + short-term investments (+ undrawn revolver and positive CFO for the maturity wall); unknown cash or debt, or net cash, never flags; coverage = best of GAAP OI, EBITDA, CFO, so non-cash M&A amortization alone never reads as distress
+        if (ie := abs(v if (v := cp.finite_float(metrics.get("interest_expense"))) is not None else ttm_at("pq_ie", IE_TAGS) or 0.0)) > 0 and oi_ttm < (wk := float(q.get("interest_coverage_weak_max", 2.0))) * ie and (cv := near("cash_i", CASH_TAGS, "cash")) is not None and cv >= 0:
+            st, lt, liq = near("pq_std", STD_TAGS, "short_term_debt"), near("pq_ltd", LTD_TAGS, "long_term_debt"), cv + (near("pq_sti", STI_TAGS) or 0.0); nd = None if st is None and lt is None else (st or 0.0) + (lt or 0.0) - liq; cov = max(oi_ttm, oi_ttm if cfo_ttm is None else cfo_ttm, v if (v := cp.finite_float(metrics.get("ebitda_ttm"))) is not None else oi_ttm + abs(_ttm(ser("pq_da", DA_TAGS), end) or 0.0))
+            if (oi_ttm <= 0 and st is not None and st > liq + (near("pq_rcf", RCF_TAGS) or 0.0) + max(cfo_ttm or 0.0, 0.0)) or (0 < oi_ttm and cov < ie and nd is not None and nd > float(q.get("distress_net_debt_to_oi", 4.0)) * cov): return "INTEREST_COVERAGE_DISTRESSED", flags
+            if oi_ttm > 0 and cov < wk * ie and nd is not None and nd > 0: flags.append("INTEREST_COVERAGE_WEAK")
+    if cfo_ttm is not None and cfo_ttm > 0 and (cap := _ttm(ser("cap_s", CAPEX_TAGS), end)) is not None and cfo_ttm - abs(cap) - abs(ttm_at("pq_sbc", SBC_TAGS) or 0.0) > 0: flags.append("FCF_POSITIVE_CONFIRMED")
     if metrics.get("rpo_yoy") is not None and metrics["rpo_yoy"] >= 0.20: flags.append("PREPAYMENT_RPO_CONFIRMED")
-    if rev_yoy is not None:
-        for pk, tags, gkey, flag in (("ar_i", AR_TAGS, "receivables_outpacing_gap", "RECEIVABLES_OUTPACING_REVENUE"), ("inv_i", INV_TAGS, "inventory_outpacing_gap", "INVENTORY_OUTPACING_REVENUE")):
-            inst_i = pre[pk] if pre_ok and pk in pre else top._instant_series(pit_unit, tags)[1]
-            if (iy := _instant_yoy(inst_i, end)) is not None and iy > rev_yoy + float(q.get(gkey, 0.25)): flags.append(flag)
+    ar_y, inv_y = (_instant_yoy(ser(pk, tags, True, True), end) for pk, tags in (("ar_i", AR_TAGS), ("inv_i", INV_TAGS)))
+    flags += [flag for iy, gkey, flag in ((ar_y, "receivables_outpacing_gap", "RECEIVABLES_OUTPACING_REVENUE"), (inv_y, "inventory_outpacing_gap", "INVENTORY_OUTPACING_REVENUE")) if iy is not None and iy > rev_yoy + float(q.get(gkey, 0.25))]
+    if "CASH_CONVERSION_WEAK" in flags and None not in (ar_y, inv_y) and min(ar_y, inv_y) > rev_yoy: flags.append("WORKING_CAPITAL_STRESS")
+    if gm is not None and gm0 is not None and gm < float(q.get("thin_gross_margin_max", 0.15)) and gm < gm0 * (1.0 - float(q.get("gross_margin_shrink_rel", 0.10))): flags.append("LOW_MARGIN_GROWTH_DRAG")
+    if any(a is not None and b is not None and a < b for a, b in ((gm, gm0), (om, om0))) and (gw := near("pq_gw", GW_TAGS)) is not None and gw > 0:
+        ta, gy, gwx = near("pq_ta", TA_TAGS), _instant_yoy(ser("pq_gw", GW_TAGS, True, True), end), float(q.get("goodwill_bloat_ratio", 0.45))
+        if (ta is not None and ta > 0 and gw / ta > gwx) or (gy is not None and inc is not None and inc > 0 and (gw - gw / (1.0 + gy)) / inc > gwx): flags.append("GOODWILL_ROLLUP_STRESS")
     flags.extend(wf for wf in warn_flags if wf not in flags); return None, flags

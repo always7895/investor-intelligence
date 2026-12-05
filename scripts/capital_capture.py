@@ -84,18 +84,19 @@ class CapitalCaptureSummary:
     sbc_ttm_usd: float | None = None; sbc_pct_of_rev: float | None = None; sbc_offset_ratio: float | None = None
     atm_remaining_pct_mcap: float | None = None; atm_qtr_sales_pct_mcap: float | None = None; net_share_change_yoy_pct: float | None = None
     dilution_grade: str = "NONE"; reasons: list[str] = field(default_factory=list); notes: list[str] = field(default_factory=list)
+    effective_dilution_yoy_pct: float | None = None; sbc_adjusted_fcf_ttm_usd: float | None = None
     def to_dict(self) -> dict[str, Any]: return asdict(self)
 
 def limits() -> dict[str, float]:
     pol, gates = (cp.safe_read_json(POLICY, {}) or {}).get("thresholds") or {}, (cp.safe_read_json(POOL, {}) or {}).get("gates") or {}
     return {k: float(v) if (v := cp.finite_float((gates if k.startswith("atm_quarterly") else pol).get(k))) is not None else d for k, d in DEFAULT_LIMITS.items()}
 
-def dilution_grade(nsc: float | None, atm_left_pct: float | None, atm_q_pct: float | None, buyback_yield: float | None, fcf_positive: bool, toxic: bool = False, lim: Mapping[str, float] | None = None) -> tuple[str, list[str]]:
+def dilution_grade(nsc: float | None, atm_left_pct: float | None, atm_q_pct: float | None, buyback_yield: float | None, fcf_positive: bool, toxic: bool = False, lim: Mapping[str, float] | None = None, *, sbc_adjusted_fcf: float | None = None) -> tuple[str, list[str]]:
     lim = {**DEFAULT_LIMITS, **(lim or limits())}; ge = lambda v, k: v is not None and v >= lim[k]
     if (r := ["NET_SHARES_YOY_BROKEN"] * ge(nsc, "dilution_broken_pct") + ["ATM_REMAINING_BLOCK"] * ge(atm_left_pct, "atm_block_pct_of_market_cap")): return "BROKEN", r
     if (r := ["TOXIC_FINANCING"] * bool(toxic) + ["ATM_SALES_BLOCK"] * ge(atm_q_pct, "atm_quarterly_sales_block_pct") + ["DILUTION_PLUS_ATM"] * (nsc is not None and atm_left_pct is not None and nsc >= 15.0 and atm_left_pct >= 15.0)): return "STRUCTURAL_DISQUALIFIER", r
     if (r := ["NET_SHARES_OVERHANG"] * ge(nsc, "dilution_overhang_pct") + ["ATM_OVERHANG"] * ge(atm_left_pct, "atm_overhang_pct_of_market_cap") + ["ATM_SALES_OVERHANG"] * ge(atm_q_pct, "atm_quarterly_sales_overhang_pct")): return "MATERIAL_OVERHANG", r
-    if ge(buyback_yield, "buyback_tailwind_yield_pct") and nsc is not None and nsc < 0 and fcf_positive: return "NET_BUYBACK_TAILWIND", ["NET_BUYBACK_FCF_FUNDED"]
+    if ge(buyback_yield, "buyback_tailwind_yield_pct") and nsc is not None and nsc < 0 and fcf_positive: return ("NET_BUYBACK_TAILWIND", ["NET_BUYBACK_FCF_FUNDED"]) if sbc_adjusted_fcf is None or sbc_adjusted_fcf > 0 else ("NONE", ["FCF_AFTER_SBC_NONPOSITIVE"])
     return "NONE", []
 
 def sec_inputs(capital: Mapping[str, list[Any]] | None, texts: Mapping[str, list[Any]] | None = None) -> dict[str, float | None]:
@@ -127,8 +128,9 @@ def summarize(*, mcap_usd: float | None, revenue_ttm_usd: float | None = None, f
     overhang, nsc = (None if atm_left is None and not issued else (atm_left or 0.0) + issued), cp.finite_float(net_share_change_yoy_pct)
     if nsc is None and cp.pos_float(shares_now) and cp.pos_float(shares_year_ago): nsc = round((float(shares_now) / float(shares_year_ago) - 1.0) * 100.0, 2)
     sbc, fcf, rem_auth = nonneg(sbc_ttm_usd, "SBC"), cp.finite_float(fcf_ttm_usd), nonneg(remaining_auth_usd, "AUTH")
-    s = CapitalCaptureSummary(buyback_ttm_usd=bb, buyback_yield_pct=pct(bb, mcap_usd), buyback_remaining_auth_usd=rem_auth, sbc_ttm_usd=sbc, sbc_pct_of_rev=pct(sbc, revenue_ttm_usd), sbc_offset_ratio=round(bb / sbc, 2) if bb is not None and cp.pos_float(sbc) else None, atm_remaining_pct_mcap=pct(overhang, mcap_usd), atm_qtr_sales_pct_mcap=pct(sold, mcap_usd), net_share_change_yoy_pct=nsc, notes=notes)
-    s.dilution_grade, s.reasons = dilution_grade(nsc, s.atm_remaining_pct_mcap, s.atm_qtr_sales_pct_mcap, s.buyback_yield_pct, fcf is not None and fcf > 0, toxic or bool(a.get("tx")), lim)
+    un = pct(sbc - (bb or 0.0), mcap_usd) if sbc else None; base = [v for v in (nsc, un if un is not None and un > 0 else None) if v is not None]  # SBC not bought back counts when the share count understates the RSU/option overhang
+    s = CapitalCaptureSummary(buyback_ttm_usd=bb, buyback_yield_pct=pct(bb, mcap_usd), buyback_remaining_auth_usd=rem_auth, sbc_ttm_usd=sbc, sbc_pct_of_rev=pct(sbc, revenue_ttm_usd), sbc_offset_ratio=round(bb / sbc, 2) if bb is not None and cp.pos_float(sbc) else None, atm_remaining_pct_mcap=pct(overhang, mcap_usd), atm_qtr_sales_pct_mcap=pct(sold, mcap_usd), net_share_change_yoy_pct=nsc, notes=notes, effective_dilution_yoy_pct=round(max(base) + (pct(issued, mcap_usd) or 0.0), 2) if base else None, sbc_adjusted_fcf_ttm_usd=fcf - sbc if fcf is not None and sbc is not None else None)
+    s.dilution_grade, s.reasons = dilution_grade(nsc, s.atm_remaining_pct_mcap, s.atm_qtr_sales_pct_mcap, s.buyback_yield_pct, fcf is not None and fcf > 0, toxic or bool(a.get("tx")), lim, sbc_adjusted_fcf=s.sbc_adjusted_fcf_ttm_usd)
     return s
 
 def summarize_candidate(c: Mapping[str, Any], fx: Mapping[str, float], events: Mapping[str, list[dict[str, Any]]], as_of: date, lim: Mapping[str, float] | None = None) -> dict[str, Any]:

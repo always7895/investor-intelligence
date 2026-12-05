@@ -117,7 +117,7 @@ def select_nonsec_batch(root: Path, *, cursor: int = 0, batch_size: int = 40, cf
 archetype_of = lambda symbol, industry="", metrics=None, sic=None: sa.classify_archetype(symbol, sic, str(industry or ""), metrics)["archetype"]  # noqa: E731
 class _PitView:
     def __init__(self, inp: Any, conn: Any, asof: str, ccys: dict[str, str]):
-        self._inp, self._conn, self._asof, self._bars = inp, conn, asof, {}; base = _dattr(inp, "price_currencies")
+        self._inp, self._conn, self._asof, self._bars, self.fx_memo = inp, conn, asof, {}, {}; base = _dattr(inp, "price_currencies")
         self.price_currencies = {**ccys, **base}
     def __getattr__(self, key: str) -> Any: return getattr(self._inp, key)
     def bars(self, sym: str) -> list[list[Any]]:
@@ -275,17 +275,32 @@ def _flow_fx(pit_conn: Any, report_ccy: Any, end_ord: int, day: date, asof: str,
     p_end = date.fromordinal(min(end_ord, day.toordinal()))
     fx_v, basis = gps.flow_avg_fx_usd(pit_conn, report_ccy, date.fromordinal(p_end.toordinal() - 364).isoformat(), p_end.isoformat(), asof, fallback=fx_rates)
     return (fx_v if fx_v is not None else report_fx), basis
-def _nonsec_ttm_pack(series: dict[str, Any] | None, asof: str, ttm_ends: list[str]) -> tuple[Any, ...]:
-    gp_q, oi_q, ni_q, cfo_q, fcf_q = ([_pit_rows(series, k, asof) if series else [] for k in ("quarterlyGrossProfit", "quarterlyOperatingIncome", "quarterlyNetIncome", "quarterlyOperatingCashFlow", "quarterlyFreeCashFlow")])
-    gp_ttm, oi_ttm, ni_ttm, cfo_ttm, fcf_ttm = (_ttm_at(q, ttm_ends) if ttm_ends else None for q in (gp_q, oi_q, ni_q, cfo_q, fcf_q))
-    if fcf_ttm is None and cfo_ttm is not None and series and ttm_ends and (capex := _ttm_at(_pit_rows(series, "quarterlyCapitalExpenditure", asof), ttm_ends)) is not None: fcf_ttm = cfo_ttm - abs(capex)
-    assets_r, cash_r = ((_pit_rows(series, f"quarterly{k}", asof) or _pit_rows(series, f"annual{k}", asof)) if series else [] for k in ("TotalAssets", "CashAndCashEquivalents"))
-    return gp_q, gp_ttm, oi_q, oi_ttm, ni_ttm, cfo_ttm, fcf_ttm, (assets_r[-1][1] if assets_r else None), (cash_r[-1][1] if cash_r else None), _series_yoy(series, "quarterlyOrdinarySharesNumber", asof, a_key="annualOrdinarySharesNumber", min_q=2), _series_yoy(series, "quarterlyAccountsReceivable", asof), _series_yoy(series, "quarterlyInventory", asof)
+def _nonsec_ttm_pack(series: dict[str, Any] | None, asof: str, ttm_ends: list[str], prev_ends: Sequence[str] = (), rev_q: Sequence[tuple[str, float]] = ()) -> tuple[Any, ...]:
+    gp_q, oi_q, ni_q, cfo_q, fcf_q, cap_q, ie_q, sbc_q = ([_pit_rows(series, k, asof) if series else [] for k in ("quarterlyGrossProfit", "quarterlyOperatingIncome", "quarterlyNetIncome", "quarterlyOperatingCashFlow", "quarterlyFreeCashFlow", "quarterlyCapitalExpenditure", "quarterlyInterestExpense", "quarterlyStockBasedCompensation")])
+    gp_ttm, oi_ttm, ni_ttm, cfo_ttm, fcf_ttm, cap_ttm, ie_ttm, sbc_ttm = (_ttm_at(q, ttm_ends) if ttm_ends else None for q in (gp_q, oi_q, ni_q, cfo_q, fcf_q, cap_q, ie_q, sbc_q))
+    if fcf_ttm is None and cfo_ttm is not None and cap_ttm is not None: fcf_ttm = cfo_ttm - abs(cap_ttm)
+    assets_r, cash_r, std_r, ltd_r = ((_pit_rows(series, f"quarterly{k}", asof) or _pit_rows(series, f"annual{k}", asof)) if series else [] for k in ("TotalAssets", "CashAndCashEquivalents", "CurrentDebt", "LongTermDebt"))
+    rev, cap0, rev_ttm = dict(rev_q), _ttm_at(cap_q, prev_ends), _ttm_at(rev_q, ttm_ends)
+    extras = {"gross_profit": gp_ttm, "gross_profit_prior": _ttm_at(gp_q, prev_ends), "sbc_ttm": sbc_ttm, "sbc_to_revenue": _div(sbc_ttm, rev_ttm), "interest_expense": ie_ttm, "interest_coverage": None if oi_ttm is None or not ie_ttm else oi_ttm / abs(ie_ttm), "short_term_debt": std_r[-1][1] if std_r else None, "long_term_debt": ltd_r[-1][1] if ltd_r else None,
+              "gm_history": [g / rev[d] for d, g in gp_q if rev.get(d, 0) > 0 and (not ttm_ends or d < ttm_ends[-1])][-20:], "capex_yoy": abs(cap_ttm) / abs(cap0) - 1.0 if cap_ttm is not None and cap0 else None, "capex_to_revenue": None if cap_ttm is None or not rev_ttm or rev_ttm <= 0 else abs(cap_ttm) / rev_ttm}
+    return gp_q, gp_ttm, oi_q, oi_ttm, ni_ttm, cfo_ttm, fcf_ttm, (assets_r[-1][1] if assets_r else None), (cash_r[-1][1] if cash_r else None), _series_yoy(series, "quarterlyOrdinarySharesNumber", asof, a_key="annualOrdinarySharesNumber", min_q=2), _series_yoy(series, "quarterlyAccountsReceivable", asof), _series_yoy(series, "quarterlyInventory", asof), extras
+def erosion_flags(m: dict[str, Any], flags: Sequence[str], q_cfg: dict[str, Any]) -> list[str]:
+    """Flag-only forensic mirrors for the pool's exit discipline; missing data never flags (unknown is never zero: unknown debt included) and net-cash issuers (cash + short-term investments >= debt) skip coverage warnings."""
+    gmc, cov, csh, sti, td, st, lt = (cp.finite_float(m.get(k)) for k in ("gross_margin_change", "interest_coverage", "cash", "short_term_investments", "total_debt", "short_term_debt", "long_term_debt"))
+    debt = td if td is not None else (None if st is None and lt is None else (st or 0.0) + (lt or 0.0))
+    cov_bad = cov is not None and debt is not None and cov < float(q_cfg.get("interest_coverage_weak_max", 2.0)) and (csh is None or debt > csh + (sti or 0.0))
+    return [f for f, hit in (("MARGIN_ANOMALY", gmc is not None and gmc >= float(q_cfg.get("margin_anomaly_gm_jump", 0.10)) and bool({"INVENTORY_OUTPACING_REVENUE", "RECEIVABLES_OUTPACING_REVENUE"} & set(flags))), ("INTEREST_COVERAGE_WEAK", cov_bad)) if hit and f not in flags]
+def _residual_1a(rev_q: list[tuple[str, float]], ann_rev: list[tuple[str, float]], min_yoy: float) -> tuple[float | None, float | None, str | None]:
+    """4Q + 1A: FY minus its reported tail quarters is exactly the year-ago fiscal YTD, and each of the last two quarters' YoY is >= q / that YTD; only a confirmed pair returns (YTD growth twice: acceleration stays neutral)."""
+    last4 = rev_q[-4:]
+    if len(last4) < 4 or not _quarter_gap_ok([d for d, _ in last4]) or not (fy := [a for a in ann_rev if last4[0][0] <= a[0] < last4[-1][0] and a[1] > 0]): return None, None, None
+    after, y_prior = [v for d, v in last4 if d > fy[-1][0]], fy[-1][1] - sum(v for d, v in last4 if d <= fy[-1][0])
+    if y_prior <= 0 or len(after) < 2 or min(after[-2:]) / y_prior - 1.0 < min_yoy or abs(cp._day_ord(last4[-1][0]) - cp._day_ord(fy[-1][0]) - round(91.25 * len(after))) > 20: return None, None, None
+    g = sum(after) / y_prior - 1.0; return g, g, None
 def _audited_residual_bridge(rev_q: list[tuple[str, float]], ann_rev: list[tuple[str, float]], min_yoy: float) -> tuple[float | None, float | None, str | None]:
-    """Theorem 20: 4Q + >=2A audited residual bridge with k=0/4 calendar, monotonicity, and k=1 guards."""
-    if len(ann_rev) < 2: return None, None, None
+    """Theorem 20: 4Q + >=2A audited residual bridge with k=0/4 calendar, monotonicity, and k=1 guards; without an annual pair it falls back to the 4Q + 1A residual."""
     pairs = [i for i in range(1, len(ann_rev)) if 340 <= cp._day_ord(ann_rev[i][0]) - cp._day_ord(ann_rev[i - 1][0]) <= 390 and ann_rev[i][1] > 0 and ann_rev[i - 1][1] > 0]
-    if not pairs: return None, None, None
+    if not pairs: return _residual_1a(rev_q, ann_rev, min_yoy)
     if len(rev_q) < 4 or not _quarter_gap_ok([d for d, _ in rev_q[-4:]]): return None, None, "SEASONALITY_ALIENATION"
     last4 = rev_q[-4:]; idx = max((i for i in pairs if ann_rev[i][0] <= last4[-1][0]), default=pairs[-1]); a1_end, a1_val = ann_rev[idx]; a0_val = ann_rev[idx - 1][1]
     after, tail = [q for q in last4 if q[0] > a1_end], [q for q in last4 if q[0] <= a1_end]; k = len(after)
@@ -308,7 +323,9 @@ def evaluate_global_symbol(symbol: str, series: dict[str, Any] | None, day: date
     if isinstance(nonus_basis, dict) and not basis_ccy and isinstance(ops := nonus_basis.get("operands"), list) and ops and isinstance(ops[0], list) and ops[0] and isinstance(ops[0][0], dict): basis_ccy = ops[0][0].get("unit")
     series_ccy = nsf.currency(series) if series else None; report_ccy = series_ccy or basis_ccy or roster_meta.get("currency") or MARKET_TO_CCY.get(market, "USD")
     fx_rates, pit_conn = _dattr(inp, "fx_rates", {"USD": 1.0}), getattr(inp, "_conn", None) or (c if isinstance(c := getattr(inp, "global_pit", None), gps.sqlite3.Connection) else None)
-    fx_get = lambda ccy: 1.0 if str(ccy).upper() == "USD" else (gps.spot_fx_usd(pit_conn, ccy, asof, fallback=fx_rates)[0] if pit_conn is not None else gps.fx_usd(ccy, fx_rates))
+    memo = inp.fx_memo if isinstance(inp, _PitView) else {}  # per-day view: one SQLite FX read per currency / period end, not per symbol
+    fx_get = lambda ccy: 1.0 if str(ccy).upper() == "USD" else memo[ccy] if ccy in memo else memo.setdefault(ccy, gps.spot_fx_usd(pit_conn, ccy, asof, fallback=fx_rates)[0] if pit_conn is not None else gps.fx_usd(ccy, fx_rates))
+    flow_fx = lambda e_ord: memo[k] if (k := (report_ccy, e_ord)) in memo else memo.setdefault(k, _flow_fx(pit_conn, report_ccy, e_ord, day, asof, report_fx, fx_rates))
     report_fx, raw_quote_ccy = fx_get(report_ccy), _dattr(inp, "price_currencies").get(sym) or ("GBX" if market == "UK" and str(roster_meta.get("currency") or "").strip().upper() not in ("USD", "EUR") else MARKET_TO_CCY.get(market, str(report_ccy)))
     quote_fx, leads_attr, sic = fx_get(raw_quote_ccy), getattr(inp, "leads", None), roster_meta.get("sic") or (tw_row or {}).get("sic")
     base: dict[str, Any] = {"symbol": sym, "cik": None, "name": str(name).strip(), "market": market, "currency": str(report_ccy).upper(), "quote_currency": str(raw_quote_ccy), "fx_usd_per_unit": report_fx, "flow_fx_usd_per_unit": report_fx, "fx_basis": "FX_SPOT_FALLBACK", "sic": sic, "sic_group": str(sic)[:2] if sic else None, "layer": layer, "layer_evidence": layer_ev, "industry": industry, "score": 0.0, "basis": "NO_REVENUE_BASIS", "eligible": False, "exit_reason": None, "flags": [], "equity_capture": "NONE", "phase": phase, "yoy": None, "quarter": None, "ready": True, "wait_reason": None, "why_zh": "", "shares_yoy": None, "gross_margin": None, "lead": sym in (leads_attr if isinstance(leads_attr, (set, frozenset, list, tuple)) else ())}
@@ -331,7 +348,7 @@ def evaluate_global_symbol(symbol: str, series: dict[str, Any] | None, day: date
         q_last_d, afresh = (cp.parse_iso_day(rev_q[-1][0]) if rev_q else None), lambda r, qd: bool(r and (ad := cp.parse_iso_day(r[-1][0])) is not None and (day - ad).days <= MAX_ANNUAL_PROXY_AGE_DAYS and (qd is None or (qd - ad).days <= MAX_ANNUAL_TO_QUARTER_LAG_DAYS))
         ann_fresh = afresh(ann_rev, q_last_d); rev_ttm = ann_rev[-1][1] if ann_fresh else None
         end_d = cp.parse_iso_day(end) or (cp.parse_iso_day(ann_rev[-1][0]) if ann_rev else None) or day
-        eff_flow_fx, fx_basis = _flow_fx(pit_conn, report_ccy, end_d.toordinal(), day, asof, report_fx, fx_rates); rev_ttm_usd = rev_ttm * eff_flow_fx if rev_ttm is not None else None
+        eff_flow_fx, fx_basis = flow_fx(end_d.toordinal()); rev_ttm_usd = rev_ttm * eff_flow_fx if rev_ttm is not None else None
         gp_q, gp_a = (_pit_rows(series, "quarterlyGrossProfit", asof) if series else []), (_pit_rows(series, "annualGrossProfit", asof) if series else [])
         gp_a_fresh = afresh(gp_a, q_last_d); same_gp = bool(gp_q and end and gp_q[-1][0] == end)
         gp_latest, rev_den = (gp_q[-1][1] if same_gp else (gp_a[-1][1] if gp_a_fresh else (gp_q[-1][1] if gp_q else None))), (cur_v if same_gp and cur_v else (rev_ttm if gp_a_fresh else cur_v))
@@ -353,7 +370,7 @@ def evaluate_global_symbol(symbol: str, series: dict[str, Any] | None, day: date
         ttm_ends, p4_cand, end, rev_ttm = last4_ends, ([d for d, _ in rev_q[-8:-4]] if len(rev_q) >= 8 else []), last4_ends[-1], sum(v for _, v in rev_q[-4:])
         prev_ttm_ends, ago_rev, prev_ago_rev = (p4_cand if len(p4_cand) == 4 and _quarter_gap_ok(p4_cand) else []), _year_ago_val(rev_q, end), _year_ago_val(rev_q, rev_q[-2][0])
         yoy, yoy_prev, rev_basis_tag = ((rev_q[-1][1] / ago_rev - 1.0) if ago_rev and ago_rev > 0 else None), ((rev_q[-2][1] / prev_ago_rev - 1.0) if prev_ago_rev and prev_ago_rev > 0 else None), "QUARTERLY"
-    end_dt_ord = cp._day_ord(end); eff_flow_fx, fx_basis = _flow_fx(pit_conn, report_ccy, end_dt_ord, day, asof, report_fx, fx_rates)
+    end_dt_ord = cp._day_ord(end); eff_flow_fx, fx_basis = flow_fx(end_dt_ord)
     stale, rev_ttm_usd, cur_rev, rev_q_equiv = (day.toordinal() - end_dt_ord) > t11.FRESH_QUARTER_DAYS, rev_ttm * eff_flow_fx, rev_q[-1][1], rev_ttm / 4.0
     if market == "TW" and yoy is not None and (g_tw_3m := _tw_3m_bridge(sym, day, end, rev_q, tw_row, inp)) is not None:
         yoy_prev, yoy, tw_confirmed, rev_basis_tag = yoy, 0.70 * g_tw_3m + 0.30 * yoy, True, "TW_MONTHLY_HYBRID"; flags.extend(["TW_OFFICIAL_MONTHLY_CONFIRM", "TW_MONTHLY_3M_BRIDGE"])
@@ -365,7 +382,7 @@ def evaluate_global_symbol(symbol: str, series: dict[str, Any] | None, day: date
             yoy, yoy_prev, rev_basis_tag = bg, bg_prev, "AUDITED_RESIDUAL_BRIDGE"; flags.append("NONUS_AUDITED_RESIDUAL_BRIDGE")
             if b_err is not None: bridge_blocker = b_err
     f_fresh, cadence_kind, overdue_days = statutory_freshness([d for d, _ in rev_q], market, day, basis="SEMI_ANNUAL_2H_BASIS" if semi_ok else ("TW_MONTHLY_HYBRID" if tw_confirmed else None))
-    gp_q, gp_ttm, oi_q, oi_ttm, ni_ttm, cfo_ttm, fcf_ttm, total_assets, cash_val, shares_yoy, ar_yoy, inv_yoy = _nonsec_ttm_pack(series, asof, ttm_ends)
+    gp_q, gp_ttm, oi_q, oi_ttm, ni_ttm, cfo_ttm, fcf_ttm, total_assets, cash_val, shares_yoy, ar_yoy, inv_yoy, extras = _nonsec_ttm_pack(series, asof, ttm_ends, prev_ttm_ends, rev_q)
     gm, gp_cur, gp_ago = ((gp_ttm / rev_ttm) if gp_ttm is not None and rev_ttm > 0 else None), dict(gp_q).get(end), _year_ago_val(gp_q, end)
     gm_chg = (gp_cur / cur_rev - gp_ago / ago_rev) if gp_cur is not None and gp_ago is not None and cur_rev > 0 and ago_rev and ago_rev > 0 else None
     sh_rows = (_pit_rows(series, "quarterlyOrdinarySharesNumber", asof) or _pit_rows(series, "annualOrdinarySharesNumber", asof)) if series else []
@@ -376,7 +393,7 @@ def evaluate_global_symbol(symbol: str, series: dict[str, Any] | None, day: date
     raw_quote_ccy = adj_q_ccy
     quality = ("CURRENCY_SCALE_QUARANTINE" if scale_quarantine else "STALE_FILING_OVERDUE" if overdue_days > 90 else "REVENUE_TTM_BELOW_MIN" if rev_ttm_usd < q_cfg["revenue_ttm_min_usd"] else bridge_blocker if bridge_blocker is not None else "YOY_NOT_CONFIRMED_2Q" if yoy is None or yoy_prev is None or yoy < q_cfg["yoy_confirm_min"] or yoy_prev < q_cfg["yoy_confirm_min"] else "REVENUE_CONCEPT_PARTIAL" if gp_ttm is not None and gp_ttm > q_cfg["gross_profit_to_revenue_max"] * rev_ttm else "GROSS_PROFIT_NONPOSITIVE" if gp_ttm is not None and gp_ttm * eff_flow_fx <= float(q_cfg.get("gross_profit_min_usd", 0.0)) else "SEVERE_MARGIN_COLLAPSE" if gm_chg is not None and gm_chg <= float(q_cfg.get("gross_margin_collapse_max", -0.10)) else "FUNDING_RUNWAY_CRITICAL" if oi_ttm is not None and oi_ttm < 0 and cfo_ttm is not None and cfo_ttm < 0 and cash_val is not None and cash_val >= 0 and 4.0 * cash_val / abs(cfo_ttm) < float(q_cfg.get("funding_runway_min_quarters", 4.0)) else None)
     cs = top20.capture_score({"revenue_yoy": yoy, "revenue_yoy_prev": yoy_prev, "gross_margin_change": gm_chg, "rpo_yoy": None})[0] if yoy is not None else 0.0
-    metrics = {"asof": asof, "quarter_end": end, "revenue_yoy": yoy, "revenue_yoy_prev": yoy_prev, "revenue_acceleration": None if yoy is None or yoy_prev is None else (yoy - yoy_prev), "gross_margin": gm, "gross_margin_change": gm_chg, "rpo_yoy": None, "shares_yoy": shares_yoy, "offerings_12m": None, "late_notices_12m": None, "capture_score": round(cs, 4), "revenue_ttm": rev_ttm, "revenue_ttm_usd": rev_ttm_usd, "stale": stale, "rev_q_equiv": rev_q_equiv, "ebit": oi_ttm, "ebit_prior": p_oi, "revenue": rev_ttm, "revenue_prior": p_rev, "net_income": ni_ttm, "cfo": cfo_ttm, "cfo_ttm": cfo_ttm, "total_assets": total_assets, "fcf_margin": _div(fcf_ttm, rev_ttm), "cash": cash_val, "ar_yoy": ar_yoy, "inventory_yoy": inv_yoy, "flags": flags}
+    metrics = {"asof": asof, "quarter_end": end, "revenue_yoy": yoy, "revenue_yoy_prev": yoy_prev, "revenue_acceleration": None if yoy is None or yoy_prev is None else (yoy - yoy_prev), "gross_margin": gm, "gross_margin_change": gm_chg, "rpo_yoy": None, "shares_yoy": shares_yoy, "offerings_12m": None, "late_notices_12m": None, "capture_score": round(cs, 4), "revenue_ttm": rev_ttm, "revenue_ttm_usd": rev_ttm_usd, "stale": stale, "rev_q_equiv": rev_q_equiv, "ebit": oi_ttm, "ebit_prior": p_oi, "revenue": rev_ttm, "revenue_prior": p_rev, "net_income": ni_ttm, "cfo": cfo_ttm, "cfo_ttm": cfo_ttm, "total_assets": total_assets, "fcf_margin": _div(fcf_ttm, rev_ttm), "cash": cash_val, "ar_yoy": ar_yoy, "inventory_yoy": inv_yoy, **extras, "disclosure_regime": "TW_MONTHLY_PIT" if market == "TW" else "NONUS_IFRS_OR_LOCAL", "flags": flags}
     eq_sev, eq_flags = dp.equity_capture_severity(metrics, None, False, inp.limits, cfg); flags.extend(eq_flags); metrics["equity_capture"] = eq_sev
     tier1_ok = (not stale) and (overdue_days <= 90) and (quality is None) and (eq_sev not in ("DESTROYED", "STRUCTURAL_DISQUALIFIER")) and (phase not in cfg["gates"]["phase_excluded"]) and (not halted)
     lead_conf = lead_fn(sym, day, metrics) if callable(lead_fn := getattr(inp, "lead_confidence_for", None)) else cp.finite_float(_dattr(inp, "lead_confidences").get(sym))
@@ -384,7 +401,7 @@ def evaluate_global_symbol(symbol: str, series: dict[str, Any] | None, day: date
     elif hasattr(t11, "score_v5"): score, basis, _ = t11.score_v5(metrics, sic=sic, text=f"{industry} {layer or ''}".strip(), symbol=sym, lead_confidence=lead_conf, freshness=f_fresh, tier1_eligible=tier1_ok)
     elif hasattr(sa, "precision_score_v5"): _, basis, _ = t11.score(metrics); score = round(float(sa.precision_score_v5(sym, sic, f"{industry} {layer or ''}".strip(), metrics, lead_confidence=lead_conf, freshness=f_fresh, tier1_eligible=tier1_ok)["score"]), 6)
     else: score, basis, _ = t11.score(metrics); score = round(float(score), 6)
-    if basis not in ("FULL", "V5_CONTINUOUS"): flags.append("PARTIAL_BASIS")
+    flags.extend(erosion_flags(metrics, flags, q_cfg) + (["PARTIAL_BASIS"] if basis not in ("FULL", "V5_CONTINUOUS") else []))
     liq, pending = dp.liquidity(bars, day, cfg, fx_rate=quote_fx), (inp.pending_for(day) if callable(getattr(inp, "pending_for", None)) else getattr(inp, "pending", {}))
     reason = dp.gate_reason(metrics, sym in pending, phase, liq, None, inp.limits, cfg, quality, eq_severity=eq_sev, actions_corrupt=bool(isinstance(pending, dict) and pending.get("__CORPORATE_ACTIONS_CORRUPT__")))
     if overdue_days > 90 and reason in (None, "STALE_FACTS"): reason = "STALE_FILING_OVERDUE"
@@ -407,8 +424,7 @@ def evaluate_global(inp: Any, days: list[date], pinned_symbols: Iterable[str] = 
     def _prefilter_key(sym: str) -> tuple[int, float, str]:
         rows = _pit_rows((series_for(sym, max(days)) if days else nonsec_syms.get(sym)) or {}, "quarterlyTotalRevenue", max_asof)
         return (0, -(rows[-1][1] / ago - 1.0), sym) if len(rows) >= 5 and rows[-1][1] > 0 and (ago := _year_ago_val(rows, rows[-1][0])) and ago > 0 else (1, 0.0, sym)
-    rest = sorted(all_syms - pinned, key=_prefilter_key)
-    targets = sorted(pinned | set(rest if borderless and cap <= 0 else rest[:max(0, cap - len(pinned))]))
+    targets = sorted(all_syms if borderless and cap <= 0 else pinned | set(sorted(all_syms - pinned, key=_prefilter_key)[:max(0, cap - len(pinned))]))
     view = {d: _PitView(inp, conn, d.isoformat(), {s: v["ccy"] for s, v in funnels[d]["features"].items() if v.get("ccy")}) for d in days} if conn is not None else {}
     return {d: {s: evaluate_global_symbol(s, series_for(s, d), d, view.get(d, inp), tw_row=tw_by_sym.get(s), nonus_basis=nonus_bases.get(s)) for s in targets} for d in days}
 def runtime_bars(root: Path, sym: str, as_of: date, n: int = 260) -> list[dict[str, Any]]:

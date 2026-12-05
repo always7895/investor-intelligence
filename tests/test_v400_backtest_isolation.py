@@ -1,6 +1,6 @@
 """v4.0 Workbench: strict PIT backtest, v4 accountability ledger, the offline CLI, and Dual-Track isolation."""
 from __future__ import annotations
-import json, os, re, stat, sys
+import json, math, os, random, re, stat, sys
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -55,6 +55,30 @@ def test_metrics_benchmarks_and_pending_windows():
     out = bt.run_pit_backtest(SIGNALS, PRICES, [f"2025-{m:02d}-01" for m in (2, 3, 4, 5, 6)], as_of=date(2025, 8, 1)); h30, h365 = out["horizons"]["30"], out["horizons"]["365"]
     assert set(h30) == {"n", "mean_return", "alpha_vs", "win_rate", "sharpe", "sortino", "max_drawdown"} and set(h30["alpha_vs"]) == {"ACWI", "SPY", "QQQ"}
     assert h365 == {"n": 0} and h30["n"] == 5 and h30["max_drawdown"] <= 0; w = out["windows"][0]; assert w["alpha"]["ACWI"] == pytest.approx(w["port"] - w["bench"]["ACWI"], abs=1e-6)
+
+def test_price_index_matches_v520_scan_and_never_serves_stale_rows():
+    rng, scan = random.Random(5), lambda s, hi, lo=None: max(((dd, cc) for d, c in (s.items() if isinstance(s, dict) else s) if (dd := bt._d(d)) and (cc := bt.cp.pos_float(c)) and dd <= hi and (lo is None or dd > lo)), key=lambda t: t[0], default=None)  # the v5.2.0 O(N) scan as oracle
+    for _ in range(300):
+        rows = [[rng.choice([(D0 + timedelta(days=rng.randrange(40))).isoformat(), D0, "bad", None]), rng.choice([rng.uniform(1, 9), 0, -1.0, float("nan"), "5", True])] for _ in range(rng.randrange(30))]
+        hi, lo, tup, as_dict = D0 + timedelta(days=rng.randrange(45)), rng.choice([None, D0 + timedelta(days=rng.randrange(20))]), tuple(rows), dict(rows)
+        for ser in (rows, tup, as_dict): assert bt._latest_close(ser, hi, lo) == scan(ser, hi, lo)
+        if rows: rows[rng.randrange(len(rows))][1], as_dict[rows[0][0]] = rng.uniform(1, 9), rng.uniform(1, 9)  # in-place edits after the index is cached
+        rows.append([hi.isoformat(), 7.0]); rows.reverse(); assert [bt._latest_close(s, hi, lo) for s in (rows, tup, as_dict)] == [scan(s, hi, lo) for s in (rows, tup, as_dict)]
+    mixed = {"2025-01-01": 1.0, D0: 2.0}; first = bt.price_at(mixed, D0); mixed["2025-01-01"] = mixed.pop("2025-01-01")  # same day: key order picks the winner
+    assert (first, bt.price_at(mixed, D0), [bt.price_at([["2025-01-01", p]], D0) for p in (3.0, 4.0)]) == (1.0, 2.0, [3.0, 4.0])  # reorders and recycled ids re-index
+
+def test_price_index_keeps_600_rotating_series_hot_and_exact():
+    bt._IDX.clear(); ser, day = [series(10 + k, 20 + k, days=30)[::1 if k % 2 else -1] for k in range(600)], D0 + timedelta(days=20); cold = [bt._index(s)[0] for s in ser]  # past the old 512 cap; even k newest-first like pit_store.prices_asof
+    assert len(bt._IDX) == 600 and all(bt._index(s)[0] is c for s, c in zip(ser, cold)) and [bt.price_at(s, day) for s in ser] == [max(r for r in s if r[0] <= day.isoformat())[1] for s in ser]  # 2nd rotation: every series hits, none evicted or rebuilt
+
+def test_run_ablation_study_zero_lookahead_honest_dsr_and_strict_alignment():
+    wave, sig, rbs = (lambda dr: [[(D0 + timedelta(days=t)).isoformat(), 100 * math.exp(dr * t + 0.05 * math.sin(t / 7))] for t in range(400)]), (lambda *sc: [{"symbol": s, "filed_date": "2025-01-05", "score": v} for s, v in zip(("AAA", "BBB", "CCC"), sc)]), [f"2025-{m:02d}-01" for m in range(2, 12)]
+    px = {**PRICES, "AAA": wave(0.001), "BBB": wave(-0.0005), "CCC": [[(D0 + timedelta(days=t)).isoformat(), 100.0 if t < 120 else 50.0] for t in range(400)]}
+    out = bt.run_ablation_study({"baseline": sig(2, 1), "flip": sig(1, 2), "leak": sig(2, 1) + [{"symbol": "CCC", "filed_date": "2026-06-01", "score": 99}], "crash": sig(2, 1, 3)}, px, rebalance_dates=rbs, top_n=1, horizon=30, n_trials=1); v = out["variants"]
+    assert (out["n_trials"], len(out["rebalances"]), {x["n"] for x in v.values()}, v["leak"].pop("future_signals_withheld"), v["baseline"].pop("future_signals_withheld")) == (4, 10, {10}, 10, 0) and v["leak"] == v["baseline"]  # a later filing never moves an earlier book
+    assert (v["flip"]["delta_vs_baseline"]["rank_ic"], v["crash"]["severe_loss_rate"], v["baseline"]["severe_loss_rate"]) == (-2.0, 0.1, 0.0) and v["flip"]["delta_vs_baseline"]["sharpe_hac"] < 0 and v["crash"]["delta_vs_baseline"]["staggered_max_drawdown"] < -0.4
+    dsr, late = (lambda n: bt.run_pit_backtest(sig(2, 1), px, out["rebalances"], top_n=1, horizons=(30,), n_trials=n)["hac_calibration"]["30"]["dsr"]), bt.run_ablation_study({"baseline": sig(2, 1), "late": [{"symbol": "AAA", "filed_date": "2025-05-15", "score": 1}]}, px, rebalance_dates=rbs, top_n=1, horizon=30)
+    assert v["baseline"]["dsr"] == dsr(4) > dsr(50) and (late["n_trials"], late["rebalances"][0], {x["n"] for x in late["variants"].values()}) == (6, "2025-06-01", {6})  # honest trials deflate; unpriced rebalances drop for all
 
 def test_v4_ledger_append_only_fills_and_demotion(tmp_path):
     rows = [{"kind": "est", "id": f"T|{w}|{s}", "state": "SETTLED", "source": s, "window": w, "estimate": e, "lo": e * 0.95, "hi": e * 1.05, "actual": 100.0} for w in ("2026-Q1", "2026-Q2") for s, e in (("TIER1", 101.0), ("TIER3_SOCIAL", 130.0), ("CONSENSUS", 108.0))]

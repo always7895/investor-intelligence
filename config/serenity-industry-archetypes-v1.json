@@ -33,7 +33,7 @@
   "SOFTWARE_CLOUD_NETWORK": {
    "zh": "軟體雲端網路",
    "keywords": ["software", "saas", "cloud", "cybersecurity", "security platform", "database", "observability", "fintech", "payments", "network infrastructure", "cdn", "軟體", "雲端", "資安", "支付"],
-   "thresholds": {"rule_of_40_min": 0.40, "gross_margin_min": 0.65, "rpo_yoy_min": 0.20, "sbc_to_revenue_max": 0.25}
+   "thresholds": {"rule_of_40_min": 0.40, "gross_margin_min": 0.65, "rpo_yoy_min": 0.20, "sbc_to_revenue_max": 0.25, "sbc_prior": 0.15}
   },
   "BIOTECH_PHARMA_MEDTECH": {
    "zh": "生技製藥醫材",
@@ -57,7 +57,7 @@
   }
  },
  "forensic": {"sloan_accrual_max": 0.10, "divergence_gap": 0.25, "margin_anomaly_gm_jump": 0.10, "incremental_margin_lift": 0.10},
- "lead_graph": {"lead_days_min": 15, "lead_days_max": 90, "max_confidence_boost": 0.15},
+ "lead_graph": {"lead_days_min": 15, "lead_days_max": 90, "max_confidence_boost": 0.15, "hop_attenuation": 0.45, "saturation_knee": 0.5},
  "phase": {"min_coverage": 0.6, "commercial_pct": 0.75, "early_pct": 0.55, "growth_dim_commercial_min": 15},
  "precision_v5": {
   "missing_prior": 0.35,
@@ -68,9 +68,12 @@
    "margin_lift": {"mu": 0.04, "tau": 0.10, "w": 0.25}
   },
   "dampers": {"dil_tau": 0.02, "dil_slope": 3.5, "atm_slope": 7.0, "dil_missing": 0.94, "sloan_tau": 0.05, "sloan_slope": 6.0, "sloan_missing": 0.88, "wc_tau": 0.15, "wc_slope": 2.5, "margin_anomaly_mult": 0.70, "organic_haircut_mult": 0.65},
+  "evidence_eb": {"prior_strength": 0.5, "full_tag_cap": 0.42, "structural_cap": 0.45, "full_tag_regimes": ["US_GAAP", "US_SEC", "SEC_10Q", "SEC_10K"]},
+  "unit_econ": {"passthrough_gm_max": 0.25, "passthrough_tol": 0.01, "passthrough_igm_ratio": 0.5, "passthrough_slope": 6.0, "coverage_min": 3.0, "coverage_slope": 1.0, "capex_heavy": 0.10, "iroic_hurdle": 0.10, "bloat_slope": 0.5},
+  "cyclical_guard": {"peak_pct": 0.80, "trough_pct": 0.35, "inv_ref": 0.25, "slope": 1.0, "inv_gap_min": 0.15},
   "kernels": {
    "HARDWARE_SUPPLY_BOTTLENECK": [["gross_margin_change", 0.02, 0.04, 0.30, 1.0], ["rpo_or_prepayment_yoy", 0.20, 0.25, 0.30, 1.0], ["_inv_gap", 0.0, 0.15, 0.20, -1.0], ["capex_to_revenue", 0.05, 0.05, 0.20, 1.0]],
-   "SOFTWARE_CLOUD_NETWORK": [["_rule40", 0.40, 0.15, 0.35, 1.0], ["gross_margin", 0.70, 0.08, 0.25, 1.0], ["rpo_or_crpo_yoy", 0.20, 0.20, 0.25, 1.0], ["sbc_to_revenue", 0.15, 0.08, 0.15, -1.0]],
+   "SOFTWARE_CLOUD_NETWORK": [["_rule40_sbc", 0.25, 0.15, 0.35, 1.0], ["gross_margin", 0.70, 0.08, 0.25, 1.0], ["rpo_or_crpo_yoy", 0.20, 0.20, 0.25, 1.0], ["sbc_to_revenue", 0.15, 0.08, 0.15, -1.0]],
    "BIOTECH_PHARMA_MEDTECH": [["_runway", 8.0, 4.0, 0.35, 1.0], ["ramp_growth", 0.40, 0.30, 0.40, 1.0], ["shares_yoy", 0.05, 0.06, 0.25, -1.0]],
    "ENERGY_COMMODITY_CYCLICAL": [["_gm_pct", 0.50, 0.20, 0.55, -1.0], ["capex_yoy", 0.10, 0.15, 0.45, -1.0]],
    "FINANCIAL_EXCHANGE_INFRA": [["_roe", 0.18, 0.06, 0.35, 1.0], ["operating_leverage", 0.05, 0.08, 0.35, 1.0], ["capital_ratio", 0.12, 0.04, 0.30, 1.0]],

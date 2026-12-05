@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """v4.0 Workbench strict point-in-time (PIT) backtester and 4-way option ledger rows (local-only, never sealed)."""
 from __future__ import annotations
-import json, math, sys
+import bisect, copy, itertools, json, math, operator, sys
 from datetime import date, timedelta
 from pathlib import Path
 from statistics import NormalDist
@@ -11,18 +11,36 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core_primitives as cp, estimate_scorecard as sc  # noqa: E402
 
 HORIZONS, BENCHMARKS, PRIMARY = (30, 90, 180, 365), ("ACWI", "SPY", "QQQ"), "ACWI"
-SLIPPAGE_BPS, PRICE_SLACK_DAYS, TRACK = {"US": 20.0, "NONUS": 40.0}, 7, {"track": "WORKBENCH_LOCAL_ONLY", "public_kv": False}
+SLIPPAGE_BPS, PRICE_SLACK_DAYS, TRACK, SEVERE_LOSS = {"US": 20.0, "NONUS": 40.0}, 7, {"track": "WORKBENCH_LOCAL_ONLY", "public_kv": False}, -0.25
 settle_option, append_v4_ledger, load_v4_ledger, score_v4_ledger = sc.v4_option_pnl, sc.append_v4_ledger, sc.load_v4_ledger, sc.score_v4_ledger
 _d = lambda v: v if isinstance(v, date) else cp.parse_iso_day(v)  # noqa: E731
 slippage_bps = lambda symbol, market=None: SLIPPAGE_BPS["US" if (market or ("US" if "." not in str(symbol) else "NONUS")) == "US" else "NONUS"]  # noqa: E731
 _score, _canon = (lambda s: cp.finite_float(s.get("score"))), (lambda s: json.dumps(s, sort_keys=True, ensure_ascii=True, default=str))
 
+_IDX: dict[int, tuple[Any, list[date], list[float]]] = {}  # id(series) -> (snapshot with copied rows, sorted unique days, first valid close per day); FIFO past 16,384 series. shortcut: dead series keep their snapshot until evicted (worst case ~16,384 x series size); cap by total cached rows if a long-lived process churns price dicts
+
+def _index(series: Any) -> tuple[list[date], list[float]]:
+    # C-speed == against the snapshot sees appends, row/cell edits and reorders, so a mutated or recycled-id series is re-indexed, never served stale.
+    # shortcut: == misses an equal-valued cross-type swap (1.0 -> True/Decimal) and ndarray rows would raise; snapshot value types if such feeds appear.
+    view = (*series, *series.values()) if isinstance(series, dict) else series if type(series) in (list, tuple) else None
+    if view is not None and (hit := _IDX.get(id(series))) and hit[0] == view: return hit[1], hit[2]
+    rows = series.items() if isinstance(series, dict) else series or ()
+    try: ok = view is not None and set(map(len, rows)) == {2} and all(ds := list(map(cp._DAY_CACHE.get, map(operator.itemgetter(0), rows)))) and set(map(type, cs := list(map(operator.itemgetter(1), rows)))) == {float} and min(cs) > 0.0 and math.isfinite(sum(cs))
+    except Exception: ok = False  # C-speed build only for pair rows of memoized ISO days and finite positive floats; anything else takes the reference loop
+    if ok and ds[0] > ds[-1]: ds.reverse(); cs.reverse()  # newest-first feeds (pit_store.prices_asof) index without a sort
+    if not (ok and all(map(operator.lt, ds, ds[1:]))):
+        first: dict[date, float] = {}
+        for d, c in rows:
+            if (dd := _d(d)) and (cc := cp.pos_float(c)) and dd not in first: first[dd] = cc  # first valid row wins a duplicate day, as the old scan did
+        ds = sorted(first); cs = [first[d] for d in ds]
+    if view is not None:
+        if len(_IDX) >= 16384: del _IDX[next(iter(_IDX))]  # evict the oldest series only: past 512 the old clear() rebuilt on every rotating lookup (G9, 3.4x slower)
+        _IDX[id(series)] = (view if isinstance(series, dict) else type(series)([r[:] if type(r) is list else r if type(r) is tuple else copy.copy(r) for r in series]), ds, cs)
+    return ds, cs
+
 def _latest_close(series: Any, hi: date, lo: date | None = None) -> tuple[date, float] | None:
-    best = None
-    for d, c in (series.items() if isinstance(series, dict) else series or ()):
-        dd, cc = _d(d), cp.pos_float(c)
-        if dd and cc and dd <= hi and (lo is None or dd > lo) and (best is None or dd > best[0]): best = (dd, cc)
-    return best
+    ds, cs = _index(series); i = bisect.bisect_right(ds, hi) - 1
+    return (ds[i], cs[i]) if i >= 0 and (lo is None or ds[i] > lo) else None
 
 price_at = lambda series, day, slack=PRICE_SLACK_DAYS: b[1] if (b := _latest_close(series, day)) and (day - b[0]).days <= slack else None  # noqa: E731
 _last_close_in = lambda series, start, end: b[1] if (b := _latest_close(series, end, start)) else None  # noqa: E731
@@ -72,13 +90,10 @@ def _turnover(books: list[tuple[date, list[str]]]) -> float | None:
     return round(sum(steps) / len(steps), 4) if steps else None
 
 def _avg_ranks(vals: Sequence[float]) -> list[float]:
-    n, order, ranks, i = len(vals), sorted(range(len(vals)), key=lambda i: vals[i]), [0.0] * len(vals), 0
-    while i < n:
-        j = i + 1
-        while j < n and vals[order[j]] == vals[order[i]]: j += 1
-        avg = (i + j - 1) / 2.0 + 1.0
-        for k in range(i, j): ranks[order[k]] = avg
-        i = j
+    ranks, i = [0.0] * len(vals), 0
+    for _, grp in itertools.groupby(sorted(range(len(vals)), key=vals.__getitem__), key=vals.__getitem__):
+        for k in (g := list(grp)): ranks[k] = i + (len(g) + 1) / 2.0  # ties share the average 1-based rank
+        i += len(g)
     return ranks
 
 def _spearman_ic(xs: Sequence[float], ys: Sequence[float]) -> float | None:
@@ -143,17 +158,17 @@ def _moments(xs: Sequence[float]) -> tuple[float, float]:
     m = sum(xs) / n; m2 = sum((x - m) ** 2 for x in xs) / n
     return (sum((x - m) ** 3 for x in xs) / n / (m2 ** 1.5), sum((x - m) ** 4 for x in xs) / n / (m2 ** 2)) if m2 > 0 else (0.0, 3.0)
 
-def _hac_calibration_for(h: int, ws: list[dict[str, Any]], signals: list[dict[str, Any]], prices: dict[str, Any], rbs_used: list[date], pending: int, as_of: date | None, delistings: dict[str, Any] | None, actions: dict[str, list[dict[str, Any]]] | None) -> dict[str, Any]:
+def _hac_calibration_for(h: int, ws: list[dict[str, Any]], signals: list[dict[str, Any]], prices: dict[str, Any], rbs_used: list[date], pending: int, as_of: date | None, delistings: dict[str, Any] | None, actions: dict[str, list[dict[str, Any]]] | None, n_trials: int = 6) -> dict[str, Any]:
     if not ws: return {"n": 0, "n_eff": 0.0, "sharpe_hac": None, "se_hac": None, "se_iid": None, "dsr": 0.0, "staggered_max_drawdown": None, "spread_1_10": None, "rank_ic": None, "calibration_status": "INSUFFICIENT_OOS_HISTORY", "pending_windows_withheld": pending}
     rb_days = sorted({_d(w["rebalance"]) for w in ws if _d(w.get("rebalance"))}); gaps = [(b - a).days for a, b in zip(rb_days, rb_days[1:]) if (b - a).days > 0]
     step, rets, ann = (sorted(gaps)[len(gaps) // 2] if gaps else 30), [w["port"] for w in ws], math.sqrt(365.0 / h)
     lag = max(0, math.ceil(h / max(1, step)) - 1); nw = newey_west_sharpe(rets, lag=lag, ann_factor=ann)
     skew, kurt = _moments(rets); n_eff = nw["n_eff"] or 0.0
-    dsr = round(deflated_sharpe_ratio(nw["sharpe_hac"] / ann, n_eff, skew, kurt, n_trials=6), 4) if nw["sharpe_hac"] is not None and n_eff >= 2 else 0.0
+    dsr = round(deflated_sharpe_ratio(nw["sharpe_hac"] / ann, n_eff, skew, kurt, n_trials=n_trials), 4) if nw["sharpe_hac"] is not None and n_eff >= 2 else 0.0
     dec = top_bottom_decile_spread(signals, prices, rbs_used, h, as_of=as_of, delistings=delistings, actions=actions)
     return {"n": len(ws), "lag": lag, "step_days": step, **nw, "dsr": dsr, "staggered_max_drawdown": staggered_max_drawdown(ws, h, step, as_of=as_of), "spread_1_10": dec["spread_1_10"], "rank_ic": dec["rank_ic"], "calibration_status": "INSUFFICIENT_OOS_HISTORY" if n_eff < 12 else ("DSR_UNCONFIRMED" if dsr <= 0.50 else "CALIBRATED"), "pending_windows_withheld": pending}
 
-def run_pit_backtest(signals: list[dict[str, Any]], prices: dict[str, Any], rebalances: Iterable[Any], *, as_of: date | None = None, top_n: int = 20, horizons: tuple[int, ...] = HORIZONS, benchmarks: tuple[str, ...] = BENCHMARKS, delistings: dict[str, Any] | None = None, actions: dict[str, list[dict[str, Any]]] | None = None) -> dict[str, Any]:
+def run_pit_backtest(signals: list[dict[str, Any]], prices: dict[str, Any], rebalances: Iterable[Any], *, as_of: date | None = None, top_n: int = 20, horizons: tuple[int, ...] = HORIZONS, benchmarks: tuple[str, ...] = BENCHMARKS, delistings: dict[str, Any] | None = None, actions: dict[str, list[dict[str, Any]]] | None = None, n_trials: int = 6) -> dict[str, Any]:
     windows, books, pending_by_h, rbs_by_h, withheld = [], [], {h: 0 for h in horizons}, {h: [] for h in horizons}, 0
     for rb in sorted(d for d in map(_d, rebalances) if d and (as_of is None or d <= as_of)):
         vis, fut = pit_visible(signals, rb); withheld += fut
@@ -166,11 +181,25 @@ def run_pit_backtest(signals: list[dict[str, Any]], prices: dict[str, Any], reba
             rbs_by_h[h].append(rb)
             if not (rets := [x for p in picks if (x := position_return(str(p["symbol"]).upper(), rb, exit_day, prices, market=p.get("market"), delistings=delistings, actions=actions)) is not None]): continue
             port, bench = sum(rets) / len(rets), {b: _bench(prices, b, rb, exit_day) for b in benchmarks}
-            windows.append({"rebalance": rb.isoformat(), "horizon": h, "n": len(rets), "port": round(port, 6), "bench": bench, "alpha": {b: round(port - v, 6) for b, v in bench.items() if v is not None}})
+            windows.append({"rebalance": rb.isoformat(), "horizon": h, "n": len(rets), "n_severe": sum(x < SEVERE_LOSS for x in rets), "port": round(port, 6), "bench": bench, "alpha": {b: round(port - v, 6) for b, v in bench.items() if v is not None}})
     scored_windows = [w for w in windows if as_of is None or (_d(w["rebalance"]) + timedelta(days=int(w["horizon"]))) <= as_of]
     horizons_out = {str(h): _metrics([w for w in scored_windows if w["horizon"] == h], h, tuple(benchmarks)) for h in horizons}
-    hac_cal = {str(h): _hac_calibration_for(h, [w for w in scored_windows if w["horizon"] == h], signals, prices, rbs_by_h[h], pending_by_h[h], as_of, delistings, actions) for h in horizons}
+    hac_cal = {str(h): _hac_calibration_for(h, [w for w in scored_windows if w["horizon"] == h], signals, prices, rbs_by_h[h], pending_by_h[h], as_of, delistings, actions, n_trials) for h in horizons}
     return {**TRACK, "schema": "workbench-pit-backtest-v1", "pit_rule": "filed_date <= rebalance_date", "future_signals_withheld": withheld, "slippage_bps": dict(SLIPPAGE_BPS), "benchmarks": list(benchmarks), "turnover": _turnover(books), "horizons": horizons_out, "hac_calibration": hac_cal, "windows": scored_windows}
+
+def run_ablation_study(variants: Mapping[str, Iterable[dict[str, Any]]], prices: dict[str, Any], *, rebalance_dates: Iterable[Any] | None = None, as_of: date | None = None, benchmarks: tuple[str, ...] = BENCHMARKS, actions: dict[str, list[dict[str, Any]]] | None = None, delistings: dict[str, Any] | None = None, top_n: int = 20, horizon: int = 90, n_trials: int | None = None) -> dict[str, Any]:
+    """PIT factor/rule ablation: baseline ("baseline" key, else the first) vs every variant via run_pit_backtest on one shared schedule with identical benchmarks, slippage, delistings and actions; DSR deflates by n_trials >= len(variants)."""
+    sigs, h = {str(k): list(v) for k, v in variants.items()}, int(horizon)
+    if not sigs: raise ValueError("ABLATION_NO_VARIANTS")
+    base, trials = ("baseline" if "baseline" in sigs else next(iter(sigs))), max(int(n_trials or 6), len(sigs))
+    if rebalance_dates is None and (fd := [f for s in sigs.values() for x in s if (f := _d(x.get("filed_date")))]) and (ld := [ds[-1] for s in prices.values() if (ds := _index(s)[0])]): rebalance_dates = [min(fd) + timedelta(days=30 * k) for k in range(max(0, (max(ld) - min(fd)).days) // 30 + 1)]  # default: one 30-day grid from the first filing
+    run = lambda rbs: {k: run_pit_backtest(s, prices, rbs, as_of=as_of, top_n=top_n, horizons=(h,), benchmarks=tuple(benchmarks), delistings=delistings, actions=actions, n_trials=trials) for k, s in sigs.items()}  # noqa: E731
+    runs = run(sorted({d for d in map(_d, rebalance_dates or ()) if d}))
+    common = sorted(set.intersection(*({w["rebalance"] for w in r["windows"]} for r in runs.values())))
+    if any(len(r["windows"]) != len(common) for r in runs.values()): runs = run(common)  # strict alignment: score only rebalances every variant could price
+    rows = {k: {"n": (m := r["horizons"][str(h)])["n"], "mean_return": m.get("mean_return"), "alpha_vs": m.get("alpha_vs", {}), **{f: r["hac_calibration"][str(h)].get(f) for f in ("rank_ic", "sharpe_hac", "dsr", "staggered_max_drawdown")}, "turnover": r["turnover"], "severe_loss_rate": round(sum(w["n_severe"] for w in r["windows"]) / sum(w["n"] for w in r["windows"]), 4) if r["windows"] else None, "future_signals_withheld": r["future_signals_withheld"]} for k, r in runs.items()}
+    for v in rows.values(): v["delta_vs_baseline"] = {f: round(v[f] - rows[base][f], 6) if v[f] is not None and rows[base][f] is not None else None for f in ("rank_ic", "sharpe_hac", "staggered_max_drawdown", "severe_loss_rate")}
+    return {**TRACK, "schema": "workbench-pit-ablation-v1", "pit_rule": "filed_date <= rebalance_date", "baseline": base, "horizon": h, "top_n": top_n, "n_trials": trials, "rebalances": common, "variants": rows}
 
 def option_ledger_rows(rec: dict[str, Any], window: str) -> list[dict[str, Any]]:
     out, subject = [], (rec.get("source") or {}).get("underlying") or rec.get("symbol")

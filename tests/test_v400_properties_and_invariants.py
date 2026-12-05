@@ -1,4 +1,4 @@
-"""v5.2 property-based tests for every fixed bug (R1, v4.0/v5.0/v5.1/v5.2 slimming & fixes, CE-1 .. CE-84) + SymPy formal symbolic and exhaustive state-space proofs (Theorems 1 .. 22)."""
+"""v5.3 property-based tests for every fixed bug (R1, v4.0/v5.0/v5.1/v5.2/v5.3 slimming & fixes, CE-1 .. CE-98) + SymPy formal symbolic and exhaustive state-space proofs (Theorems 1 .. 28)."""
 from __future__ import annotations
 
 import importlib, json, math, os, random, re, shutil, sqlite3, subprocess, sys, tempfile, urllib.error
@@ -21,6 +21,7 @@ import build_t05_prices_fx as t05, serenity_archetypes as sa, thesis_phase as tp
 import workbench_backtest_pit as bt, workbench_cli as wcli, workbench_dossier as wd, workbench_intel as wi  # noqa: E402
 import workbench_options_4way as w4, workbench_valuation as wv  # noqa: E402
 import core_primitives as cp  # noqa: E402
+import test_thesis_phase as ttp, test_v400_backtest_isolation as tbi, test_v400_capital_capture as tcc  # noqa: E402
 
 RNG = random.Random(20261203)
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
@@ -2558,4 +2559,106 @@ def test_prop_ce84_xbrl_ratio_taifex_oi_hkex_hkd_and_ry_alias_disjoint():
     assert "RBC" not in json.loads((ROOT / "config/option-adr-map-v1.json").read_text("utf-8"))["listings"]["RY.TO"]["aliases"]
 
 
+# ==============================================================================
+# PART E: v5.3 Formal Proofs (Theorems 23 .. 28) and Counterexamples (CE-85 .. CE-98)
+# ==============================================================================
+def test_formal_proof_theorem23_base_effect_2y_stack_monotone_and_cliff_free():
+    u, v, q, e = sp.symbols("u v q e", positive=True); f = u**q * v**(1 - q)  # u = 1+g > v = 1+g_prev, q = 1-b, b = min(1, -g_prev/0.20)/2: rises in g, deeper drawdown haircuts more, continuous at g = g_prev and g_prev -> 0-, b = 1/2 is the milestone clamp
+    assert sp.diff(f, u).is_positive and sp.expand_log(sp.simplify(sp.diff(f, q) / f).subs(u, v * (1 + e)), force=True).is_positive and sp.simplify(f.subs(u, v)) == v and f.subs(q, 1) == u and sp.simplify(f.subs(q, sp.Rational(1, 2)) - sp.sqrt(u * v)) == 0
+    for gp, g in ((RNG.uniform(-0.85, -1e-3), RNG.uniform(0.0, 3.0)) for _ in range(30)):
+        gs, b = [sa.organic_growth_haircut({"revenue_yoy": x / 100, "revenue_yoy_prev": gp})[0] for x in range(-50, 801 if gp <= -0.2 else 301)], min(1.0, -gp / 0.2) / 2
+        assert all(a < c for a, c in zip(gs, gs[1:])) and sa.organic_growth_haircut({"revenue_yoy": g, "revenue_yoy_prev": gp})[0] == pytest.approx(float(f.subs({u: 1 + g, v: 1 + gp, q: 1 - b})) - 1)
 
+def test_prop_ce85_dead_cat_rebound_never_outranks_structural_compounder_nor_inflates_valuation():
+    for gp, g, w, m in ((RNG.uniform(-0.9, -0.2), RNG.uniform(0.0, 3.0), RNG.uniform(-0.3, 0.3), _v5_m(gross_margin_change=RNG.uniform(-0.05, 0.1), rpo_yoy=RNG.uniform(-0.2, 0.6), shares_yoy=RNG.uniform(-0.03, 0.08), capex_to_revenue=RNG.uniform(0.0, 0.2))) for _ in range(30)):
+        dead, comp = (sa.precision_score_v5("T", "3674", "", {**m, "revenue_yoy": a, "revenue_yoy_prev": p, "inventory_yoy": a + w}) for a, p in ((0.85, -0.45), (0.45, 0.40))); assert dead["score"] < comp["score"] and "BASE_EFFECT_2Y_STACK" in dead["flags"] and wv._anchored_growth({"revenue_yoy": g, "revenue_yoy_prev": gp}, 100 * g) == pytest.approx(100 * (math.sqrt((1 + g) * (1 + gp)) - 1))
+
+def test_formal_proof_theorem24_empirical_bayes_imputation_capped_below_verified_median():
+    n0, P, W, w, kap, s, m, pr = sp.symbols("n0 P W w kap s m pr", positive=True); th, pv = (lambda n, p: (n + kap * pr) / (p + kap)), sa.load_config()["precision_v5"]  # th: EB posterior of the disclosed rows; imputation m = min(th, cap) <= cap < psi(median) = 1/2
+    assert sp.simplify(th(n0 + w * s, P + w) - th(n0, P) - w * (s - th(n0, P)) / (P + w + kap)) == 0 and sp.simplify((n0 + w * s + (W - P - w) * m - n0 - (W - P) * m) / W - w * (s - m) / W) == 0 and pv["missing_prior"] < pv["evidence_eb"]["structural_cap"] < sa.log_asinh_sigmoid(0.2, 0.2, 0.25) == 0.5
+
+def test_prop_ce86_omitted_sbc_rpo_margin_never_beat_median_disclosure_and_us_cap_is_stricter():
+    for (sic, key, med), met in ((case, _v5_m(revenue_yoy=RNG.uniform(-0.2, 1.0), fcf_margin=RNG.uniform(-0.2, 0.4), gross_margin=RNG.uniform(0.3, 0.9), rpo_yoy=RNG.uniform(-0.3, 0.9), gross_margin_change=RNG.uniform(-0.1, 0.15), inventory_yoy=RNG.uniform(-0.2, 1.0), capex_to_revenue=RNG.uniform(0.0, 0.3))) for case in [("7372", "sbc_to_revenue", 0.15), ("3674", "rpo_yoy", 0.20), ("3674", "gross_margin_change", 0.02)] * 15):
+        us, part = (sa.precision_score_v5("T", sic, "", {**met, key: None, "disclosure_regime": r})["score"] for r in ("US_SEC", "IFRS")); assert us <= part < sa.precision_score_v5("T", sic, "", {**met, key: med})["score"]
+
+def test_formal_proof_theorem25_pricing_power_lift_sign_and_passthrough_exponential_decay():
+    gp1, gp0, r1, r0, pt, sl = sp.symbols("gp1 gp0 r1 r0 pt sl", positive=True); P = sp.exp(-sl * pt); assert sp.simplify((gp1 - gp0) / (r1 - r0) - gp1 / r1 - r0 * (gp1 / r1 - gp0 / r0) / (r1 - r0)) == 0 and sp.diff(P, pt).is_negative and P.subs(pt, 0) == 1 and sp.limit(P, pt, sp.oo) == 0  # lift = iGM - GM = r0 (GM - GM_base)/(r1 - r0)
+    for rv, g, gm0, d in ((RNG.uniform(1e2, 1e5), RNG.uniform(0.05, 1.5), RNG.uniform(0.1, 0.6), RNG.uniform(0.012, 0.09)) for _ in range(30)):
+        pw, pth = (sa.precision_score_v5("T", "3674", "", _v5_m(revenue_yoy=g, revenue=rv * (1 + g), revenue_prior=rv, gross_profit=rv * (1 + g) * (gm0 + x), gross_profit_prior=rv * gm0)) for x in (d, -d))
+        assert pw["dampers"]["passthrough"] == 1.0 and pw["score"] > pth["score"] and pth["dampers"]["passthrough"] == (pytest.approx(math.exp(-6.0 * (d - 0.01)), abs=1e-6) if "LOW_MARGIN_PASSTHROUGH_DRAG" in pth["flags"] else 1.0)
+
+def test_prop_ce87_sbc_inclusive_fcf_blocks_buyback_tailwind_and_revokes_fcf_confirmation():
+    for fcf, sbc, a, c, s in ((RNG.uniform(1e7, 1e9), RNG.uniform(1e7, 1e9), RNG.uniform(0.05, 0.4), RNG.uniform(0.0, 0.1), RNG.uniform(0.0, 0.3)) for _ in range(12)):
+        d = tcc.pq_doc({"NetCashProvidedByUsedInOperatingActivities": tcc.q8(tcc.r(a)), "PaymentsToAcquirePropertyPlantAndEquipment": tcc.q8(tcc.r(c)), "ShareBasedCompensation": tcc.q8(tcc.r(s))}); flags = pq.check(d, t11.facts_metrics(d, 7, tcc.PQ_DAY), None, tcc.PQ_DAY, tcc.PQ_CFG)[1]
+        assert cc.summarize(mcap_usd=1e10, fcf_ttm_usd=fcf, buyback_ttm_usd=5e8, sbc_ttm_usd=sbc, net_share_change_yoy_pct=-1.0, today=AS_OF, lim=cc.DEFAULT_LIMITS).dilution_grade == ("NET_BUYBACK_TAILWIND" if fcf > sbc else "NONE") and ("FCF_POSITIVE_CONFIRMED" in flags) == (a - c - s > 0)
+
+def test_prop_ce88_negative_owner_fcf_forces_implied_expectation_and_halves_raw_kelly():
+    for fcf, x in ((RNG.uniform(1e6, 5e7), RNG.uniform(1e5, 6e7)) for _ in range(30)):
+        c = {"symbol": "S", "price": 10.0, "shares": 1e8, "fx_rate": 1.0, "fin_fx": 1.0, "net_debt": -3e8, "revenue_ttm": 5e8, "gross_profit_ttm": 4e8, "operating_income_ttm": -5e7, "fcf_ttm": fcf, "cash": 5e8, "revenue_yoy": 0.8}; v, ok = (wv.candidate_valuation({**c, "sbc_ttm": sb})["valuation"] for sb in (fcf + x, fcf * RNG.uniform(0.0, 0.9)))
+        assert (v["valuation_regime"], v["target_price"], v["flags"], v["raw_kelly"], ok["valuation_regime"]) == ("IMPLIED_EXPECTATION_ONLY", None, ["SBC_ADJ_FCF_NEGATIVE"], round(min(1.0, gap / 100) * 0.5, 6) if (gap := v["expectation_gap_pct"]) > 0 else 0.0, "POSITIVE_CASHFLOW") and v["kelly_fraction_ref"] <= 0.05
+
+def test_formal_proof_theorem26_cyclical_damper_bounds_and_lead_saturation_below_one():
+    x, y, k, h, t = sp.symbols("x y k h t", positive=True); pcy, sat = sp.exp(-k * x * y), 1 - h + h * sp.tanh((t - 1 + h) / h); assert sp.diff(pcy, x).is_negative and pcy.subs({x: 1, y: 1}) == sp.exp(-k) and sat.subs(t, 1 - h) == 1 - h and sp.simplify(sp.diff(sat, t).subs(t, 1 - h)) == 1 and sp.limit(sat, t, sp.oo) == 1  # x = peak excess, y = min(1, (gap - inv_gap_min)/(inv_ref - inv_gap_min)), both in (0, 1]; knee = 1 - h
+    for n in (RNG.randint(1, 3) for _ in range(30)):
+        p, out = sa.precision_score_v5("T", "3674", "", _v5_m(gross_margin=RNG.uniform(0.1, 0.8), gm_history=[RNG.uniform(0.2, 0.6) for _ in range(8)], inventory_yoy=RNG.uniform(-0.2, 1.5)))["dampers"]["cycle"], sa.SupplyChainLeadGraph([{"upstream": f"U{i}", "downstream": "Z", "lead_days": 30} for i in range(n)] + [{"upstream": "Z", "downstream": "W", "lead_days": 30}]).propagate({f"U{i}": [("2026-11-01", RNG.uniform(0.5, 1.0))] for i in range(n)}, "2026-12-01", {"W": {"inventory_yoy": 0.5, "revenue_yoy": 0.1}})
+        assert math.exp(-1.0) - 1e-6 <= p <= 1.0 and 0.0 < out["Z"]["lead_confidence"] < 1.0 and (out["W"]["lead_confidence"], out["W"]["flags"]) == (0.0, ["LEAD_BULLWHIP_BLOCKED"])
+
+def test_prop_ce89_net_cash_never_flags_interest_coverage_in_pool_global_or_kernel():
+    for oi, ie, debt, cr in ((RNG.uniform(0.005, 0.2), RNG.uniform(0.01, 0.2), RNG.uniform(1e8, 2e9), RNG.uniform(1.0, 3.0)) for _ in range(12)):
+        d = tcc.pq_doc({"OperatingIncomeLoss": tcc.q8(tcc.r(oi)), "InterestExpense": tcc.q8(tcc.r(ie)), "CashAndCashEquivalentsAtCarryingValue": tcc.i2(debt * cr, debt * cr), "LongTermDebtNoncurrent": tcc.i2(debt, debt)}); got = pq.check(d, t11.facts_metrics(d, 7, tcc.PQ_DAY), None, tcc.PQ_DAY, tcc.PQ_CFG)
+        assert got[0] is None and "INTEREST_COVERAGE_WEAK" not in got[1] and sa.precision_score_v5("T", "3674", "", _v5_m(ebit=oi, interest_expense=ie, cash=debt * cr, total_debt=debt))["dampers"]["fragility"] == 1.0 and [gu.erosion_flags({"interest_coverage": oi / ie, "cash": cs, "total_debt": debt}, [], tcc.PQ_CFG["quality"]) for cs in (debt * cr, debt / cr - 1)] == [[], ["INTEREST_COVERAGE_WEAK"] if oi / ie < 2.0 else []]
+
+def test_formal_proof_theorem27_broken_never_delayed_and_borderline_phase_held_within_band():
+    pol, sig, base = tp.load_policy(), ttp.sig, ttp.STORY[:3]; crowd = pol["thresholds"]["valuation_crowded_percentile"]  # base: constraint + capture, no falsifier
+    for prior in RNG.choices(tp.PHASES, k=30):
+        hit, held = tp.assess_phase(base + [RNG.choice([sig("THESIS_KILLER", "2025-05-14", "issuer"), sig("DILUTION", "2025-05-12", "issuer", value=RNG.uniform(20, 60)), sig("ATM_CAPACITY", "2025-05-12", "issuer", value=RNG.uniform(50, 90))])], "2025-05-15", policy=pol, prior_phase=prior), [tp.assess_phase(base + [sig("VALUATION_PERCENTILE", "2025-05-14", "market", value=crowd * RNG.uniform(lo, hi))], "2025-05-15", policy=pol, prior_phase=ph)["phase"] for ph, lo, hi in (("CONSENSUS", 0.951, 0.999), ("INSTITUTIONAL_VALIDATION", 1.0, 1.049))]
+        assert (hit["phase"], hit["transition_reason"], held) == ("BROKEN", "UNCHANGED" if prior == "BROKEN" else "ACUTE_VETO", ["CONSENSUS", "INSTITUTIONAL_VALIDATION"]) and hit["acute_vetoes"]
+
+def test_prop_ce90_eroding_incumbent_exits_same_day_while_healthy_waits_for_min_delta_and_confirm_days():
+    cfg = dp.load_config(); c = lambda s, sc, fl=(): {"symbol": s, "score": sc, "eligible": True, "ready": True, "wait_reason": None, "flags": list(fl)}; assert (cfg["rotation"]["min_delta"], cfg["rotation"]["confirm_days"]) == (3.0, 2)
+    for nf in (0, 1, 2, 3) * 5:  # challenger NEWC beats the weakest member (61) by gap; vic carries nf forensic erosion flags
+        pool, vic, gap = {f"M{i:02d}": c(f"M{i:02d}", 90.0 - i) for i in range(30)}, f"M{RNG.randint(26, 29)}", RNG.uniform(-1.0, 6.0); cand = {**pool, vic: c(vic, pool[vic]["score"], RNG.sample(cfg["portfolio"]["early_erosion_fast_exit_flags"], nf)), "NEWC": c("NEWC", 61.0 + gap)}
+        assert (e1 := dp.advance(dp.advance(None, "2026-12-01", pool, 0, cfg), "2026-12-02", cand, 0, cfg))["exited"] == ({vic: "FORENSIC_EROSION_FAST_EXIT"} if nf >= 2 and 61.0 + gap > pool[vic]["score"] else {}) and (nf >= 2 or dp.advance(e1, "2026-12-03", cand, 0, cfg)["exited"] == ({"M29": "OUTSCORED"} if gap >= 3.0 else {}))
+
+def test_prop_ce91_concentration_guardrail_caps_archetype_and_sic_seats_iff_diversified_supply_exists():
+    cfg = {**dp.load_config(), "portfolio": {**dp.load_config()["portfolio"], "diversify_max_score_gap": 100.0}}
+    for f, n in ((RNG.choice(("archetype", "sic_group")), RNG.randint(12, 45)) for _ in range(40)):
+        cand = {f"S{i:02d}": {"symbol": f"S{i:02d}", "score": RNG.uniform(0, 100), f: RNG.choice("ABCD")} for i in range(n)}; top, cnt = dp._diversify(sorted(cand, key=lambda s: -cand[s]["score"]), cand, cfg), (lambda ss: [sum(cand[s][f] == a for s in ss) for a in "ABCD"])
+        assert sorted(top) == sorted(cand) and (max(cnt(top[:20])) <= 8) == (sum(min(x, 8) for x in cnt(cand)) >= min(20, n))
+
+def test_formal_proof_theorem28_honest_trial_deflation_and_zero_lookahead_ablation():
+    z, n = sp.Symbol("z", real=True), sp.Symbol("n", positive=True); assert sp.diff(sp.erf(z / sp.sqrt(2)), z).is_positive and sp.diff(1 - 1 / n, n).is_positive  # Phi and 1 - 1/n both rise, so the DSR hurdle Phi^-1(1 - 1/n) grows with honest trials
+    for k, sr, ne in ((RNG.randint(1, 8), RNG.uniform(0.02, 0.6), RNG.uniform(3.0, 80.0)) for _ in range(3)):
+        late, sig = (tbi.D0 + timedelta(days=RNG.randint(40, 200))).isoformat(), lambda *sc: [{"symbol": s, "filed_date": "2025-01-05", "score": v} for s, v in zip(("AAA", "BBB"), sc)]
+        out = bt.run_ablation_study({"baseline": sig(2, 1), **{f"v{i}": sig(RNG.random(), RNG.random()) for i in range(k)}, "late": [{"symbol": "AAA", "filed_date": late, "score": 1}], "leak": sig(2, 1) + [{"symbol": "BBB", "filed_date": "2026-06-01", "score": 99}]}, tbi.PRICES, rebalance_dates=[(tbi.D0 + timedelta(days=30 * m)).isoformat() for m in range(1, 13)], top_n=1, horizon=30); v = out["variants"]
+        assert (out["n_trials"], {x["n"] for x in v.values()}, v["leak"].pop("future_signals_withheld"), v["baseline"].pop("future_signals_withheld")) == (max(6, k + 3), {len(out["rebalances"])}, len(out["rebalances"]), 0) and out["rebalances"][0] >= late and v["leak"] == v["baseline"] and all(bt.deflated_sharpe_ratio(sr, ne, 0.0, 3.0, n_trials=i) >= bt.deflated_sharpe_ratio(sr, ne, 0.0, 3.0, n_trials=i + 1) for i in range(1, 40))
+
+def test_prop_ce92_price_at_bisect_index_equals_linear_scan_under_mutation():
+    scan = lambda s, day: None if (b := max(((dd, x) for d, c in (s.items() if isinstance(s, dict) else s) if (dd := bt._d(d)) and (x := cp.pos_float(c)) and dd <= day), key=lambda t: t[0], default=None)) is None or (day - b[0]).days > bt.PRICE_SLACK_DAYS else b[1]  # the v5.2 O(N) scan
+    for _ in range(60):
+        rows, day = [[(AS_OF - timedelta(days=RNG.randrange(40))).isoformat(), RNG.choice([RNG.uniform(1, 9), 0, -1.0, float("nan"), None, "5"])] for _ in range(RNG.randrange(25))], AS_OF - timedelta(days=RNG.randrange(45))
+        for mut in (lambda: None, lambda: rows.append([day.isoformat(), RNG.uniform(1, 9)]), rows.reverse, lambda: rows and rows[RNG.randrange(len(rows))].__setitem__(1, RNG.uniform(1, 9))): mut(); assert [bt.price_at(sr, day) for sr in (rows, tuple(rows), dict(rows))] == [scan(sr, day) for sr in (rows, rows, dict(rows))]
+
+def test_prop_ce93_cloud_evict_reason_zh_translates_every_pool_quality_and_v53_exit_code():
+    zh, codes = dict(re.findall(r'\b([A-Z][A-Z0-9_]+): "([^"]+)"', re.search(r"EVICT_REASON_ZH: Record<string, string> = \{(.*?)\}", (ROOT / "cloud/src/v213/v342-sec-growth.ts").read_text("utf-8")).group(1))), set(re.findall(r'return "([A-Z][A-Z0-9_]+)"', (ROOT / "scripts/pool_quality.py").read_text("utf-8"))) | {"FORENSIC_EROSION_FAST_EXIT", "OUTSCORED", "POOL_CUTOVER"}
+    assert "INTEREST_COVERAGE_DISTRESSED" in codes and all(re.search(r"[\u4e00-\u9fff]", zh.get(c, "")) and not re.search(r"[A-Z0-9]+_[A-Z0-9]", zh[c]) for c in codes); test_prop_ce70_wave3_slimming_contract_and_code_budget_guard()
+
+def test_prop_ce94_v5_kernel_total_on_hostile_types_including_scalar_gm_history():
+    junk, keys = (None, "x", float("nan"), float("inf"), True, -3, 0.5, 10**30, [0.1, "a", None], {"a": 1}), "net_income cfo total_assets revenue revenue_prior revenue_yoy revenue_yoy_prev ar_yoy inventory_yoy gross_margin gross_margin_change gm_history ebit ebit_prior gross_profit gross_profit_prior sbc_to_revenue fcf_margin rpo_yoy shares_yoy capex_to_revenue interest_expense interest_coverage total_debt cash flags disclosure_regime".split()
+    for _ in range(200): r = sa.precision_score_v5("T", RNG.choice(("3674", "7372", "2834", "1311", "6200", "5961", None)), "", {k: RNG.choice(junk) for k in RNG.sample(keys, 16)}); assert 0.0 <= r["score"] < 100.0
+
+def test_prop_ce95_effective_dilution_counts_unrepurchased_sbc_overhang():
+    for mc, sbc, bb, nsc in ((RNG.uniform(1e8, 1e11), RNG.uniform(1.0, 5e8), RNG.uniform(0.0, 5e8), RNG.uniform(-10.0, 30.0)) for _ in range(60)): assert cc.summarize(mcap_usd=mc, sbc_ttm_usd=sbc, buyback_ttm_usd=bb, net_share_change_yoy_pct=nsc, today=AS_OF, lim=cc.DEFAULT_LIMITS).effective_dilution_yoy_pct == round(max(nsc, u if (u := round((sbc - bb) / mc * 100.0, 2)) > 0 else nsc), 2)
+
+def test_prop_ce96_emerging_cluster_top1_share_hard_capped_at_half_whatever_the_config():
+    cfg = ir.load_config(); assert ttp.cluster([(1.3e8, 1e8, 0.1)] * 8) and all(ttp.cluster([(1.3e8, 1e8, 0.1)] * 7 + [(RNG.uniform(3.5e8, 9e8), 1e8, 0.1)], cfg={**cfg, "emerging_discovery": {**cfg["emerging_discovery"], "max_top1_share": RNG.uniform(0.5, 1.0)}}) == [] for _ in range(6))
+
+def test_prop_ce97_price_at_no_thrashing_cliff_above_512_series():
+    scan = lambda s, day: None if (b := max(((dd, x) for d, c in s if (dd := bt._d(d)) and (x := cp.pos_float(c)) and dd <= day), key=lambda t: t[0], default=None)) is None or (day - b[0]).days > bt.PRICE_SLACK_DAYS else b[1]  # the v5.2 O(N) scan
+    for k in (600, RNG.randint(601, 1700)):  # past the old 512 cap, whose clear() made every rotating lookup rebuild (G9)
+        bt._IDX.clear(); ser = [[[(AS_OF - timedelta(days=d)).isoformat(), RNG.uniform(1, 9) if RNG.random() < 0.85 else RNG.choice((0, "5", None, float("nan")))] for d in (lambda ds: ds if RNG.random() < 0.3 else sorted(ds, reverse=RNG.random() < 0.5))(RNG.choices(range(60), k=RNG.randrange(1, 12)))] for _ in range(k)]; cold, mut = [bt._index(s)[0] for s in ser], {id(s) for s in RNG.sample(ser, 40)}
+        [RNG.choice((lambda s: s.append([AS_OF.isoformat(), RNG.uniform(1, 9)]), list.reverse, lambda s: s[RNG.randrange(len(s))].__setitem__(1, RNG.uniform(1, 9))))(s) for s in ser if id(s) in mut]; day = AS_OF - timedelta(days=RNG.randrange(30)); assert len(bt._IDX) == k and all(bt._index(s)[0] is c for s, c in zip(ser, cold) if id(s) not in mut) and [bt.price_at(s, day) for s in ser] == [scan(s, day) for s in ser]  # untouched series all hit, mutated ones re-index exactly
+
+def test_prop_ce98_cloud_evict_reason_zh_covers_dp_and_pq_exit_codes():
+    import inspect; zh, codes = dict(re.findall(r'\b([A-Z][A-Z0-9_]+): "([^"]+)"', re.search(r"EVICT_REASON_ZH: Record<string, string> = \{(.*?)\}", (ROOT / "cloud/src/v213/v342-sec-growth.ts").read_text("utf-8")).group(1))), {"PHASE_GATE_EXITED" if c == "PHASE_BROKEN" else c for c in re.findall(r'"([A-Z][A-Z0-9_]+)"\)', inspect.getsource(dp.gate_reason)) + re.findall(r'"([A-Z][A-Z0-9_]+)"', inspect.getsource(gu._audited_residual_bridge)) + re.findall(r'return "([A-Z][A-Z0-9_]+)"', (ROOT / "scripts/pool_quality.py").read_text("utf-8")) + re.findall(r'(?:reason = |exited\[\w+\][^\n]*?)"([A-Z][A-Z0-9_]+)"', inspect.getsource(gu) + inspect.getsource(dp))} | {"POOL_CUTOVER"}  # v342_sec_seal.evicted_rows seals PHASE_BROKEN as PHASE_GATE_EXITED; pq and global quality codes ride gate_reason's passthrough
+    assert {"HALTED_5D", "CORPORATE_ACTIONS_UNVERIFIED", "FORENSIC_EROSION_FAST_EXIT", "INTEREST_COVERAGE_DISTRESSED", "SEASONALITY_ALIENATION", "UNAVAILABLE"} <= codes and all(re.search(r"[\u4e00-\u9fff]", zh.get(c, "")) and not re.search(r"[A-Z0-9]+_[A-Z0-9]", zh[c]) for c in codes)

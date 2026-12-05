@@ -26,12 +26,12 @@ def order_growth_bridge(signals: Iterable[Mapping[str, Any]], weights: Mapping[i
     contrib = {str(t): round(sum(w[t] * float(s["growth_pct"]) for s in rows if int(s["tier"]) == t) / tot, 3) for t in sorted({int(s["tier"]) for s in rows})}
     return {"growth_pct": round(g, 3), "band_pct": round(band, 1), "low_pct": round(g - abs(g) * band / 100, 3), "high_pct": round(g + abs(g) * band / 100, 3), "tier_contribution_pct": contrib, "tier_weights": {str(k): v for k, v in w.items()}, "tier1_anchored": any(int(s["tier"]) == 1 for s in rows), "confirmed": all(int(s["tier"]) == 1 for s in rows), "signals": rows}
 
-def multiples(*, price: float, shares: float, px_fx: float = 1.0, fin_fx: float = 1.0, net_debt: float = 0.0, ntm_revenue: float | None = None, ntm_gross_profit: float | None = None, ntm_ebit: float | None = None, fcf_ttm: float | None = None, revenue_cagr_pct: float | None = None, net_share_change_yoy_pct: float | None = None) -> dict[str, Any]:
+def multiples(*, price: float, shares: float, px_fx: float = 1.0, fin_fx: float = 1.0, net_debt: float = 0.0, ntm_revenue: float | None = None, ntm_gross_profit: float | None = None, ntm_ebit: float | None = None, fcf_ttm: float | None = None, revenue_cagr_pct: float | None = None, net_share_change_yoy_pct: float | None = None, sbc_ttm: float | None = None) -> dict[str, Any]:
     if not all(cp.pos_float(x) for x in (price, shares, px_fx, fin_fx)): raise ValueError("MULTIPLES_INPUTS_INVALID")
     mcap = float(price) * float(shares) * float(px_fx); ev = mcap + float(net_debt or 0.0) * float(fin_fx)
     usd = lambda v: float(v) * float(fin_fx) if cp.finite_float(v) is not None else None; ratio = lambda v: round(ev / u, 2) if (u := usd(v)) is not None and u > 0 else None
     cagr, dil = cp.finite_float(revenue_cagr_pct), 1 + (cp.finite_float(net_share_change_yoy_pct) or 0.0) / 100
-    return {"market_cap_usd": round(mcap, 2), "ev_usd": round(ev, 2), "ev_ntm_revenue": ratio(ntm_revenue), "ev_ntm_gross_profit": ratio(ntm_gross_profit), "ev_ntm_ebit": ratio(ntm_ebit), "fcf_yield_pct": round(usd(fcf_ttm) / mcap * 100, 2) if usd(fcf_ttm) is not None and mcap > 0 else None, "per_share_compounding_pct": None if cagr is None or dil <= 0.05 else round(((1 + cagr / 100) / dil - 1) * 100, 2)}
+    return {"market_cap_usd": round(mcap, 2), "ev_usd": round(ev, 2), "ev_ntm_revenue": ratio(ntm_revenue), "ev_ntm_gross_profit": ratio(ntm_gross_profit), "ev_ntm_ebit": ratio(ntm_ebit), "fcf_yield_pct": round(usd(fcf_ttm) / mcap * 100, 2) if usd(fcf_ttm) is not None and mcap > 0 else None, "sbc_adj_fcf_yield_pct": round((usd(fcf_ttm) - max(usd(sbc_ttm), 0.0)) / mcap * 100, 2) if usd(fcf_ttm) is not None and usd(sbc_ttm) is not None else None, "per_share_compounding_pct": None if cagr is None or dil <= 0.05 else round(((1 + cagr / 100) / dil - 1) * 100, 2)}
 
 @dataclass
 class ReverseDCFEngine:
@@ -94,14 +94,23 @@ def _rw_info(c: Mapping[str, Any], fx: float) -> tuple[float | None, bool, list[
     rw = _runway_quarters(c, fx); crit = rw is not None and rw < 6.0; return rw, crit, ["RUNWAY_CRITICAL"] if crit else []
 _pv_burn = lambda fcf_usd, r: sum(max(0.0, -(fcf_usd if fcf_usd is not None else 0.0)) * (1.0 - t / 4.0) / ((1.0 + r) ** t) for t in (1, 2, 3))  # noqa: E731
 
+def _owner_cash(c: Mapping[str, Any], fcf: float | None, rev: float | None, fx: float = 1.0) -> tuple[float | None, float | None, list[str], float]:  # SBC is an owner cost: (SBC, FCF-SBC, fragility flags, Kelly x0.5 per flag) in fcf's currency
+    sbc = max(s * fx, 0.0) if (s := cp.finite_float(c.get("sbc_ttm"))) is not None else max(q * rev, 0.0) if (q := _pick_usd(c, "sbc_to_revenue", 1.0)) is not None and rev is not None else None
+    adj, nd = (None if fcf is None else fcf - (sbc or 0.0)), (cp.finite_float(c.get("net_debt")) or 0.0) * fx
+    flags = [f for f, on in (("SBC_ADJ_FCF_NEGATIVE", adj is not None and adj < 0), ("REFINANCING_FRAGILE", adj is not None and nd > 0 and (adj <= 0 or nd > 8.0 * adj))) if on]  # net debt not repayable from 8y of owner FCF
+    return sbc, adj, flags, 0.5 ** len(flags)
+
+def _anchored_growth(c: Mapping[str, Any], g: float | None) -> float | None:  # evidence pct capped at organic growth and stacked 2Y revenue CAGR: a base-effect spike cannot inflate the gap
+    yoy, prev, org = (_pick_usd(c, k, 1.0) for k in ("revenue_yoy", "revenue_yoy_prev", "organic_growth"))
+    caps = [100.0 * x for x in (org, math.sqrt((1 + yoy) * (1 + prev)) - 1 if yoy is not None and prev is not None and min(yoy, prev) > -1 else None) if x is not None]
+    return min(g, *caps) if g is not None and caps else g
+
 def _bisect_ue(ev_usd: float, gp_usd: float, eta: float, pv_burn_usd: float, r: float, g_t: float, lo: float = -60.0, hi: float = 300.0) -> float:
     f = lambda g: steady_state_ev_ue(g, gp_usd, eta, pv_burn_usd, r, g_t) - ev_usd
     if f(lo) >= 0: return lo
     if f(hi) <= 0: return hi
     a, b = lo, hi
-    for _ in range(100):
-        if f(mid := 0.5 * (a + b)) <= 0: a = mid
-        else: b = mid
+    for _ in range(100): a, b = (mid, b) if f(mid := 0.5 * (a + b)) <= 0 else (a, mid)
     return round(0.5 * (a + b), 3)
 
 def implied_expectation_only(c: Mapping[str, Any], mult: Mapping[str, Any] | None, bridge: Mapping[str, Any], archetype: str = "HARDWARE_SUPPLY_BOTTLENECK", *, cfg: Mapping[str, Any] | None = None, oos_stats: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -109,17 +118,18 @@ def implied_expectation_only(c: Mapping[str, Any], mult: Mapping[str, Any] | Non
     gp_usd, ev_usd = _pick_usd(c, "gross_profit_ttm", fx, "gross_profit"), cp.pos_float((mult or {}).get("ev_usd")) or cp.pos_float(c.get("ev_usd"))
     if ev_usd is None and cp.pos_float(c.get("price")) and cp.pos_float(c.get("shares")): ev_usd = cp.pos_float(float(c["price"]) * float(c["shares"]) * (cp.pos_float(c.get("fx_rate")) or 1.0) + (cp.finite_float(c.get("net_debt")) or 0.0) * fx)
     if not (gp_usd and gp_usd > 0 and ev_usd and ev_usd > 0): raise ValueError("IMPLIED_EXPECTATION_INPUTS_INVALID")
-    eta, fcf_usd = _resolve_eta(archetype, cfg), _pick_usd(c, "fcf_ttm", fx); pv_burn, (rw, rw_crit, flags) = _pv_burn(fcf_usd, r), _rw_info(c, fx)
+    eta0, fcf_usd = _resolve_eta(archetype, cfg), _pick_usd(c, "fcf_ttm", fx); sbc, adj, frag, hc = _owner_cash(c, fcf_usd, _pick_usd(c, "revenue_ttm", fx), fx)
+    eta = max(eta0 - (sbc or 0.0) / gp_usd, eta0 / 10.0); pv_burn, (rw, rw_crit, flags) = _pv_burn(adj, r), _rw_info(c, fx)  # steady-state GP -> owner FCF nets out today's SBC/GP
     g_imp, waccs, etas = _bisect_ue(ev_usd, gp_usd, eta, pv_burn, r, g_t), [0.08, 0.10, 0.12], [round(eta * 0.75, 4), round(eta, 4), round(eta * 1.25, 4)]
-    sens = {"discount_rates": waccs, "etas": etas, "implied_cagr_pct": [[_bisect_ue(ev_usd, gp_usd, e_i, _pv_burn(fcf_usd, w_i), w_i, g_t) for e_i in etas] for w_i in waccs]}
+    sens = {"discount_rates": waccs, "etas": etas, "implied_cagr_pct": [[_bisect_ue(ev_usd, gp_usd, e_i, _pv_burn(adj, w_i), w_i, g_t) for e_i in etas] for w_i in waccs]}
     g_raw = cp.finite_float((bridge or {}).get("growth_pct"))
     if g_raw is None and (ry := cp.finite_float(c.get("revenue_yoy"))) is not None: g_raw = ry * 100.0
-    dil = 1.0 + (cp.finite_float(c.get("net_share_change_yoy_pct")) or 0.0) / 100.0
+    g_raw, dil = _anchored_growth(c, g_raw), 1.0 + (cp.finite_float(c.get("net_share_change_yoy_pct")) or 0.0) / 100.0
     g_adj = ((1.0 + g_raw / 100.0) / dil - 1.0) * 100.0 if g_raw is not None and dil > 0.05 else None
     ev_cagr = round(min(max(g_raw, EVIDENCE_CAGR_BOUNDS[0]), EVIDENCE_CAGR_BOUNDS[1]), 3) if g_raw is not None else None
     gap = round(ev_cagr - g_imp, 3) if ev_cagr is not None else None
-    raw_k, kelly_ref = (0.0, 0.0) if (rw_crit or gap is None or gap <= 0 or (c.get("vetoes") or ())) else (rk := round(min(1.0, gap / 100.0), 6), calibrate_kelly_v5(rk, oos_stats, regime="IMPLIED_EXPECTATION_ONLY", vetoes=c.get("vetoes") or ()))
-    return {"valuation_regime": "IMPLIED_EXPECTATION_ONLY", "mode": "IMPLIED_EXPECTATION_ONLY", "margin_basis": "ARCHETYPE_GP_CONVERSION_UNCONFIRMED", "target_price": None, "fair_value_per_share": None, "scenarios": None, "market_implied_cagr_pct": g_imp, "evidence_cagr_pct": ev_cagr, "expectation_gap_pct": gap, "steady_state_eta": round(eta, 4), "pv_burn_usd": round(pv_burn, 2), "ev_gp_to_growth": round((ev_usd / gp_usd) / g_adj, 4) if g_adj is not None and g_adj > 0 else None, "runway_quarters": rw, "runway_critical": rw_crit, "flags": flags, "asymmetric_payoff_ratio": None, "raw_kelly": raw_k, "kelly_fraction_ref": kelly_ref, "kelly_cap": 0.0 if rw_crit else 0.05, "workbench_only": True, "archetype": archetype, "sensitivity": sens, "inputs": {"margin_basis": "ARCHETYPE_GP_CONVERSION_UNCONFIRMED", "steady_state_eta": round(eta, 4), "gp_usd": round(gp_usd, 2), "pv_burn_usd": round(pv_burn, 2), "discount_rate": r, "terminal_growth": g_t}}
+    raw_k, kelly_ref = (0.0, 0.0) if (rw_crit or gap is None or gap <= 0 or (c.get("vetoes") or ())) else (rk := round(min(1.0, gap / 100.0) * hc, 6), calibrate_kelly_v5(rk, oos_stats, regime="IMPLIED_EXPECTATION_ONLY", vetoes=c.get("vetoes") or ()))
+    return {"valuation_regime": "IMPLIED_EXPECTATION_ONLY", "mode": "IMPLIED_EXPECTATION_ONLY", "margin_basis": "ARCHETYPE_GP_CONVERSION_UNCONFIRMED", "target_price": None, "fair_value_per_share": None, "scenarios": None, "market_implied_cagr_pct": g_imp, "evidence_cagr_pct": ev_cagr, "expectation_gap_pct": gap, "steady_state_eta": round(eta, 4), "pv_burn_usd": round(pv_burn, 2), "ev_gp_to_growth": round((ev_usd / gp_usd) / g_adj, 4) if g_adj is not None and g_adj > 0 else None, "runway_quarters": rw, "runway_critical": rw_crit, "flags": flags + frag, "asymmetric_payoff_ratio": None, "raw_kelly": raw_k, "kelly_fraction_ref": kelly_ref, "kelly_cap": 0.0 if rw_crit else 0.05, "workbench_only": True, "archetype": archetype, "sensitivity": sens, "inputs": {"margin_basis": "ARCHETYPE_GP_CONVERSION_UNCONFIRMED", "steady_state_eta": round(eta, 4), "archetype_eta": round(eta0, 4), "sbc_usd": None if sbc is None else round(sbc, 2), "gp_usd": round(gp_usd, 2), "pv_burn_usd": round(pv_burn, 2), "discount_rate": r, "terminal_growth": g_t}}
 
 def _bridge_signals(c: Mapping[str, Any], tw: Mapping[str, Any]) -> list[dict[str, Any]]:
     out = [{"tier": 1, "growth_pct": round(float(c["revenue_yoy"]) * 100, 3), "label": "revenue_yoy", "source": c.get("revenue_source")}] if cp.finite_float(c.get("revenue_yoy")) is not None else []
@@ -132,12 +142,13 @@ def candidate_valuation(c: Mapping[str, Any], tw: Mapping[str, Any] | None = Non
     price, shares, px_fx, fin_fx = (cp.pos_float(c.get(k)) for k in ("price", "shares", "fx_rate", "fin_fx"))
     nsc, rev, gp, fcf, oi = (cp.finite_float(c.get(k)) for k in ("net_share_change_yoy_pct", "revenue_ttm", "gross_profit_ttm", "fcf_ttm", "operating_income_ttm"))
     if gp is None: gp = cp.finite_float(c.get("gross_profit"))
+    sbc, adj, frag, hc = _owner_cash(c, fcf, rev)
     if not (price and shares and px_fx): skipped.append("MULTIPLES_NO_PRICE_SHARES_FX")
     else:
-        mult = multiples(price=price, shares=shares, px_fx=px_fx, fin_fx=fin_fx or 1.0, net_debt=(c.get("net_debt") or 0.0) if fin_fx else 0.0, fcf_ttm=fcf if fin_fx else None, revenue_cagr_pct=bridge["growth_pct"], net_share_change_yoy_pct=nsc)
+        mult = multiples(price=price, shares=shares, px_fx=px_fx, fin_fx=fin_fx or 1.0, net_debt=(c.get("net_debt") or 0.0) if fin_fx else 0.0, fcf_ttm=fcf if fin_fx else None, revenue_cagr_pct=bridge["growth_pct"], net_share_change_yoy_pct=nsc, sbc_ttm=sbc if fin_fx else None)
         mult.update({"net_debt_included": bool(fin_fx and c.get("net_debt") is not None), "trailing_basis": c.get("revenue_basis"), **{f"ev_ttm_{k}": round(mult["ev_usd"] / (v * fin_fx), 2) if fin_fx and v and v > 0 else None for k, v in (("revenue", rev), ("gross_profit", gp), ("ebit", oi))}})
-    margin, basis = ((fcf / rev, "FCF_TTM_MARGIN") if fcf and rev and fcf > 0 and rev > 0 else (oi / rev * NOPAT_PROXY, "EBIT_MARGIN_X_0.79_NOPAT_PROXY") if oi and rev and oi > 0 and rev > 0 else (None, None))
-    g, vetoes = bridge["growth_pct"], tuple(c.get("vetoes") or ())
+    margin, basis = ((adj / rev, "FCF_TTM_MARGIN" if sbc is None else "SBC_ADJ_FCF_TTM_MARGIN") if adj and rev and adj > 0 and rev > 0 else (oi / rev * NOPAT_PROXY, "EBIT_MARGIN_X_0.79_NOPAT_PROXY") if oi and rev and oi > 0 and rev > 0 else (None, None))
+    g, vetoes = _anchored_growth(c, bridge["growth_pct"]), tuple(c.get("vetoes") or ())
     if margin is not None:
         if mult is None or not (rev and rev > 0 and fin_fx): skipped.append("REVERSE_DCF_NO_REVENUE_OR_FX")
         elif mult["ev_usd"] <= 0: skipped.append("REVERSE_DCF_EV_NONPOSITIVE")
@@ -149,9 +160,9 @@ def candidate_valuation(c: Mapping[str, Any], tw: Mapping[str, Any] | None = Non
                 sc = val.get("scenarios") or {}; fvs = [cp.finite_float((sc.get(k) or {}).get("fair_value_per_share")) for k in ("bear", "base", "bull")]
                 if all(v is not None for v in fvs) and 0.0 < fvs[0] < fvs[1] < fvs[2]: val["target_price"], val["fair_value_per_share"] = fvs[1], fvs[1]
                 else: val["scenarios"], val["target_price"], val["fair_value_per_share"] = None, None, None; val.setdefault("flags", []).append("SCENARIOS_NON_MONOTONE_OR_NONPOSITIVE")
-                rw, rw_crit, rw_flags = _rw_info(c, fin_fx)
-                if rw_crit: val.setdefault("flags", []).extend(rw_flags)
-                val.update({"valuation_regime": "POSITIVE_CASHFLOW", "mode": "POSITIVE_CASHFLOW", "archetype": arch, "runway_quarters": rw, "runway_critical": rw_crit, "kelly_fraction_ref": 0.0 if rw_crit else calibrate_kelly_v5(val.get("raw_kelly", 0.0), oos_stats, regime="POSITIVE_CASHFLOW", vetoes=vetoes), "inputs": {"margin_basis": basis, "base_revenue_basis": c.get("revenue_basis"), "evidence_growth_raw_pct": g, "evidence_cagr_capped": ev_cagr != g, "fcf_margin_cap": 0.6}})
+                rw, rw_crit, rw_flags = _rw_info(c, fin_fx); val["raw_kelly"] = round(val["raw_kelly"] * hc, 4)  # haircut lives in raw_kelly so workbench_cli's OOS re-calibration keeps it
+                if rw_flags or frag: val.setdefault("flags", []).extend(rw_flags + frag)
+                val.update({"valuation_regime": "POSITIVE_CASHFLOW", "mode": "POSITIVE_CASHFLOW", "archetype": arch, "runway_quarters": rw, "runway_critical": rw_crit, "kelly_fraction_ref": 0.0 if rw_crit else calibrate_kelly_v5(val.get("raw_kelly", 0.0), oos_stats, regime="POSITIVE_CASHFLOW", vetoes=vetoes), "inputs": {"margin_basis": basis, "base_revenue_basis": c.get("revenue_basis"), "evidence_growth_raw_pct": bridge["growth_pct"], "evidence_cagr_capped": ev_cagr != bridge["growth_pct"], "fcf_margin_cap": 0.6, "sbc_ttm": sbc}})
             except ValueError as err: skipped.append(f"REVERSE_DCF_{err}")
     elif gp is not None and gp > 0 and rev is not None and rev > 0:
         if mult is None or not fin_fx: skipped.append("REVERSE_DCF_NO_REVENUE_OR_FX")

@@ -1,8 +1,9 @@
 from __future__ import annotations
 import sys, unittest
+from datetime import date
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT / "scripts"))
-import thesis_phase as tp  # noqa: E402
+import industry_rotation as ir, thesis_phase as tp, validated_rule_engine as vre  # noqa: E402
 URL = "https://example.gov/synthetic"
 def sig(kind, as_of, family, direction=None, value=None, lens=None, sid=None):
     row = {"kind": kind, "as_of": as_of, "evidence_family": family, "source_url": URL, "signal_id": sid or f"{kind}-{as_of}-{family}"}
@@ -31,4 +32,43 @@ class PhaseTests(unittest.TestCase):
         for bad in ({**STORY[0], "source_url": "http://insecure.example"}, {**STORY[0], "kind": "RUMOR"}, {**STORY[0], "value": True}, {**STORY[0], "as_of": "yesterday"}, {**STORY[0], "evidence_family": "Bad Family"}, {**STORY[0], "direction": "SIDEWAYS"}):
             with self.assertRaises(tp.ThesisPhaseError): tp.assess_phase([bad], "2025-02-01", policy=self.policy)
         with self.assertRaises(tp.ThesisPhaseError): tp.assess_phase(STORY, "2025-02-01", policy=self.policy, scope="sector")
+        with self.assertRaises(tp.ThesisPhaseError): tp.assess_phase(STORY, "2025-02-01", policy=self.policy, prior_phase="SIDEWAYS")
+    def test_early_erosion_warns_without_vetoing_and_stays_separate_from_acute_breaks(self):
+        warn = STORY[:3] + [sig("COMPANY_MARGIN", "2025-05-10", "issuer", "DOWN", -2), sig("INVENTORY_BUILD", "2025-05-12", "issuer", value=15)]; ok, dead = self.phase("2025-05-15", warn), self.phase("2025-05-15", warn + [sig("THESIS_KILLER", "2025-05-14", "issuer")])
+        self.assertEqual((ok["phase"], ok["early_erosion_flags"], ok["acute_vetoes"], dead["phase"], dead["acute_vetoes"], dead["early_erosion_flags"]), ("COMMERCIAL_VALIDATION", ["INVENTORY_BUILD", "MARGIN_CONTRACTION"], [], "BROKEN", ["THESIS_KILLER"], ["INVENTORY_BUILD", "MARGIN_CONTRACTION"]))
+        rpo = STORY[:3] + [sig("BACKLOG", "2025-02-01", "sec_issuer", "UP", 40), sig("BACKLOG", "2025-05-01", "sec_issuer", "UP", 18)]; self.assertEqual((self.phase("2025-05-15", rpo)["early_erosion_flags"], self.phase("2025-05-15", rpo[:-1])["early_erosion_flags"]), (["BACKLOG_SLOWING"], []))
+    def test_hysteresis_holds_borderline_jitter_but_never_delays_an_acute_veto(self):
+        val, dil = (lambda v, extra=(): STORY[:3] + [sig("VALUATION_PERCENTILE", "2025-05-14", "market", value=v), *extra]), (lambda v: (sig("DILUTION", "2025-05-12", "issuer", value=v),)); got = lambda v, prior, extra=(), **kw: ((r := self.phase("2025-05-15", val(v, extra), prior_phase=prior, **kw))["phase"], r["transition_reason"])
+        self.assertEqual([got(81, None), got(81, "CONSENSUS"), got(79, "CONSENSUS"), got(81, "INSTITUTIONAL_VALIDATION"), got(85, "INSTITUTIONAL_VALIDATION"), got(70, "CONSENSUS")], [("CONSENSUS", None), ("CONSENSUS", "UNCHANGED"), ("CONSENSUS", "HYSTERESIS_HOLD"), ("INSTITUTIONAL_VALIDATION", "HYSTERESIS_HOLD"), ("CONSENSUS", "ADVANCE"), ("INSTITUTIONAL_VALIDATION", "REGRESS")])
+        self.assertEqual([got(50, "COMMERCIAL_VALIDATION", dil(20.5)), got(50, "BROKEN", dil(19.5)), got(50, "BROKEN", dil(12)), got(50, "BROKEN", dil(19.5), scope="industry")], [("BROKEN", "ACUTE_VETO"), ("BROKEN", "HYSTERESIS_HOLD"), ("COMMERCIAL_VALIDATION", "VETO_CLEARED"), ("EARLY_VALIDATION", "VETO_CLEARED")])
+        jit, days = STORY[:3] + [sig("VALUATION_PERCENTILE", f"2025-05-{d}", "market", value=v) for d, v in (("10", 81), ("11", 79), ("12", 81), ("13", 79))], ["2025-05-10", "2025-05-11", "2025-05-12", "2025-05-13"]; line = tp.phase_timeline(jit, days, policy=self.policy); self.assertEqual(([(r["phase"], r["changed"]) for r in line], line), ([("CONSENSUS", True)] + [("CONSENSUS", False)] * 3, tp.phase_timeline(jit[::-1], days, policy=self.policy)))
+def cluster(target, gm=None, cfg=None):  # 4 flat 8-issuer background SICs fix the universe median/MAD; target = (rev_now, rev_prior, prev_quarter_yoy) rows for SIC 3827; gm = per-issuer gross-margin change
+    fr, sic_map = {k: {} for k in ("revenue_now", "revenue_prior", "revenue_prev_now", "revenue_prev_prior", "gross_profit_now", "gross_profit_prior")}, {}
+    for cik, (sic, rn, rp, q1) in enumerate([(s, 1e8, 1e8, 0.0) for s in ("3999", "3499", "3489", "3479") for _ in range(8)] + [("3827", *t) for t in target], 1001):
+        sic_map.setdefault(sic, []).append(cik); fr["revenue_now"][cik], fr["revenue_prior"][cik], fr["revenue_prev_now"][cik], fr["revenue_prev_prior"][cik] = {"val": rn, "end": "2026-09-30", "name": f"C{cik}"}, {"val": rp}, {"val": 1e8 * (1 + q1)}, {"val": 1e8}
+        if gm and sic == "3827" and (g := gm[len(sic_map[sic]) - 1]) is not None: fr["gross_profit_now"][cik], fr["gross_profit_prior"][cik] = {"val": rn * (0.35 + g)}, {"val": rp * 0.35}
+    return [r for r in ir.discover_emerging_clusters(fr, sic_map, config=cfg, today=date(2026, 12, 3)) if r["sic"] == ["3827"]]
+class ClusterPricingPowerTests(unittest.TestCase):
+    BROAD = [(1.5e8, 1e8, 0.3)] * 8
+    def test_gross_margin_breadth_rejects_pass_through_inflation_and_keeps_minimal_fixtures(self):
+        base, up = cluster(self.BROAD), cluster(self.BROAD, [0.05] * 8); self.assertEqual((len(base), base[0]["gm_change_breadth"], up[0]["gm_change_breadth"], up[0]["gm_change_pp"]), (1, None, 1.0, 5.0))
+        for gm in ([-0.05] * 8, [0.005] * 4 + [-0.08] * 4): self.assertEqual(cluster(self.BROAD, gm), [], gm)  # broad compression; half up by a hair but net compression
+        self.assertEqual(len(cluster(self.BROAD, [-0.05] * 5 + [None] * 3)), 1)  # fewer than 6 GM reporters: cannot judge, stay backward compatible
+    def test_top1_share_is_capped_at_half_and_strength_uses_the_robust_yoy(self):
+        cfg = ir.load_config(); loose = {**cfg, "emerging_discovery": {**cfg["emerging_discovery"], "max_top1_share": 0.9}}; self.assertEqual(cluster([(1.3e8, 1e8, 0.1)] * 7 + [(4e8, 1e8, 0.1)], cfg=loose), [])
+        two_giants = cluster([(1.6e9, 1e9, 0.1)] * 2 + [(1.2e8, 1e8, 0.1)] * 6)[0]; self.assertEqual((two_giants["revenue"]["yoy_pct"], two_giants["winsorized_yoy_pct"], two_giants["strength"]), (50.77, 30.0, 15))
+class RuleProvenanceTests(unittest.TestCase):
+    CUT, SEC = date(2026, 11, 26), "https://data.sec.gov/api/xbrl/companyfacts/CIK0001045810.json"
+    fund = lambda self, **kw: {"source": "SEC EDGAR XBRL companyfacts", "source_url": self.SEC, "filed": "2026-08-27", "quarter_end": "2026-07-27", "revenue_yoy": 0.5, **kw}; status = lambda self, rid, fund=None, market=None: next(r["status"] for r in vre.evaluate(fund, market, cutoff=self.CUT)["rules"] if r["rule_id"] == rid)
+    def test_hostile_or_malformed_source_urls_fail_closed_without_crashing(self):
+        self.assertEqual((vre._source_url(self.SEC, "fundamentals"), self.status("R01_REV_GROWTH_20", self.fund())), (self.SEC, "PASS"))
+        for bad in ("https://data.sec.gov:99999/x", "https://data.sec.gov:abc/x", "https://data.sec.gov/x\n", "https://data.sec.gov/a\tb", "https://data.sec.gov\\@evil.example/", "https://data.sec.gov/a b", "http://data.sec.gov/x", "https://data.sec.gov.evil.example/x"):
+            with self.subTest(url=bad): self.assertIsNone(vre._source_url(bad, "fundamentals")); self.assertEqual(self.status("R01_REV_GROWTH_20", self.fund(source_url=bad)), "UNKNOWN")
+    def test_official_non_sec_pit_sources_stay_unknown_under_the_research_only_ruleset(self):
+        for label, url in (("EDINET", "https://api.edinet-fsa.go.jp/api/v2/documents/S100TEST"), ("OpenDART", "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json"), ("TWSE MOPS", "https://mops.twse.com.tw/mops/web/t164sb03"), ("HKEXnews", "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0828/x.pdf"), ("SEC EDGAR XBRL companyfacts", "https://mops.twse.com.tw/x")):
+            with self.subTest(source=label): res = vre.evaluate(self.fund(source=label, source_url=url), None, cutoff=self.CUT); self.assertEqual((res["state"], res["ruleset"], res["rules_kept"], {r["status"] for r in res["rules"]}), ("UNVERIFIED", "r3-research-only-v1", 0, {"UNKNOWN"}))
+        self.assertEqual([r["label_zh"] for r in vre.display_projection(res)["rules"]], [label for _, label, *_ in vre.RULES])
+    def test_pit_dates_and_return_windows_must_be_ordered(self):
+        for kw in ({"filed": "2026-07-01"}, {"filed": "2026-11-27"}): self.assertEqual(self.status("R01_REV_GROWTH_20", self.fund(**kw)), "UNKNOWN", kw)  # filed before period end; filed after cutoff
+        row = lambda r, start: {"source": "Yahoo Finance chart (unofficial)", "source_url": "https://query1.finance.yahoo.com/v8/finance/chart/X", "asof": "2026-11-26", "ret_6m": r, "ret_6m_start": start}; self.assertEqual([self.status("R06_REL_MOMENTUM_6M", market={**row(0.3, s), "benchmarks": {"QQQ": row(0.1, s), "SOXX": row(0.1, s)}}) for s in ("2026-05-28", "2026-12-01", "2026-11-20", "2025-11-26")], ["PASS", "UNKNOWN", "UNKNOWN", "UNKNOWN"])
 if __name__ == "__main__": unittest.main()

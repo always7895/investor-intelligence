@@ -2,7 +2,7 @@
 """v3.5.9 dynamic pool (owner D5, 2026-12-01): Top20 + 10 buffer names under Serenity logic (Windows side only)."""
 from __future__ import annotations
 
-import argparse, hashlib, json, math, os, statistics, sys, threading
+import argparse, hashlib, json, math, os, re, statistics, sys, threading
 from contextlib import nullcontext
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -17,10 +17,13 @@ CONFIG, POLICY, ACTIONS = ROOT / "config" / "dynamic-pool-v1.json", ROOT / "conf
 POOL_FILE, LEDGER_FILE, SCHEMA, ENTRY_CODES = "active_pool.json", "active_pool_ledger.json", "active-pool-v1", ("INITIAL", "ENTER_OUTSCORED", "ENTER_VACANT")
 _ADVERSARIAL_TIE_FLAGS = frozenset(("AUDITOR_CHANGE_8K_401", "IMPAIRMENT_8K_206", "INVENTORY_OUTPACING_REVENUE", "RECEIVABLES_OUTPACING_REVENUE", "CASH_CONVERSION_WEAK", "ATM_CAPACITY_UNKNOWN", "ATM_SALES_OVERHANG"))
 _WHY_NUMS = (("revenue_yoy", "營收年增", "{:+.0f}%"), ("revenue_acceleration", "增速較前期", "{:+.0f} 個百分點"), ("gross_margin_change", "毛利率變動", "{:+.1f} 個百分點"), ("rpo_yoy", "未履約訂單年增", "{:+.0f}%"))
-_WHY_FLAGS = (({"OPERATING_LEVERAGE_CONFIRMED"}, "營業槓桿擴張"), ({"FCF_POSITIVE_CONFIRMED"}, "自由現金流為正"), ({"EQUITY_CAPTURE_OVERHANG", "ATM_SALES_OVERHANG"}, "稀釋／ATM 潛在壓抑"), ({"GROSS_MARGIN_CONTRACTING"}, "毛利率收斂須觀察"), ({"INVENTORY_OUTPACING_REVENUE"}, "庫存增速高於營收須觀察"), ({"RECEIVABLES_OUTPACING_REVENUE"}, "應收增速高於營收須觀察"), ({"CASH_CONVERSION_WEAK"}, "現金轉換待驗證"), ({"AUDITOR_CHANGE_8K_401"}, "近期更換簽證會計師須留意"), ({"IMPAIRMENT_8K_206"}, "近期揭露重大減損須留意"))
+_WHY_FLAGS = (({"OPERATING_LEVERAGE_CONFIRMED"}, "營業槓桿擴張"), ({"FCF_POSITIVE_CONFIRMED"}, "自由現金流為正"), ({"EQUITY_CAPTURE_OVERHANG", "ATM_SALES_OVERHANG"}, "稀釋／ATM 潛在壓抑"), ({"GROSS_MARGIN_CONTRACTING"}, "毛利率收斂須觀察"), ({"INVENTORY_OUTPACING_REVENUE"}, "庫存增速高於營收須觀察"), ({"RECEIVABLES_OUTPACING_REVENUE"}, "應收增速高於營收須觀察"), ({"CASH_CONVERSION_WEAK", "WORKING_CAPITAL_STRESS"}, "現金轉換與營運資金壓力待驗證"), ({"AUDITOR_CHANGE_8K_401"}, "近期更換簽證會計師須留意"), ({"IMPAIRMENT_8K_206"}, "近期揭露重大減損須留意"), ({"MARGIN_ANOMALY"}, "毛利率跳升伴隨營運資金背離須檢視"), ({"INTEREST_COVERAGE_WEAK"}, "利息保障倍數偏低須觀察"), ({"GOODWILL_ROLLUP_STRESS"}, "商譽占比偏高且利潤收斂須檢視"), ({"LOW_MARGIN_GROWTH_DRAG", "LOW_MARGIN_PASSTHROUGH_DRAG"}, "低毛利轉手成長稀釋須觀察"), ({"SBC_MASKED_FCF"}, "扣除股權獎酬後自由現金流轉負"), ({"CYCLICAL_PEAK_INVENTORY_TRAP"}, "景氣高峰毛利伴隨庫存攀升警示"))
 _pos_finite, load_config, canon, atomic_write = (lambda v: cp.pos_float(v) is not None), (lambda path=CONFIG: json.loads(path.read_text(encoding="utf-8"))), (lambda value: cp.canon_bytes(value, newline=True)), cp.atomic_write_bytes
-_V5_EXTRA_TAGS = (("us-gaap", "Assets"), ("ifrs-full", "Assets"), ("us-gaap", "Goodwill"), ("us-gaap", "ShareBasedCompensation"))
 _dattr = lambda o, a, d=None: v if isinstance(v := getattr(o, a, None), dict) else ({} if d is None else d)  # noqa: E731
+def _acq_nodes(blob: bytes, tags: list[str]) -> dict[str, Any]:
+    """Decode only the us-gaap nodes of these tags; an unescaped '"Tag":{' can only be a real key because quotes inside JSON strings are escaped."""
+    if not (g := re.search(r'"us-gaap"\s*:\s*\{', text := blob.decode("utf-8"))): return {}
+    return {t: json.JSONDecoder().raw_decode(text, m.end() - 1)[0] for t in tags if (m := re.compile(rf'"{re.escape(t)}"\s*:\s*\{{').search(text, g.end()))}
 class Inputs:
     """Read-only local cache view for pool evaluation."""
     def __init__(self, root: Path, tw_dir: Path | None = None, cfg: dict[str, Any] | None = None, bars_overlay: Path | None = None):
@@ -96,10 +99,11 @@ class Inputs:
     def bulk_acq_facts(self, cik: int) -> dict[str, Any] | None:
         key = f"{cik:010d}"
         def _load():
+            import pool_quality; tags, path = [t for _, t in (pool_quality.ACQUIREE_TAG, *pool_quality.ACQ_SPEND_TAGS)], self.facts_dir / f"CIK{key}.json"
             with (getattr(self, "_cache_lock", None) or nullcontext()): cached = self._facts.get(key)
-            if (cached and ((cached.get("facts") or {}).get("us-gaap") or {}).get("BusinessCombinationRevenueOfAcquireeSinceAcquisitionDateActual")) or not isinstance(raw := cp.safe_read_json(self.facts_dir / f"CIK{key}.json"), dict): return None
-            import pool_quality; gaap = (raw.get("facts") or {}).get("us-gaap") or {}
-            sub = {t: gaap[t] for _, t in (pool_quality.ACQUIREE_TAG, *pool_quality.ACQ_SPEND_TAGS) if t in gaap}
+            if cached and ((cached.get("facts") or {}).get("us-gaap") or {}).get(tags[0]): return None
+            try: blob = path.read_bytes(); sub = _acq_nodes(blob, tags) if any(t.encode() in blob for t in tags) else {}  # byte pre-scan + partial decode: the multi-MB file is never fully parsed
+            except (OSError, ValueError, UnicodeError): return None
             return {"cik": cik, "facts": {"us-gaap": sub}} if sub else None
         return self._memo(self._bulk_acq, key, _load)
     def bars(self, ticker: str) -> list[list[Any]]:
@@ -164,23 +168,27 @@ _filed_dates = lambda facts: sorted({r["filed"] for tags in ((facts or {}).get("
 def _v5_extra_metrics(facts: dict[str, Any] | None, metrics: dict[str, Any], d_iso: str, rev_series: dict[str, dict[str, Any]], _pre_out: dict[str, Any] | None = None) -> dict[str, Any]:
     import bottleneck_top20_v3 as top20, pool_quality as pq, sec_universe_t11a as t11
     if not facts or not (end := metrics.get("quarter_end")): return {}
-    rev_unit = (rev_series.get(end) or {}).get("unit"); pit = t11.pit_facts_for(facts, d_iso, tuple(pq.QUALITY_TAGS) + _V5_EXTRA_TAGS); pit_u = pq._facts_for_unit(pit, rev_unit)
-    cur_r, ago_r, oi_s = rev_series.get(end), top20._near(rev_series, end, 364), top20._quarter_series(pit_u, pq.OI_TAGS)[1]
-    oi_cur, oi_ago, ni_s, cfo_s, cap_s = oi_s.get(end), top20._near(oi_s, end, 364), top20._quarter_series(pit_u, pq.NI_TAGS)[1], top20._quarter_series(pit_u, pq.CFO_TAGS)[1], top20._quarter_series(pit_u, pq.CAPEX_TAGS)[1]
-    cfo_ttm, cap_ttm, rev_ttm = pq._ttm(cfo_s, end), pq._ttm(cap_s, end), metrics.get("revenue_ttm")
-    sbc_ttm, inst = pq._ttm(top20._quarter_series(pit_u, [("us-gaap", "ShareBasedCompensation")])[1], end), (lambda tags: top20._instant_series(pit_u, tags)[1])
-    cash_i, ar_i, inv_i = inst(pq.CASH_TAGS), inst(pq.AR_TAGS), inst(pq.INV_TAGS)
-    if _pre_out is not None: _pre_out.update(pit=pit, pit_u=pit_u, unit=rev_unit, oi_s=oi_s, ni_s=ni_s, cfo_s=cfo_s, cap_s=cap_s, cash_i=cash_i, ar_i=ar_i, inv_i=inv_i)
-    assets_rows, gw_rows = inst([("us-gaap", "Assets"), ("ifrs-full", "Assets")]), inst([("us-gaap", "Goodwill")])
+    rev_unit = (rev_series.get(end) or {}).get("unit"); pit = t11.pit_facts_for(facts, d_iso, tuple(pq.QUALITY_TAGS) + tuple(top20.COST_TAGS)); pit_u = pq._facts_for_unit(pit, rev_unit); pre = {} if _pre_out is None else _pre_out; pre.update(pit=pit, pit_u=pit_u, unit=rev_unit)
+    ser = lambda pk, tags, inst=False, recent=True: pq._ser(pre, pit_u, end, pk, tags, inst, recent)  # pool_quality's own keys and flavours, so check(pre=...) re-derives none of these
+    cur_r, ago_r, oi_s = rev_series.get(end), top20._near(rev_series, end, 364), ser("oi_s", pq.OI_TAGS)
+    oi_cur, oi_ago, ni_s, cfo_s, cap_s = oi_s.get(end), top20._near(oi_s, end, 364), ser("ni_s", pq.NI_TAGS), ser("cfo_s", pq.CFO_TAGS, recent=False), ser("cap_s", pq.CAPEX_TAGS, recent=False)
+    cfo_ttm, cap_ttm, oi_ttm, rev_ttm, da_ttm = pq._ttm(cfo_s, end), pq._ttm(cap_s, end), pq._ttm(oi_s, end), metrics.get("revenue_ttm"), pq._ttm(ser("pq_da", pq.DA_TAGS, recent=False), end)
+    sbc_ttm, ie_ttm = (pq._ttm(top20._quarter_series(pit_u, tags)[1], end) for tags in ([("us-gaap", "ShareBasedCompensation")], [("us-gaap", "InterestExpense"), ("us-gaap", "InterestExpenseNonoperating"), ("ifrs-full", "FinanceCosts")]))  # the kernel keeps its full-history reads: pool_quality's recent SBC / IE would null 197 / 43 of 933 sampled issuer-days
+    cash_i, ar_i, inv_i, gross = ser("cash_i", pq.CASH_TAGS, True), ser("ar_i", pq.AR_TAGS, True), ser("inv_i", pq.INV_TAGS, True), ser("pq_gp", top20.GROSS_TAGS, recent=False)
+    assets_rows, gw_rows = ser("pq_ta", pq.TA_TAGS, True), ser("pq_gw", pq.GW_TAGS, True)
     gw_yoy, gw_cur = pq._instant_yoy(gw_rows, end), pq._latest_instant_near(gw_rows, end)
-    return {"revenue": cur_r["val"] if cur_r else None, "revenue_prior": ago_r["val"] if ago_r else None, "ebit": oi_cur["val"] if oi_cur else None, "ebit_prior": oi_ago["val"] if oi_ago else None, "net_income": (ni_s.get(end) or {}).get("val"), "cfo": (cfo_s.get(end) or {}).get("val"), "cfo_ttm": cfo_ttm, "cash": pq._latest_instant_near(cash_i, end), "total_assets": pq._latest_instant_near(assets_rows, end), "assets_yoy": pq._instant_yoy(assets_rows, end), "goodwill_delta": (gw_cur - gw_cur / (1.0 + gw_yoy)) if gw_cur is not None and gw_yoy is not None and gw_yoy > -1.0 else None, "ar_yoy": pq._instant_yoy(ar_i, end), "inventory_yoy": pq._instant_yoy(inv_i, end), "capex_to_revenue": abs(cap_ttm) / rev_ttm if cap_ttm is not None and rev_ttm and rev_ttm > 0 else None, "fcf_margin": (cfo_ttm - abs(cap_ttm)) / rev_ttm if cfo_ttm is not None and cap_ttm is not None and rev_ttm and rev_ttm > 0 else None, "sbc_to_revenue": sbc_ttm / rev_ttm if sbc_ttm is not None and rev_ttm and rev_ttm > 0 else None}
+    gp_s = gross or {e: {**r, "val": rev_series[e]["val"] - r["val"]} for e, r in top20._quarter_series(pit_u, top20.COST_TAGS)[1].items() if e in rev_series}
+    cap0, ebitda = pq._ttm(cap_s, (top20._near(cap_s, end, 364) or {}).get("end") or ""), (None if oi_ttm is None or da_ttm is None else oi_ttm + abs(da_ttm))
+    return {"gross_profit": (gp_s.get(end) or {}).get("val"), "gross_profit_prior": (top20._near(gp_s, end, 364) or {}).get("val"), "gm_history": [gp_s[e]["val"] / rv for e in sorted(gp_s) if e < end and (rv := (rev_series.get(e) or {}).get("val") or 0) > 0][-20:], "sbc_ttm": sbc_ttm, "interest_expense": ie_ttm, "interest_coverage": None if oi_ttm is None or not ie_ttm else max(oi_ttm, oi_ttm if ebitda is None else ebitda, oi_ttm if cfo_ttm is None else cfo_ttm) / abs(ie_ttm), "ebitda_ttm": ebitda, "short_term_debt": pq._latest_instant_near(ser("pq_std", pq.STD_TAGS, True), end), "long_term_debt": pq._latest_instant_near(ser("pq_ltd", pq.LTD_TAGS, True), end), "short_term_investments": pq._latest_instant_near(ser("pq_sti", pq.STI_TAGS, True), end), "capex_yoy": abs(cap_ttm) / abs(cap0) - 1.0 if cap_ttm is not None and cap0 else None, "disclosure_regime": "US_SEC",
+            "revenue": cur_r["val"] if cur_r else None, "revenue_prior": ago_r["val"] if ago_r else None, "revenue_ttm_prior": pq._ttm(rev_series, ago_r["end"]) if ago_r else None, "ebit": oi_cur["val"] if oi_cur else None, "ebit_prior": oi_ago["val"] if oi_ago else None, "net_income": (ni_s.get(end) or {}).get("val"), "cfo": (cfo_s.get(end) or {}).get("val"), "cfo_ttm": cfo_ttm, "cash": pq._latest_instant_near(cash_i, end), "total_assets": pq._latest_instant_near(assets_rows, end), "assets_yoy": pq._instant_yoy(assets_rows, end), "goodwill_delta": (gw_cur - gw_cur / (1.0 + gw_yoy)) if gw_cur is not None and gw_yoy is not None and gw_yoy > -1.0 else None, "ar_yoy": pq._instant_yoy(ar_i, end), "inventory_yoy": pq._instant_yoy(inv_i, end), "capex_to_revenue": abs(cap_ttm) / rev_ttm if cap_ttm is not None and rev_ttm and rev_ttm > 0 else None, "fcf_margin": (cfo_ttm - abs(cap_ttm)) / rev_ttm if cfo_ttm is not None and cap_ttm is not None and rev_ttm and rev_ttm > 0 else None, "sbc_to_revenue": sbc_ttm / rev_ttm if sbc_ttm is not None and rev_ttm and rev_ttm > 0 else None}
 def evaluate_us(inp: Inputs, ids: list[str], days: list[date]) -> dict[date, dict[str, dict[str, Any]]]:
     from bisect import bisect_right; from concurrent.futures import ThreadPoolExecutor
     import global_universe as gu, pool_quality, sec_universe_t11a as t11
     cfg, out, valid = inp.cfg, {d: {} for d in days}, [(k, rec) for k in ids if isinstance(rec := inp.records.get(k), dict) and rec.get("t")]
     if len(valid) > 20 and hasattr(inp, "facts_dir"):
         with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as ex: list(ex.map(lambda it: (inp.facts(int(it[0])), inp.bars(it[1]["t"])), valid))
-    multi_day, day_cuts = len(days) > 1, [(d, d.isoformat(), int(d.strftime("%Y%m%d"))) for d in days]
+    pend, kwin = (inp.pending_for if callable(getattr(inp, "pending_for", None)) else (lambda _d: getattr(inp, "pending", {}))), timedelta(days=int(cfg["gates"].get("killer_window_days", 365)))
+    multi_day, day_cuts = len(days) > 1, [(d, d.isoformat(), int(d.strftime("%Y%m%d")), (d - kwin).isoformat(), pend(d)) for d in days]  # per-day constants hoisted out of the symbol loop
     fx_rates, filings_map, lead_map, lead_fn = _dattr(inp, "fx_rates", None) or None, _dattr(inp, "filings"), _dattr(inp, "lead_confidences"), getattr(inp, "lead_confidence_for", None)
     for cik_key, rec in valid:
         cik_int, sym = int(cik_key), str(rec["t"]).upper(); facts_raw, bars = inp.facts(cik_int), inp.bars(rec["t"])
@@ -189,7 +197,7 @@ def evaluate_us(inp: Inputs, ids: list[str], days: list[date]) -> dict[date, dic
         frec = filings_map.get(sym) if isinstance(filings_map.get(sym), dict) else None
         k8_rows, kl_rows, tx_row, wm_cache, qual_cache = (frec or {}).get("k8"), (frec or {}).get("kl"), ((frec or {}).get("atm") or {}).get("tx"), {}, {}
         acq_loader = (lambda c=cik_int: inp.bulk_acq_facts(c)) if hasattr(inp, "bulk_acq_facts") else (lambda c=cik_int: inp.bulk_facts(c))
-        for d, d_iso, cut in day_cuts:
+        for d, d_iso, cut, k_floor, pending in day_cuts:
             wm = bisect_right(filed_list, d_iso) if multi_day else -1
             if multi_day and wm in wm_cache:
                 base_met, v5_extra, rev_series, pre_pq = wm_cache[wm]; metrics = {**base_met, "stale": (d - date.fromisoformat(base_met["quarter_end"])).days > t11.FRESH_QUARTER_DAYS} if base_met is not None else None
@@ -201,19 +209,18 @@ def evaluate_us(inp: Inputs, ids: list[str], days: list[date]) -> dict[date, dic
             out[d][sym] = c
             if metrics is None: c["exit_reason"] = "NO_REVENUE_BASIS"; continue
             liq = liquidity(bars, d, cfg); c["liquidity"] = liq; atm_info = _atm_details(inp, sym, facts, liq["px"], d); atm, has_atm, atm_q_pct = atm_info["cap_pct"], atm_info["has_atm"], atm_info["q_sales_pct"]
-            k_floor = (d - timedelta(days=int(cfg["gates"].get("killer_window_days", 365)))).isoformat()
             qkey = (wm, tuple((str(r[0]), str(r[1])) for r in (k8_rows or []) if k_floor <= str(r[0]) <= d_iso), tuple((str(r[0]), str(r[1])) for r in (kl_rows or []) if k_floor <= str(r[1]) <= d_iso), (str(tx_row[0]), tuple(tx_row[2])) if isinstance(tx_row, list) and len(tx_row) >= 3 and k_floor <= str(tx_row[0]) <= d_iso else ()) if multi_day else ()
             if multi_day and qkey in qual_cache: quality, qflags = qual_cache[qkey]
             else:
                 quality, qflags = pool_quality.check(facts, metrics, k8_rows, d, cfg, acq_loader, rev_series=rev_series, fx_rates=fx_rates, filing_rec=frec, sic=rec.get("s"), has_verified_layer=bool(layer), pre=pre_pq)
                 if multi_day: qual_cache[qkey] = (quality, qflags)
             eq_sev, eq_flags = equity_capture_severity(metrics, atm, has_atm, inp.limits, cfg, atm_q_sales_pct=atm_q_pct)
-            all_flags, pending = [*qflags, *eq_flags] + (["ATM_CAPACITY_UNKNOWN"] if has_atm and atm is None and atm_q_pct is None else []), (inp.pending_for(d) if callable(getattr(inp, "pending_for", None)) else getattr(inp, "pending", {}))
+            all_flags = [*qflags, *eq_flags] + (["ATM_CAPACITY_UNKNOWN"] if has_atm and atm is None and atm_q_pct is None else [])
             reason = gate_reason(metrics, sym in pending, c["phase"], liq, atm, inp.limits, cfg, quality, eq_severity=eq_sev, atm_q_sales_pct=atm_q_pct, actions_corrupt=bool(isinstance(pending, dict) and pending.get("__CORPORATE_ACTIONS_CORRUPT__")))
             age_days = d.toordinal() - cp._day_ord(metrics["quarter_end"]); freshness = 1.0 if age_days <= 180 else max(0.25, 1.0 - (age_days - 180) / 365.0)
             tier1_ok = (not metrics["stale"]) and (quality is None) and (eq_sev not in ("DESTROYED", "STRUCTURAL_DISQUALIFIER")) and (c["phase"] not in cfg["gates"]["phase_excluded"]) and (not liq.get("halted_5d"))
             v5_m = {**metrics, **v5_extra, "flags": all_flags, "has_atm": has_atm, "equity_capture": eq_sev}; lead_conf = lead_fn(sym, d, v5_m) if callable(lead_fn) else cp.finite_float(lead_map.get(sym))
-            score, basis, _ = t11.score_v5(v5_m, sic=rec.get("s"), text=industry, symbol=sym, lead_confidence=lead_conf, freshness=freshness, tier1_eligible=tier1_ok)
+            score, basis, _ = t11.score_v5(v5_m, sic=rec.get("s"), text=industry, symbol=sym, lead_confidence=lead_conf, freshness=freshness, tier1_eligible=tier1_ok); all_flags += gu.erosion_flags(v5_m, all_flags, cfg["quality"])
             sy, gm = cp.finite_float(metrics.get("shares_yoy")), cp.finite_float(metrics.get("gross_margin"))
             c.update(flags=all_flags, equity_capture=eq_sev, score=score, basis=basis, yoy=metrics["revenue_yoy"], quarter=metrics["quarter_end"], shares_yoy=None if sy is None else round(sy, 4), gross_margin=None if gm is None else round(gm, 4), why_zh=_why_zh(metrics, score, all_flags), eligible=reason is None, exit_reason=reason)
             c["serenity_audit"] = gu.build_serenity_audit(c, metrics, all_flags, cfg)
@@ -233,18 +240,18 @@ def evaluate_tw(inp: Inputs, day: date | None = None) -> dict[str, dict[str, Any
     leads_set, lead_fn, asof_iso, out, actions_corrupt = (getattr(inp, "leads", None) if isinstance(getattr(inp, "leads", None), (set, frozenset)) else set()), getattr(inp, "lead_confidence_for", None), (day or date.today()).isoformat(), {}, bool(isinstance(pending, dict) and pending.get("__CORPORATE_ACTIONS_CORRUPT__"))
     for r in rows:
         sym, y, prev = str(r["symbol"]).upper(), r["yoy"] / 100.0, r["ytd_yoy"] / 100.0
-        m: dict[str, Any] = {"capture_score": top20.capture_score({"revenue_yoy": y, "revenue_yoy_prev": prev})[0], "revenue_yoy": y, "revenue_yoy_prev": prev, "revenue_acceleration": y - prev, "gross_margin_change": None, "rpo_yoy": None, "shares_yoy": None, "offerings_12m": None, "late_notices_12m": None, "stale": False}
+        m: dict[str, Any] = {"capture_score": top20.capture_score({"revenue_yoy": y, "revenue_yoy_prev": prev})[0], "revenue_yoy": y, "revenue_yoy_prev": prev, "revenue_acceleration": y - prev, "gross_margin_change": None, "rpo_yoy": None, "shares_yoy": None, "offerings_12m": None, "late_notices_12m": None, "stale": False, "disclosure_regime": "TW_MONTHLY_PIT"}
         if isinstance(ser := nonsec_map.get(sym), dict) and ser:
             rev_q = [(d_s, v_s) for d_s, v_s in gu._pit_rows(ser, "quarterlyTotalRevenue", asof_iso) if v_s > 0]; last4 = [d_s for d_s, _ in rev_q[-4:]] if len(rev_q) >= 4 else []
             q_ok = len(rev_q) >= 4 and gu._quarter_gap_ok(last4); semi_ok = (not q_ok) and len(rev_q) >= 4 and gu._semi_gap_ok(last4)
             ttm_ends = last4[-2:] if semi_ok else (last4 if q_ok else []); end_s = ttm_ends[-1] if ttm_ends else (rev_q[-1][0] if rev_q else None)
             cur_r, ago_r = (rev_q[-1][1] if rev_q else None), (rev_q[-3][1] if semi_ok and rev_q[-3][1] > 0 else (gu._year_ago_val(rev_q, end_s) if end_s else None))
             rev_ttm = ((rev_q[-1][1] + rev_q[-2][1]) if semi_ok else sum(v_s for _, v_s in rev_q[-4:])) if ttm_ends else None
-            gp_q, gp_ttm, _oi_q, oi_ttm, ni_ttm, cfo_ttm, fcf_ttm, total_assets, cash_val, shares_yoy, ar_yoy, inv_yoy = gu._nonsec_ttm_pack(ser, asof_iso, ttm_ends)  # type: ignore[misc]
+            gp_q, gp_ttm, _oi_q, oi_ttm, ni_ttm, cfo_ttm, fcf_ttm, total_assets, cash_val, shares_yoy, ar_yoy, inv_yoy, extras = gu._nonsec_ttm_pack(ser, asof_iso, ttm_ends, last4[:2] if semi_ok else (p4 if len(p4 := [d_s for d_s, _ in rev_q[-8:-4]]) == 4 and gu._quarter_gap_ok(p4) else []), rev_q)  # type: ignore[misc]
             gm_v = gu._div(gp_ttm, rev_ttm) if rev_ttm and rev_ttm > 0 else (gu._div(dict(gp_q).get(end_s), cur_r) if end_s and cur_r and cur_r > 0 else None)
             gp_cur, gp_ago = (dict(gp_q).get(end_s), gu._year_ago_val(gp_q, end_s)) if end_s else (None, None)
             gm_chg_v = (gp_cur / cur_r - gp_ago / ago_r) if gp_cur is not None and gp_ago is not None and cur_r and cur_r > 0 and ago_r and ago_r > 0 else None
-            m.update({ek: ev for ek, ev in {"gross_margin": gm_v, "gross_margin_change": gm_chg_v, "shares_yoy": shares_yoy, "ebit": oi_ttm, "revenue": rev_ttm, "net_income": ni_ttm, "cfo": cfo_ttm, "cfo_ttm": cfo_ttm, "total_assets": total_assets, "cash": cash_val, "ar_yoy": ar_yoy, "inventory_yoy": inv_yoy, "fcf_margin": gu._div(fcf_ttm, rev_ttm) if rev_ttm and rev_ttm > 0 else None}.items() if ev is not None})
+            m.update({ek: ev for ek, ev in {"gross_margin": gm_v, "gross_margin_change": gm_chg_v, "shares_yoy": shares_yoy, "ebit": oi_ttm, "revenue": rev_ttm, "net_income": ni_ttm, "cfo": cfo_ttm, "cfo_ttm": cfo_ttm, "total_assets": total_assets, "cash": cash_val, "ar_yoy": ar_yoy, "inventory_yoy": inv_yoy, "fcf_margin": gu._div(fcf_ttm, rev_ttm) if rev_ttm and rev_ttm > 0 else None, **extras}.items() if ev is not None})
         ready, phase, layer_info = sym in getattr(inp, "tw_u4_ready", getattr(inp, "nonus_bases", set())), phases.get(sym), static_layers.get(sym)
         wait_reason, layer = (None if ready else "COLD_START_NO_U4_BASIS"), (layer_info[0] if layer_info else None)
         eq_sev, eq_flags = equity_capture_severity(m, None, False, limits, inp.cfg); tw_quality = "GROSS_PROFIT_NONPOSITIVE" if (m.get("gross_margin") is not None and m["gross_margin"] <= 0.0) else None
@@ -302,6 +309,14 @@ def rank_key(c: dict[str, Any], cfg: dict[str, Any]) -> tuple[Any, ...]:
     prio = gate.get("phase_priority") or ("COMMERCIAL_VALIDATION", "EARLY_VALIDATION", "INSTITUTIONAL_VALIDATION", "DISCOVERY")
     phase_rank = prio.index(phase) if phase in prio else (len(prio) + 1 if phase in gate["phase_after"] else len(prio))
     return (-c["score"], phase_rank, int(c.get("equity_capture") == "MATERIAL_OVERHANG"), int("GROSS_MARGIN_CONTRACTING" in flags), len(flags & _ADVERSARIAL_TIE_FLAGS), int(c.get("basis") not in ("FULL", "V5_CONTINUOUS")), int(c.get("layer_evidence") != "VERIFIED_BOTTLENECK_LAYER"), int("OPERATING_LEVERAGE_CONFIRMED" not in flags), -(c.get("yoy") or 0.0), c["symbol"])
+def _diversify(order: list[str], cand: dict[str, dict[str, Any]], cfg: dict[str, Any]) -> list[str]:
+    """Top-n seats defer a name whose archetype / SIC-2 group holds its cap while a diversified name within the score gap of the best deferred one remains; unfilled seats relax to rank order."""
+    pf, n, top, rest, cnt = cfg.get("portfolio") or {}, int(cfg["size"]["top_n"]), [], [], {}; caps, gap = {f: int(pf.get(k, n)) for f, k in (("archetype", "max_archetype_top20"), ("sic_group", "max_sic2_top20"))}, float(pf.get("diversify_max_score_gap", 100.0))
+    for s in order:
+        keys = [(f, v) for f in caps if (v := (cand.get(s) or {}).get(f))]
+        if len(top) < n and all(cnt.get(k, 0) < caps[k[0]] for k in keys) and (not rest or cand[s]["score"] >= cand[rest[0]]["score"] - gap): top.append(s); cnt.update((k, cnt.get(k, 0) + 1) for k in keys)
+        else: rest.append(s)
+    return top + rest
 def advance(prev: dict[str, Any] | None, day: str, cand: dict[str, dict[str, Any]], recent_changes: int, cfg: dict[str, Any]) -> dict[str, Any]:
     import rotation_t11b as rot
     rule, size, members, exited, entered, streak, changes = cfg["rotation"], cfg["size"]["top_n"] + cfg["size"]["buffer"], (list(prev["order"]) if prev else []), {}, {}, {}, 0
@@ -311,12 +326,16 @@ def advance(prev: dict[str, Any] | None, day: str, cand: dict[str, dict[str, Any
     pool = sorted((c for c in cand.values() if c["eligible"] and c["symbol"] not in members), key=lambda c: rank_key(c, cfg))
     ready, waiting = [c for c in pool if c["ready"]], {c["symbol"]: c["wait_reason"] for c in pool if not c["ready"]}
     if prev is None:
-        for c in ready[:size]: members.append(c["symbol"]); entered[c["symbol"]] = "INITIAL"
+        for s in _diversify([c["symbol"] for c in ready], cand, cfg)[:size]: members.append(s); entered[s] = "INITIAL"
     else:
         budget = max(0, min(int(rule.get("max_changes_per_day", 3)), int(rule.get("max_daily_replacements", 3)), 3, int(rule.get("max_changes_per_week", 6)) - recent_changes))
         for c in ready:
             if len(members) >= size or changes >= budget: break
             members.append(c["symbol"]); entered[c["symbol"]] = "ENTER_VACANT"; changes += 1
+        pf = cfg.get("portfolio") or {}; bad, need = set(pf.get("early_erosion_fast_exit_flags") or ()), int(pf.get("early_erosion_min_flags", 2))
+        for c in (c for c in ready if bad and c["symbol"] not in entered and not bad & set(c.get("flags") or ())):  # asymmetric exit: acute forensic erosion skips min_delta / confirm_days
+            if changes >= budget or (low := min((s for s in members if len(bad & set(cand[s].get("flags") or ())) >= need), key=lambda s: (cand[s]["score"], s), default=None)) is None or c["score"] <= cand[low]["score"]: break
+            members[members.index(low)] = c["symbol"]; exited[low], entered[c["symbol"]] = "FORENSIC_EROSION_FAST_EXIT", "ENTER_OUTSCORED"; changes += 1
         if len(members) >= size and (weakest := min((cand[s]["score"] for s in members), default=None)) is not None:
             for c in ready:
                 if c["symbol"] not in entered: streak[c["symbol"]] = (prev.get("streak", {}).get(c["symbol"], 0) + 1) if round(c["score"] - weakest, 6) >= min_delta else 0
@@ -327,9 +346,9 @@ def advance(prev: dict[str, Any] | None, day: str, cand: dict[str, dict[str, Any
                 if round(c["score"] - cand[low]["score"], 6) < min_delta: continue
                 members[members.index(low)] = c["symbol"]; exited[low], entered[c["symbol"]] = "OUTSCORED", "ENTER_OUTSCORED"; changes += 1
     scores = {s: cand[s]["score"] for s in members}
-    if prev is None: order, moves = sorted(members, key=lambda s: rank_key(cand[s], cfg)), {s: "INITIAL" for s in members}
+    if prev is None: order, moves = _diversify(sorted(members, key=lambda s: rank_key(cand[s], cfg)), cand, cfg), {s: "INITIAL" for s in members}
     else:
-        before = [s for s in prev["order"] if s in members]; got = rot.sticky_rank(before + [s for s in members if s not in before], scores, top_n=max(len(members), 1), buffer=0, min_delta=min_delta); order, moves = got["order"], got["reasons"]
+        before = [s for s in prev["order"] if s in members]; got = rot.sticky_rank(before + [s for s in members if s not in before], scores, top_n=max(len(members), 1), buffer=0, min_delta=min_delta); order, moves = _diversify(got["order"], cand, cfg), got["reasons"]
     since, codes = {s: day if s in entered else (prev or {}).get("entered_on", {}).get(s, day) for s in order}, {s: entered.get(s, (prev or {}).get("entry_codes", {}).get(s, "INITIAL")) for s in order}
     return {"day": day, "order": order, "scores": scores, "entered": entered, "exited": exited, "changes": changes if prev else 0, "streak": {k: v for k, v in streak.items() if v > 0}, "moves": {s: moves[s] for s in order}, "entered_on": since, "waiting": dict(list(waiting.items())[:20]), "entry_codes": codes}
 def member_rows(entry: dict[str, Any], cand: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
@@ -362,7 +381,7 @@ def pool_doc(entry: dict[str, Any], cand: dict[str, dict[str, Any]], ledger: dic
             for sym, why in e["exited"].items():
                 c_ev, extra = cand.get(sym) if isinstance(cand, dict) else None, {}
                 if isinstance(c_ev, dict):
-                    if (gr := c_ev.get("exit_reason") or ("OUTSCORED" if c_ev.get("eligible") else why)) and gr != why: extra["gate_reason"] = gr
+                    if (gr := c_ev.get("exit_reason") or ("OUTSCORED" if c_ev.get("eligible") and why != "FORENSIC_EROSION_FAST_EXIT" else why)) and gr != why: extra["gate_reason"] = gr
                     for ek in ("equity_capture", "archetype"):
                         if c_ev.get(ek): extra[ek] = c_ev[ek]
                     for fk in ("yoy", "shares_yoy", "gross_margin"):
@@ -435,7 +454,7 @@ def refresh_numbers(inp: Inputs, day: str, out: Path) -> dict[str, Any]:
     doc["numbers_asof"] = day; atomic_write(path, canon(doc)); return doc
 def global_top20_snapshot(inp: Inputs, day: str) -> dict[str, Any]:
     import global_universe as gu; dt = date.fromisoformat(day); all_cands = _eval_1d(gu, inp, _cand_ids(inp, [], dt), dt, [])
-    eligible_ready = sorted((c for c in all_cands.values() if c["eligible"] and c["ready"]), key=lambda c: rank_key(c, inp.cfg))
+    eligible_ready = [all_cands[s] for s in _diversify([c["symbol"] for c in sorted((c for c in all_cands.values() if c["eligible"] and c["ready"]), key=lambda c: rank_key(c, inp.cfg))], all_cands, inp.cfg)]
     top20 = [{"rank": i, "symbol": c["symbol"], "name": c["name"], "market": c["market"], "currency": c.get("currency", "USD"), "score": round(c["score"], 6), "basis": c["basis"], "yoy": None if c.get("yoy") is None else round(float(c["yoy"]), 4), "layer": c.get("layer"), "industry": c.get("industry"), "phase": c.get("phase"), "equity_capture": c.get("equity_capture", "NONE"), "flags": c.get("flags", []), "archetype": c.get("archetype"), "serenity_audit": c.get("serenity_audit"), "why_zh": c.get("why_zh", "")} for i, c in enumerate(eligible_ready[:int(inp.cfg["size"]["top_n"])], 1)]
     rej: dict[str, int] = {}
     for c in all_cands.values():
