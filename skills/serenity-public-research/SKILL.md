@@ -24,6 +24,6 @@ The bounded 2026-11-09 backtest assessed 14 candidate rules, with RULES_KEPT=0. 
 - A Serenity post is an attributed source view, **not** an independently verified company fact or a direct ticker recommendation. An archive may discover leads, not certify current stance; no hard-coded ticker/sector weights.
 - Only source-grounded indicative option parameters (strike, expiry/DTE, bid/mid/ask, delta, liquidity, yield, risk sizing) may be presented. Thresholds live in `cloud/src/v213/options-guidance.ts`; EOD/delayed quotes are not executable real-time limits.
 - Public LINE is public-quote observation only. No owner/broker private data, paid fallback, invented orders, model reasoning transcript, automatic trading or Production permission.
-- The seven-field labels and completeness rules are in [top20-report.ts](../../cloud/src/v213/top20-report.ts); missing order/outlook remains `未揭露（無可靠公開訂單數字）` / `無可靠公開預估`. A directory or edited skill is not an executed investment screen, proof of skill execution or live delivery.
+- The seven-field labels and completeness rules are in [macro-products.ts](../../cloud/src/v213/macro-products.ts); missing order/outlook remains `未揭露（無可靠公開訂單數字）` / `無可靠公開預估`. A directory or edited skill is not an executed investment screen, proof of skill execution or live delivery.
 
 The packaged [current status reference](../../docs/CURRENT_STATUS_BILINGUAL.md) points to the source checkout's release authority. In that checkout follow `AGENTS.md` and `state/STATUS.md`; they are not bundled as Markdown references in this standalone skill.

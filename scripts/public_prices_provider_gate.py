@@ -1,27 +1,13 @@
 #!/usr/bin/env python3
-from __future__ import annotations
-import json, re
-from datetime import date
-from pathlib import Path
-from typing import Any
-from urllib.parse import urlsplit
-import core_primitives as cp
-ROOT = Path(__file__).resolve().parents[1]; PRICES_CATALOG_PATH = ROOT / "config" / "public-prices-provider-candidates.json"; OPERATOR_ACCEPTED_STATUS = "operator_accepted_unlicensed"; ALLOWED_RIGHTS_STATUSES = {"review_before_enable", "reviewed_public_access", "automated_access_prohibited", "licence_required", OPERATOR_ACCEPTED_STATUS}; ALLOWED_ADAPTER_STATUSES, DATE_RE = {"not_implemented", "candidate_implemented", "adapter_reviewed", "not_permitted"}, re.compile(r"^\d{4}-\d{2}-\d{2}$"); OPERATOR_ACCEPTED_PRICE_PROVIDERS = {"yahoo_finance_daily_prices": {"operator_decision": {"decision_id": "OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126", "item": "D1", "decided_at": "2026-11-26", "record": "_archive/rollout-v330-20261108/OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126.txt"}, "audience": "all_friends", "scopes": frozenset({("GLOBAL", "YAHOO_CHART_1D", "equity_daily_adjusted_close", "daily_adjusted_close", "public_line_quote")})}}; REQUIRED_FIELDS = {"id", "name", "authority", "jurisdictions", "data_roles", "official_url", "rights_evidence_url", "rights_status", "automated_access_allowed", "rights_reviewed_at", "review_notes", "adapter_status", "runtime_enabled", "line_quote_eligible"}; SCOPE_KEYS, _parse_day = ("jurisdiction", "venue", "instrument_kind", "quote_basis", "publication_scope"), cp.parse_iso_day
+from __future__ import annotations; import json, re; from datetime import date; from pathlib import Path; from typing import Any; from urllib.parse import urlsplit
+import core_primitives as cp; ROOT = Path(__file__).resolve().parents[1]; PRICES_CATALOG_PATH = ROOT / "config" / "public-prices-provider-candidates.json"; OPERATOR_ACCEPTED_STATUS = "operator_accepted_unlicensed"; ALLOWED_RIGHTS_STATUSES = {"review_before_enable", "reviewed_public_access", "automated_access_prohibited", "licence_required", OPERATOR_ACCEPTED_STATUS}; ALLOWED_ADAPTER_STATUSES, DATE_RE = {"not_implemented", "candidate_implemented", "adapter_reviewed", "not_permitted"}, re.compile(r"^\d{4}-\d{2}-\d{2}$"); OPERATOR_ACCEPTED_PRICE_PROVIDERS = {"yahoo_finance_daily_prices": {"operator_decision": {"decision_id": "OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126", "item": "D1", "decided_at": "2026-11-26", "record": "_archive/rollout-v330-20261108/OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126.txt"}, "audience": "all_friends", "scopes": frozenset({("GLOBAL", "YAHOO_CHART_1D", "equity_daily_adjusted_close", "daily_adjusted_close", "public_line_quote")})}}; REQUIRED_FIELDS = {"id", "name", "authority", "jurisdictions", "data_roles", "official_url", "rights_evidence_url", "rights_status", "automated_access_allowed", "rights_reviewed_at", "review_notes", "adapter_status", "runtime_enabled", "line_quote_eligible"}; SCOPE_KEYS, _parse_day = ("jurisdiction", "venue", "instrument_kind", "quote_basis", "publication_scope"), cp.parse_iso_day
 class PublicPricesProviderError(ValueError): pass
 def _safe_https(value: Any) -> bool:
     try: p = urlsplit(str(value or "")); return p.scheme.casefold() == "https" and bool(p.hostname) and not p.username and not p.password and p.port in (None, 443)
     except ValueError: return False
-def _scope_tuples(raw: Any) -> frozenset[tuple[str, str, str, str, str]]:
-    if not isinstance(raw, list) or not raw: return frozenset()
-    out = set()
-    for row in raw:
-        if not isinstance(row, dict) or set(row) != set(SCOPE_KEYS): return frozenset()
-        vals = tuple(str(row[k]) for k in SCOPE_KEYS)
-        if any(not v for v in vals): return frozenset()
-        out.add(vals)
-    return frozenset(out)
+_scope_tuples = lambda raw: frozenset(vals) if isinstance(raw, list) and raw and all(isinstance(r, dict) and set(r) == set(SCOPE_KEYS) and all(str(r[k]) for k in SCOPE_KEYS) for r in raw) and all(vals := [tuple(str(r[k]) for k in SCOPE_KEYS) for r in raw]) else frozenset()
 def load_public_price_policy(root: Path | None = None, *, today: date | None = None) -> dict[str, Any]:
-    check_day, catalog_path = today or cp.utc_now().date(), (root / "config" / "public-prices-provider-candidates.json") if root else PRICES_CATALOG_PATH; admitted: dict[str, dict[str, Any]] = {}; findings: list[str] = []
+    check_day, catalog_path, admitted, findings = today or cp.utc_now().date(), (root / "config" / "public-prices-provider-candidates.json") if root else PRICES_CATALOG_PATH, {}, []
     try: doc = json.loads(catalog_path.read_text(encoding="utf-8"))
     except (OSError, ValueError): return {"admitted": {}, "findings": ["CATALOG_UNAVAILABLE"]}
     if not isinstance(doc, dict) or doc.get("schema_version") != 1 or not isinstance(doc.get("providers"), list): return {"admitted": {}, "findings": ["CATALOG_SCHEMA_INVALID"]}

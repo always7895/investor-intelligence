@@ -1,11 +1,4 @@
-#!/usr/bin/env python3
-"""Fake Cloudflare KV REST server (stdlib only) for the v3.4.2 go-live harness."""
-from __future__ import annotations
-import argparse, base64, hashlib, json, re, sys, threading, time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
-KV = re.compile(r"^/client/v4/accounts/([^/]+)/storage/kv/namespaces/([^/]+)(/.*)?$")
+"""Fake Cloudflare KV REST server (stdlib only) for the v3.4.2 go-live harness."""; from __future__ import annotations; import argparse, base64, hashlib, json, re, sys, threading, time; from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer; from pathlib import Path; from urllib.parse import parse_qs, unquote, urlparse; KV = re.compile(r"^/client/v4/accounts/([^/]+)/storage/kv/namespaces/([^/]+)(/.*)?$")
 class State:
     def __init__(self, token: str): self.token, self.lock, self.kv, self.log, self.rules, self.put_count = token, threading.Lock(), {}, [], [], 0
     def seed(self, directory: Path) -> int:
@@ -37,8 +30,7 @@ def make_handler(st: State):
         def _handle(self, method: str):
             url = urlparse(self.path); q, raw = parse_qs(url.query), self._body()
             if url.path.startswith("/__ctl"): return self._ctl(url.path, raw)
-            auth_ok, m = self.headers.get("Authorization") == "Bearer " + st.token, KV.match(url.path); sub = (m.group(3) or "") if m else ""; key = unquote(sub[len("/values/"):]) if sub.startswith("/values/") else ""
-            entry = {"t": time.time(), "method": method, "kind": "kv" if m else "other", "sub": "values" if key else (sub.strip("/").split("/")[0] if sub else url.path), "key": key, "auth": auth_ok, "status": None, "bytes": len(raw)}; rule = None
+            auth_ok, m = self.headers.get("Authorization") == "Bearer " + st.token, KV.match(url.path); sub = (m.group(3) or "") if m else ""; key = unquote(sub[len("/values/"):]) if sub.startswith("/values/") else ""; entry = {"t": time.time(), "method": method, "kind": "kv" if m else "other", "sub": "values" if key else (sub.strip("/").split("/")[0] if sub else url.path), "key": key, "auth": auth_ok, "status": None, "bytes": len(raw)}; rule = None
             with st.lock:
                 st.log.append(entry)
                 for r in st.rules:
@@ -59,8 +51,7 @@ def make_handler(st: State):
                     if rec is None: entry["status"] = 404; return self._err(404, 10009, "get: 'key not found'")
                     entry["status"] = 200; return self._send(200, rec["value"], "application/octet-stream")
                 if method == "PUT":
-                    ctype = self.headers.get("Content-Type", ""); value, metadata = parse_multipart(raw, ctype) if ctype.startswith("multipart/form-data") else (raw, None)
-                    exp = int(q["expiration"][0]) if "expiration" in q else (int(time.time()) + int(q["expiration_ttl"][0]) if "expiration_ttl" in q else None)
+                    ctype = self.headers.get("Content-Type", ""); value, metadata = parse_multipart(raw, ctype) if ctype.startswith("multipart/form-data") else (raw, None); exp = int(q["expiration"][0]) if "expiration" in q else (int(time.time()) + int(q["expiration_ttl"][0]) if "expiration_ttl" in q else None)
                     with st.lock: st.kv[key] = {"value": value, "expiration": exp, "metadata": metadata}; st.put_count += 1
                     entry["status"] = 200; return self._ok()
                 if method == "DELETE":

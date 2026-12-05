@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "policy_id": "industry-rotation-v1",
+  "multi_segment_mega_caps": ["AVGO", "MRVL", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "NVDA"],
   "authorship": "PROJECT_AUTHORED_DATA_DERIVED",
   "description": "Pure-play Serenity granular sub-industry universe: each sub-industry is evaluated on its configured US pure-play bellwethers (SEC XBRL frames via ticker to CIK), with SEC SIC membership as the fallback, plus exact TWSE/TPEx supply-chain codes and BLS PPI series. Membership lists are configuration; every number, signal and narrative is computed from the latest official data at run time.",
   "sources": {

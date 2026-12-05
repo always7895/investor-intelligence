@@ -1,46 +1,27 @@
-from __future__ import annotations
-import argparse, html, json, re, time, urllib.request
-import xml.etree.ElementTree as ET
-from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
-from typing import Any
-from urllib.parse import urlparse
+from __future__ import annotations; import argparse, html, json, re, time, urllib.request, xml.etree.ElementTree as ET; from datetime import date, timedelta; from pathlib import Path; from typing import Any; from urllib.parse import urlparse
 import core_primitives as cp
-ROOT = Path(__file__).resolve().parents[1]; DEFAULT_UNIVERSE, DEFAULT_TICKERS, DEFAULT_CACHE = ROOT / "config" / "bottleneck-layers-v3.json", ROOT / "data" / "cache" / "v21" / "company_tickers_exchange.json", ROOT / "data" / "cache" / "public_event_research_latest.json"; SCHEMA, SEC_FORMS, EVENT_LIMIT_PER_SYMBOL = "public-events-r2b-v1", frozenset(("8-K", "8-K/A", "425", "S-4", "S-4/A")), 5; SYMBOL, DATE, SEC_ARCHIVES = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,15}$"), re.compile(r"^20[0-9]{2}-[01][0-9]-[0-3][0-9]$"), "https://www.sec.gov/Archives/edgar/data/"; SUPPORTED_ORIGINS = {"US": ("www.sec.gov", "data.sec.gov"), "TW": ("mops.twse.com.tw", "mopsov.twse.com.tw", "www.twse.com.tw", "openapi.twse.com.tw", "www.tpex.org.tw"), "KR": ("dart.fss.or.kr", "englishdart.fss.or.kr", "kind.krx.co.kr")}; TW_NOTICE_URLS, DART_RSS_URL, BODY_LIMIT = ("https://openapi.twse.com.tw/v1/opendata/t187ap04_L", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap04_O"), "https://dart.fss.or.kr/api/todayRSS.xml", 12 * 1024 * 1024; METADATA_LABELS = {"US": "SEC 公告（內容待查）", "TW": "交易所公告（內容待查）", "KR": "交易所公告（內容待查）"}; _source_status = lambda source, status, reason, **extra: {"source": source, "status": status, "reason_zh": reason, **extra}; _day = lambda value: cp.parse_iso_day(value) if isinstance(value, str) and DATE.fullmatch(value) else None; _j = lambda p: json.loads(p.read_text(encoding="utf-8"))
+ROOT = Path(__file__).resolve().parents[1]; DEFAULT_UNIVERSE, DEFAULT_TICKERS, DEFAULT_CACHE = ROOT / "config" / "bottleneck-layers-v3.json", ROOT / "data" / "cache" / "v21" / "company_tickers_exchange.json", ROOT / "data" / "cache" / "public_event_research_latest.json"; SCHEMA, SEC_FORMS, EVENT_LIMIT_PER_SYMBOL = "public-events-r2b-v1", frozenset(("8-K", "8-K/A", "425", "S-4", "S-4/A")), 5; SYMBOL, DATE, SEC_ARCHIVES = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,15}$"), re.compile(r"^20[0-9]{2}-[01][0-9]-[0-3][0-9]$"), "https://www.sec.gov/Archives/edgar/data/"; SUPPORTED_ORIGINS = {"US": ("www.sec.gov", "data.sec.gov"), "TW": ("mops.twse.com.tw", "mopsov.twse.com.tw", "www.twse.com.tw", "openapi.twse.com.tw", "www.tpex.org.tw"), "KR": ("dart.fss.or.kr", "englishdart.fss.or.kr", "kind.krx.co.kr")}; TW_NOTICE_URLS, DART_RSS_URL, BODY_LIMIT = ("https://openapi.twse.com.tw/v1/opendata/t187ap04_L", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap04_O"), "https://dart.fss.or.kr/api/todayRSS.xml", 12 * 1024 * 1024; METADATA_LABELS = {"US": "SEC 公告（內容待查）", "TW": "交易所公告（內容待查）", "KR": "交易所公告（內容待查）"}; _source_status = lambda source, status, reason, **extra: {"source": source, "status": status, "reason_zh": reason, **extra}; _day = lambda value: cp.parse_iso_day(value) if isinstance(value, str) and DATE.fullmatch(value) else None; _j = lambda p: json.loads(p.read_text(encoding="utf-8")); _req = cp.req
 _meta_ev = lambda sym, mkt, form, day, url, **extra: {"symbol": sym, "market": mkt, "form": form, "published_on": day, "source_url": url, "headline_zh": METADATA_LABELS[mkt], "status": "PRIMARY_METADATA_ONLY", "rights": "PUBLIC_RESEARCH_ONLY", **extra}
-def _req(ok: Any, msg: str) -> None:
-    if not ok: raise ValueError(msg)
 def _payload(fetch: Any, url: str) -> bytes: _req(type(raw := fetch(url)) is bytes and raw and len(raw) <= BODY_LIMIT, "PUBLIC_EVENT_PAYLOAD_INVALID"); return raw
-def _url(raw: Any, market: str) -> bool:
-    if not isinstance(raw, str) or len(raw) > 500: return False
-    try: u = urlparse(raw); return u.scheme == "https" and u.hostname in SUPPORTED_ORIGINS.get(market, ()) and u.port in (None, 443) and u.username is None and u.password is None and not u.fragment
-    except ValueError: return False
+_url = lambda raw, market: isinstance(raw, str) and len(raw) <= 500 and cp.try_do(lambda: (u := urlparse(raw)).scheme == "https" and u.hostname in SUPPORTED_ORIGINS.get(market, ()) and u.port in (None, 443) and u.username is None and u.password is None and not u.fragment, False, ValueError)
 def sec_daily_index_events(raw: bytes, *, cik_map: dict[str, int], cutoff: date) -> list[dict[str, Any]]:
-    _req("CIK|Company Name|Form Type|Date Filed|Filename" in (text := raw.decode("utf-8-sig")), "SEC_DAILY_INDEX_INVALID"); by_cik: dict[int, list[str]] = {}; events = []
-    for sym, cik in cik_map.items():
-        if SYMBOL.fullmatch(sym) and type(cik) is int and cik > 0: by_cik.setdefault(cik, []).append(sym)
-    for line in text.splitlines():
-        parts = line.split("|")
+    _req("CIK|Company Name|Form Type|Date Filed|Filename" in (text := raw.decode("utf-8-sig")), "SEC_DAILY_INDEX_INVALID"); by_cik: dict[int, list[str]] = {}; events = []; [by_cik.setdefault(cik, []).append(sym) for sym, cik in cik_map.items() if SYMBOL.fullmatch(sym) and type(cik) is int and cik > 0]
+    for parts in (ln.split("|") for ln in text.splitlines()):
         if len(parts) < 3 or parts[2] not in SEC_FORMS: continue
         _req(len(parts) == 5, "SEC_DAILY_INDEX_ROW_INVALID"); cik, _, form, filed, fname = parts; when, m = _day(filed), re.fullmatch(r"edgar/data/(\d+)/(\d{10}-\d{2}-\d{6})\.txt", fname); _req(cik.isdigit() and m and int(cik) == int(m[1]) and when and when <= cutoff, "SEC_DAILY_INDEX_ROW_INVALID"); events.extend(_meta_ev(sym, "US", form, filed, "https://www.sec.gov/Archives/" + fname) for sym in by_cik.get(int(cik), []))
     return events
 def twse_notice_events(raw: bytes, *, source_url: str, cutoff: date) -> list[dict[str, Any]]:
     _req(source_url in TW_NOTICE_URLS, "TW_NOTICE_SOURCE_INVALID"); _req(isinstance(rows := json.loads(raw), list), "TW_NOTICE_SHAPE"); result, suffix = [], ".TW" if source_url == TW_NOTICE_URLS[0] else ".TWO"
-    for row in rows:
-        _req(isinstance(row, dict), "TW_NOTICE_ROW_INVALID"); code, filed = row.get("公司代號") or row.get("SecuritiesCompanyCode"), str(row.get("發言日期", "")); _req(isinstance(code, str) and re.fullmatch(r"\d{4,6}", code) and re.fullmatch(r"\d{7}", filed), "TW_NOTICE_IDENTITY_DATE_MISSING"); _req((when := _day(f"{int(filed[:3]) + 1911:04d}-{filed[3:5]}-{filed[5:]}")) is not None, "TW_NOTICE_DATE_INVALID")
-        if when <= cutoff: result.append(_meta_ev(code + suffix, "TW", "MOPS_NOTICE", when.isoformat(), source_url, source_record_sha256=cp.sha256_hex(json.dumps(row, sort_keys=True, ensure_ascii=False))))
+    for row in rows: _req(isinstance(row, dict), "TW_NOTICE_ROW_INVALID"); code, filed = row.get("公司代號") or row.get("SecuritiesCompanyCode"), str(row.get("發言日期", "")); _req(isinstance(code, str) and re.fullmatch(r"\d{4,6}", code) and re.fullmatch(r"\d{7}", filed), "TW_NOTICE_IDENTITY_DATE_MISSING"); _req((when := _day(f"{int(filed[:3]) + 1911:04d}-{filed[3:5]}-{filed[5:]}")) is not None, "TW_NOTICE_DATE_INVALID"); (result.append(_meta_ev(code + suffix, "TW", "MOPS_NOTICE", when.isoformat(), source_url, source_record_sha256=cp.sha256_hex(json.dumps(row, sort_keys=True, ensure_ascii=False)))) if when <= cutoff else None)
     return result
 def dart_rss_notices(raw: bytes, *, cutoff: date) -> list[dict[str, Any]]:
     root = ET.fromstring(raw); _req(root.tag == "rss" and root.find("channel") is not None, "DART_RSS_INVALID"); result = []
-    for item in root.findall("./channel/item"):
-        _req(re.fullmatch(r"https://dart\.fss\.or\.kr/api/link\.jsp\?rcpNo=\d{14}", url := item.findtext("link", "")), "DART_RECEIPT_INVALID"); _req((pub := cp.parse_utc_flex(item.findtext("pubDate", ""))) is not None, "DART_DATE_INVALID")
-        if (when := pub.date()) <= cutoff: result.append({"market": "KR", "published_on": when.isoformat(), "source_url": url, "status": "ISSUER_IDENTITY_UNVERIFIED", "rights": "PUBLIC_RESEARCH_ONLY", "reason_zh": "免費 DART 公開快訊未提供股票代號；未核對官方身分前不建立股票候選。"})
+    for item in root.findall("./channel/item"): _req(re.fullmatch(r"https://dart\.fss\.or\.kr/api/link\.jsp\?rcpNo=\d{14}", url := item.findtext("link", "")), "DART_RECEIPT_INVALID"); _req((pub := cp.parse_utc_flex(item.findtext("pubDate", ""))) is not None, "DART_DATE_INVALID"); (result.append({"market": "KR", "published_on": pub.date().isoformat(), "source_url": url, "status": "ISSUER_IDENTITY_UNVERIFIED", "rights": "PUBLIC_RESEARCH_ONLY", "reason_zh": "免費 DART 公開快訊未提供股票代號；未核對官方身分前不建立股票候選。"}) if pub.date() <= cutoff else None)
     return result
 def refresh_public_discovery(*, cutoff: date, cik_map: dict[str, int], fetch: Any, sec_fetch: Any | None = None, lookback_days: int = 7) -> dict[str, Any]:
     _req(1 <= lookback_days <= 31, "DISCOVERY_LOOKBACK_BOUND"); events, statuses, unresolved = [], [], []
     for offset in range(lookback_days):
-        day = cutoff - timedelta(days=offset)
-        if day.weekday() >= 5: continue
+        if (day := cutoff - timedelta(days=offset)).weekday() >= 5: continue
         url = f"https://www.sec.gov/Archives/edgar/daily-index/{day.year}/QTR{(day.month - 1) // 3 + 1}/master.{day:%Y%m%d}.idx"
         try: raw = _payload(sec_fetch or fetch, url); found = sec_daily_index_events(raw, cik_map=cik_map, cutoff=cutoff); events.extend(found); statuses.append(_source_status(url, "RETRIEVED_METADATA", "僅有申報索引，公告內容及公司資格仍待核實。", source_sha256=cp.sha256_hex(raw), count=len(found)))
         except (ValueError, TypeError, KeyError): statuses.append(_source_status(url, "INVALID_SOURCE", "免費 SEC 索引格式、日期或證券身分不一致；事件覆蓋範圍未驗證。"))
@@ -52,47 +33,34 @@ def refresh_public_discovery(*, cutoff: date, cik_map: dict[str, int], fetch: An
     except (OSError, ValueError, TypeError, KeyError, ET.ParseError): statuses.append(_source_status(DART_RSS_URL, "UNAVAILABLE", "免費 DART 快訊無法取得；韓國事件維持未驗證。"))
     cands = [{"symbol": r["symbol"], "market": r["market"], "observed_on": r["published_on"], "source_url": r["source_url"]} for r in events]; return {"events": events, "discovered_candidates": open_discovery(cands, cutoff=cutoff), "unresolved_notices": unresolved, "source_status": statuses, "refresh_status": "PARTIAL", "freshness_status": "NOT_FULLY_VERIFIED", "coverage_zh": "僅涵蓋指定 SEC 索引日期及交易所即日快訊；非完整歷史或全市場即時事件。"}
 def _bounded_fetcher(allow_fn, redir_err: str, url_err: str, size_err: str, headers: dict[str, str], pace: float = 0.0):
-    class NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, req, fp, code, msg, hdrs, newurl): raise ValueError(redir_err)
+    class NoRedirect(urllib.request.HTTPRedirectHandler): redirect_request = lambda self, req, fp, code, msg, hdrs, newurl: (_ for _ in ()).throw(ValueError(redir_err))
     opener = urllib.request.build_opener(NoRedirect)
     def fetch(url: str) -> bytes:
-        _req(allow_fn(url), url_err)
-        if pace: time.sleep(pace)
+        _req(allow_fn(url), url_err); (time.sleep(pace) if pace else None)
         with opener.open(urllib.request.Request(url, headers=headers), timeout=35) as stream: raw = stream.read(BODY_LIMIT + 1)
         _req(len(raw) <= BODY_LIMIT, size_err); return raw
     return fetch
 public_notice_fetcher = lambda: _bounded_fetcher(lambda u: u in (*TW_NOTICE_URLS, DART_RSS_URL), "PUBLIC_NOTICE_REDIRECT_REFUSED", "PUBLIC_NOTICE_URL_REFUSED", "PUBLIC_NOTICE_PAYLOAD_LIMIT", {"User-Agent": "PublicResearch/1.0"})
 def sec_public_fetcher() -> Any:
-    from sec_contact_headers import sec_identity_headers
-    _ok = lambda url: (p := urlparse(url)).scheme == "https" and ((p.hostname == "data.sec.gov" and p.path.startswith("/submissions/")) or (p.hostname == "www.sec.gov" and p.path.startswith("/Archives/edgar/"))) and not p.username and not p.password and not p.fragment and not p.query and p.port in (None, 443); return _bounded_fetcher(_ok, "SEC_EVENT_REDIRECT_REFUSED", "SEC_EVENT_URL_REFUSED", "SEC_EVENT_PAYLOAD_LIMIT", sec_identity_headers(), pace=0.15)
+    from sec_contact_headers import sec_identity_headers; return _bounded_fetcher(lambda url: (p := urlparse(url)).scheme == "https" and ((p.hostname == "data.sec.gov" and p.path.startswith("/submissions/")) or (p.hostname == "www.sec.gov" and p.path.startswith("/Archives/edgar/"))) and not p.username and not p.password and not p.fragment and not p.query and p.port in (None, 443), "SEC_EVENT_REDIRECT_REFUSED", "SEC_EVENT_URL_REFUSED", "SEC_EVENT_PAYLOAD_LIMIT", sec_identity_headers(), pace=0.15)
 def bind_primary_body_review(event: dict[str, Any], body: bytes, *, excerpt: str, reviewed_on: date) -> dict[str, Any]: _req(event.get("reviewed") is True and event.get("rights") == "PUBLIC_RESEARCH_ONLY" and _url(event.get("source_url"), event.get("market")) and type(body) is bytes and body and len(body) <= BODY_LIMIT, "PRIMARY_BODY_REVIEW_REQUIRED"); plain, quote = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", body.decode("utf-8", errors="replace"))).split()), " ".join(excerpt.split()); _req(len(quote) >= 20 and quote in plain, "PRIMARY_BODY_CLAUSE_MISSING"); return {**event, "primary_body": {"sha256": cp.sha256_hex(body), "excerpt_sha256": cp.sha256_hex(quote), "source_url": event["source_url"], "claim_reviewed": True, "reviewed_on": reviewed_on.isoformat()}}
-def _body_reviewed(event: dict[str, Any], *, cutoff: date) -> bool: return False if not isinstance((proof := event.get('primary_body')), dict) or not (rev := _day(proof.get('reviewed_on'))) else bool(rev <= cutoff and rev >= (_day(event.get('published_on')) or cutoff) and (proof.get('claim_reviewed') is True) and (proof.get('source_url') == event.get('source_url')) and all((isinstance(proof.get(k), str) and re.fullmatch('[a-f0-9]{64}', proof[k]) for k in ('sha256', 'excerpt_sha256'))))
+_body_reviewed = lambda event, *, cutoff: False if not isinstance((proof := event.get('primary_body')), dict) or not (rev := _day(proof.get('reviewed_on'))) else bool(rev <= cutoff and rev >= (_day(event.get('published_on')) or cutoff) and (proof.get('claim_reviewed') is True) and (proof.get('source_url') == event.get('source_url')) and all((isinstance(proof.get(k), str) and re.fullmatch('[a-f0-9]{64}', proof[k]) for k in ('sha256', 'excerpt_sha256'))))
 def sec_submission_events(symbol: str, raw: dict[str, Any], *, cutoff: date) -> list[dict[str, Any]]: _req(SYMBOL.fullmatch(symbol), "EVENT_SYMBOL_INVALID"); filings, keys = raw.get("filings", {}).get("recent", {}), ("form", "filingDate", "accessionNumber", "primaryDocument"); _req(all(isinstance(filings.get(k), list) for k in keys), "SEC_SUBMISSION_SHAPE"); _req(len({len(filings[k]) for k in keys}) == 1, "SEC_SUBMISSION_LENGTH"); _req(type(cik := raw.get("cik")) is int and cik > 0, "SEC_ISSUER_INVALID"); res = [_meta_ev(symbol, "US", form, filed, f"{SEC_ARCHIVES}{cik}/{acc.replace('-', '')}/{doc}") for form, filed, acc, doc in zip(*(filings[k] for k in keys)) if form in SEC_FORMS and (w := _day(filed)) and w <= cutoff and isinstance(acc, str) and re.fullmatch(r"[0-9]{10}-[0-9]{2}-[0-9]{6}", acc) and isinstance(doc, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,200}", doc)]; return sorted(res, key=lambda x: (x["published_on"], x["source_url"]), reverse=True)[:EVENT_LIMIT_PER_SYMBOL]
 def exchange_notice_events(market: str, symbol: str, raw: list[dict[str, Any]], *, cutoff: date) -> list[dict[str, Any]]: _req(market in ("TW", "KR") and SYMBOL.fullmatch(symbol), "EXCHANGE_EVENT_SCOPE"); res = [_meta_ev(symbol, market, "EXCHANGE_NOTICE", d.isoformat(), it.get("source_url")) for it in raw if isinstance(it, dict) and it.get("symbol") == symbol and (d := _day(it.get("published_on"))) and d <= cutoff and _url(it.get("source_url"), market)]; return sorted(res, key=lambda x: (x["published_on"], x["source_url"]), reverse=True)[:EVENT_LIMIT_PER_SYMBOL]
 def refresh_sec_events(*, symbols: list[str], cik_map: dict[str, int], cutoff: date, fetch: Any) -> list[dict[str, Any]]:
     _req(len(symbols) <= 100 and len(set(symbols)) == len(symbols), "SEC_EVENT_UNIVERSE_BOUND"); res: list[dict[str, Any]] = []
-    for sym in symbols:
-        if type(cik := cik_map.get(sym)) is not int or cik <= 0: continue
-        _req(type(raw := fetch(f"https://data.sec.gov/submissions/CIK{cik:010d}.json")) is bytes and len(raw) <= BODY_LIMIT, "SEC_EVENT_BYTES"); doc = json.loads(raw); _req(doc.get("cik") == cik, "SEC_EVENT_ISSUER_MISMATCH"); res.extend(sec_submission_events(sym, doc, cutoff=cutoff))
+    for sym, cik in ((s, cik_map.get(s)) for s in symbols):
+        if type(cik) is int and cik > 0: _req(type(raw := fetch(f"https://data.sec.gov/submissions/CIK{cik:010d}.json")) is bytes and len(raw) <= BODY_LIMIT, "SEC_EVENT_BYTES"); _req((doc := json.loads(raw)).get("cik") == cik, "SEC_EVENT_ISSUER_MISMATCH"); res.extend(sec_submission_events(sym, doc, cutoff=cutoff))
     return res
-def official_ticker_map(raw: dict[str, Any]) -> dict[str, int]:
-    fields, rows = (raw.get("fields"), raw.get("data")) if type(raw) is dict else (None, None); _req(isinstance(fields, list) and isinstance(rows, list) and "ticker" in fields and "cik" in fields, "SEC_TICKER_MAP_INVALID"); t, c, res = fields.index("ticker"), fields.index("cik"), {}
-    for row in rows:
-        if isinstance(row, list) and len(row) > max(t, c) and isinstance(sym := row[t], str) and SYMBOL.fullmatch(sym) and type(cik := row[c]) is int and cik > 0: _req(sym not in res or res[sym] == cik, "SEC_TICKER_MAP_AMBIGUOUS"); res[sym] = cik
-    return res
-registered_us_symbols = lambda layers: sorted({r.get("symbol") for l in layers.get("layers", []) for r in l.get("capturers", []) if isinstance(r.get("symbol"), str) and "." not in r["symbol"] and SYMBOL.fullmatch(r["symbol"])})
-def curated_company_event(event: dict[str, Any], *, cutoff: date) -> dict[str, Any] | None:
-    if not isinstance(event, dict): return None
-    pub, mkt, hl = _day(event.get("published_on")), event.get("market"), event.get("headline_zh"); return {'published_on': pub.isoformat(), 'source_url': event['source_url'], 'headline_zh': hl, 'status': 'PRIMARY_REVIEWED'} if pub and pub <= cutoff and (mkt in SUPPORTED_ORIGINS) and _url(event.get('source_url'), mkt) and isinstance(hl, str) and (1 <= len(hl) <= 70) and ('\n' not in hl) and (event.get('reviewed') is True) and (event.get('rights') == 'PUBLIC_RESEARCH_ONLY') and _body_reviewed(event, cutoff=cutoff) else None
+def official_ticker_map(raw: dict[str, Any]) -> dict[str, int]: fields, rows = (raw.get("fields"), raw.get("data")) if type(raw) is dict else (None, None); _req(isinstance(fields, list) and isinstance(rows, list) and "ticker" in fields and "cik" in fields, "SEC_TICKER_MAP_INVALID"); t, c, res = fields.index("ticker"), fields.index("cik"), {}; [(_req(sym not in res or res[sym] == cik, "SEC_TICKER_MAP_AMBIGUOUS"), res.__setitem__(sym, cik)) for row in rows if isinstance(row, list) and len(row) > max(t, c) and isinstance(sym := row[t], str) and SYMBOL.fullmatch(sym) and type(cik := row[c]) is int and cik > 0]; return res
+registered_us_symbols, curated_company_event = (lambda layers: sorted({r.get("symbol") for l in layers.get("layers", []) for r in l.get("capturers", []) if isinstance(r.get("symbol"), str) and "." not in r["symbol"] and SYMBOL.fullmatch(r["symbol"])})), (lambda event, *, cutoff: ({'published_on': pub.isoformat(), 'source_url': event['source_url'], 'headline_zh': hl, 'status': 'PRIMARY_REVIEWED'} if (pub := _day(event.get("published_on"))) and pub <= cutoff and ((mkt := event.get("market")) in SUPPORTED_ORIGINS) and _url(event.get('source_url'), mkt) and isinstance(hl := event.get("headline_zh"), str) and (1 <= len(hl) <= 70) and ('\n' not in hl) and (event.get('reviewed') is True) and (event.get('rights') == 'PUBLIC_RESEARCH_ONLY') and _body_reviewed(event, cutoff=cutoff) else None) if isinstance(event, dict) else None)
 def validate_latest_event(raw: Any, *, cutoff: date, symbol: str | None = None, reviewed_events: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
-    if not isinstance(raw, dict) or (symbol and raw.get("symbol", symbol) != symbol): return None
-    when, mkt = _day(raw.get("published_on")), next((m for m in SUPPORTED_ORIGINS if _url(raw.get("source_url"), m)), None)
-    if when is None or when > cutoff or mkt is None: return None
+    if not isinstance(raw, dict) or (symbol and raw.get("symbol", symbol) != symbol) or (when := _day(raw.get("published_on"))) is None or when > cutoff or (mkt := next((m for m in SUPPORTED_ORIGINS if _url(raw.get("source_url"), m)), None)) is None: return None
     if raw.get("status") == "PRIMARY_METADATA_ONLY": return {k: raw[k] for k in ("published_on", "source_url", "headline_zh", "status")} if raw.get("headline_zh") == METADATA_LABELS[mkt] else None
     if raw.get("status") != "PRIMARY_REVIEWED" or not isinstance(reviewed_events, list): return None
     proj = {k: raw.get(k) for k in ("published_on", "source_url", "headline_zh", "status")}; return proj if any(isinstance(e, dict) and (not symbol or e.get("symbol") == symbol) and curated_company_event(e, cutoff=cutoff) == proj for e in reviewed_events) else None
-def latest_event(events: list[dict[str, Any]], *, symbol: str, cutoff: date, reviewed_events: list[dict[str, Any]] | None = None) -> dict[str, Any] | None: cands = [ch for e in events if isinstance(e, dict) and e.get("symbol") == symbol and (ch := validate_latest_event(c if (c := curated_company_event(e, cutoff=cutoff)) is not None else e, cutoff=cutoff, symbol=symbol, reviewed_events=reviewed_events)) is not None]; return max(cands, key=lambda x: (x["published_on"], x["status"] == "PRIMARY_REVIEWED")) if cands else None
-def open_discovery(candidates: list[dict[str, Any]], *, cutoff: date) -> list[dict[str, Any]]: acc = {(r.get("market"), r.get("symbol")): {"market": r["market"], "symbol": r["symbol"], "observed_on": d.isoformat(), "source_url": r["source_url"], "admission": "DISCOVERED_UNVERIFIED"}           for r in candidates if isinstance(r, dict) and r.get("market") in SUPPORTED_ORIGINS and isinstance(r.get("symbol"), str) and SYMBOL.fullmatch(r["symbol"]) and (d := _day(r.get("observed_on"))) and d <= cutoff and _url(r.get("source_url"), r["market"])}; return [acc[k] for k in sorted(acc)]
+latest_event = lambda events, *, symbol, cutoff, reviewed_events=None: max(cands, key=lambda x: (x["published_on"], x["status"] == "PRIMARY_REVIEWED")) if (cands := [ch for e in events if isinstance(e, dict) and e.get("symbol") == symbol and (ch := validate_latest_event(c if (c := curated_company_event(e, cutoff=cutoff)) is not None else e, cutoff=cutoff, symbol=symbol, reviewed_events=reviewed_events)) is not None]) else None
+def open_discovery(candidates: list[dict[str, Any]], *, cutoff: date) -> list[dict[str, Any]]: acc = {(r.get("market"), r.get("symbol")): {"market": r["market"], "symbol": r["symbol"], "observed_on": d.isoformat(), "source_url": r["source_url"], "admission": "DISCOVERED_UNVERIFIED"} for r in candidates if isinstance(r, dict) and r.get("market") in SUPPORTED_ORIGINS and isinstance(r.get("symbol"), str) and SYMBOL.fullmatch(r["symbol"]) and (d := _day(r.get("observed_on"))) and d <= cutoff and _url(r.get("source_url"), r["market"])}; return [acc[k] for k in sorted(acc)]
 def admitted_candidate_rows(rows: list[dict[str, Any]], *, cutoff: date, layer_ids: set[str]) -> list[dict[str, Any]]:
     _req(isinstance(rows, list) and len(rows) <= 100, "DYNAMIC_ADMISSION_BOUND"); accepted, seen = [], set()
     for row in rows:
@@ -110,14 +78,10 @@ def build(event_rows: list[dict[str, Any]], *, cutoff: date, universe: list[dict
     for e in event_rows:
         if not isinstance(e, dict) or not isinstance(sym := e.get("symbol"), str) or not SYMBOL.fullmatch(sym): continue
         if (ch := curated_company_event(e, cutoff=cutoff)) is not None: clean.append({**{k: e[k] for k in ("market", "reviewed", "rights", "primary_body")}, "symbol": sym, **ch})
-        elif e.get("status") == "PRIMARY_METADATA_ONLY" and e.get("market") in SUPPORTED_ORIGINS:
-            d, exp = _day(e.get("published_on")), METADATA_LABELS[e["market"]]
-            if d and d <= cutoff and _url(e.get("source_url"), e["market"]) and e.get("headline_zh") == exp and e.get("rights") == "PUBLIC_RESEARCH_ONLY": clean.append({k: e[k] for k in ("symbol", "market", "published_on", "source_url", "headline_zh", "status", "rights")})
+        elif e.get("status") == "PRIMARY_METADATA_ONLY" and e.get("market") in SUPPORTED_ORIGINS and (d := _day(e.get("published_on"))) and d <= cutoff and _url(e.get("source_url"), e["market"]) and e.get("headline_zh") == METADATA_LABELS[e["market"]] and e.get("rights") == "PUBLIC_RESEARCH_ONLY": clean.append({k: e[k] for k in ("symbol", "market", "published_on", "source_url", "headline_zh", "status", "rights")})
     clean.sort(key=lambda x: (x["symbol"], x["published_on"], x["source_url"])); return {"schema": SCHEMA, "generated_for": cutoff.isoformat(), "events": clean, "source_status": [], "refresh_status": "UNVERIFIED_INPUT", "freshness_status": "NOT_FULLY_VERIFIED", "discovered_candidates": open_discovery(universe or [], cutoff=cutoff), "admitted_candidates": admitted_candidate_rows(admissions or [], cutoff=cutoff, layer_ids=layer_ids or set()), "score_authority": "NONE", "requires_independent_company_admission": True}
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__); src = ap.add_mutually_exclusive_group(required=True); src.add_argument("--events", type=Path); src.add_argument("--refresh-sec", action="store_true")
-    for fl, kw in (("--universe", {"type": Path}), ("--ticker-map", {"type": Path, "default": DEFAULT_TICKERS}), ("--layers", {"type": Path, "default": DEFAULT_UNIVERSE}), ("--exchange-notices", {"type": Path}), ("--reviewed-events", {"type": Path, "default": ROOT / "config" / "public-reviewed-events-v1.json"}), ("--admissions", {"type": Path, "default": ROOT / "config" / "reviewed-open-candidates-v1.json"}), ("--output", {"type": Path, "default": DEFAULT_CACHE}), ("--as-of", {"type": str, "default": cp.utc_now().date().isoformat()}), ("--if-older-than-hours", {"type": float, "default": 0.0})): ap.add_argument(fl, **kw)
-    args = ap.parse_args(argv); cutoff = _day(args.as_of)
+    ap = argparse.ArgumentParser(description=__doc__); src = ap.add_mutually_exclusive_group(required=True); src.add_argument("--events", type=Path); src.add_argument("--refresh-sec", action="store_true"); [ap.add_argument(fl, **kw) for fl, kw in (("--universe", {"type": Path}), ("--ticker-map", {"type": Path, "default": DEFAULT_TICKERS}), ("--layers", {"type": Path, "default": DEFAULT_UNIVERSE}), ("--exchange-notices", {"type": Path}), ("--reviewed-events", {"type": Path, "default": ROOT / "config" / "public-reviewed-events-v1.json"}), ("--admissions", {"type": Path, "default": ROOT / "config" / "reviewed-open-candidates-v1.json"}), ("--output", {"type": Path, "default": DEFAULT_CACHE}), ("--as-of", {"type": str, "default": cp.utc_now().date().isoformat()}), ("--if-older-than-hours", {"type": float, "default": 0.0}))]; args = ap.parse_args(argv); cutoff = _day(args.as_of)
     if cutoff is None: return 2
     try:
         if args.if_older_than_hours > 0 and args.output.is_file():
@@ -125,12 +89,9 @@ def main(argv: list[str] | None = None) -> int:
             if created and ex.get("refresh_status") == "COMPLETE" and ex.get("freshness_status") == "VERIFIED" and 0 <= (cp.utc_now() - created).total_seconds() < args.if_older_than_hours * 3600: print("PUBLIC_EVENT_DISCOVERY=SKIPPED_FRESH"); return 0
         disc, sub_st = None, []
         if args.refresh_sec:
-            mapping = official_ticker_map(_j(args.ticker_map)); import active_pool
-            layers = active_pool.layers_doc(ROOT, args.layers) if args.layers == DEFAULT_UNIVERSE else _j(args.layers)
+            import active_pool; mapping = official_ticker_map(_j(args.ticker_map)); layers = active_pool.layers_doc(ROOT, args.layers) if args.layers == DEFAULT_UNIVERSE else _j(args.layers)
             try: sec_fetch = sec_public_fetcher(); rows = refresh_sec_events(symbols=registered_us_symbols(layers), cik_map=mapping, cutoff=cutoff, fetch=sec_fetch); sub_st.append(_source_status("SEC_SUBMISSIONS", "RETRIEVED_METADATA", "取得已覆蓋公司的申報索引，不代表內容已核實。"))
-            except (OSError, ValueError, RuntimeError, TypeError, KeyError):
-                rows, sub_st = [], sub_st + [_source_status("SEC_SUBMISSIONS", "UNAVAILABLE", "SEC 免費原始來源或合規聯絡身分不可用；保留未驗證狀態。")]
-                def sec_fetch(url: str) -> bytes: raise ValueError("SEC_SOURCE_UNAVAILABLE")
+            except (OSError, ValueError, RuntimeError, TypeError, KeyError): rows, sub_st = [], sub_st + [_source_status("SEC_SUBMISSIONS", "UNAVAILABLE", "SEC 免費原始來源或合規聯絡身分不可用；保留未驗證狀態。")]; sec_fetch = lambda url: (_ for _ in ()).throw(ValueError("SEC_SOURCE_UNAVAILABLE"))
             disc = refresh_public_discovery(cutoff=cutoff, cik_map=mapping, fetch=public_notice_fetcher(), sec_fetch=sec_fetch); rows.extend(disc["events"])
         else: rows = _j(args.events)
         if args.exchange_notices:
@@ -142,9 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         if disc is not None: univ.extend(disc["discovered_candidates"])
         if not isinstance(rows, list) or not isinstance(univ, list) or not isinstance(rev, list): return 2
         adm = _j(args.admissions) if args.admissions.is_file() else []; _req(isinstance(adm, list), "DYNAMIC_ADMISSION_SHAPE"); doc = build(rows + rev, cutoff=cutoff, universe=univ, admissions=adm, layer_ids={l["id"] for l in _j(args.layers)["layers"]})
-        if disc is not None:
-            for k in ("unresolved_notices", "source_status", "refresh_status", "freshness_status", "coverage_zh"): doc[k] = disc[k]
-            doc["source_status"] = sub_st + doc["source_status"]
+        if disc is not None: [doc.__setitem__(k, disc[k]) for k in ("unresolved_notices", "source_status", "refresh_status", "freshness_status", "coverage_zh")]; doc["source_status"] = sub_st + doc["source_status"]
         doc["retrieved_at"] = cp.utc_iso(); cp.atomic_write_bytes(args.output, json.dumps(doc, ensure_ascii=False, allow_nan=False).encode("utf-8"), fsync_dir=False); print("PUBLIC_EVENT_DISCOVERY=" + doc["refresh_status"]); return 0
     except (OSError, TypeError, ValueError, RuntimeError, ET.ParseError): print("PUBLIC_EVENT_DISCOVERY=FAIL"); return 1
 if __name__ == "__main__": raise SystemExit(main())

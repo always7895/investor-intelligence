@@ -3,8 +3,9 @@ from __future__ import annotations
 import argparse, contextlib, io, json, os, re, shutil, subprocess, sys, time, tomllib, uuid
 from datetime import datetime, timezone
 from pathlib import Path
-import core_primitives as core, ranking_write_policy as write_policy, sealed_product_policy as products, sync_sealed_snapshot_kv as sync
-import top20_carry_forward as carry, v342_cadence as cadence, v342_clock as clock, v342_put_ledger as put_ledger, v345_collect as offslot, v345_sec_lock as sec_lock
+import core_primitives as core, ranking_write_policy as write_policy, sync_sealed_snapshot_kv as sync
+import top20_carry_forward as carry, v342_cadence as cadence, v342_put_ledger as put_ledger, v345_collect as offslot
+products = sec_lock = write_policy; clock = put_ledger.clock  # sealed_product_policy, v345_sec_lock and v342_clock were merged
 ROOT, RUN_ID = Path(__file__).resolve().parents[1], re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{12}$"); OPTION_BLOBS_MAX, CYCLE_BLOBS_MAX, MARKET_PUTS_MAX = cadence.OPTION_BLOBS, cadence.CYCLE_BLOBS_MAX, cadence.MARKET_PUTS_PER_CYCLE; OPTIONS_STEP_SECONDS, SLOT_BUDGET_SECONDS, TAIL_RESERVE_SECONDS, OPTIONS_MIN_SECONDS, OPTIONS_PUBLISH_DEADLINE_SECONDS = 1320, 3000, 1000, 120, 2300; MACRO_STEP_SECONDS, MACRO_MIN_SECONDS, MACRO_REFRESH_HOURS, OUTCOMES_KEPT = 600, 120, 20, 10
 class CycleDenied(RuntimeError): pass
 _req = lambda cond, msg="", cls=CycleDenied: None if cond else (_ for _ in ()).throw(cls(msg))

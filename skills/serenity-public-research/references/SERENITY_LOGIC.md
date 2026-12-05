@@ -73,7 +73,7 @@ The edge is a gap between what the constraint implies and what consensus prices.
 
 ## 4a. Time-aware phase engine (screening that changes with evidence)
 
-`scripts/thesis_phase.py` with `config/thesis-phase-policy-v1.json` derives the phase instead of declaring it. Each signal carries a date, an https source and an independence family, and expires after its class window (structural 550 days, current-state 135, macro 45, market 7), so the view decays unless fresh evidence arrives.
+`scripts/industry_rotation.py` with `config/thesis-phase-policy-v1.json` derives the phase instead of declaring it. Each signal carries a date, an https source and an independence family, and expires after its class window (structural 550 days, current-state 135, macro 45, market 7), so the view decays unless fresh evidence arrives.
 
 | Legacy `phase` (admission gate) | Derived when (all counted signals active on the evaluation date) |
 | --- | --- |

@@ -1,4 +1,4 @@
-import { limitMiddle, MONTHLY_DTE_BUCKET, roundTick, shortDteNoticeZh, WEEKLY_DTE_BUCKET } from "./v213/option-recommendation-rules";
+import { limitMiddle, MONTHLY_DTE_BUCKET, roundTick, shortDteNoticeZh, WEEKLY_DTE_BUCKET } from "./v213/options-products";
 import { hasPersonalDisclosure, inRange } from "./v213/shared-kit";
 type ManualOptionType = "call" | "put";
 interface ManualOptionInput { ticker: string; optionType: ManualOptionType; spot: number; strike: number; bid: number; ask: number; dte: number; currency: string }

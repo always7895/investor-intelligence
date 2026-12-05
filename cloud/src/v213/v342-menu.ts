@@ -1,6 +1,5 @@
-import { type LineOutboundMessage } from "../line-messages";
+import { flexCarousel, textMessages, type LineOutboundMessage } from "../line-messages";
 import { LINE_THEME as T, bubble, chip, detailsButton, disclosureLine, divider, footBox, footnote, hdrBox, headerStyle, labelValue, menuAction, paperBox, rowBox, shortAltText, uiText } from "./line-theme";
-import { flexCarousel, textMessages } from "./shared-kit";
 export const V342_RICH_MENU_ACTIONS = Object.freeze([{ label: "每日 TOP20 榜單", text: "Top20", note: "全球動態 Top20（Serenity 嚴格標準，日收盤）" }, { label: "宏觀產業分析", text: "宏觀產業分析", note: "Serenity 細分產業：前 5 大卡＋其餘單欄精簡清單卡，12-36 個月因果鏈（BLS PPI＋SEC XBRL）" }, { label: "期權與個股快查", text: "期權", note: "期權卡片與直接輸入全球代號（來源與時效另行檢查）" }, { label: "個股深度分析", text: "公司查詢", note: "輸入「Top20 公司 NVDA」或直接輸入全球股票代碼（例：NVDA、2330.TW）" }, { label: "功能說明", text: "說明", note: "指令一覽" }] as const);
 export const V342_HELP_TEXT = "功能：" + V342_RICH_MENU_ACTIONS.map(a => a.text).join("｜") + "｜Top20 公司 股票代碼（例：Top20 公司 NVDA）｜直接輸入股票代碼（例：NVDA、2330.TW）｜選單｜系統狀態｜期權教學｜全球期權來源狀態｜通知狀態。全球動態 Top20 依 Serenity 嚴格標準每日封存篩選，報價為日收盤（非即時）；宏觀產業來自 BLS 與 SEC 資料，本輪未收錄時會明說；期權卡片維持封存來源與時效限制；沒有模型問答、價格預測或下單。";
 export function buildV342MenuMessages(text = false): LineOutboundMessage[] {

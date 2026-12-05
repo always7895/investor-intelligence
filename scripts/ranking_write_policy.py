@@ -1,44 +1,29 @@
-from __future__ import annotations
-import json, os, re
-from contextlib import contextmanager
-from datetime import datetime, timezone
-from pathlib import Path
-import core_primitives as cp
-HEARTBEAT_SECONDS, _SYMBOL, _HEX64 = 21600, re.compile(r"[A-Z0-9][A-Z0-9.^=-]{0,15}\Z"), re.compile(r"[0-9a-f]{64}")
-def _req(ok, msg: str) -> None:
-    if not ok: raise ValueError(msg)
-def _utc(now: datetime) -> datetime: _req(isinstance(now, datetime) and now.tzinfo is not None and now.utcoffset() is not None, "RANKING_CLOCK_INVALID"); return now.astimezone(timezone.utc)
+from __future__ import annotations; import ctypes, hashlib, json, os, re, subprocess, time; from contextlib import contextmanager; from dataclasses import dataclass; from datetime import datetime, timedelta, timezone; from pathlib import Path; from typing import Any, Callable
+import core_primitives as cp; HEARTBEAT_SECONDS, _SYMBOL, _HEX64, _req = 21600, re.compile(r"[A-Z0-9][A-Z0-9.^=-]{0,15}\Z"), re.compile(r"[0-9a-f]{64}"), cp.req; _utc = lambda now: (_req(isinstance(now, datetime) and now.tzinfo is not None and now.utcoffset() is not None, "RANKING_CLOCK_INVALID"), now.astimezone(timezone.utc))[1]
 def _generated(doc: dict) -> datetime:
     _req(isinstance(val := doc.get("generated_at", doc.get("asof_utc")), str), "RANKING_CLOCK_INVALID")
     try: return _utc(datetime.fromisoformat(val.replace("Z", "+00:00")))
     except ValueError: raise ValueError("RANKING_CLOCK_INVALID") from None
-def ordered_rank_digest(doc: dict) -> str: rows = doc.get("top", doc.get("records", doc.get("ranked"))) if isinstance(doc, dict) else None; _req(isinstance(rows, list) and 10 <= len(rows) <= 20, "RANKING_TOP_INVALID"); syms = [r.get("symbol", r.get("ticker")) if isinstance(r, dict) else r for r in rows]; _req(all(isinstance(s, str) and _SYMBOL.fullmatch(s) for s in syms) and len(set(syms)) == len(syms), "RANKING_TOP_INVALID"); return cp.sha256_hex(json.dumps(syms, separators=(",", ":")).encode("ascii"))
+ordered_rank_digest = lambda doc: (rows := doc.get("top", doc.get("records", doc.get("ranked"))) if isinstance(doc, dict) else None, _req(isinstance(rows, list) and 10 <= len(rows) <= 20, "RANKING_TOP_INVALID"), syms := [r.get("symbol", r.get("ticker")) if isinstance(r, dict) else r for r in rows], _req(all(isinstance(s, str) and _SYMBOL.fullmatch(s) for s in syms) and len(set(syms)) == len(syms), "RANKING_TOP_INVALID"), cp.sha256_hex(json.dumps(syms, separators=(",", ":")).encode("ascii")))[4]
 def publication_due(previous: dict | None, candidate: dict, now: datetime) -> str:
     now, cur_d, cur_t = _utc(now), ordered_rank_digest(candidate), _generated(candidate); _req(cur_t <= now, "RANKING_CLOCK_FUTURE")
     if previous is None: return "INITIAL"
     prev_d, prev_t = ordered_rank_digest(previous), _generated(previous); _req(prev_t <= now and cur_t >= prev_t, "RANKING_CLOCK_FUTURE"); return "CHANGED" if cur_d != prev_d else ("HEARTBEAT" if (now - prev_t).total_seconds() >= HEARTBEAT_SECONDS else "NO_CHANGE")
-def _safe_path(path: Path) -> None: cp.assert_no_reparse(path, check_file=True, err="RANKING_BUDGET_UNSAFE_PATH")
+_safe_path = lambda path: cp.assert_no_reparse(path, check_file=True, err="RANKING_BUDGET_UNSAFE_PATH")
+def _flock_fd(fd: int, acquire: bool, blocking: bool) -> None:
+    if os.name == "nt": import msvcrt; os.lseek(fd, 0, os.SEEK_SET); msvcrt.locking(fd, (msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK) if acquire else msvcrt.LK_UNLCK, 1)
+    else: import fcntl; fcntl.flock(fd, (fcntl.LOCK_EX if blocking else (fcntl.LOCK_EX | fcntl.LOCK_NB)) if acquire else fcntl.LOCK_UN)
 @contextmanager
 def _locked(path: Path, *, create: bool = True):
     _safe_path(path); fd = os.open(str(path), (os.O_CREAT if create else 0) | os.O_RDWR | getattr(os, "O_BINARY", 0), 0o600); acquired = False
-    try:
-        if os.name == "nt":
-            import msvcrt
-            if create and os.fstat(fd).st_size == 0: os.write(fd, b"0")
-            os.lseek(fd, 0, os.SEEK_SET); msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        else: import fcntl; fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        acquired = True; yield
+    try: (os.write(fd, b"0") if os.name == "nt" and create and os.fstat(fd).st_size == 0 else None); _flock_fd(fd, True, False); acquired = True; yield
     finally:
-        if acquired:
-            if os.name == "nt": os.lseek(fd, 0, os.SEEK_SET); msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-            else: fcntl.flock(fd, fcntl.LOCK_UN)
+        if acquired: _flock_fd(fd, False, False)
         os.close(fd)
 def _read_bounded_json(path: Path, err_invalid: str, *, err_missing: str | None = None, err_dup: str | None = None) -> tuple[bytes, dict] | None:
     _safe_path(path)
     try: raw = cp.read_bounded_bytes(path, 4096, err=err_invalid)
-    except FileNotFoundError:
-        if err_missing is not None: raise ValueError(err_missing) from None
-        return None
+    except FileNotFoundError: _req(err_missing is None, err_missing or ""); return None
     try: return raw, json.loads(raw, object_pairs_hook=cp._no_dup_pairs)
     except ValueError as exc: raise ValueError(err_dup if err_dup and str(exc).startswith("DUPLICATE_KEY:") else err_invalid) from None
 class DailyWriteBudget:
@@ -46,47 +31,29 @@ class DailyWriteBudget:
     def _load(self, day: str) -> dict:
         if (got := _read_bounded_json(self.path, "RANKING_BUDGET_INVALID")) is None: return {"schema": "ranking-kv-budget-v1", "day": day, "reserved": 0, "stopped": False}
         _, v = got; _req(isinstance(v, dict) and set(v) == {"schema", "day", "reserved", "stopped"} and v["schema"] == "ranking-kv-budget-v1" and cp.canonical_day(v["day"]) and type(v["reserved"]) is int and v["reserved"] >= 0 and type(v["stopped"]) is bool and v["day"] <= day, "RANKING_BUDGET_INVALID"); return {"schema": "ranking-kv-budget-v1", "day": day, "reserved": 0, "stopped": False} if v["day"] < day else v
-    def _save(self, value: dict) -> None: cp.atomic_write_json(self.path, value, ensure_ascii=True, fsync_dir=True)
+    _save = lambda self, value: cp.atomic_write_json(self.path, value, ensure_ascii=True, fsync_dir=True)
     def _with_state(self, day: str, fn, *, create: bool = True, make_parent: bool = False):
-        _safe_path(self.path)
-        if make_parent: self.path.parent.mkdir(parents=True, exist_ok=True)
-        lock = self.path.with_name(self.path.name + ".lock"); _safe_path(lock)
+        _safe_path(self.path); (self.path.parent.mkdir(parents=True, exist_ok=True) if make_parent else None); lock = self.path.with_name(self.path.name + ".lock"); _safe_path(lock)
         if not create and not lock.exists(): return fn(None)
         with _locked(lock, create=create): return fn(self._load(day))
-    def _try_state(self, day: str, fn, *, create: bool = True, make_parent: bool = False):
-        try: return self._with_state(day, fn, create=create, make_parent=make_parent)
-        except (OSError, ValueError, UnicodeError): return False
-    def can_reserve(self, count: int, now: datetime) -> bool: _req(type(count) is int and count > 0, "RANKING_BUDGET_COUNT_INVALID"); return False if self._stopped_day == (day := _utc(now).date().isoformat()) else self._try_state(day, lambda v: (not self.path.exists() and count <= self.allowance) if v is None else (not v["stopped"] and v["reserved"] + count <= self.allowance), create=False)
-    def reserve(self, count: int, now: datetime) -> bool:
-        _req(type(count) is int and count > 0, "RANKING_BUDGET_COUNT_INVALID"); day = _utc(now).date().isoformat()
-        def _apply(v):
-            if v["stopped"] or v["reserved"] + count > self.allowance: return False
-            v["reserved"] += count; self._save(v); return True
-        return False if self._stopped_day == day else self._try_state(day, _apply, make_parent=True)
-    def stop_until_reset(self, now: datetime) -> None: day = _utc(now).date().isoformat(); self._stopped_day = day; self._try_state(day, lambda v: (v.__setitem__("stopped", True), self._save(v)), make_parent=True)
+    _try_state = lambda self, day, fn, *, create=True, make_parent=False: cp.try_do(lambda: self._with_state(day, fn, create=create, make_parent=make_parent), False, (OSError, ValueError, UnicodeError)); can_reserve = lambda self, count, now: (_req(type(count) is int and count > 0, "RANKING_BUDGET_COUNT_INVALID"), False if self._stopped_day == (day := _utc(now).date().isoformat()) else self._try_state(day, lambda v: (not self.path.exists() and count <= self.allowance) if v is None else (not v["stopped"] and v["reserved"] + count <= self.allowance), create=False))[-1]; reserve = lambda self, count, now: (_req(type(count) is int and count > 0, "RANKING_BUDGET_COUNT_INVALID"), day := _utc(now).date().isoformat(), False if self._stopped_day == day else self._try_state(day, lambda v: False if (v["stopped"] or v["reserved"] + count > self.allowance) else (v.__setitem__("reserved", v["reserved"] + count), self._save(v), True)[-1], make_parent=True))[-1]; stop_until_reset = lambda self, now: (day := _utc(now).date().isoformat(), setattr(self, "_stopped_day", day), self._try_state(day, lambda v: (v.__setitem__("stopped", True), self._save(v)), make_parent=True)) and None
 class DailyWriteReservation:
     def __init__(self, budget: DailyWriteBudget, count: int): _req(type(count) is int and count > 0, "RANKING_BUDGET_COUNT_INVALID"); self.budget, self.remaining, self.reserved, self.day = budget, count, 0, None
     def authorize(self, now: datetime) -> bool:
-        day = _utc(now).date().isoformat()
-        if self.remaining <= 0 or (self.day is not None and day < self.day): return False
+        if (day := _utc(now).date().isoformat()) and self.remaining <= 0 or (self.day is not None and day < self.day): return False
         if day == self.day: return True
         if not self.budget.reserve(self.remaining, now): return False
         self.day = day; self.reserved += self.remaining; return True
-    def launch(self, now: datetime) -> bool:
-        if not self.authorize(now): return False
-        self.remaining -= 1; return True
-    def retire(self, count: int) -> None: _req(type(count) is int and 0 <= count <= self.remaining, "RANKING_BUDGET_COUNT_INVALID"); self.remaining -= count
+    launch, retire = (lambda self, now: False if not self.authorize(now) else (setattr(self, "remaining", self.remaining - 1), True)[1]), (lambda self, count: (_req(type(count) is int and 0 <= count <= self.remaining, "RANKING_BUDGET_COUNT_INVALID"), setattr(self, "remaining", self.remaining - count)) and None)
 class AccountPutCap:
     HARD_LIMIT, FRIEND_RESERVE_PUTS, SCHEMA, WITNESS_SCHEMA = 950, 110, "g2-kv-put-cap-v1", "g2-kv-put-cap-witness-v1"
     def __init__(self, path: Path, reserve: int = 0): _req(type(reserve) is int and 0 <= reserve <= self.HARD_LIMIT, "ACCOUNT_PUT_RESERVE_INVALID"); self.path, self.reserve = Path(path), reserve
-    limit = property(lambda self: self.HARD_LIMIT - self.reserve); witness_path = property(lambda self: self.path.with_name(self.path.name + ".witness"))
+    limit, witness_path = property(lambda self: self.HARD_LIMIT - self.reserve), property(lambda self: self.path.with_name(self.path.name + ".witness"))
     def _read(self, day: str, *, virgin_lock: bool) -> dict:
         _safe_path(self.witness_path); got = _read_bounded_json(self.path, "ACCOUNT_PUT_COUNTER_INVALID", err_dup="ACCOUNT_PUT_COUNTER_DUPLICATE")
         if got is None: _req(virgin_lock and not self.witness_path.exists(), "ACCOUNT_PUT_LEDGER_LOSS_REFUSED"); return {"schema": self.SCHEMA, "day": day, "baseline_u": 0, "puts": 0, "stopped": False}
         raw, doc = got; _req(isinstance(doc, dict) and set(doc) == {"schema", "day", "baseline_u", "puts", "stopped"} and doc["schema"] == self.SCHEMA and cp.canonical_day(doc["day"]) and type(doc["baseline_u"]) is int and doc["baseline_u"] >= 0 and type(doc["puts"]) is int and doc["puts"] >= 0 and type(doc["stopped"]) is bool and doc["day"] <= day, "ACCOUNT_PUT_COUNTER_INVALID"); _, w = _read_bounded_json(self.witness_path, "ACCOUNT_PUT_WITNESS_INVALID", err_missing="ACCOUNT_PUT_WITNESS_LOSS_REFUSED", err_dup="ACCOUNT_PUT_COUNTER_DUPLICATE"); _req(isinstance(w, dict) and set(w) == {"schema", "day", "baseline_u", "puts", "stopped", "counter_sha256"} and w["schema"] == self.WITNESS_SCHEMA and type(w["counter_sha256"]) is str and _HEX64.fullmatch(w["counter_sha256"]) and all(w[k] == doc[k] for k in ("day", "baseline_u", "puts", "stopped")) and w["counter_sha256"] == cp.sha256_hex(raw), "ACCOUNT_PUT_WITNESS_ROLLBACK_REFUSED"); return {"schema": self.SCHEMA, "day": day, "baseline_u": 0, "puts": 0, "stopped": False} if doc["day"] < day else doc
-    @staticmethod
-    def _durable_replace(path: Path, raw: bytes) -> None: _safe_path(path); cp.atomic_write_bytes(path, raw, fsync_dir=True)
-    def _save(self, doc: dict) -> None: raw = cp.canon_bytes(doc, ensure_ascii=True); self._durable_replace(self.witness_path, cp.canon_bytes({"schema": self.WITNESS_SCHEMA, **{k: doc[k] for k in ("day", "baseline_u", "puts", "stopped")}, "counter_sha256": cp.sha256_hex(raw)}, ensure_ascii=True)); self._durable_replace(self.path, raw)
+    _durable_replace, _save = staticmethod(lambda path, raw: (_safe_path(path), cp.atomic_write_bytes(path, raw, fsync_dir=True))), (lambda self, doc: (raw := cp.canon_bytes(doc, ensure_ascii=True), self._durable_replace(self.witness_path, cp.canon_bytes({"schema": self.WITNESS_SCHEMA, **{k: doc[k] for k in ("day", "baseline_u", "puts", "stopped")}, "counter_sha256": cp.sha256_hex(raw)}, ensure_ascii=True)), self._durable_replace(self.path, raw)))
     def claim(self, baseline_u: int, now: datetime) -> bool:
         if type(baseline_u) is not int or not 0 <= baseline_u <= self.limit: return False
         day = _utc(now).date().isoformat()
@@ -97,17 +64,179 @@ class AccountPutCap:
                 if st["stopped"] or st["baseline_u"] + st["puts"] + 1 > self.limit: st["stopped"] = True; self._save(st); return False
                 st["puts"] += 1; self._save(st); return True
         except (OSError, ValueError, TypeError, UnicodeError): return False
-def _publication_counts(counts: dict[str, int]) -> dict[str, int]: _req(isinstance(counts, dict) and set(counts) <= {"ranking", "market"} and all(type(c) is int and c >= 0 for c in counts.values()), "PUBLICATION_BUDGET_COUNT_INVALID"); return {k: counts.get(k, 0) for k in ("ranking", "market")}
+_publication_counts = lambda counts: (_req(isinstance(counts, dict) and set(counts) <= {"ranking", "market"} and all(type(c) is int and c >= 0 for c in counts.values()), "PUBLICATION_BUDGET_COUNT_INVALID"), {k: counts.get(k, 0) for k in ("ranking", "market")})[1]
 class PublicationWriteBudget:
     def __init__(self, ranking_path: Path): self.parts = {"ranking": DailyWriteBudget(ranking_path), "market": DailyWriteBudget(Path(ranking_path).with_name("market-kv-write-budget.json"), reserve=400)}
-    def can_reserve(self, counts: dict[str, int], now: datetime) -> bool: return all(c == 0 or self.parts[n].can_reserve(c, now) for n, c in _publication_counts(counts).items())
-    def stop_until_reset(self, now: datetime) -> None: [b.stop_until_reset(now) for b in self.parts.values()]
+    can_reserve, stop_until_reset = (lambda self, counts, now: all(c == 0 or self.parts[n].can_reserve(c, now) for n, c in _publication_counts(counts).items())), (lambda self, now: [b.stop_until_reset(now) for b in self.parts.values()] and None)
 class PublicationWriteReservation:
     def __init__(self, budget: PublicationWriteBudget, counts: dict[str, int]): _req(any((c := _publication_counts(counts)).values()), "PUBLICATION_BUDGET_COUNT_INVALID"); self.parts = {n: DailyWriteReservation(budget.parts[n], v) for n, v in c.items() if v}; self.attempted, self.selected = {"ranking": 0, "market": 0}, ("ranking" if "ranking" in self.parts else "market")
-    remaining = property(lambda self: sum(p.remaining for p in self.parts.values())); reserved = property(lambda self: sum(p.reserved for p in self.parts.values())); reserved_by_product = property(lambda self: {n: self.parts[n].reserved if n in self.parts else 0 for n in ("ranking", "market")})
-    def select(self, product: str) -> None: _req(product in self.parts, "PUBLICATION_BUDGET_PRODUCT_INVALID"); self.selected = product
-    def authorize(self, now: datetime) -> bool: return all(p.remaining == 0 or p.authorize(now) for p in self.parts.values())
-    def launch(self, now: datetime) -> bool:
-        if not self.authorize(now) or not self.parts[self.selected].launch(now): return False
-        self.attempted[self.selected] += 1; return True
-    def retire(self, count: int) -> None: self.parts[self.selected].retire(count)
+    remaining, reserved, reserved_by_product = property(lambda self: sum(p.remaining for p in self.parts.values())), property(lambda self: sum(p.reserved for p in self.parts.values())), property(lambda self: {n: self.parts[n].reserved if n in self.parts else 0 for n in ("ranking", "market")}); select, authorize, retire = (lambda self, product: (_req(product in self.parts, "PUBLICATION_BUDGET_PRODUCT_INVALID"), setattr(self, "selected", product))[-1]), (lambda self, now: all(p.remaining == 0 or p.authorize(now) for p in self.parts.values())), (lambda self, count: self.parts[self.selected].retire(count)); launch = lambda self, now: False if not self.authorize(now) or not self.parts[self.selected].launch(now) else (self.attempted.__setitem__(self.selected, self.attempted[self.selected] + 1), True)[1]
+LOCK_RELATIVE, DEFAULT_WAIT_SECONDS, POLL_SECONDS = "data/v342-publication/sec-fair-access.lock", 120.0, 0.05
+class SecLockBusy(ValueError): pass
+lock_path = lambda root: Path(root) / LOCK_RELATIVE
+@contextmanager
+def sec_fair_access(root: Path, *, wait_seconds: float | None = None, clock_fn: Callable[[], float] = time.monotonic, sleep_fn: Callable[[float], None] = time.sleep):
+    path = lock_path(root); _safe_path(path); path.parent.mkdir(parents=True, exist_ok=True); deadline = clock_fn() + max(0.0, float(DEFAULT_WAIT_SECONDS if wait_seconds is None else wait_seconds))
+    while True:
+        holder = _locked(path)
+        try: holder.__enter__(); break
+        except OSError:
+            if clock_fn() >= deadline: raise SecLockBusy("V345_SEC_LOCK_BUSY") from None
+            sleep_fn(POLL_SECONDS)
+    try: yield
+    finally: holder.__exit__(None, None, None)
+SCHEDULE_NAME, PROOF_ENV, MAX_PROOF_BYTES = "InvestorIntelligenceSealedFreshness", "II_ROLLOUT_LAUNCH_PROOF", 4096; NAME, NOMINAL_INTERVAL, MAX_START_JITTER_SECONDS, MAX_ENTRY_SECONDS = re.compile(r"rollout-launch-[0-9a-f]{64}\.json\Z"), timedelta(hours=1), 60, 300; _START_BOUNDARY = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(Z|[+-]\d{2}:\d{2})\Z"); _dup = lambda msg: (lambda pairs: (lambda out: ([(_req(k not in out, msg, ValueError), out.__setitem__(k, v)) for k, v in pairs], out)[1])({})); _unique, _pairs = _dup("DUPLICATE_PROOF_KEY"), _dup("DUPLICATE_KEY"); _parse_utc = lambda text: datetime.fromisoformat(text.replace("Z", "+00:00")) if isinstance(text, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)", text) else (_ for _ in ()).throw(ValueError("UTC_REQUIRED"))
+def _parent_started_utc(pid: int) -> datetime:
+    if os.name != "nt": raise OSError("WINDOWS_REQUIRED")
+    from ctypes import wintypes; k = ctypes.WinDLL("kernel32", use_last_error=True); k.OpenProcess.argtypes, k.OpenProcess.restype = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE; k.GetProcessTimes.argtypes, k.GetProcessTimes.restype = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4, wintypes.BOOL; k.CloseHandle.argtypes = [wintypes.HANDLE]
+    if not (handle := k.OpenProcess(0x1000, False, pid)): raise OSError("PARENT_UNAVAILABLE")
+    try: fields = [wintypes.FILETIME() for _ in range(4)]; _req(k.GetProcessTimes(handle, *(ctypes.byref(i) for i in fields)), "PARENT_TIMES_UNAVAILABLE", OSError); return datetime.fromtimestamp((((fields[0].dwHighDateTime << 32) | fields[0].dwLowDateTime) - 116444736000000000) / 10000000, tz=timezone.utc)
+    finally: k.CloseHandle(handle)
+_parse_start_boundary = lambda text: datetime.fromisoformat(text[:19] + ("+00:00" if m.group(7) == "Z" else m.group(7))).astimezone(timezone.utc) if isinstance(text, str) and (m := _START_BOUNDARY.fullmatch(text)) else (_ for _ in ()).throw(ValueError("TRIGGER_BOUNDARY_INVALID"))
+def derive_nominal_trigger(query: dict, last_run: datetime) -> datetime: triggers = [t] if isinstance((t := query.get("triggers") if isinstance(query, dict) else None), dict) else t; _req(isinstance(triggers, list) and len(triggers) == 1 and isinstance(t := triggers[0], dict), "TRIGGER_COUNT_INVALID"); _req(t.get("type") == "MSFT_TaskTimeTrigger" and t.get("enabled") is True, "TRIGGER_KIND_INVALID"); _req(t.get("interval") == "PT1H", "TRIGGER_INTERVAL_INVALID"); _req(t.get("random_delay") in (None, ""), "TRIGGER_RANDOM_DELAY"); _req(last_run >= (start := _parse_start_boundary(t.get("start"))), "LASTRUN_BEFORE_START"); nominal = start + ((last_run - start) // NOMINAL_INTERVAL) * NOMINAL_INTERVAL; _req(0 <= (last_run - nominal).total_seconds() <= MAX_START_JITTER_SECONDS, "LASTRUN_JITTER_EXCEEDED"); return nominal
+def _task_scheduler_identity() -> tuple[datetime, datetime]:
+    script = "$ErrorActionPreference='Stop';$t=Get-ScheduledTask -TaskName 'InvestorIntelligenceSealedFreshness' -ErrorAction Stop;if($t.State -ne 'Running'){exit 3};$i=Get-ScheduledTaskInfo -TaskName 'InvestorIntelligenceSealedFreshness' -ErrorAction Stop;$tr=@($t.Triggers|ForEach-Object{[ordered]@{type=$_.CimClass.CimClassName;enabled=[bool]$_.Enabled;start=[string]$_.StartBoundary;interval=[string]$_.Repetition.Interval;random_delay=[string]$_.RandomDelay}});ConvertTo-Json -Compress -Depth 4 -InputObject([ordered]@{triggers=$tr;last_run=([DateTimeOffset]$i.LastRunTime).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')})"; res = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=12, encoding="utf-8", errors="replace"); _req(not res.returncode, "TASK_NOT_RUNNING")
+    try: q = json.loads(res.stdout.strip())
+    except ValueError as exc: raise ValueError("TASK_QUERY_INVALID") from exc
+    txt = q.get("last_run") if isinstance(q, dict) else None; _req(isinstance(txt, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", txt), "TASK_QUERY_INVALID"); lr = _parse_utc(txt); return derive_nominal_trigger(q, lr), lr
+@dataclass(frozen=True)
+class VerifiedLaunch: task_name: str; trigger_utc: datetime; launch_utc: datetime; proof_path: Path; proof_sha256: str
+def load_verified_launch(ledger_dir: Path) -> VerifiedLaunch:
+    _req(raw_path := os.environ.get(PROOF_ENV, ""), "MISSING_LAUNCH_PROOF"); path = Path(os.path.abspath(raw_path)); _req(path.parent == Path(os.path.abspath(ledger_dir)) / "approved-allowances" and NAME.fullmatch(path.name), "LAUNCH_PROOF_PATH_INVALID"); _safe_path(path)
+    with path.open("rb") as f: raw = f.read(MAX_PROOF_BYTES + 1)
+    _req(len(raw) <= MAX_PROOF_BYTES, "LAUNCH_PROOF_TOO_LARGE"); doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique); keys = {"schema", "task_name", "trigger_utc", "launch_utc", "wrapper_pid", "wrapper_started_utc", "wrapper_path", "scheduler_last_run_utc"}; _req(isinstance(doc, dict) and set(doc) == keys and doc["schema"] == "rollout-wrapper-launch-v1" and doc["task_name"] == SCHEDULE_NAME, "LAUNCH_PROOF_SCHEMA_INVALID"); _req(type(pid := doc["wrapper_pid"]) is int and pid > 0 and pid == os.getppid(), "LAUNCH_PARENT_MISMATCH"); _req(isinstance(doc["wrapper_path"], str) and Path(doc["wrapper_path"]).resolve() == (Path(__file__).resolve().parent / "run_production_sealed_refresh.ps1").resolve(), "LAUNCH_WRAPPER_MISMATCH")
+    launched, started, scheduler, trigger = _parse_utc(doc["launch_utc"]), _parse_utc(doc["wrapper_started_utc"]), _parse_utc(doc["scheduler_last_run_utc"]), _parse_utc(doc["trigger_utc"]); native_start, (native_nominal, native_task), now = _parent_started_utc(pid), _task_scheduler_identity(), datetime.now(timezone.utc); _req(not (abs((started - native_start).total_seconds()) > 2 or not -2 <= (launched - native_start).total_seconds() <= 15 or not launched <= now or trigger != native_nominal or trigger.microsecond or not 0 <= (scheduler - trigger).total_seconds() <= MAX_START_JITTER_SECONDS or not 0 <= (launched - trigger).total_seconds() <= MAX_ENTRY_SECONDS or not timedelta(0) <= launched - scheduler or abs((scheduler - native_task).total_seconds()) > 2), "LAUNCH_CLOCK_OR_TRIGGER_MISMATCH"); _req((digest_hex := hashlib.sha256(raw).hexdigest()) == path.stem.removeprefix("rollout-launch-"), "LAUNCH_PROOF_DIGEST_MISMATCH"); return VerifiedLaunch(SCHEDULE_NAME, trigger, launched, path, digest_hex)
+MAX_DOCUMENT_BYTES, MAX_VALIDITY_SECONDS, MAX_ROLLOUT_WINDOW_SECONDS = 16384, 1800, 7200; BUDGET_EVIDENCE_MAX_AGE_SECONDS, ROLLOUT_BLACKOUT_START_SECONDS, ROLLOUT_BLACKOUT_END_SECONDS, _DIGEST = 1800, 23 * 3600 + 45 * 60, 30 * 60, re.compile(r"[0-9a-f]{64}\Z"); REASONS = frozenset({"ALLOWANCE_PATH_REQUIRED", "ALLOWANCE_MODE_REQUIRED", "ALLOWANCE_MISSING", "ALLOWANCE_UNREADABLE", "ALLOWANCE_UNSAFE_PATH", "ALLOWANCE_INVALID", "ALLOWANCE_PURPOSE_MISMATCH", "ALLOWANCE_WRONG_UTC_DAY", "ALLOWANCE_NOT_YET_VALID", "ALLOWANCE_EXPIRED", "ALLOWANCE_CHANGED", "ALLOWANCE_TARGET_MISMATCH", "ALLOWANCE_TARGET_NONCANONICAL", "ALLOWANCE_PLAN_INVALID", "ALLOWANCE_R_EXCEEDED", "ALLOWANCE_B_EXCEEDED", "ALLOWANCE_ACCOUNT_EXCEEDED", "ALLOWANCE_RANKING_EXCEEDED", "ALLOWANCE_MARKET_EXCEEDED", "ALLOWANCE_RANKING_LEDGER_REFUSED", "ALLOWANCE_MARKET_LEDGER_REFUSED", "ALLOWANCE_ALREADY_CONSUMED", "ALLOWANCE_CONSUMPTION_UNAVAILABLE", "ALLOWANCE_CONSUMPTION_CHANGED", "ALLOWANCE_DURABLE_RESERVATION_REFUSED", "ALLOWANCE_RESERVATION_REQUIRED", "ALLOWANCE_LAUNCH_PLAN_EXHAUSTED", "ALLOWANCE_LAUNCH_UNVERIFIED", "ALLOWANCE_LAUNCH_WINDOW", "ALLOWANCE_SLOT_INVALID", "ALLOWANCE_SLOT_MISMATCH", "ALLOWANCE_SLOT_ALREADY_CONSUMED", "ALLOWANCE_SLOT_CONSUMPTION_CHANGED"})
+class AllowanceRejected(ValueError):
+    def __init__(self, reason: str): _req(reason in REASONS, "UNRECOGNIZED_ALLOWANCE_REASON"); self.reason = reason; super().__init__(reason)
+digest, _areq = (lambda raw: cp.sha256_hex(raw.encode("utf-8") if isinstance(raw, str) else raw)), (lambda ok, msg, cls=AllowanceRejected: _req(ok, msg, cls)); _instant, _now = (lambda value: (_areq(isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)", value), "UTC_INSTANT_REQUIRED", ValueError), datetime.fromisoformat(value.replace("Z", "+00:00")))[1]), (lambda value: (_areq(isinstance(value, datetime) and value.tzinfo is not None and value.utcoffset() is not None, "ALLOWANCE_INVALID"), value.astimezone(timezone.utc))[1])
+def _read_allowance(path: Path) -> bytes:
+    try: _safe_path(path)
+    except (OSError, ValueError): raise AllowanceRejected("ALLOWANCE_UNSAFE_PATH") from None
+    try:
+        with path.open("rb") as s: raw = s.read(MAX_DOCUMENT_BYTES + 1)
+    except FileNotFoundError: raise AllowanceRejected("ALLOWANCE_MISSING") from None
+    except OSError: raise AllowanceRejected("ALLOWANCE_UNREADABLE") from None
+    _areq(len(raw) <= MAX_DOCUMENT_BYTES, "ALLOWANCE_INVALID"); return raw
+def _checked_digest(path: Path, expected: str, err: str) -> None:
+    try: _safe_path(path); _areq(digest(path.read_bytes()) == expected, err)
+    except AllowanceRejected: raise
+    except (OSError, ValueError): raise AllowanceRejected(err) from None
+def canonical_schedule_slot(value: Any, start: datetime) -> tuple[str, str]:
+    _areq(isinstance(value, dict) and set(value) == {"task_name", "trigger_utc"} and value["task_name"] == SCHEDULE_NAME, "ALLOWANCE_SLOT_INVALID")
+    try: trigger = _instant(value["trigger_utc"])
+    except (ValueError, TypeError, OverflowError): raise AllowanceRejected("ALLOWANCE_SLOT_INVALID") from None
+    _areq(trigger == start and not trigger.microsecond, "ALLOWANCE_SLOT_MISMATCH"); canon = SCHEDULE_NAME + "|" + trigger.isoformat(timespec="seconds").replace("+00:00", "Z"); return canon, digest(canon.encode("ascii"))
+@contextmanager
+def _exclusive_slot_lock(slot_sha256: str | None, ledger_root: Path):
+    if slot_sha256 is None: yield; return
+    _areq(isinstance(slot_sha256, str) and _DIGEST.fullmatch(slot_sha256), "ALLOWANCE_SLOT_INVALID"); lp = ledger_root / f"slot-{slot_sha256}.lock"
+    try: _safe_path(lp); ledger_root.mkdir(parents=True, exist_ok=True); _safe_path(lp); fd = os.open(lp, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+    except (OSError, ValueError): raise AllowanceRejected("ALLOWANCE_CONSUMPTION_UNAVAILABLE") from None
+    locked = False
+    try: _flock_fd(fd, True, True); locked = True; yield
+    except OSError: raise AllowanceRejected("ALLOWANCE_CONSUMPTION_UNAVAILABLE") from None
+    finally:
+        try: (_flock_fd(fd, False, True) if locked else None)
+        finally: os.close(fd)
+class ApprovedAllowance:
+    def __init__(self, path: Path, raw: bytes, document: dict, purpose: str): self.path, self.document, self.document_sha256, self.purpose = path, document, digest(raw), purpose; self.cap_field, self.start, self.end = ("approved_r" if purpose == "ROLLOUT" else "approved_b"), _instant(document["valid_from"]), _instant(document["valid_until"]); self.targets, self.counts, self.launched = {}, None, {"ranking": 0, "market": 0}; self.receipt_path = self.receipt_sha256 = self.launch = self.slot_canonical = self.slot_sha256 = self.slot_receipt_path = self.slot_receipt_sha256 = None; self.slot_original = document.get("schedule_slot"); self.slot_canonical, self.slot_sha256 = canonical_schedule_slot(self.slot_original, self.start) if purpose == "ROLLOUT" else (None, None)
+    def bind_verified_launch(self, launch: VerifiedLaunch) -> None: _areq(self.purpose == "ROLLOUT" and isinstance(launch, VerifiedLaunch) and launch.task_name == SCHEDULE_NAME, "ALLOWANCE_LAUNCH_UNVERIFIED"); _areq(launch.trigger_utc == self.start, "ALLOWANCE_SLOT_MISMATCH"); _areq(timedelta(0) <= launch.launch_utc - self.start <= timedelta(seconds=300), "ALLOWANCE_LAUNCH_WINDOW"); self.launch = launch
+    @classmethod
+    def load(cls, path: Path | None, now: datetime, *, purpose: str = "ROLLOUT") -> "ApprovedAllowance":
+        _areq(path is not None and bool(str(path).strip()), "ALLOWANCE_PATH_REQUIRED"); path = Path(os.path.abspath(path)); raw = _read_allowance(path)
+        try:
+            doc, cap = json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs), ("approved_r" if purpose == "ROLLOUT" else "approved_b"); req_k = {"schema", "purpose", "utc_day", "valid_from", "valid_until", cap, "account_allowance", "partition_allowance"} | ({"schedule_slot", "signed_at", "evidence_observed_at", "refresh_timeout_seconds", "post_seal_budget_seconds", "margin_seconds"} if purpose == "ROLLOUT" else set()); tf, pf = {"objects_sha256", "pointer_sha256"}, {"put_cap"}; acc = (req_k | tf, req_k | tf | pf) if purpose == "RECOVERY" else (req_k, req_k | tf, req_k | pf, req_k | tf | pf); _areq(purpose in {"ROLLOUT", "RECOVERY"} and isinstance(doc, dict) and set(doc) in acc and doc["schema"] == "publication-allowance-v1", "SCHEMA", ValueError); _areq(doc["purpose"] == purpose, "ALLOWANCE_PURPOSE_MISMATCH"); _areq("put_cap" not in doc or (isinstance(c := doc["put_cap"], dict) and set(c) == {"schema", "utc_day", "baseline_u", "ceiling"} and c["schema"] == "G2_DAILY_PUT_CAP_V1" and c["utc_day"] == doc.get("utc_day") and type(c["baseline_u"]) is int and 0 <= c["baseline_u"] <= 950 and type(c["ceiling"]) is int and c["ceiling"] == 950), "G2_PUT_CAP_INVALID", ValueError); _areq(all(isinstance(doc[n], str) and _DIGEST.fullmatch(doc[n]) for n in tf & set(doc)), "DIGEST", ValueError); _areq(isinstance(doc["utc_day"], str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", doc["utc_day"]) and datetime.fromisoformat(doc["utc_day"]).date().isoformat() == doc["utc_day"], "DAY", ValueError)
+            _areq(type(doc[cap]) is int and 1 <= doc[cap] <= 1000 and type(doc["account_allowance"]) is int and 0 <= doc["account_allowance"] <= 1000, "CAP", ValueError); parts = doc["partition_allowance"]; _areq(isinstance(parts, dict) and set(parts) == {"ranking", "market"} and all(type(parts[n]) is int and 0 <= parts[n] <= mx for n, mx in (("ranking", 400), ("market", 600))), "PARTITIONS", ValueError); res = cls(path, raw, doc, purpose); secs = (res.end - res.start).total_seconds()
+            if purpose == "ROLLOUT": durs = ("refresh_timeout_seconds", "post_seal_budget_seconds", "margin_seconds"); _areq(all(type(doc[n]) is int for n in durs) and 1 <= doc["refresh_timeout_seconds"] <= 3600 and 1 <= doc["post_seal_budget_seconds"] <= 3600 and 0 <= doc["margin_seconds"] <= 1800 and 0 < secs <= MAX_ROLLOUT_WINDOW_SECONDS and secs == sum(doc[n] for n in durs), "ROLLOUT_WINDOW", ValueError); s, obs = _instant(doc["signed_at"]), _instant(doc["evidence_observed_at"]); _areq(res.start - timedelta(seconds=600) <= s <= res.start and s - timedelta(seconds=BUDGET_EVIDENCE_MAX_AGE_SECONDS) <= obs <= s <= _now(now) and s.date().isoformat() == doc["utc_day"] and obs.date().isoformat() == doc["utc_day"], "EVIDENCE_SIGNING_AGE", ValueError); fs, us = res.start.hour * 3600 + res.start.minute * 60 + res.start.second, res.end.hour * 3600 + res.end.minute * 60 + res.end.second + res.end.microsecond / 1e6; _areq(fs >= ROLLOUT_BLACKOUT_END_SECONDS and us <= ROLLOUT_BLACKOUT_START_SECONDS, "BLACKOUT_OVERLAP", ValueError)
+            else: _areq(0 < secs <= MAX_VALIDITY_SECONDS, "RECOVERY_WINDOW", ValueError)
+            _areq(res.start.date().isoformat() == doc["utc_day"] and res.end.date().isoformat() == doc["utc_day"], "WINDOW_DAY", ValueError); res.check_clock(now); return res
+        except AllowanceRejected: raise
+        except (ValueError, KeyError, TypeError, UnicodeError, OverflowError): raise AllowanceRejected("ALLOWANCE_INVALID") from None
+    check_day = lambda self, now: (_areq((checked := _now(now)).date().isoformat() == self.document["utc_day"], "ALLOWANCE_WRONG_UTC_DAY"), checked)[1]; check_clock = lambda self, now: (_areq((n := self.check_day(now)) >= self.start, "ALLOWANCE_NOT_YET_VALID"), _areq(n < self.end, "ALLOWANCE_EXPIRED")) and None; _check_immutable_inputs = lambda self: (_areq(digest(_read_allowance(self.path)) == self.document_sha256, "ALLOWANCE_CHANGED"), (_areq(self.launch is not None, "ALLOWANCE_LAUNCH_UNVERIFIED"), _checked_digest(self.launch.proof_path, self.launch.proof_sha256, "ALLOWANCE_LAUNCH_UNVERIFIED")) if self.purpose == "ROLLOUT" else None, [_checked_digest(p, ex, "ALLOWANCE_TARGET_MISMATCH") for p, ex in self.targets.items()]) and None
+    def reserve_plan(self, run_dir: Path, objects: dict, pointer_text: str, counts: dict[str, int], budget: PublicationWriteBudget, ledger_dir: Path, now: datetime) -> None:
+        self.check_clock(now); (_areq(self.launch is not None, "ALLOWANCE_LAUNCH_UNVERIFIED"), _areq(timedelta(0) <= self.launch.launch_utc - self.start <= timedelta(seconds=300), "ALLOWANCE_LAUNCH_WINDOW"), _areq(self.launch.trigger_utc == self.start, "ALLOWANCE_SLOT_MISMATCH")) if self.purpose == "ROLLOUT" else None
+        try: counts = _publication_counts(counts)
+        except ValueError: raise AllowanceRejected("ALLOWANCE_PLAN_INVALID") from None
+        _areq((total := sum(counts.values())) > 0, "ALLOWANCE_PLAN_INVALID"); _areq(total <= self.document[self.cap_field], "ALLOWANCE_R_EXCEEDED" if self.purpose == "ROLLOUT" else "ALLOWANCE_B_EXCEEDED"); _areq(total <= self.document["account_allowance"], "ALLOWANCE_ACCOUNT_EXCEEDED"); [(_areq(counts[name] <= self.document["partition_allowance"][name], f"ALLOWANCE_{name.upper()}_EXCEEDED"), _areq(not counts[name] or budget.parts[name].can_reserve(counts[name], now), f"ALLOWANCE_{name.upper()}_LEDGER_REFUSED")) for name in ("ranking", "market")]; run_dir = Path(os.path.abspath(run_dir))
+        try: [_safe_path(run_dir / f) for f in ("objects.json", "pointer.raw.json")]; obj_raw, ptr_raw = (run_dir / "objects.json").read_bytes(), (run_dir / "pointer.raw.json").read_bytes(); obj_h, ptr_h = digest(obj_raw), digest(ptr_raw); self.targets = {run_dir / "objects.json": self.document.get("objects_sha256", obj_h), run_dir / "pointer.raw.json": self.document.get("pointer_sha256", ptr_h)}; self._check_immutable_inputs(); _areq(json.loads(obj_raw) == objects and ptr_raw.decode("utf-8").strip() == pointer_text, "ALLOWANCE_TARGET_MISMATCH"); _areq(ptr_raw == pointer_text.encode("utf-8"), "ALLOWANCE_TARGET_NONCANONICAL")
+        except AllowanceRejected: raise
+        except (OSError, ValueError, UnicodeError): raise AllowanceRejected("ALLOWANCE_TARGET_MISMATCH") from None
+        ledger_root = Path(os.path.abspath(ledger_dir)); receipt_path = ledger_root / f"{self.document_sha256}.consumed.json"; rf = {"schema": "consumed-publication-allowance-v1", "purpose": self.purpose, "allowance_sha256": self.document_sha256, "utc_day": self.document["utc_day"], "objects_sha256": obj_h, "pointer_sha256": ptr_h, "reserved": counts, **({"schedule_slot": self.slot_original, "slot_sha256": self.slot_sha256, "launch_utc": self.launch.launch_utc.isoformat().replace("+00:00", "Z")} if self.purpose == "ROLLOUT" else {})}; receipt = json.dumps(rf, sort_keys=True, separators=(",", ":")).encode("ascii")
+        def _claim(p: Path, body: bytes, col: str) -> None:
+            try:
+                _safe_path(p); p.parent.mkdir(parents=True, exist_ok=True); _safe_path(p)
+                with p.open("xb") as s: s.write(body); s.flush(); os.fsync(s.fileno())
+            except FileExistsError: raise AllowanceRejected(col) from None
+            except (OSError, ValueError): raise AllowanceRejected("ALLOWANCE_CONSUMPTION_UNAVAILABLE") from None
+        with _exclusive_slot_lock(self.slot_sha256 if self.purpose == "ROLLOUT" else None, ledger_root):
+            _claim(receipt_path, receipt, "ALLOWANCE_ALREADY_CONSUMED")
+            if self.purpose == "ROLLOUT":
+                try:
+                    for claim in (c for c in ledger_root.glob("*.consumed.json") if c != receipt_path and not c.name.startswith("slot-")):
+                        _safe_path(claim); _areq(re.fullmatch(r"[0-9a-f]{64}\.consumed\.json", claim.name), "BAD_CLAIM_NAME", ValueError)
+                        with claim.open("rb") as s: blob = s.read(MAX_DOCUMENT_BYTES + 1)
+                        _areq(len(blob) <= MAX_DOCUMENT_BYTES and isinstance(old := json.loads(blob.decode("ascii"), object_pairs_hook=_pairs), dict), "BAD_CLAIM", ValueError)
+                        if old.get("utc_day") == self.document["utc_day"] and old.get("purpose") == "ROLLOUT": _areq(isinstance(old.get("slot_sha256"), str), "UNKNOWN_ROLLOUT_SLOT", ValueError); _areq(old["slot_sha256"] != self.slot_sha256, "ALLOWANCE_SLOT_ALREADY_CONSUMED")
+                except AllowanceRejected: raise
+                except (OSError, ValueError, TypeError, UnicodeError): raise AllowanceRejected("ALLOWANCE_CONSUMPTION_UNAVAILABLE") from None
+                sp, sc = ledger_root / f"slot-{self.slot_sha256}.consumed.json", json.dumps({"schema": "consumed-publication-slot-v1", "schedule_slot": self.slot_original, "slot_sha256": self.slot_sha256, "allowance_sha256": self.document_sha256, "launch_utc": self.launch.launch_utc.isoformat().replace("+00:00", "Z")}, sort_keys=True, separators=(",", ":")).encode("ascii"); _claim(sp, sc, "ALLOWANCE_SLOT_ALREADY_CONSUMED"); self.slot_receipt_path, self.slot_receipt_sha256 = sp, digest(sc)
+        self.counts, self.receipt_path, self.receipt_sha256 = counts, receipt_path, digest(receipt); self.check_launch(now, next(n for n, c in counts.items() if c))
+    check_launch = lambda self, now, product: (self.check_day(now), self._check_immutable_inputs(), _areq(None not in (self.counts, self.receipt_path, self.receipt_sha256), "ALLOWANCE_RESERVATION_REQUIRED"), _checked_digest(self.receipt_path, self.receipt_sha256, "ALLOWANCE_CONSUMPTION_CHANGED"), ((_areq(None not in (self.slot_receipt_path, self.slot_receipt_sha256), "ALLOWANCE_RESERVATION_REQUIRED"), _checked_digest(self.slot_receipt_path, self.slot_receipt_sha256, "ALLOWANCE_SLOT_CONSUMPTION_CHANGED")) if self.purpose == "ROLLOUT" else None), _areq(product in self.counts and self.launched[product] < self.counts[product], "ALLOWANCE_LAUNCH_PLAN_EXHAUSTED")) and None; record_launch = lambda self, product: self.launched.__setitem__(product, self.launched[product] + 1)
+SEAL_KEY, PIPELINE_KEY, CORE_PERIOD_SECONDS, RANKING_KEYS = "v213:snapshot-seal:v1", "last_successful_pipeline_timestamp", 12 * 3600, frozenset({"v213:bottleneck-top20:v3", "v213:revenue-guidance-binding:v1"}); PERIOD_SECONDS, MAX_AGE_SECONDS, encoded, stamp = {"market": 2 * 3600, "prices": 3 * 3600, "identity": 7 * 86400}, {"market": 6 * 3600, "prices": 4 * 86400, "identity": 8 * 86400}, cp.compact_json, (lambda now: now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")); instant, product = (lambda raw: (_req(isinstance(raw, str) and (val := cp.parse_utc_iso(raw)).tzinfo is not None and val.utcoffset().total_seconds() == 0, "PRODUCT_CLOCK_INVALID"), val.astimezone(timezone.utc))[1]), (lambda logical: "identity" if logical.startswith("v213:identity:v2:") else "prices" if logical.startswith("v213:prices:v1:") else "market" if logical in {"v213:quotes:v1", "v213:options:v1", "v213:options:v2", "v213:options:v2:s1", "v213:options:v2:s2", "v213:options:v2:s3", "v213:options:v2:s4", "v213:options-coverage:v1"} else None); is_market_partition_blob = lambda logical: product(logical) is not None or logical.startswith(("v213:vm:", "v213:13f:", "v213:scorecard:", "v213:estimates:"))
+def core_keys() -> tuple[str, ...]:
+    from publish_sealed_snapshot import MACRO_KEY, OBJECT_KEYS; return (*OBJECT_KEYS, MACRO_KEY)
+def parts(objects: dict[str, str], pointer: dict) -> dict:
+    import top20_carry_forward as carry; _req(isinstance(run := pointer.get("run_id"), str) and carry.RUN_ID.fullmatch(run), "PRODUCT_RUN_INVALID"); raw = objects[f"snapshot:{run}:{SEAL_KEY}"]; _req(digest(raw) == pointer.get("seal_sha256"), "PRODUCT_SEAL_DIGEST"); _req((man := json.loads(raw)).get("run_id") == run and isinstance(man.get("objects"), dict), "PRODUCT_SEAL_INVALID"); _req((reused_core := "core_run_id" in man) == ("ranking_persisted_at" in man) and isinstance(core_run := man.get("core_run_id", run), str) and carry.RUN_ID.fullmatch(core_run), "PRODUCT_CORE_METADATA"); gen, ek, clocks = instant(man["generated_at"]), core_keys(), man.get("product_persisted_at", {}); _req(instant(man.get("ranking_persisted_at", man["generated_at"])) <= gen and isinstance(clocks, dict) and set(clocks) <= set(PERIOD_SECONDS) and not any(instant(v) > gen for v in clocks.values()), "PRODUCT_CLOCK_INVALID"); eager, lazy, phys = {}, {}, {}
+    for logical, entry in man["objects"].items(): _req(isinstance(entry, dict), "PRODUCT_OBJECT_INVALID"); key = f"snapshot:{run if reused_core and logical == PIPELINE_KEY else core_run}:{logical}" if logical in ek else "blob:v1:" + entry["sha256"]; body = objects[key]; _req(digest(body) == entry.get("sha256") and len(body.encode("utf-8")) == entry.get("utf8_bytes"), "PRODUCT_OBJECT_DIGEST"); (eager if logical in ek else lazy)[logical] = body; phys[key] = logical
+    if reused_core: _req(set(objects) == set(phys) | {f"snapshot:{run}:{SEAL_KEY}"} and set(eager) == set(ek), "PRODUCT_OBJECT_NAMESPACE"); _req(instant(eager[PIPELINE_KEY]) == gen, "PRODUCT_PIPELINE_CLOCK")
+    return {"core": eager, "lazy": lazy, "manifest": man, "pointer": pointer, "core_run_id": core_run, "physical": phys}
+def write_plan(objects: dict[str, str], pointer: dict, ledger: dict[str, float], now: datetime, attempts: int = 3, reuse_seconds: int = 20 * 86400) -> dict:
+    ek, run = core_keys(), pointer["run_id"]; seal_key = f"snapshot:{run}:{SEAL_KEY}"; detail = parts(objects, pointer) if seal_key in objects else None; ctrl = "ranking" if not detail or instant(detail["manifest"].get("ranking_persisted_at", detail["manifest"]["generated_at"])) == instant(detail["manifest"]["generated_at"]) else "market"; reused, assign = set(), {}
+    for k in objects:
+        logical = detail["physical"].get(k) if detail else None; assign[k] = ctrl if (k == seal_key or logical == PIPELINE_KEY) else ("market" if logical and is_market_partition_blob(logical) else "ranking")
+        if logical in ek and logical != PIPELINE_KEY and detail and detail["core_run_id"] != run: reused.add(k)
+        elif k.startswith("blob:v1:") and 0 <= now.timestamp() - ledger.get(k[8:], 0.0) < reuse_seconds: reused.add(k)
+    assign["snapshot:current"] = ctrl; counts = {"ranking": 0, "market": 0}; [counts.__setitem__(b, counts[b] + attempts) for k, b in assign.items() if k not in reused]; return {"counts": counts, "reused": reused, "assignment": assign}
+def _healthy(groups: dict[str, str], now: datetime) -> dict[str, str]:
+    res, id_times, id_ok = {}, [], True
+    for body in (v for k, v in groups.items() if product(k) == "identity"):
+        try: _req(isinstance(doc := json.loads(body), dict) and "generated_at" in doc, "IDENTITY_CLOCK_UNAVAILABLE"); id_times.append(instant(doc["generated_at"]))
+        except (ValueError, TypeError, KeyError): id_ok = False; break
+    id_ok = id_ok and bool(id_times) and all(-300 <= (now - v).total_seconds() <= MAX_AGE_SECONDS["identity"] for v in id_times)
+    for k, body in groups.items():
+        if (kind := product(k)) == "identity": (res.__setitem__(k, body) if id_ok else None)
+        elif kind is not None and cp.try_do(lambda: -300 <= (now - instant(json.loads(body)["generated_at"])).total_seconds() <= MAX_AGE_SECONDS[kind], False, (ValueError, KeyError, TypeError)): res[k] = body
+    return res
+def choose_products(old: dict[str, str], fresh: dict[str, str], clocks: dict, now: datetime, fallback_clock: str) -> tuple[dict[str, str], dict]:
+    h_old, h_fresh, sel, sel_clks = _healthy(old, now), _healthy(fresh, now), {}, dict(clocks)
+    for kind, period in PERIOD_SECONDS.items():
+        prior, newer = {k: v for k, v in h_old.items() if product(k) == kind}, {k: v for k, v in h_fresh.items() if product(k) == kind}; last = clocks.get(kind, fallback_clock if prior else None); _req(last is None or now >= instant(last), "PRODUCT_CLOCK_IN_FUTURE"); due = last is None or (now - instant(last)).total_seconds() >= period; cand = newer if (kind == "identity" and due and newer) else ({**prior, **newer} if due else prior)
+        if kind == "market" and due and cand != prior:
+            from publish_sealed_snapshot import lazy_options_coverage_body; cand.pop("v213:options-coverage:v1", None); cand.update(lazy_options_coverage_body(cand.get("v213:options:v2"), now))
+        if cand != prior: sel_clks[kind] = stamp(now)
+        sel.update(cand)
+    return sel, sel_clks
+def _assemble(base: dict, ranking_lazy: dict[str, str], products: dict[str, str], clocks: dict, now: datetime, *, new_core: bool, ranking_clock: str) -> tuple[dict[str, str], str]: old, lazy = base["manifest"], {**ranking_lazy, **products}; core_run, tx, eager = base["core_run_id"], old["transaction_id"], dict(base["core"]); run = old["run_id"] if new_core else f"{now:%Y%m%dT%H:%M:%SZ}-".replace(":", "") + digest(encoded({"core": core_run, "at": stamp(now), "ranking_at": ranking_clock, "lazy": {k: digest(b) for k, b in sorted(lazy.items())}}))[:12]; eager[PIPELINE_KEY] = stamp(now); entries = {k: {"sha256": digest(b), "utf8_bytes": len(b.encode("utf-8"))} for k, b in [*eager.items(), *lazy.items()]}; seal_text = encoded({**old, "run_id": run, "transaction_id": tx, "generated_at": stamp(now), "core_run_id": core_run, "ranking_persisted_at": ranking_clock, "product_persisted_at": clocks, "objects": entries}); objects = {**{f"snapshot:{run if k == PIPELINE_KEY else core_run}:{k}": b for k, b in eager.items()}, **{"blob:v1:" + digest(b): b for b in lazy.values()}, f"snapshot:{run}:{SEAL_KEY}": seal_text}; return objects, encoded({**base["pointer"], "run_id": run, "transaction_id": tx, "promoted_at": stamp(now), "seal_sha256": digest(seal_text)})
+def prepare_publication(snapshot_root: Path, objects: dict[str, str], pointer_text: str, now: datetime, *, previous: dict | None = None, fresh_products: dict[str, str] | None = None, confirmed_only: bool = False, reconcile: bool = False, allow_confirmed_heartbeat: bool = True) -> dict:
+    import sync_sealed_snapshot_kv as sync
+    import top20_carry_forward as carry; root = carry.plain_path(snapshot_root)
+    if previous is None:
+        try: previous = carry.confirmed_snapshot(root)
+        except (OSError, ValueError, KeyError, TypeError): previous = None
+        if previous is None and reconcile: previous = sync.reconcile_confirmed_snapshot(root)
+    pointer = json.loads(pointer_text); candidate, cand_rank = parts(objects, pointer), carry.ranking_from_objects(objects, pointer)
+    if previous is None:
+        _req(not (confirmed_only or (cand_rank is None and reconcile)), "BOOTSTRAP_REQUIRED")
+        if cand_rank is None: return {"objects": objects, "pointer": pointer_text}
+    old = parts(previous["objects"], previous["pointer"]) if previous else None; due = "CANDIDATE_UNAVAILABLE" if cand_rank is None else publication_due(previous["ranking"] if previous else None, cand_rank, now); ranking_due = (allow_confirmed_heartbeat and (now - instant(old["manifest"].get("ranking_persisted_at", old["manifest"]["generated_at"]))).total_seconds() >= HEARTBEAT_SECONDS) if confirmed_only else (due not in {"NO_CHANGE", "CANDIDATE_UNAVAILABLE"}); old_lazy = old["lazy"] if old else {}; prods, clocks = choose_products(old_lazy, fresh_products if fresh_products is not None else candidate["lazy"], old["manifest"].get("product_persisted_at", {}) if old else {}, now, old["manifest"]["generated_at"] if old else stamp(now)); ledger, budget = sync.load_ledger(), PublicationWriteBudget(sync.LEDGER.with_name("ranking-kv-write-budget.json")); reason = "CANDIDATE_UNAVAILABLE" if cand_rank is None else "NO_CHANGE"
+    for allow_r, allow_p in (((ranking_due, True), (False, True), (ranking_due, False)) if ranking_due else ((False, True),)):
+        if old is None and not allow_r: continue
+        r_base = candidate if allow_r and not confirmed_only else old; refresh_core = allow_r and not confirmed_only and (old is None or (candidate["core_run_id"] != old["core_run_id"] and (now - datetime.strptime(old["core_run_id"][:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)).total_seconds() >= CORE_PERIOD_SECONDS))
+        if (base := r_base if refresh_core else old) is None: continue
+        ch_prods, ch_clks, r_lazy, old_prods = {k: v for k, v in (prods if allow_p else _healthy(old_lazy, now)).items() if product(k)}, clocks if allow_p else (dict(old["manifest"].get("product_persisted_at", {})) if old else {}), {k: v for k, v in r_base["lazy"].items() if k in RANKING_KEYS}, {k: v for k, v in old_lazy.items() if product(k)}
+        if not allow_r and ch_prods == old_prods: continue
+        sel, sel_ptr = _assemble(base, r_lazy, ch_prods, ch_clks, now, new_core=refresh_core, ranking_clock=(stamp(now) if allow_r else old["manifest"].get("ranking_persisted_at", old["manifest"]["generated_at"]))); plan = write_plan(sel, json.loads(sel_ptr), ledger, now, sync.ATTEMPTS, sync.BLOB_REUSE_SECONDS)
+        if old is None or budget.can_reserve(plan["counts"], now): return {"objects": sel, "pointer": sel_ptr, "ranking_status": "PERSISTED" if allow_r else "REUSED", "ranking_reason": due if allow_r or not ranking_due else "WRITE_BUDGET", "writes_by_product": plan["counts"]}
+        reason = "WRITE_BUDGET"
+    _req(previous is not None, "BOOTSTRAP_REQUIRED"); return {"retained": carry.retained_snapshot(root, reason)}

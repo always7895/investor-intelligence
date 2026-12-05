@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-import argparse, re, sys, time
-from pathlib import Path
-PATTERN = re.compile(r"(?:freshness-read|sealed-sync)-[0-9a-f]{32}\.json|sealed-sync-retry-\d{8}T\d{6}Z-[0-9a-f]{12}\.json"); MAX_AGE_SECONDS = 24 * 3600
+import argparse, re, sys, time; from pathlib import Path; PATTERN, MAX_AGE_SECONDS = re.compile(r"(?:freshness-read|sealed-sync)-[0-9a-f]{32}\.json|sealed-sync-retry-\d{8}T\d{6}Z-[0-9a-f]{12}\.json"), 24 * 3600
 def sweep(runtime_root: Path, now: float | None = None) -> tuple[int, int]:
     root = Path(runtime_root).resolve(); cache = (root / "data" / "cache").resolve()
     if root not in cache.parents or cache.name != "cache" or (root / "data" / "cache").is_symlink(): raise ValueError("CACHE_OUTSIDE_RUNTIME_ROOT")
     if not cache.is_dir(): return 0, 0
-    now = time.time() if now is None else now; deleted = kept = 0
+    now, deleted, kept = (time.time() if now is None else now), 0, 0
     for path in cache.iterdir():
         if not PATTERN.fullmatch(path.name) or path.is_symlink() or not path.is_file(): continue
         if now - path.stat().st_mtime <= MAX_AGE_SECONDS: kept += 1; continue

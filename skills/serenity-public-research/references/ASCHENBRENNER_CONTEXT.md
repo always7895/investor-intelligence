@@ -67,7 +67,7 @@ INFERENCE (project-authored): the Q1 book paired long exposure to physical const
 3. Treat fund positions as dated opinions of one investor. They are not company facts, independent corroboration or a reason to buy.
 4. When Serenity and this layer point at the same constraint, record two views of one question, not two evidence families.
 5. Refresh section 4 after each new 13F, 13D/A, 13G or Form 4 and move superseded snapshots to history.
-6. In the phase engine (`scripts/thesis_phase.py`) signals from this layer carry the `ASCHENBRENNER_CONTEXT` lens: they are listed for context and never counted toward any phase or constraint family. Separately authorized lead weights (operator 2026-09-26) may influence ranking as LEAD inputs; that ranking influence is distinct from, and never counts as, phase or constraint-family evidence.
+6. In the phase engine (`scripts/industry_rotation.py`) signals from this layer carry the `ASCHENBRENNER_CONTEXT` lens: they are listed for context and never counted toward any phase or constraint family. Separately authorized lead weights (operator 2026-09-26) may influence ranking as LEAD inputs; that ranking influence is distinct from, and never counts as, phase or constraint-family evidence.
 7. Leverage lesson for sizing guidance: a correct physical-constraint view can still be liquidated by leverage and correlated legs. Funding requirements, economic exposure and position caps are separate constraints. Fully paid options can still provide economically leveraged exposure and lose the entire premium; absence of a margin loan is not absence of leverage. This risk clarification changes no position cap, options-admission policy or no-trade boundary.
 
 ## Sources
