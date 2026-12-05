@@ -9,9 +9,9 @@ from typing import Any, Iterable, Sequence
 
 import bottleneck_top20_v3 as top20, core_primitives as cp, global_pit_store as gps, nonsec_fundamentals as nsf, sec_universe_t11a as t11, serenity_archetypes as sa, yahoo_timeseries as yts
 
-SUFFIX_TO_MARKET = {"": "US", ".TW": "TW", ".TWO": "TW", ".T": "JP", ".KS": "KR", ".KQ": "KR", ".ST": "SE", ".DE": "DE", ".PA": "EU", ".AS": "EU", ".BR": "EU", ".MI": "EU", ".TO": "CA", ".L": "UK", ".HK": "HK", ".LS": "EU", ".IR": "EU", ".AX": "AU", ".SW": "CH", ".NS": "IN", ".SI": "SG", ".HE": "FI", ".CO": "DK", ".OL": "NO", ".IC": "IS"}
+SUFFIX_TO_MARKET = {"": "US", ".TW": "TW", ".TWO": "TW", ".T": "JP", ".KS": "KR", ".KQ": "KR", ".ST": "SE", ".DE": "DE", ".PA": "EU", ".AS": "EU", ".BR": "EU", ".MI": "EU", ".TO": "CA", ".V": "CA", ".L": "UK", ".HK": "HK", ".LS": "EU", ".IR": "EU", ".AX": "AU", ".SW": "CH", ".NS": "IN", ".SI": "SG", ".HE": "FI", ".CO": "DK", ".OL": "NO", ".IC": "IS"}
 MARKET_ZH = {"US": "美國", "TW": "台灣", "JP": "日本", "KR": "韓國", "SE": "瑞典", "DE": "德國", "EU": "歐洲", "CA": "加拿大", "UK": "英國", "HK": "香港", "AU": "澳洲", "CH": "瑞士", "IN": "印度", "SG": "新加坡", "FI": "芬蘭", "DK": "丹麥", "NO": "挪威", "IS": "冰島"}
-VENUE_TO_SUFFIX = {"TWSE": ".TW", "TPEX": ".TWO", "TSE": ".T", "KRX": ".KS", "KOSPI": ".KS", "KOSDAQ": ".KQ", "EURONEXT PARIS": ".PA", "EURONEXT AMSTERDAM": ".AS", "EURONEXT BRUSSELS": ".BR", "BORSA ITALIANA": ".MI", "NASDAQ STOCKHOLM": ".ST", "FIRST NORTH": ".ST", "FIRST NORTH SWEDEN": ".ST", "LSE": ".L", "MAINMARKET": ".L", "AIM": ".L", "XETRA": ".DE", "TSX": ".TO", "HKEX": ".HK", "JPX": ".T", "EURONEXT LISBON": ".LS", "EURONEXT DUBLIN": ".IR", "ASX": ".AX", "SIX": ".SW", "NSE": ".NS", "SGX": ".SI", "SINGAPORE EXCHANGE": ".SI", "NASDAQ HELSINKI": ".HE", "NASDAQ COPENHAGEN": ".CO", "OSLO BORS": ".OL", "EURONEXT OSLO": ".OL", "NASDAQ ICELAND": ".IC"}
+VENUE_TO_SUFFIX = {"TWSE": ".TW", "TPEX": ".TWO", "TSE": ".T", "KRX": ".KS", "KOSPI": ".KS", "KOSDAQ": ".KQ", "EURONEXT PARIS": ".PA", "EURONEXT AMSTERDAM": ".AS", "EURONEXT BRUSSELS": ".BR", "BORSA ITALIANA": ".MI", "NASDAQ STOCKHOLM": ".ST", "FIRST NORTH": ".ST", "FIRST NORTH SWEDEN": ".ST", "LSE": ".L", "MAINMARKET": ".L", "AIM": ".L", "XETRA": ".DE", "TSX": ".TO", "TSXV": ".V", "TSX-V": ".V", "TSX VENTURE": ".V", "HKEX": ".HK", "JPX": ".T", "EURONEXT LISBON": ".LS", "EURONEXT DUBLIN": ".IR", "ASX": ".AX", "SIX": ".SW", "NSE": ".NS", "SGX": ".SI", "SINGAPORE EXCHANGE": ".SI", "NASDAQ HELSINKI": ".HE", "NASDAQ COPENHAGEN": ".CO", "OSLO BORS": ".OL", "EURONEXT OSLO": ".OL", "NASDAQ ICELAND": ".IC"}
 SEMI_ANNUAL_MARKETS = frozenset({"UK", "AU", "CH", "EU", "DE", "FI", "DK", "NO", "IS", "SG", "HK"})
 MARKET_TO_CCY = {"US": "USD", "TW": "TWD", "JP": "JPY", "KR": "KRW", "SE": "SEK", "DE": "EUR", "EU": "EUR", "CA": "CAD", "UK": "GBP", "HK": "HKD", "AU": "AUD", "CH": "CHF", "IN": "INR", "SG": "SGD", "FI": "EUR", "DK": "DKK", "NO": "NOK", "IS": "ISK"}
 GLOBAL_SUFFIXES = tuple(dict.fromkeys((*yts.NON_SEC_SUFFIXES, ".LS", ".IR", ".AX", ".SW", ".NS", ".SI", ".HE", ".CO", ".OL", ".IC")))
@@ -87,6 +87,14 @@ def select_nonsec_batch(root: Path, *, cursor: int = 0, batch_size: int = 40, cf
         for cap in (c for lay in doc.get("layers") or () for c in lay.get("capturers") or ()): add(str(cap.get("symbol") or ""))
         for item in (v for v in (doc.get("cashtags").values() if isinstance(doc.get("cashtags"), dict) else ()) if isinstance(v, dict)): add(str(item.get("symbol") or ""))
     roster, _ = load_global_identity_roster(_read_json(runtime / "data" / "cache" / "identity_shards_latest.json")); pdoc = _read_json(runtime / "data" / "cache" / "prices" / "latest.json")
+    if isinstance(adr_doc := _read_json(runtime / "config" / "option-adr-map-v1.json"), dict):
+        for sec in ("listings", "workbench_liquid_adrs"):
+            if isinstance(tbl := adr_doc.get(sec), dict):
+                for loc in tbl: add(loc)
+    if isinstance(tfx_doc := _read_json(runtime / "config" / "taifex-stock-option-underlyings-v1.json"), dict) and isinstance(sso := tfx_doc.get("single_stock_options"), dict):
+        for code in sso:
+            tw, two = f"{str(code).strip().upper()}.TW", f"{str(code).strip().upper()}.TWO"
+            add(two if two in roster and tw not in roster else tw)
     fx = {"USD": 1.0} | ({str(c).upper(): float(v["usd_per_unit"]) for c, v in ((pdoc.get("fx") or {}).get("rates") or {}).items() if isinstance(v, dict) and _pos_finite(v.get("usd_per_unit"))} if isinstance(pdoc, dict) else {})
     min_dv_hi, max_halt, by_mkt = float(gates.get("min_median_dollar_volume_usd", 5e6)), int(gates.get("halt_max_days_5d", (cfg or {}).get("halt_max_days_5d", 2))), {}
     for sym, meta in roster.items():
@@ -273,6 +281,24 @@ def _nonsec_ttm_pack(series: dict[str, Any] | None, asof: str, ttm_ends: list[st
     if fcf_ttm is None and cfo_ttm is not None and series and ttm_ends and (capex := _ttm_at(_pit_rows(series, "quarterlyCapitalExpenditure", asof), ttm_ends)) is not None: fcf_ttm = cfo_ttm - abs(capex)
     assets_r, cash_r = ((_pit_rows(series, f"quarterly{k}", asof) or _pit_rows(series, f"annual{k}", asof)) if series else [] for k in ("TotalAssets", "CashAndCashEquivalents"))
     return gp_q, gp_ttm, oi_q, oi_ttm, ni_ttm, cfo_ttm, fcf_ttm, (assets_r[-1][1] if assets_r else None), (cash_r[-1][1] if cash_r else None), _series_yoy(series, "quarterlyOrdinarySharesNumber", asof, a_key="annualOrdinarySharesNumber", min_q=2), _series_yoy(series, "quarterlyAccountsReceivable", asof), _series_yoy(series, "quarterlyInventory", asof)
+def _audited_residual_bridge(rev_q: list[tuple[str, float]], ann_rev: list[tuple[str, float]], min_yoy: float) -> tuple[float | None, float | None, str | None]:
+    """Theorem 20: 4Q + >=2A audited residual bridge with k=0/4 calendar, monotonicity, and k=1 guards."""
+    if len(ann_rev) < 2: return None, None, None
+    pairs = [i for i in range(1, len(ann_rev)) if 340 <= cp._day_ord(ann_rev[i][0]) - cp._day_ord(ann_rev[i - 1][0]) <= 390 and ann_rev[i][1] > 0 and ann_rev[i - 1][1] > 0]
+    if not pairs: return None, None, None
+    if len(rev_q) < 4 or not _quarter_gap_ok([d for d, _ in rev_q[-4:]]): return None, None, "SEASONALITY_ALIENATION"
+    last4 = rev_q[-4:]; idx = max((i for i in pairs if ann_rev[i][0] <= last4[-1][0]), default=pairs[-1]); a1_end, a1_val = ann_rev[idx]; a0_val = ann_rev[idx - 1][1]
+    after, tail = [q for q in last4 if q[0] > a1_end], [q for q in last4 if q[0] <= a1_end]; k = len(after)
+    if k == 0: return None, None, "TTM_OVERLAP_DOUBLE_COUNT"
+    if k == 4 or abs((cp._day_ord(last4[-1][0]) - cp._day_ord(a1_end)) - round(91.25 * k)) > 20: return None, None, "FISCAL_CALENDAR_MISMATCH"
+    r_tail, y_curr = sum(v for _, v in tail), sum(v for _, v in after); y_prior, ttm = a1_val - r_tail, y_curr + r_tail
+    if y_prior <= 0 or y_curr <= 0: return None, None, "YTD_NON_MONOTONE_OR_RESTATED"
+    g_prev = a1_val / a0_val - 1.0
+    if k in (2, 3): return y_curr / y_prior - 1.0, g_prev, None
+    if max(v for _, v in last4) / ttm > 0.55: return None, None, "SEASONALITY_ALIENATION"
+    g_ytd, g_curr = y_curr / y_prior - 1.0, ttm / a1_val - 1.0
+    return (g_curr, g_prev, None) if (ttm > a1_val > a0_val and g_ytd >= min_yoy and g_curr >= min_yoy and g_prev >= min_yoy) else (g_curr, g_prev, "YOY_NOT_CONFIRMED_2Q")
+
 def evaluate_global_symbol(symbol: str, series: dict[str, Any] | None, day: date, inp: Any, *, tw_row: dict[str, Any] | None = None, nonus_basis: dict[str, Any] | None = None) -> dict[str, Any]:
     import dynamic_pool as dp
     cfg, q_cfg, asof, cut, sym = inp.cfg, inp.cfg["quality"], day.isoformat(), day.year * 10000 + day.month * 100 + day.day, str(symbol).upper()
@@ -313,7 +339,8 @@ def evaluate_global_symbol(symbol: str, series: dict[str, Any] | None, day: date
         metrics = {"revenue_yoy": yoy, "revenue_yoy_prev": None, "gross_margin": gm, "gross_margin_change": None, "shares_yoy": shares_yoy}
         eq_sev, eq_flags = dp.equity_capture_severity(metrics, None, False, inp.limits, cfg)
         dil_lim = float(_dattr(inp, "limits").get(cfg["gates"]["dilution_pct_policy_key"], 20.0))
-        blocker = ("DILUTION_BLOCK" if shares_yoy is not None and shares_yoy * 100 >= dil_lim else "REVENUE_TTM_BELOW_MIN" if rev_ttm_usd is not None and rev_ttm_usd < q_cfg["revenue_ttm_min_usd"] else "GROSS_PROFIT_NONPOSITIVE" if gp_latest is not None and gp_latest * eff_flow_fx <= float(q_cfg.get("gross_profit_min_usd", 0.0)) else "YOY_NOT_CONFIRMED_2Q" if yoy is not None and yoy < q_cfg["yoy_confirm_min"] else "INSUFFICIENT_QUARTER_HISTORY" if len(rev_q) < 4 else "PERIOD_LENGTH_MISMATCH")
+        _, _, b_partial_err = _audited_residual_bridge(rev_q, ann_rev, q_cfg["yoy_confirm_min"])
+        blocker = ("DILUTION_BLOCK" if shares_yoy is not None and shares_yoy * 100 >= dil_lim else "REVENUE_TTM_BELOW_MIN" if rev_ttm_usd is not None and rev_ttm_usd < q_cfg["revenue_ttm_min_usd"] else "GROSS_PROFIT_NONPOSITIVE" if gp_latest is not None and gp_latest * eff_flow_fx <= float(q_cfg.get("gross_profit_min_usd", 0.0)) else b_partial_err if b_partial_err and rev_q else "YOY_NOT_CONFIRMED_2Q" if yoy is not None and yoy < q_cfg["yoy_confirm_min"] else "INSUFFICIENT_QUARTER_HISTORY" if len(rev_q) < 4 else "PERIOD_LENGTH_MISMATCH")
         wait = "COLD_START_NO_GLOBAL_HISTORY" if blocker == "INSUFFICIENT_QUARTER_HISTORY" and len(rev_q) < 4 else None
         flags = [*eq_flags, *(("QUARTER_GAP_DETECTED",) if len(rev_q) >= 4 else ("PARTIAL_QUARTER_FEED",)), *(("STALE_ANNUAL_PROXY",) if (ann_rev and not ann_fresh) else (("ANNUAL_REVENUE_PROXY",) if rev_ttm is not None else ())), "PARTIAL_BASIS"]
         base.update(basis="PARTIAL" if yoy is not None else "NO_REVENUE_BASIS", yoy=yoy, quarter=end, flags=flags, equity_capture=eq_sev, exit_reason=blocker, ready=wait is None, wait_reason=wait, flow_fx_usd_per_unit=eff_flow_fx, fx_basis=fx_basis, shares_yoy=None if shares_yoy is None else round(shares_yoy, 4), gross_margin=None if gm is None else round(gm, 4), why_zh=_global_why_zh(market, str(report_ccy).upper(), metrics, 0.0, flags) if yoy is not None else f"{MARKET_ZH.get(market, market)}（{report_ccy}）季度財報缺漏，未能通過 Serenity 連續檢核")
@@ -330,6 +357,13 @@ def evaluate_global_symbol(symbol: str, series: dict[str, Any] | None, day: date
     stale, rev_ttm_usd, cur_rev, rev_q_equiv = (day.toordinal() - end_dt_ord) > t11.FRESH_QUARTER_DAYS, rev_ttm * eff_flow_fx, rev_q[-1][1], rev_ttm / 4.0
     if market == "TW" and yoy is not None and (g_tw_3m := _tw_3m_bridge(sym, day, end, rev_q, tw_row, inp)) is not None:
         yoy_prev, yoy, tw_confirmed, rev_basis_tag = yoy, 0.70 * g_tw_3m + 0.30 * yoy, True, "TW_MONTHLY_HYBRID"; flags.extend(["TW_OFFICIAL_MONTHLY_CONFIRM", "TW_MONTHLY_3M_BRIDGE"])
+    bridge_blocker = None
+    if not semi_ok and (yoy is None or yoy_prev is None):
+        bg, bg_prev, b_err = _audited_residual_bridge(rev_q, ann_rev, q_cfg["yoy_confirm_min"])
+        if b_err in ("TTM_OVERLAP_DOUBLE_COUNT", "FISCAL_CALENDAR_MISMATCH", "YTD_NON_MONOTONE_OR_RESTATED", "SEASONALITY_ALIENATION"): bridge_blocker = b_err
+        elif bg is not None and bg_prev is not None:
+            yoy, yoy_prev, rev_basis_tag = bg, bg_prev, "AUDITED_RESIDUAL_BRIDGE"; flags.append("NONUS_AUDITED_RESIDUAL_BRIDGE")
+            if b_err is not None: bridge_blocker = b_err
     f_fresh, cadence_kind, overdue_days = statutory_freshness([d for d, _ in rev_q], market, day, basis="SEMI_ANNUAL_2H_BASIS" if semi_ok else ("TW_MONTHLY_HYBRID" if tw_confirmed else None))
     gp_q, gp_ttm, oi_q, oi_ttm, ni_ttm, cfo_ttm, fcf_ttm, total_assets, cash_val, shares_yoy, ar_yoy, inv_yoy = _nonsec_ttm_pack(series, asof, ttm_ends)
     gm, gp_cur, gp_ago = ((gp_ttm / rev_ttm) if gp_ttm is not None and rev_ttm > 0 else None), dict(gp_q).get(end), _year_ago_val(gp_q, end)
@@ -340,7 +374,7 @@ def evaluate_global_symbol(symbol: str, series: dict[str, Any] | None, day: date
     for cond, fl in ((scale_quarantine, "CURRENCY_SCALE_QUARANTINE"), (not scale_quarantine and str(adj_q_ccy) != str(raw_quote_ccy), "GBX_TO_GBP_NORMALIZED"), (any(a[1] > 0 and b[1] / a[1] - 1.0 >= q_cfg["step_change_qoq"] for a, b in zip(rev_q[-5:], rev_q[-4:])), "REVENUE_STEP_CHANGE"), (gm_chg is not None and gm_chg <= float(q_cfg.get("gross_margin_contract_flag", -0.03)), "GROSS_MARGIN_CONTRACTING"), (oi_ttm is not None and oi_ttm > 0 and rev_ttm > 0 and (yoy or 0.0) >= 0.20 and p_rev and p_oi is not None and (p_oi <= 0 or (oi_ttm / rev_ttm - p_oi / p_rev) >= 0.01), "OPERATING_LEVERAGE_CONFIRMED"), (oi_ttm is not None and oi_ttm > 0 and cfo_ttm is not None and cfo_ttm < 0, "CASH_CONVERSION_WEAK"), (fcf_ttm is not None and fcf_ttm > 0, "FCF_POSITIVE_CONFIRMED"), (yoy is not None and ar_yoy is not None and ar_yoy > yoy + float(q_cfg.get("receivables_outpacing_gap", 0.25)), "RECEIVABLES_OUTPACING_REVENUE"), (yoy is not None and inv_yoy is not None and inv_yoy > yoy + float(q_cfg.get("inventory_outpacing_gap", 0.25)), "INVENTORY_OUTPACING_REVENUE")):
         if cond: flags.append(fl)
     raw_quote_ccy = adj_q_ccy
-    quality = ("CURRENCY_SCALE_QUARANTINE" if scale_quarantine else "STALE_FILING_OVERDUE" if overdue_days > 90 else "REVENUE_TTM_BELOW_MIN" if rev_ttm_usd < q_cfg["revenue_ttm_min_usd"] else "YOY_NOT_CONFIRMED_2Q" if yoy is None or yoy_prev is None or yoy < q_cfg["yoy_confirm_min"] or yoy_prev < q_cfg["yoy_confirm_min"] else "REVENUE_CONCEPT_PARTIAL" if gp_ttm is not None and gp_ttm > q_cfg["gross_profit_to_revenue_max"] * rev_ttm else "GROSS_PROFIT_NONPOSITIVE" if gp_ttm is not None and gp_ttm * eff_flow_fx <= float(q_cfg.get("gross_profit_min_usd", 0.0)) else "SEVERE_MARGIN_COLLAPSE" if gm_chg is not None and gm_chg <= float(q_cfg.get("gross_margin_collapse_max", -0.10)) else "FUNDING_RUNWAY_CRITICAL" if oi_ttm is not None and oi_ttm < 0 and cfo_ttm is not None and cfo_ttm < 0 and cash_val is not None and cash_val >= 0 and 4.0 * cash_val / abs(cfo_ttm) < float(q_cfg.get("funding_runway_min_quarters", 4.0)) else None)
+    quality = ("CURRENCY_SCALE_QUARANTINE" if scale_quarantine else "STALE_FILING_OVERDUE" if overdue_days > 90 else "REVENUE_TTM_BELOW_MIN" if rev_ttm_usd < q_cfg["revenue_ttm_min_usd"] else bridge_blocker if bridge_blocker is not None else "YOY_NOT_CONFIRMED_2Q" if yoy is None or yoy_prev is None or yoy < q_cfg["yoy_confirm_min"] or yoy_prev < q_cfg["yoy_confirm_min"] else "REVENUE_CONCEPT_PARTIAL" if gp_ttm is not None and gp_ttm > q_cfg["gross_profit_to_revenue_max"] * rev_ttm else "GROSS_PROFIT_NONPOSITIVE" if gp_ttm is not None and gp_ttm * eff_flow_fx <= float(q_cfg.get("gross_profit_min_usd", 0.0)) else "SEVERE_MARGIN_COLLAPSE" if gm_chg is not None and gm_chg <= float(q_cfg.get("gross_margin_collapse_max", -0.10)) else "FUNDING_RUNWAY_CRITICAL" if oi_ttm is not None and oi_ttm < 0 and cfo_ttm is not None and cfo_ttm < 0 and cash_val is not None and cash_val >= 0 and 4.0 * cash_val / abs(cfo_ttm) < float(q_cfg.get("funding_runway_min_quarters", 4.0)) else None)
     cs = top20.capture_score({"revenue_yoy": yoy, "revenue_yoy_prev": yoy_prev, "gross_margin_change": gm_chg, "rpo_yoy": None})[0] if yoy is not None else 0.0
     metrics = {"asof": asof, "quarter_end": end, "revenue_yoy": yoy, "revenue_yoy_prev": yoy_prev, "revenue_acceleration": None if yoy is None or yoy_prev is None else (yoy - yoy_prev), "gross_margin": gm, "gross_margin_change": gm_chg, "rpo_yoy": None, "shares_yoy": shares_yoy, "offerings_12m": None, "late_notices_12m": None, "capture_score": round(cs, 4), "revenue_ttm": rev_ttm, "revenue_ttm_usd": rev_ttm_usd, "stale": stale, "rev_q_equiv": rev_q_equiv, "ebit": oi_ttm, "ebit_prior": p_oi, "revenue": rev_ttm, "revenue_prior": p_rev, "net_income": ni_ttm, "cfo": cfo_ttm, "cfo_ttm": cfo_ttm, "total_assets": total_assets, "fcf_margin": _div(fcf_ttm, rev_ttm), "cash": cash_val, "ar_yoy": ar_yoy, "inventory_yoy": inv_yoy, "flags": flags}
     eq_sev, eq_flags = dp.equity_capture_severity(metrics, None, False, inp.limits, cfg); flags.extend(eq_flags); metrics["equity_capture"] = eq_sev
@@ -379,8 +413,14 @@ def evaluate_global(inp: Any, days: list[date], pinned_symbols: Iterable[str] = 
     return {d: {s: evaluate_global_symbol(s, series_for(s, d), d, view.get(d, inp), tw_row=tw_by_sym.get(s), nonus_basis=nonus_bases.get(s)) for s in targets} for d in days}
 def runtime_bars(root: Path, sym: str, as_of: date, n: int = 260) -> list[dict[str, Any]]:
     if not _SYM_OK.fullmatch(sym) or not isinstance(raw := cp.safe_read_json(Path(root) / "data/cache/universe_prices/bars" / f"{sym}.json", []), list) or not raw: return []
-    cut = as_of.year * 10000 + as_of.month * 100 + as_of.day
-    return [{"date": f"{b[0] // 10000:04d}-{b[0] // 100 % 100:02d}-{b[0] % 100:02d}", "close": c, "high": c, "low": c, "volume": cp.finite_float(b[3]) if len(b) > 3 else None} for b in raw if isinstance(b, list) and len(b) >= 3 and type(b[0]) is int and b[0] <= cut and (c := cp.pos_float(b[2]) or cp.pos_float(b[1]))][-n:]
+    cut, out = as_of.year * 10000 + as_of.month * 100 + as_of.day, []
+    for b in raw:
+        if not (isinstance(b, list) and len(b) >= 3 and type(b[0]) is int and b[0] <= cut and (c := cp.pos_float(b[2]) or cp.pos_float(b[1]))): continue
+        raw_c = cp.pos_float(b[1]); o, h, lo = ((cp.pos_float(b[k]) if len(b) >= 7 else None) for k in (4, 5, 6))
+        if raw_c and o and h and lo and lo <= min(o, raw_c) and max(o, raw_c) <= h: sc = c / raw_c; rec = {"open": o * sc, "high": h * sc, "low": lo * sc, "ohlc_real": True}
+        else: rec = {"open": c, "high": c, "low": c, "ohlc_real": False}
+        out.append({"date": f"{b[0] // 10000:04d}-{b[0] // 100 % 100:02d}-{b[0] % 100:02d}", "close": c, **rec, "volume": cp.finite_float(b[3]) if len(b) > 3 else None})
+    return out[-n:]
 def adapt_chain(cycle_maps: Iterable[Any], as_of: date) -> dict[str, Any] | None:
     best: dict[tuple[str, float, str], tuple[str, dict[str, Any]]] = {}; spot: tuple[float | None, str] = (None, "")
     for cycles in cycle_maps:
@@ -408,13 +448,13 @@ def _pair(series: dict[str, Any], keys: tuple[str, ...], asof: str) -> tuple[flo
 def _nonus_fin(series: dict[str, Any], asof: str) -> dict[str, Any]:
     rev = [(d, v) for d, v in _pit_rows(series, "quarterlyTotalRevenue", asof) if v > 0]; ends = [d for d, _ in rev[-4:]]
     ttm = (lambda k: _ttm_at(_pit_rows(series, k, asof), ends)) if len(ends) == 4 and _quarter_gap_ok(ends) else (lambda k: None)
-    p = {k: _pair(series, keys, asof) for k, keys in (("rev", ("quarterlyTotalRevenue", "annualTotalRevenue")), ("ra", ("annualTotalRevenue",)), ("gp", ("annualGrossProfit",)), ("oi", ("annualOperatingIncome",)), ("inv", ("quarterlyInventory", "annualInventory")), ("ar", ("quarterlyAccountsReceivable", "annualAccountsReceivable")), ("sh", ("quarterlyOrdinarySharesNumber", "annualOrdinarySharesNumber")), ("cash", ("quarterlyCashAndCashEquivalents", "annualCashAndCashEquivalents")), ("debt", ("quarterlyTotalDebt", "annualTotalDebt")), ("fcf", ("annualFreeCashFlow",)), ("ni", ("annualNetIncome",)))}
+    p = {k: _pair(series, keys, asof) for k, keys in (("rev", ("quarterlyTotalRevenue", "annualTotalRevenue")), ("ra", ("annualTotalRevenue",)), ("gp", ("annualGrossProfit",)), ("oi", ("annualOperatingIncome",)), ("inv", ("quarterlyInventory", "annualInventory")), ("ar", ("quarterlyAccountsReceivable", "annualAccountsReceivable")), ("sh", ("quarterlyOrdinarySharesNumber", "annualOrdinarySharesNumber")), ("sh_mkt", ("quarterlyActualShares", "quarterlyOrdinarySharesNumber", "annualOrdinarySharesNumber")), ("cash", ("quarterlyCashAndCashEquivalents", "annualCashAndCashEquivalents")), ("debt", ("quarterlyTotalDebt", "annualTotalDebt")), ("fcf", ("annualFreeCashFlow",)), ("ni", ("annualNetIncome",)))}
     yoy, (ra, ra0, _), (gp, gp0, _), (oi, oi0, _) = (lambda k: (p[k][0] / p[k][1] - 1.0) if p[k][0] is not None and p[k][1] and p[k][1] > 0 else None), p["ra"], p["gp"], p["oi"]
     rev_ttm, gp_ttm, oi_ttm = (sum(v for _, v in rev[-4:]) if ttm("quarterlyTotalRevenue") else None), ttm("quarterlyGrossProfit"), ttm("quarterlyOperatingIncome")
     gm, ga, gm0 = _div(gp_ttm, rev_ttm) or _div(gp, ra), _div(gp, ra), _div(gp0, ra0)
     ni_ttm, cfo_ttm, fcf_ttm, debt, cash = ttm("quarterlyNetIncome") or p["ni"][0], ttm("quarterlyOperatingCashFlow"), ttm("quarterlyFreeCashFlow") or p["fcf"][0], p["debt"][0], p["cash"][0]
     gchg = ga - gm0 if ga is not None and gm0 is not None else None
-    return {"revenue_ttm": rev_ttm if rev_ttm is not None else ra, "revenue_basis": "TTM_4Q" if rev_ttm is not None else ("FISCAL_YEAR" if ra else None), "gross_profit_ttm": gp_ttm if gp_ttm is not None else gp, "operating_income_ttm": oi_ttm if oi_ttm is not None else oi, "net_income_ttm": ni_ttm, "fcf_ttm": fcf_ttm, "cash": cash, "net_debt": debt - cash if debt is not None and cash is not None else None, "shares": p["sh"][0], "shares_year_ago": p["sh"][1], "quarter_end": p["rev"][2], "revenue_source": "nonsec_fundamentals", "unit_economics": {"gross_margin_pct": None if gm is None else round(gm * 100, 2), "gross_margin_change_pp": None if gchg is None else round(gchg * 100, 2), "operating_margin_pct": None if (om := _div(oi_ttm, rev_ttm) or _div(oi, ra)) is None else round(om * 100, 2), "incremental_margin_pct": None if None in (oi, oi0, ra, ra0) or ra - ra0 <= 0 else round((oi - oi0) / (ra - ra0) * 100, 2), "source": "nonsec_fundamentals"}, "metrics": {"revenue_yoy": yoy("rev"), "gross_margin": gm, "gross_margin_change": gchg, "inventory_yoy": yoy("inv"), "ar_yoy": yoy("ar"), "shares_yoy": yoy("sh"), "net_income": ni_ttm, "cfo": cfo_ttm, "cfo_ttm": cfo_ttm, "cash": cash, "ebit": oi, "ebit_prior": oi0, "revenue": ra, "revenue_prior": ra0, "fcf_margin": _div(fcf_ttm, rev_ttm)}}
+    return {"revenue_ttm": rev_ttm if rev_ttm is not None else ra, "revenue_basis": "TTM_4Q" if rev_ttm is not None else ("FISCAL_YEAR" if ra else None), "gross_profit_ttm": gp_ttm if gp_ttm is not None else gp, "operating_income_ttm": oi_ttm if oi_ttm is not None else oi, "net_income_ttm": ni_ttm, "fcf_ttm": fcf_ttm, "cash": cash, "net_debt": debt - cash if debt is not None and cash is not None else None, "shares": p["sh_mkt"][0], "shares_year_ago": p["sh"][1], "quarter_end": p["rev"][2], "revenue_source": "nonsec_fundamentals", "unit_economics": {"gross_margin_pct": None if gm is None else round(gm * 100, 2), "gross_margin_change_pp": None if gchg is None else round(gchg * 100, 2), "operating_margin_pct": None if (om := _div(oi_ttm, rev_ttm) or _div(oi, ra)) is None else round(om * 100, 2), "incremental_margin_pct": None if None in (oi, oi0, ra, ra0) or ra - ra0 <= 0 else round((oi - oi0) / (ra - ra0) * 100, 2), "source": "nonsec_fundamentals"}, "metrics": {"revenue_yoy": yoy("rev"), "gross_margin": gm, "gross_margin_change": gchg, "inventory_yoy": yoy("inv"), "ar_yoy": yoy("ar"), "shares_yoy": yoy("sh"), "net_income": ni_ttm, "cfo": cfo_ttm, "cfo_ttm": cfo_ttm, "cash": cash, "ebit": oi, "ebit_prior": oi0, "revenue": ra, "revenue_prior": ra0, "fcf_margin": _div(fcf_ttm, rev_ttm)}}
 def _us_fin(rep: dict[str, Any], member: dict[str, Any]) -> dict[str, Any]:
     m = rep.get("metrics") if isinstance(rep.get("metrics"), dict) else {}; f = lambda k: cp.finite_float(m.get(k)); run = lambda k: None if f(k) is None else 4.0 * f(k)
     rev, rev0, oi, oi0, inc = f("revenue"), f("revenue_prior"), f("operating_income"), f("operating_income_prior"), f("incremental_operating_margin_pct")
@@ -433,6 +473,7 @@ def _global_scores(root: Path, syms: list[str], series: dict[str, Any], day: dat
         return {s: evaluate_global_symbol(s, series.get(s) or inp.nonsec_symbols.get(s), day, inp, tw_row=tw_by_sym.get(s), nonus_basis=inp.nonus_bases_full.get(s)) for s in syms}
     except Exception: return {}
 def _rt_caches(root: Path) -> tuple[Any, ...]:
+    import workbench_options_4way as w4
     rd = lambda rel: cache_doc(root, rel)
     pool, deep, ns, px, sf = (rd(f"cache/{r}") for r in ("active_pool.json", "company_deep_reports_latest.json", "nonsec_fundamentals/latest.json", "prices/latest.json", "sec_filings/latest.json"))
     reports, filings = (d if isinstance(d, dict) else {} for d in (deep.get("reports"), sf.get("records")))
@@ -440,14 +481,15 @@ def _rt_caches(root: Path) -> tuple[Any, ...]:
     quotes = {str(k).upper(): v for k, v in (px.get("symbols") or {}).items() if isinstance(v, dict)} if isinstance(px.get("symbols"), dict) else {}
     fx = {"USD": 1.0} | {str(c).upper(): float(i["usd_per_unit"]) for c, i in ((px.get("fx") or {}).get("rates") or {}).items() if isinstance(i, dict) and _pos_finite(i.get("usd_per_unit"))}
     chains = (rd("v342-options/market_quotes_options.json").get("options"), rd("cache/market_quotes_options.json").get("options"), rd("v342-options/options_carry_forward.json").get("cycles"), rd("cache/options_carry_forward.json").get("cycles"))
-    return pool, ns, reports, filings, series, quotes, fx, chains, {str(m["symbol"]).upper(): m for m in (pool.get("members") or ()) if isinstance(m, dict) and m.get("symbol")}
-def _assemble_cand(sym: str, mkt: str, day: date, asof: str, m: dict[str, Any], g: dict[str, Any], g_eff: dict[str, Any], ev: dict[str, Any], rep: dict[str, Any], q: dict[str, Any], ser: dict[str, Any] | None, fin: dict[str, Any], fx: dict[str, float], filings: dict[str, Any], chains: tuple[Any, ...], bars: list[dict[str, Any]], *, spotlight: bool) -> dict[str, Any]:
+    return pool, ns, reports, filings, series, quotes, fx, chains, {str(m["symbol"]).upper(): m for m in (pool.get("members") or ()) if isinstance(m, dict) and m.get("symbol")}, w4.load_adr_map(root / "config/option-adr-map-v1.json") if (root / "config/option-adr-map-v1.json").is_file() else w4.load_adr_map()
+def _assemble_cand(sym: str, mkt: str, day: date, asof: str, m: dict[str, Any], g: dict[str, Any], g_eff: dict[str, Any], ev: dict[str, Any], rep: dict[str, Any], q: dict[str, Any], ser: dict[str, Any] | None, fin: dict[str, Any], fx: dict[str, float], filings: dict[str, Any], chains: tuple[Any, ...], bars: list[dict[str, Any]], *, spotlight: bool, root: Path | None = None, adr_map: dict[str, Any] | None = None) -> dict[str, Any]:
+    import workbench_options_4way as w4
     fm, rep_ccy = fin["metrics"], ("USD" if mkt == "US" else ((nsf.currency(ser) if ser else None) or (g_eff.get("currency") if spotlight else None) or MARKET_TO_CCY.get(mkt, "USD")))
     q_ccy = str(q.get("currency") or (g_eff.get("quote_currency") if spotlight else None) or ("USD" if mkt == "US" else "GBX" if mkt == "UK" else MARKET_TO_CCY.get(mkt, "USD")))
     q_ok = bool(q) and (not cp.canonical_day(q.get("quote_date")) or str(q["quote_date"]) <= asof)
     q_px = cp.pos_float(q.get("price")) if q_ok else None; price, shares = q_px or (bars[-1]["close"] if bars else None), cp.pos_float(q.get("shares")) or cp.pos_float(q.get("effective_shares")) or cp.pos_float(fin["shares"])
     px_fx, fin_fx, nsc = cp.pos_float(q.get("fx_usd_per_unit")) or gps.fx_usd(q_ccy, fx), gps.fx_usd(rep_ccy, fx), fin.get("net_share_change_yoy_pct")
-    if spotlight and nsc is None and fm.get("shares_yoy") is not None: nsc = round(float(fm["shares_yoy"]) * 100, 2)
+    if nsc is None and fm.get("shares_yoy") is not None: nsc = round(float(fm["shares_yoy"]) * 100, 2)
     elif nsc is None and fin["shares"] and fin["shares_year_ago"]: nsc = round((fin["shares"] / fin["shares_year_ago"] - 1.0) * 100, 2)
     sic, industry, layer = m.get("sic") or (g_eff.get("sic") if spotlight else None) or rep.get("sic"), m.get("industry") or g_eff.get("industry") or "", m.get("layer") or g_eff.get("layer")
     assess, ph = sa.assess(sym, sic, f"{industry} {layer or ''}".strip(), fm), rep.get("phase") if isinstance(rep.get("phase"), dict) else {}
@@ -457,7 +499,11 @@ def _assemble_cand(sym: str, mkt: str, day: date, asof: str, m: dict[str, Any], 
     qe, review = cp.parse_iso_day(fin.get("quarter_end")), cp.parse_iso_day(ph.get("next_review_at"))
     review = review or (qe + timedelta(days=136) if qe else None); rec, floor = (filings.get(sym) if isinstance(filings.get(sym), dict) else {}), (day - timedelta(days=365)).isoformat()
     vetoes = sorted({f"{k[0]}_8K_{k[2]}" for k in rec.get("kl") or () if isinstance(k, list) and len(k) >= 3 and floor <= str(k[1]) <= asof})
-    row = {**{k: v for k, v in fin.items() if k != "metrics"}, "symbol": sym, "name": str(m.get("name") or (g_eff.get("name") if spotlight else None) or rep.get("name") or (g.get("name") if not spotlight else None) or q.get("display") or sym)[:60], "market": mkt, "cik": m.get("cik") or (g_eff.get("cik") if spotlight else None) or rep.get("cik") or rec.get("cik"), "sic": sic, "industry": industry, "layer": layer, "score": (cp.finite_float(m.get("score")) if m else cp.finite_float(g_eff.get("score"))) or 0.0, "eligible": bool(m) or (bool(g.get("eligible")) and not bool(ev)), "exit_reason": None if m else g_eff.get("exit_reason"), "why_zh": m.get("why_zh") or g.get("why_zh") or "", "currency": rep_ccy, "quote_currency": q_ccy, "price": price, "price_source": "prices/latest" if q_px else ("universe_prices bars" if price else None), "fx_rate": px_fx, "fin_fx": fin_fx, "shares": shares, "net_share_change_yoy_pct": nsc, "revenue_yoy": fm.get("revenue_yoy"), "mcap_usd": (cp.pos_float(q.get("market_cap_usd")) if q_ok else None) or (price * shares * px_fx if price and shares and px_fx else None), "atm": rec.get("atm") if isinstance(rec.get("atm"), dict) else None, "k8": (rec.get("k8") or [])[:5], "vetoes": vetoes, "orders": rep.get("orders") if isinstance(rep.get("orders"), dict) else None, "metrics": fm, "phase": phase, "deep_report": {"as_of": rep.get("as_of"), "phase": {k: ph.get(k) for k in ("phase", "operating_phase", "constraint_families", "reasons", "next_review_at")}, "signals": [s for s in rep.get("signals") or () if isinstance(s, dict)][:6]} if rep else None, "industry_ctx": {"value_chain": " / ".join(x for x in (industry, layer) if x) or None, "constraint": "；".join([*(ph.get("reasons") or ()), *(ph.get("constraint_families") or ())][:4]) or None, "substitution_years": None, "source": "company_deep_reports.phase" if ph else "active_pool"}, "falsifiers": [{"date": review.isoformat() if review else None, "test": t, "threshold": audit.get("standard") or "serenity-100x-v1", "source": "serenity_audit"} for t in audit.get("falsifiers") or ()], "bars": bars, "chain": adapt_chain((c.get(sym) if isinstance(c, dict) else None for c in chains), day), "assessment": {k: assess.get(k) for k in ("archetype", "basis", "phase", "phase_reason", "forensic", "checks", "scorecard")}, "archetype": assess["archetype"]}
+    opt_chain = adapt_chain((c.get(sym) if isinstance(c, dict) else None for c in chains), day)
+    if opt_chain is None and mkt == "TW" and root is not None: opt_chain = w4.load_taifex_local_chain(sym, root=root, as_of=day, spot=price)
+    adr_sym = (adr_map or {}).get(sym, {}).get("adr")
+    adr_chain = adapt_chain((c.get(adr_sym) if isinstance(c, dict) else None for c in chains), day) if adr_sym else None
+    row = {**{k: v for k, v in fin.items() if k != "metrics"}, "symbol": sym, "name": str(m.get("name") or (g_eff.get("name") if spotlight else None) or rep.get("name") or (g.get("name") if not spotlight else None) or q.get("display") or sym)[:60], "market": mkt, "cik": m.get("cik") or (g_eff.get("cik") if spotlight else None) or rep.get("cik") or rec.get("cik"), "sic": sic, "industry": industry, "layer": layer, "score": (cp.finite_float(m.get("score")) if m else cp.finite_float(g_eff.get("score"))) or 0.0, "eligible": bool(m) or (bool(g.get("eligible")) and not bool(ev)), "exit_reason": None if m else g_eff.get("exit_reason"), "why_zh": m.get("why_zh") or g.get("why_zh") or "", "currency": rep_ccy, "quote_currency": q_ccy, "price": price, "price_source": "prices/latest" if q_px else ("universe_prices bars" if price else None), "fx_rate": px_fx, "fin_fx": fin_fx, "shares": shares, "net_share_change_yoy_pct": nsc, "revenue_yoy": fm.get("revenue_yoy"), "mcap_usd": (cp.pos_float(q.get("market_cap_usd")) if q_ok else None) or (price * shares * px_fx if price and shares and px_fx else None), "atm": rec.get("atm") if isinstance(rec.get("atm"), dict) else None, "k8": (rec.get("k8") or [])[:5], "vetoes": vetoes, "orders": rep.get("orders") if isinstance(rep.get("orders"), dict) else None, "metrics": fm, "phase": phase, "deep_report": {"as_of": rep.get("as_of"), "phase": {k: ph.get(k) for k in ("phase", "operating_phase", "constraint_families", "reasons", "next_review_at")}, "signals": [s for s in rep.get("signals") or () if isinstance(s, dict)][:6]} if rep else None, "industry_ctx": {"value_chain": " / ".join(x for x in (industry, layer) if x) or None, "constraint": "；".join([*(ph.get("reasons") or ()), *(ph.get("constraint_families") or ())][:4]) or None, "substitution_years": None, "source": "company_deep_reports.phase" if ph else "active_pool"}, "falsifiers": [{"date": review.isoformat() if review else None, "test": t, "threshold": audit.get("standard") or "serenity-100x-v1", "source": "serenity_audit"} for t in audit.get("falsifiers") or ()], "bars": bars, "chain": opt_chain, **({"adr_chain": adr_chain} if adr_chain else {}), "assessment": {k: assess.get(k) for k in ("archetype", "basis", "phase", "phase_reason", "forensic", "checks", "scorecard")}, "archetype": assess["archetype"]}
     if spotlight: row["serenity_audit"] = audit
     return row
 def runtime_facts(root: Path, as_of: date) -> dict[str, Any]:
@@ -468,7 +514,7 @@ def runtime_facts(root: Path, as_of: date) -> dict[str, Any]:
         _FACTS_MEMO[key] = _build_facts(Path(root), as_of)
     return _FACTS_MEMO[key]
 def _build_facts(root: Path, day: date) -> dict[str, Any]:
-    asof = day.isoformat(); pool, ns, reports, filings, series, quotes, fx, chains, members = _rt_caches(root)
+    asof = day.isoformat(); pool, ns, reports, filings, series, quotes, fx, chains, members, adr_map = _rt_caches(root)
     waiting = [s for s in (str(x).upper() for x in pool.get("waiting_global") or ()) if market_code_of(s) != "US" and s not in members]
     nonus = sorted({*(s for s in members if market_code_of(s) != "US"), *waiting, *(s for s in series if market_code_of(s) != "US")})
     tw_feed_syms = {str(r.get("公司代號", "")).strip() + suf for fn, suf in (("twse.json", ".TW"), ("tpex.json", ".TWO")) for r in (cp.safe_read_json(root / "data/cache/tw_monthly_feeds" / fn, [], encoding="utf-8-sig") or ()) if isinstance(r, dict) and r.get("公司代號") and _tw_ym_pit_ok(r.get("資料年月"), day)}
@@ -480,13 +526,13 @@ def _build_facts(root: Path, day: date) -> dict[str, Any]:
             if g.get("yoy") is not None and ("TW_MONTHLY_3M_BRIDGE" in (g.get("flags") or ()) or fin["metrics"].get("revenue_yoy") is None): fin["metrics"]["revenue_yoy"], fin["revenue_source"] = g["yoy"], "nonsec_fundamentals + tw_monthly_feeds"
             elif fin["metrics"].get("revenue_yoy") is None and (myoy := cp.finite_float(m.get("yoy"))) is not None: fin["metrics"]["revenue_yoy"], fin["revenue_source"] = myoy, ("nonsec_fundamentals + tw_monthly_feeds" if (mkt == "TW" and ser and sym in tw_feed_syms) else "nonsec_fundamentals + active_pool")
             elif mkt == "TW" and ser and sym in tw_feed_syms: fin["revenue_source"] = "nonsec_fundamentals + tw_monthly_feeds"
-        cands.append(_assemble_cand(sym, mkt, day, asof, m, g, g, {}, rep, q, ser, fin, fx, filings, chains, runtime_bars(root, sym, day), spotlight=False))
+        cands.append(_assemble_cand(sym, mkt, day, asof, m, g, g, {}, rep, q, ser, fin, fx, filings, chains, runtime_bars(root, sym, day), spotlight=False, root=root, adr_map=adr_map))
     cands.sort(key=lambda c: (not c["eligible"], -c["score"], c["symbol"]))
     return {"as_of": asof, "fx": fx, "candidates": cands, "min_us_sec_floor": 0, "tw_monthly": ns.get("tw") if isinstance(ns.get("tw"), dict) else {}}
 def evaluate_workbench_symbol(root: Path, sym: str, day: date, *, inp: Any = None) -> dict[str, Any] | None:
     root, sym, asof = Path(root), str(sym).strip().upper(), day.isoformat()
     if not sym: return None
-    pool, _ns, reports, filings, series, quotes, fx, chains, members = _rt_caches(root)
+    pool, _ns, reports, filings, series, quotes, fx, chains, members, adr_map = _rt_caches(root)
     evicted_map = {str(e["symbol"]).upper(): e for e in (pool.get("evicted") or ()) if isinstance(e, dict) and e.get("symbol")}
     m, ev, rep, q = members.get(sym) or {}, evicted_map.get(sym) or {}, reports.get(sym) if isinstance(reports.get(sym), dict) else {}, quotes.get(sym) or {}
     mkt, ser, g = market_code_of(sym), series.get(sym), {}
@@ -504,7 +550,7 @@ def evaluate_workbench_symbol(root: Path, sym: str, day: date, *, inp: Any = Non
     for fk, gk in (("revenue_yoy", "yoy"), ("shares_yoy", "shares_yoy"), ("gross_margin", "gross_margin")):
         if fm.get(fk) is None and g_eff.get(gk) is not None: fm[fk] = g_eff[gk]
     if not fin.get("quarter_end") and g_eff.get("quarter"): fin["quarter_end"] = g_eff["quarter"]
-    return _assemble_cand(sym, mkt, day, asof, m, g, g_eff, ev, rep, q, ser, fin, fx, filings, chains, runtime_bars(root, sym, day), spotlight=True)
+    return _assemble_cand(sym, mkt, day, asof, m, g, g_eff, ev, rep, q, ser, fin, fx, filings, chains, runtime_bars(root, sym, day), spotlight=True, root=root, adr_map=adr_map)
 def workbench_payload(root: Path, as_of: date, out_dir: Path | None = None, *, extra_tickers: Iterable[str] = ()) -> dict[str, Any]:
     facts, mk = runtime_facts(Path(root), as_of), lambda c, long_t20: {**c, "ctx": {"long_top20": long_t20, "vetoes": c["vetoes"], "fx_rate": c["fx_rate"], "flags": ["FALSIFIER"] if c["phase"] in ("BROKEN", "RELIEVING") else []}}
     sorted_cands = sorted(facts["candidates"], key=lambda x: (not bool(x.get("eligible", True)), -float(x.get("score") or 0), str(x.get("symbol") or "")))

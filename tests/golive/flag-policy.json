@@ -117,6 +117,14 @@
   },
   "II_ROLLOUT_LAUNCH_PROOF": {
    "class": "dead_in_v342"
+  },
+  "OPENDART_API_KEY": {
+   "class": "optional_step_skip",
+   "required_in_scan": false
+  },
+  "EDINET_API_KEY": {
+   "class": "optional_step_skip",
+   "required_in_scan": false
   }
  }
 }

@@ -4,7 +4,7 @@ import json
 from datetime import date, datetime, timedelta
 from typing import Any
 import core_primitives as cp
-VM_TOP20_KEY, VM_COMPANY_KEY, VM_COMPANY_DEEP_KEY = "v213:vm:top20:v1", "v213:vm:company:v1", "v213:vm:company-deep:v1"; VM_COMPANY_SHARD_KEYS = ("v213:vm:company:v1", "v213:vm:company:v1:s1", "v213:vm:company:v1:s2", "v213:vm:company:v1:s3", "v213:vm:company:v1:s4"); VM_TOP20_SCHEMA, VM_COMPANY_SCHEMA, VM_COMPANY_DEEP_SCHEMA = "V345_TOP20_VIEW_MODEL_V1", "V345_COMPANY_VIEW_MODEL_V1", "V351_COMPANY_DEEP_VIEW_MODEL_V1"; ROW_METRICS, VM_BLOB_MAX_BYTES, COMPANY_SHARD_MAX_BYTES, COMPANY_SHARDS, COMPANY_ROUTE = ("roic", "dr", "fm", "r2", "pc"), 100_000, 60_000, 3, "fnv1a32"; COMPANY_SHARD_SAFE_PREFLIGHT_BYTES, COMPANY_SHARD_HARD_LIMIT_BYTES, COMPANY_SHARDS_MAX = 58_500, 59_500, COMPANY_SHARDS; OPTION_SHARD_KEYS = ("v213:options:v2", "v213:options:v2:s1", "v213:options:v2:s2", "v213:options:v2:s3", "v213:options:v2:s4"); PX_WITHDRAWN, QUOTE_MAX_AGE, QUOTE_ROW_MAX_AGE = "模型試算暫停：未通過橫斷面校準", timedelta(days=4), timedelta(days=7)
+VM_TOP20_KEY, VM_COMPANY_KEY, VM_COMPANY_DEEP_KEY = "v213:vm:top20:v1", "v213:vm:company:v1", "v213:vm:company-deep:v1"; VM_COMPANY_SHARD_KEYS = ("v213:vm:company:v1", "v213:vm:company:v1:s1", "v213:vm:company:v1:s2", "v213:vm:company:v1:s3", "v213:vm:company:v1:s4"); VM_TOP20_SCHEMA, VM_COMPANY_SCHEMA, VM_COMPANY_DEEP_SCHEMA = "V345_TOP20_VIEW_MODEL_V1", "V345_COMPANY_VIEW_MODEL_V1", "V351_COMPANY_DEEP_VIEW_MODEL_V1"; ROW_METRICS, VM_BLOB_MAX_BYTES, COMPANY_SHARD_MAX_BYTES, COMPANY_SHARDS, COMPANY_ROUTE = ("roic", "dr", "fm", "r2", "pc"), 100_000, 60_000, 3, "fnv1a32"; COMPANY_SHARD_SAFE_PREFLIGHT_BYTES, COMPANY_SHARD_HARD_LIMIT_BYTES, COMPANY_SHARDS_MAX = 58_500, 59_500, 3; OPTION_SHARD_KEYS = ("v213:options:v2", "v213:options:v2:s1", "v213:options:v2:s2", "v213:options:v2:s3", "v213:options:v2:s4"); PX_WITHDRAWN, QUOTE_MAX_AGE, QUOTE_ROW_MAX_AGE = "模型試算暫停：未通過橫斷面校準", timedelta(days=4), timedelta(days=7)
 def company_shard_of(symbol: str, shard_count: int) -> int:
     h = 0x811C9DC5
     for byte in symbol.upper().encode("utf-8"): h = ((h ^ byte) * 0x01000193) & 0xFFFFFFFF
@@ -82,15 +82,15 @@ def _strip_sr(cards: dict[str, Any], keys: tuple[str, ...]) -> None:
         if isinstance(sr := c.get("sr"), dict):
             c["sr"] = {k: v for k, v in sr.items() if k not in keys}
             if not c["sr"]: c.pop("sr", None)
-def _set_shard_lk(shards: dict[str, dict[str, Any]], lookup: dict[str, Any] | None) -> None:
-    for idx, k in enumerate(VM_COMPANY_SHARD_KEYS[:COMPANY_SHARDS]):
+def _set_shard_lk(shards: dict[str, dict[str, Any]], lookup: dict[str, Any] | None, shard_count: int = COMPANY_SHARDS) -> None:
+    for idx, k in enumerate(VM_COMPANY_SHARD_KEYS[:shard_count]):
         shards[k].pop("lk", None)
         if idx == 0 and lookup: shards[k]["lk"] = lookup
-        elif idx and (own := [r for r in (lookup or {}).get("rows", []) if company_shard_of(str(r.get("s", "")), COMPANY_SHARDS) == idx]): shards[k]["lk"] = {**lookup, "rows": own}
-def _shard_dicts(meta_base: dict[str, Any], all_cards: dict[str, Any], lookup: dict[str, Any] | None, evicted: dict[str, dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
-    groups: list[dict[str, Any]] = [{} for _ in range(COMPANY_SHARDS)]
-    for t, c in all_cards.items(): groups[company_shard_of(t, COMPANY_SHARDS)][t] = {**c, **({"sr": dict(c["sr"])} if isinstance(c.get("sr"), dict) else {})}
-    out = {VM_COMPANY_SHARD_KEYS[idx]: {**meta_base, "route": COMPANY_ROUTE, "shard_index": idx, "shard_count": COMPANY_SHARDS, "cards": cards, "evicted": {s: r for s, r in (evicted or {}).items() if company_shard_of(s, COMPANY_SHARDS) == idx}} for idx, cards in enumerate(groups)}; _set_shard_lk(out, lookup); return out
+        elif idx and (own := [r for r in (lookup or {}).get("rows", []) if company_shard_of(str(r.get("s", "")), shard_count) == idx]): shards[k]["lk"] = {**lookup, "rows": own}
+def _shard_dicts(meta_base: dict[str, Any], all_cards: dict[str, Any], lookup: dict[str, Any] | None, evicted: dict[str, dict[str, Any]] | None, shard_count: int = COMPANY_SHARDS) -> dict[str, dict[str, Any]]:
+    groups: list[dict[str, Any]] = [{} for _ in range(shard_count)]
+    for t, c in all_cards.items(): groups[company_shard_of(t, shard_count)][t] = {**c, **({"sr": dict(c["sr"])} if isinstance(c.get("sr"), dict) else {})}
+    out = {VM_COMPANY_SHARD_KEYS[idx]: {**meta_base, "route": COMPANY_ROUTE, "shard_index": idx, "shard_count": shard_count, "cards": cards, "evicted": {s: r for s, r in (evicted or {}).items() if company_shard_of(s, shard_count) == idx}} for idx, cards in enumerate(groups)}; _set_shard_lk(out, lookup, shard_count); return out
 def build_company_view_models(report: dict[str, Any], *, report_sha256: str, option_index: dict[str, str], zh_names: dict[str, list[str]] | None = None, ladders: dict[str, Any] | None = None, quotes: dict[str, dict[str, Any]] | None = None, lookup: dict[str, Any] | None = None, deep: dict[str, dict[str, Any]] | None = None, metrics: dict[str, dict[str, Any]] | None = None, u4: dict[str, dict[str, Any]] | None = None, evicted: dict[str, dict[str, Any]] | None = None, serenity: dict[str, dict[str, Any]] | None = None) -> dict[str, str]:
     kw = dict(report_sha256=report_sha256, option_index=option_index, zh_names=zh_names, evicted=evicted)
     if not (plain := _company_blobs(report, **kw)): raise ValueError("COMPANY_SHARD_SIZE_EXCEEDED")
@@ -103,15 +103,17 @@ def _company_blobs(report: dict[str, Any], *, report_sha256: str, option_index: 
             if t.upper() in all_cards and isinstance(v, dict) and (field == "estimate_ladders" or v): all_cards[t.upper()][field] = xf(v) if xf else v
     meta_base = {"schema": VM_COMPANY_SCHEMA, "generated_at": str(report["generated_at"]), "report_sha256": report_sha256, "price_state": "NO_QUOTE", "sec_annual_retrieved_at": str(report["coverage"]["sec_annual_retrieved_at"])}; single = _jd({**meta_base, **({"lk": lookup} if lookup else {}), "shard_index": 0, "shard_count": 1, "cards": all_cards, **({"evicted": evicted} if evicted else {})})
     if len(single.encode("utf-8")) <= COMPANY_SHARD_SAFE_PREFLIGHT_BYTES: return {VM_COMPANY_KEY: single}
-    shards, over = _shard_dicts(meta_base, all_cards, lookup, evicted), (lambda b, lim=COMPANY_SHARD_SAFE_PREFLIGHT_BYTES: [k for k, v in b.items() if len(v.encode("utf-8")) > lim]); bodies = {k: _jd(m) for k, m in shards.items()}
-    for stage in (("rt", "vg", "lc"), ("fq", "ue")):
-        for k in over(bodies): _strip_sr(shards[k]["cards"], stage); bodies[k] = _jd(shards[k])
-    if over(bodies) and isinstance(lookup, dict) and isinstance(lookup.get("rows"), list):
-        for cap in (120, 80, 50):
-            if len(lookup["rows"]) <= cap: continue
-            _set_shard_lk(shards, _trim_lookup(lookup, cap)); bodies = {k: _jd(m) for k, m in shards.items()}
-            if not over(bodies): break
-    if not over(bodies, COMPANY_SHARD_HARD_LIMIT_BYTES): return bodies
+    over = lambda b, lim=COMPANY_SHARD_SAFE_PREFLIGHT_BYTES: [k for k, v in b.items() if len(v.encode("utf-8")) > lim]
+    for n_shards in dict.fromkeys((COMPANY_SHARDS, COMPANY_SHARDS_MAX)):
+        shards = _shard_dicts(meta_base, all_cards, lookup, evicted, n_shards); bodies = {k: _jd(m) for k, m in shards.items()}
+        for stage in (("rt", "vg", "lc"), ("fq", "ue")):
+            for k in over(bodies): _strip_sr(shards[k]["cards"], stage); bodies[k] = _jd(shards[k])
+        if over(bodies) and isinstance(lookup, dict) and isinstance(lookup.get("rows"), list):
+            for cap in (120, 80, 50):
+                if len(lookup["rows"]) <= cap: continue
+                _set_shard_lk(shards, _trim_lookup(lookup, cap), n_shards); bodies = {k: _jd(m) for k, m in shards.items()}
+                if not over(bodies): break
+        if not over(bodies, COMPANY_SHARD_HARD_LIMIT_BYTES): return bodies
     if raise_on_exceed: raise ValueError("COMPANY_SHARD_SIZE_EXCEEDED")
     return {}
 def build_view_model_lazy(report: dict[str, Any], *, report_body: str, option_lazy: dict[str, str] | None = None, zh_names: dict[str, list[str]] | None = None, ladders: dict[str, Any] | None = None, extras: dict[str, Any] | None = None, quotes: dict[str, dict[str, Any]] | None = None, lookup: dict[str, Any] | None = None, deep: dict[str, dict[str, Any]] | None = None, badges: dict[str, list[str]] | None = None, metrics: dict[str, dict[str, Any]] | None = None, split: bool = False, u4: dict[str, dict[str, Any]] | None = None, evicted: dict[str, dict[str, Any]] | None = None, serenity: dict[str, dict[str, Any]] | None = None, deep_extra: set[str] | None = None) -> dict[str, str]:

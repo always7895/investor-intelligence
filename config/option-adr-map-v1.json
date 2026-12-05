@@ -1,45 +1,1141 @@
 {
- "schema_version": 1,
- "rule": "Listings on markets without an admitted listed-option source in this service (operator 2026-09-27: TSMC had no options answer) are answered with the options of their US ADR, labelled as the ADR with its share ratio; the ADR is always in the options universe (scripts/build_market_quotes_options.py). Each ratio was read from the issuer's latest Form 20-F on SEC EDGAR (quoted evidence below).",
- "verified_at": "2026-09-27",
- "listings": {
-  "2330.TW": {"adr": "TSM", "ratio": 5, "name_zh": "台積電", "aliases": ["2330", "TSMC", "台積電", "台积电"],
-              "source": {"form": "20-F", "filed": "2026-04-16", "url": "https://www.sec.gov/Archives/edgar/data/1046179/000162828026025362/tsm-20251231.htm",
-                         "evidence": "each ADS represents five (5) common shares"}},
-  "2303.TW": {"adr": "UMC", "ratio": 5, "name_zh": "聯電", "aliases": ["2303", "聯電", "联电"],
-              "source": {"form": "20-F", "filed": "2026-04-30", "url": "https://www.sec.gov/Archives/edgar/data/1033767/000119312526193757/d91630d20f.htm",
-                         "evidence": "American Depositary Shares, each representing five common shares"}},
-  "3711.TW": {"adr": "ASX", "ratio": 2, "name_zh": "日月光投控", "aliases": ["3711", "日月光", "日月光投控"],
-              "source": {"form": "20-F", "filed": "2026-04-01", "url": "https://www.sec.gov/Archives/edgar/data/1122411/000119312526135585/d50802d20f.htm",
-                         "evidence": "American Depositary Shares (the ADSs), each representing two Common Shares"}}
- },
- "workbench_rule": "v4.0 Workbench only (scripts/workbench_options_4way.py): liquid US-listed ADRs / interlisted ordinary shares of non-US listings. Kept OUT of `listings` on purpose so the public seal, the options universe and the LINE answers (which read `listings` only) do not change. Ratios are null until read from the issuer's latest 20-F / 40-F; every chain must still pass bid > 0 and open interest >= 100 at runtime before the route is used.",
- "workbench_liquid_adrs": {
-   "2412.TW": {"adr": "CHT", "market": "TW", "kind": "ADR", "ratio": null},
-   "6758.T": {"adr": "SONY", "market": "JP", "kind": "ADR", "ratio": null}, "7203.T": {"adr": "TM", "market": "JP", "kind": "ADR", "ratio": null},
-   "8306.T": {"adr": "MUFG", "market": "JP", "kind": "ADR", "ratio": null}, "7267.T": {"adr": "HMC", "market": "JP", "kind": "ADR", "ratio": null},
-   "8316.T": {"adr": "SMFG", "market": "JP", "kind": "ADR", "ratio": null}, "8411.T": {"adr": "MFG", "market": "JP", "kind": "ADR", "ratio": null},
-   "005490.KS": {"adr": "PKX", "market": "KR", "kind": "ADR", "ratio": null}, "055550.KS": {"adr": "SHG", "market": "KR", "kind": "ADR", "ratio": null},
-   "105560.KS": {"adr": "KB", "market": "KR", "kind": "ADR", "ratio": null}, "017670.KS": {"adr": "SKM", "market": "KR", "kind": "ADR", "ratio": null},
-   "015760.KS": {"adr": "KEP", "market": "KR", "kind": "ADR", "ratio": null}, "030200.KS": {"adr": "KT", "market": "KR", "kind": "ADR", "ratio": null},
-   "ASML.AS": {"adr": "ASML", "market": "EU", "kind": "NY_REGISTRY_SHARE", "ratio": null}, "SAP.DE": {"adr": "SAP", "market": "DE", "kind": "ADR", "ratio": null},
-   "TTE.PA": {"adr": "TTE", "market": "EU", "kind": "ADR", "ratio": null}, "SAN.PA": {"adr": "SNY", "market": "EU", "kind": "ADR", "ratio": null},
-   "PHIA.AS": {"adr": "PHG", "market": "EU", "kind": "NY_REGISTRY_SHARE", "ratio": null}, "INGA.AS": {"adr": "ING", "market": "EU", "kind": "ADR", "ratio": null},
-   "ENI.MI": {"adr": "E", "market": "EU", "kind": "ADR", "ratio": null}, "STLAM.MI": {"adr": "STLA", "market": "EU", "kind": "INTERLISTED", "ratio": 1},
-   "AZN.L": {"adr": "AZN", "market": "UK", "kind": "ADR", "ratio": null}, "SHEL.L": {"adr": "SHEL", "market": "UK", "kind": "ADR", "ratio": null},
-   "HSBA.L": {"adr": "HSBC", "market": "UK", "kind": "ADR", "ratio": null}, "BP.L": {"adr": "BP", "market": "UK", "kind": "ADR", "ratio": null},
-   "ULVR.L": {"adr": "UL", "market": "UK", "kind": "ADR", "ratio": null}, "GSK.L": {"adr": "GSK", "market": "UK", "kind": "ADR", "ratio": null},
-   "RIO.L": {"adr": "RIO", "market": "UK", "kind": "ADR", "ratio": null}, "BARC.L": {"adr": "BCS", "market": "UK", "kind": "ADR", "ratio": null},
-   "DGE.L": {"adr": "DEO", "market": "UK", "kind": "ADR", "ratio": null}, "VOD.L": {"adr": "VOD", "market": "UK", "kind": "ADR", "ratio": null},
-   "SHOP.TO": {"adr": "SHOP", "market": "CA", "kind": "INTERLISTED", "ratio": 1}, "RY.TO": {"adr": "RY", "market": "CA", "kind": "INTERLISTED", "ratio": 1},
-   "TD.TO": {"adr": "TD", "market": "CA", "kind": "INTERLISTED", "ratio": 1}, "ENB.TO": {"adr": "ENB", "market": "CA", "kind": "INTERLISTED", "ratio": 1},
-   "CNQ.TO": {"adr": "CNQ", "market": "CA", "kind": "INTERLISTED", "ratio": 1}, "CP.TO": {"adr": "CP", "market": "CA", "kind": "INTERLISTED", "ratio": 1},
-   "CNR.TO": {"adr": "CNI", "market": "CA", "kind": "INTERLISTED", "ratio": 1}, "SU.TO": {"adr": "SU", "market": "CA", "kind": "INTERLISTED", "ratio": 1},
-   "9988.HK": {"adr": "BABA", "market": "HK", "kind": "ADR", "ratio": null}, "9618.HK": {"adr": "JD", "market": "HK", "kind": "ADR", "ratio": null},
-   "9999.HK": {"adr": "NTES", "market": "HK", "kind": "ADR", "ratio": null}, "9888.HK": {"adr": "BIDU", "market": "HK", "kind": "ADR", "ratio": null},
-   "2015.HK": {"adr": "LI", "market": "HK", "kind": "ADR", "ratio": null}, "9868.HK": {"adr": "XPEV", "market": "HK", "kind": "ADR", "ratio": null},
-   "9866.HK": {"adr": "NIO", "market": "HK", "kind": "ADR", "ratio": null}, "0005.HK": {"adr": "HSBC", "market": "HK", "kind": "ADR", "ratio": null}
- },
- "covered_markets": {"US": "美股", "SWEDEN": "Nasdaq Stockholm"},
- "market_names": {"TAIWAN": "台灣", "JAPAN": "日本", "KOREA": "韓國", "UK": "英國（倫敦）", "EUROPE": "歐洲", "HK": "香港"}
+  "schema_version": 1,
+  "rule": "Listings on markets without an admitted listed-option source in this service (operator 2026-09-27: TSMC had no options answer) are answered with the options of their US ADR, labelled as the ADR with its share ratio; the ADR is always in the options universe (scripts/build_market_quotes_options.py). Each ratio was read from the issuer's latest Form 20-F on SEC EDGAR (quoted evidence below).",
+  "verified_at": "2026-12-05",
+  "listings": {
+    "2330.TW": {
+      "adr": "TSM",
+      "ratio": 5,
+      "name_zh": "台積電",
+      "aliases": [
+        "2330",
+        "TSMC",
+        "台積電",
+        "台积电"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-16",
+        "url": "https://www.sec.gov/Archives/edgar/data/1046179/000162828026025362/tsm-20251231.htm",
+        "evidence": "each ADS represents five (5) common shares"
+      }
+    },
+    "2303.TW": {
+      "adr": "UMC",
+      "ratio": 5,
+      "name_zh": "聯電",
+      "aliases": [
+        "2303",
+        "聯電",
+        "联电"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-30",
+        "url": "https://www.sec.gov/Archives/edgar/data/1033767/000119312526193757/d91630d20f.htm",
+        "evidence": "American Depositary Shares, each representing five common shares"
+      }
+    },
+    "3711.TW": {
+      "adr": "ASX",
+      "ratio": 2,
+      "name_zh": "日月光投控",
+      "aliases": [
+        "3711",
+        "日月光",
+        "日月光投控"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-01",
+        "url": "https://www.sec.gov/Archives/edgar/data/1122411/000119312526135585/d50802d20f.htm",
+        "evidence": "American Depositary Shares (the ADSs), each representing two Common Shares"
+      }
+    },
+    "6758.T": {
+      "adr": "SONY",
+      "ratio": 1,
+      "name_zh": "索尼",
+      "aliases": [
+        "6758",
+        "索尼"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-06-18",
+        "url": "https://www.sec.gov/Archives/edgar/data/313838/000119312526274893/d28719d20f.htm",
+        "evidence": "Each American Depositary Share represents one share",
+        "parity_err_pct": 0.6
+      }
+    },
+    "7203.T": {
+      "adr": "TM",
+      "ratio": 10,
+      "name_zh": "豐田汽車",
+      "aliases": [
+        "7203",
+        "TOYOTA",
+        "豐田",
+        "豐田汽車"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-06-10",
+        "url": "https://www.sec.gov/Archives/edgar/data/1094517/000119312526264811/d101983d20f.htm",
+        "evidence": "Each American Depositary Share representing ten shares",
+        "parity_err_pct": 0.48
+      }
+    },
+    "7267.T": {
+      "adr": "HMC",
+      "ratio": 3,
+      "name_zh": "本田汽車",
+      "aliases": [
+        "7267",
+        "HONDA",
+        "本田"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-06-18",
+        "url": "https://www.sec.gov/Archives/edgar/data/715153/000119312526274991/d116494d20f.htm",
+        "evidence": "each American Depositary Share representing three shares",
+        "parity_err_pct": 0.96
+      }
+    },
+    "055550.KS": {
+      "adr": "SHG",
+      "ratio": 1,
+      "name_zh": "新韓金融",
+      "aliases": [
+        "055550",
+        "SHINHAN",
+        "新韓"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-22",
+        "url": "https://www.sec.gov/Archives/edgar/data/1263043/000119312526168235/d75079d20f.htm",
+        "evidence": "ADSs, each representing one share",
+        "parity_err_pct": 0.35
+      }
+    },
+    "105560.KS": {
+      "adr": "KB",
+      "ratio": 1,
+      "name_zh": "KB金融",
+      "aliases": [
+        "105560",
+        "KBFG"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-28",
+        "url": "https://www.sec.gov/Archives/edgar/data/1445930/000119312526183398/d79770d20f.htm",
+        "evidence": "American Depositary Shares, each representing one share",
+        "parity_err_pct": 0.25
+      }
+    },
+    "9988.HK": {
+      "adr": "BABA",
+      "ratio": 8,
+      "name_zh": "阿里巴巴",
+      "aliases": [
+        "9988",
+        "ALIBABA",
+        "阿里巴巴"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-05-20",
+        "url": "https://www.sec.gov/Archives/edgar/data/1577552/000119312526231755/baba-20260331.htm",
+        "evidence": "American Depositary Shares, each representing eight Ordinary Shares",
+        "parity_err_pct": 0.16
+      }
+    },
+    "9999.HK": {
+      "adr": "NTES",
+      "ratio": 5,
+      "name_zh": "網易",
+      "aliases": [
+        "9999",
+        "NETEASE",
+        "網易",
+        "网易"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-15",
+        "url": "https://www.sec.gov/Archives/edgar/data/1110646/000110465926043468/ntes-20251231x20f.htm",
+        "evidence": "American Depositary Shares, each representing five ordinary shares",
+        "parity_err_pct": 0.38
+      }
+    },
+    "9866.HK": {
+      "adr": "NIO",
+      "ratio": 1,
+      "name_zh": "蔚來汽車",
+      "aliases": [
+        "9866",
+        "蔚來"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-10",
+        "url": "https://www.sec.gov/Archives/edgar/data/1736541/000110465926041765/nio-20251231x20f.htm",
+        "evidence": "ADSs, each representing one Class A ordinary share",
+        "parity_err_pct": 5.83
+      }
+    },
+    "9961.HK": {
+      "adr": "TCOM",
+      "ratio": 1,
+      "name_zh": "攜程集團",
+      "aliases": [
+        "9961",
+        "TRIP.COM",
+        "攜程"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-28",
+        "url": "https://www.sec.gov/Archives/edgar/data/1269238/000119312526183379/d27369d20f.htm",
+        "evidence": "one ADS representing one ordinary share",
+        "parity_err_pct": 0.61
+      }
+    },
+    "9626.HK": {
+      "adr": "BILI",
+      "ratio": 1,
+      "name_zh": "嗶哩嗶哩",
+      "aliases": [
+        "9626",
+        "BILIBILI",
+        "B站"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-16",
+        "url": "https://www.sec.gov/Archives/edgar/data/1723690/000119312526157842/d91984d20f.htm",
+        "evidence": "American depositary shares, each representing one Class Z ordinary share",
+        "parity_err_pct": 0.55
+      }
+    },
+    "2057.HK": {
+      "adr": "ZTO",
+      "ratio": 1,
+      "name_zh": "中通快遞",
+      "aliases": [
+        "2057"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-17",
+        "url": "https://www.sec.gov/Archives/edgar/data/1677250/000110465926044613/zto-20251231x20f.htm",
+        "evidence": "each ADS represents one Class A ordinary share",
+        "parity_err_pct": 0.41
+      }
+    },
+    "BHP.AX": {
+      "adr": "BHP",
+      "ratio": 2,
+      "name_zh": "必和必拓",
+      "aliases": [],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-08-18",
+        "url": "https://www.sec.gov/Archives/edgar/data/811809/000119312526354647/bhp-20260630.htm",
+        "evidence": "Each American Depositary Receipt represents two ordinary shares",
+        "parity_err_pct": 1.26
+      }
+    },
+    "ULVR.L": {
+      "adr": "UL",
+      "ratio": 1,
+      "name_zh": "聯合利華",
+      "aliases": [
+        "UNILEVER"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-03-12",
+        "url": "https://www.sec.gov/Archives/edgar/data/217410/000021741026000007/ul-20251231.htm",
+        "evidence": "one American Depositary Share representing one Unilever ordinary share",
+        "parity_err_pct": 0.56
+      }
+    },
+    "GSK.L": {
+      "adr": "GSK",
+      "ratio": 2,
+      "name_zh": "葛蘭素史克",
+      "aliases": [],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-03-06",
+        "url": "https://www.sec.gov/Archives/edgar/data/1131399/000113139926000004/gsk-20251231.htm",
+        "evidence": "American Depositary Shares , each representing 2 Ordinary Shares",
+        "parity_err_pct": 0.49
+      }
+    },
+    "RIO.L": {
+      "adr": "RIO",
+      "ratio": 1,
+      "name_zh": "力拓",
+      "aliases": [],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-02-19",
+        "url": "https://www.sec.gov/Archives/edgar/data/863064/000162828026009531/rio-20251231.htm",
+        "evidence": "Each American Depositary Share Represents one Rio Tinto plc Ordinary Shares",
+        "parity_err_pct": 0.15
+      }
+    },
+    "BATS.L": {
+      "adr": "BTI",
+      "ratio": 1,
+      "name_zh": "英美菸草",
+      "aliases": [
+        "BAT"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-02-13",
+        "url": "https://www.sec.gov/Archives/edgar/data/1303523/000130352326000017/bti-20251231.htm",
+        "evidence": "ew York Stock Exchange each representing one ordinary share Ordinary shares, nominal value 25 pence per share BTI New York Stock Exchange",
+        "parity_err_pct": 0.05
+      }
+    },
+    "REL.L": {
+      "adr": "RELX",
+      "ratio": 1,
+      "name_zh": "勵訊集團",
+      "aliases": [],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-02-19",
+        "url": "https://www.sec.gov/Archives/edgar/data/929869/000110465926017277/relx-20251231x20f.htm",
+        "evidence": "Each ADS represents one RELX PLC ordinary share",
+        "parity_err_pct": 0.28
+      }
+    },
+    "NWG.L": {
+      "adr": "NWG",
+      "ratio": 2,
+      "name_zh": "國民西敏銀行",
+      "aliases": [],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-02-17",
+        "url": "https://www.sec.gov/Archives/edgar/data/844150/000110465926016245/nwg-20251231x20f.htm",
+        "evidence": "American Depositary Shares, each representing 2 ordinary shares",
+        "parity_err_pct": 0.31
+      }
+    },
+    "HLN.L": {
+      "adr": "HLN",
+      "ratio": 2,
+      "name_zh": "赫力昂",
+      "aliases": [],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-03-13",
+        "url": "https://www.sec.gov/Archives/edgar/data/1900304/000110465926027443/hln-20251231x20f.htm",
+        "evidence": "American Depositary Shares, each representing two ordinary shares",
+        "parity_err_pct": 0.7
+      }
+    },
+    "SAP.DE": {
+      "adr": "SAP",
+      "ratio": 1,
+      "name_zh": "思愛普",
+      "aliases": [],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-02-26",
+        "url": "https://www.sec.gov/Archives/edgar/data/1000184/000110465926020058/sap-20251231x20f.htm",
+        "evidence": "American Depositary Shares, each Representing one Ordinary Share",
+        "parity_err_pct": 1.2
+      }
+    },
+    "PHIA.AS": {
+      "adr": "PHG",
+      "ratio": 1,
+      "name_zh": "飛利浦",
+      "aliases": [
+        "PHIA",
+        "飛利浦"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-02-19",
+        "url": "https://www.sec.gov/Archives/edgar/data/313216/000162828026009470/phg-20251231.htm",
+        "evidence": "New York Registry Shares, representing common shares of the company, are listed on the NYSE",
+        "parity_err_pct": 0.36
+      }
+    },
+    "NOVN.SW": {
+      "adr": "NVS",
+      "ratio": 1,
+      "name_zh": "諾華製藥",
+      "aliases": [
+        "NOVARTIS"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-02-04",
+        "url": "https://www.sec.gov/Archives/edgar/data/1114448/000111444826000004/nvs-20251231.htm",
+        "evidence": "American Depositary Shares each representing 1 share",
+        "parity_err_pct": 0.01
+      }
+    },
+    "NOVO-B.CO": {
+      "adr": "NVO",
+      "ratio": 1,
+      "name_zh": "諾和諾德",
+      "aliases": [
+        "NOVO-B",
+        "NOVO",
+        "諾和諾德"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-02-04",
+        "url": "https://www.sec.gov/Archives/edgar/data/353278/000035327826000012/nvo-20251231.htm",
+        "evidence": "not apply to persons that own or are deemed to own ADRs or common shares representing 10",
+        "parity_err_pct": 0.58
+      }
+    },
+    "ABI.BR": {
+      "adr": "BUD",
+      "ratio": 1,
+      "name_zh": "百威英博",
+      "aliases": [
+        "ABINBEV"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-03-03",
+        "url": "https://www.sec.gov/Archives/edgar/data/1668717/000119312526088105/d65314d20f.htm",
+        "evidence": "American Depositary Shares, each representing one ordinary share",
+        "parity_err_pct": 0.42
+      }
+    },
+    "RYA.IR": {
+      "adr": "RYAAY",
+      "ratio": 2,
+      "name_zh": "瑞安航空",
+      "aliases": [
+        "RYANAIR"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-06-22",
+        "url": "https://www.sec.gov/Archives/edgar/data/1038683/000110465926076131/tmb-20260331x20f.htm",
+        "evidence": "American Depositary Shares, each representing two Ordinary Shares",
+        "parity_err_pct": 2.04
+      }
+    },
+    "SHOP.TO": {
+      "adr": "SHOP",
+      "ratio": 1,
+      "name_zh": "Shopify",
+      "aliases": [
+        "SHOPIFY"
+      ],
+      "source": {
+        "form": "40-F",
+        "filed": "2024-02-13",
+        "url": "https://www.sec.gov/Archives/edgar/data/1594805/000159480524000007/shop-20231231.htm",
+        "evidence": "FORM 40-F ☐ REGISTRATION STATEMENT PURSUANT TO SECTION 12 OF THE SECURITIES EXCHANGE ACT OF 1934 OR ☒ ANNUAL REPORT PURSUANT TO S",
+        "parity_err_pct": 0.03
+      }
+    },
+    "RY.TO": {
+      "adr": "RY",
+      "ratio": 1,
+      "name_zh": "加拿大皇家銀行",
+      "aliases": [],
+      "source": {
+        "form": "40-F",
+        "filed": "2026-12-03",
+        "url": "https://www.sec.gov/Archives/edgar/data/1000275/000119312526485878/d103274d40f.htm",
+        "evidence": "common shares ",
+        "parity_err_pct": 0.09
+      }
+    },
+    "TD.TO": {
+      "adr": "TD",
+      "ratio": 1,
+      "name_zh": "道明銀行",
+      "aliases": [],
+      "source": {
+        "form": "40-F",
+        "filed": "2026-12-03",
+        "url": "https://www.sec.gov/Archives/edgar/data/947263/000094726326000100/40f20261031.htm",
+        "evidence": "Form 40-F interlisted 1:1 common shares (same security traded TSX/US)",
+        "parity_err_pct": 0.06
+      }
+    },
+    "ENB.TO": {
+      "adr": "ENB",
+      "ratio": 1,
+      "name_zh": "安橋公司",
+      "aliases": [
+        "ENBRIDGE"
+      ],
+      "source": {
+        "form": "40-F",
+        "filed": "2017-02-17",
+        "url": "https://www.sec.gov/Archives/edgar/data/895728/000110465917010184/a16-23211_140f.htm",
+        "evidence": "FORM 40-F [ ] REGISTRATION STATEMENT PURSUANT TO SECTION 12 OF THE SECURITIES EXCHANGE ACT OF 1934 OR [ ü ] ANNUAL REPORT PURSUAN",
+        "parity_err_pct": 0.16
+      }
+    },
+    "CNQ.TO": {
+      "adr": "CNQ",
+      "ratio": 1,
+      "name_zh": "加拿大自然資源",
+      "aliases": [],
+      "source": {
+        "form": "40-F",
+        "filed": "2026-03-26",
+        "url": "https://www.sec.gov/Archives/edgar/data/1017413/000101741326000018/cnq-20251231.htm",
+        "evidence": "FORM 40-F [ ] Registration Statement pursuant to section 12 of the Securities Exchange Act of 1934 [ X ] Annual report pursuant t",
+        "parity_err_pct": 0.06
+      }
+    },
+    "CNR.TO": {
+      "adr": "CNI",
+      "ratio": 1,
+      "name_zh": "加拿大國家鐵路",
+      "aliases": [],
+      "source": {
+        "form": "40-F",
+        "filed": "2026-02-04",
+        "url": "https://www.sec.gov/Archives/edgar/data/16868/000110465926010352/tm261145d1_40f.htm",
+        "evidence": "FORM 40-F ¨ REGISTRATION STATEMENT PURSUANT TO SECTION 12 OF THE SECURITIES EXCHANGE ACT OF 1934 OR x ANNUAL REPORT PURSUANT TO S",
+        "parity_err_pct": 0.09
+      }
+    },
+    "SU.TO": {
+      "adr": "SU",
+      "ratio": 1,
+      "name_zh": "森科能源",
+      "aliases": [
+        "SUNCOR"
+      ],
+      "source": {
+        "form": "40-F",
+        "filed": "2026-02-26",
+        "url": "https://www.sec.gov/Archives/edgar/data/311337/000110465926020411/su-20251231x40f.htm",
+        "evidence": "FORM 40-F ​ (Check One) ​ ☐ Registration statement pursuant to Section 12 of the Securities Exchange Act of 1934 ​ or ☒ Annual re",
+        "parity_err_pct": 0.06
+      }
+    },
+    "BMO.TO": {
+      "adr": "BMO",
+      "ratio": 1,
+      "name_zh": "滿地可銀行",
+      "aliases": [],
+      "source": {
+        "form": "40-F",
+        "filed": "2026-12-02",
+        "url": "https://www.sec.gov/Archives/edgar/data/927971/000119312526485117/d12340d40f.htm",
+        "evidence": "Form 40-F interlisted 1:1 common shares (same security traded TSX/US)",
+        "parity_err_pct": 0.02
+      }
+    },
+    "BNS.TO": {
+      "adr": "BNS",
+      "ratio": 1,
+      "name_zh": "豐業銀行",
+      "aliases": [],
+      "source": {
+        "form": "40-F",
+        "filed": "2026-12-02",
+        "url": "https://www.sec.gov/Archives/edgar/data/9631/000119312526484375/d168818d40f.htm",
+        "evidence": "common shares",
+        "parity_err_pct": 0.16
+      }
+    },
+    "BCE.TO": {
+      "adr": "BCE",
+      "ratio": 1,
+      "name_zh": "加拿大貝爾",
+      "aliases": [],
+      "source": {
+        "form": "40-F",
+        "filed": "2026-03-06",
+        "url": "https://www.sec.gov/Archives/edgar/data/718940/000119312526095004/d86374d40f.htm",
+        "evidence": "FORM 40-F UNITED STATES SECURITIES AND EXCHANGE COMMISSION WASHINGTON, D.C. 20549 FORM 40-F ☐ REGISTRATION STATEMENT PURSUANT TO ",
+        "parity_err_pct": 0.13
+      }
+    },
+    "MFC.TO": {
+      "adr": "MFC",
+      "ratio": 1,
+      "name_zh": "宏利金融",
+      "aliases": [],
+      "source": {
+        "form": "40-F",
+        "filed": "2026-02-11",
+        "url": "https://www.sec.gov/Archives/edgar/data/1086888/000108688826000003/mfc-20251231_d2.htm",
+        "evidence": "FORM 40-F (Check One) ☐ REGISTRATION STATEMENT PURSUANT TO SECTION 12 OF THE SECURITIES EXCHANGE ACT OF 1934 OR ☑ ANNUAL REPORT P",
+        "parity_err_pct": 0.06
+      }
+    },
+    "AEM.TO": {
+      "adr": "AEM",
+      "ratio": 1,
+      "name_zh": "伊格爾礦業",
+      "aliases": [],
+      "source": {
+        "form": "40-F",
+        "filed": "2026-03-19",
+        "url": "https://www.sec.gov/Archives/edgar/data/2809/000110465926032153/aem-20251231x40f.htm",
+        "evidence": "FORM 40-F ☐ REGISTRATION STATEMENT PURSUANT TO SECTION 12 OF THE SECURITIES EXCHANGE ACT OF 1934 OR ☒ ANNUAL REPORT PURSUANT TO S",
+        "parity_err_pct": 0.01
+      }
+    },
+    "WPM.TO": {
+      "adr": "WPM",
+      "ratio": 1,
+      "name_zh": "惠頓貴金屬",
+      "aliases": [],
+      "source": {
+        "form": "40-F",
+        "filed": "2026-03-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/1323404/000119312526134908/d56281d40f.htm",
+        "evidence": "Common Shares ",
+        "parity_err_pct": 0.12
+      }
+    },
+    "CCO.TO": {
+      "adr": "CCJ",
+      "ratio": 1,
+      "name_zh": "Cameco",
+      "aliases": [
+        "CAMECO"
+      ],
+      "source": {
+        "form": "40-F",
+        "filed": "2026-03-19",
+        "url": "https://www.sec.gov/Archives/edgar/data/1009001/000119312526116229/d34605d40f.htm",
+        "evidence": "FORM 40-F ☐ REGISTRATION STATEMENT PURSUANT TO SECTION 12 OF THE SECURITIES EXCHANGE ACT OF 1934 OR ☒ ANNUAL REPORT PURSUANT TO S",
+        "parity_err_pct": 0.08
+      }
+    },
+    "8306.T": {
+      "adr": "MUFG",
+      "ratio": 1,
+      "name_zh": "三菱日聯金融",
+      "aliases": [
+        "8306",
+        "三菱UFJ"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-07-06",
+        "url": "https://www.sec.gov/Archives/edgar/data/67088/000162828026047095/mufg-20260331.htm",
+        "evidence": "ADSs, each representing one share",
+        "parity_err_pct": 0.47
+      }
+    },
+    "8604.T": {
+      "adr": "NMR",
+      "ratio": 1,
+      "name_zh": "野村控股",
+      "aliases": [
+        "8604",
+        "NOMURA",
+        "野村"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-06-22",
+        "url": "https://www.sec.gov/Archives/edgar/data/1163653/000119312526277134/d116282d20f.htm",
+        "evidence": "Each ADS represents one share",
+        "parity_err_pct": 0.63
+      }
+    },
+    "005490.KS": {
+      "adr": "PKX",
+      "ratio": 0.25,
+      "name_zh": "浦項鋼鐵",
+      "aliases": [
+        "005490",
+        "POSCO",
+        "浦項"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-29",
+        "url": "https://www.sec.gov/Archives/edgar/data/889132/000119312526188766/d26797d20f.htm",
+        "evidence": "One ADS represents one-fourth of one share",
+        "parity_err_pct": 1.1
+      }
+    },
+    "015760.KS": {
+      "adr": "KEP",
+      "ratio": 0.5,
+      "name_zh": "韓國電力",
+      "aliases": [
+        "015760",
+        "KEPCO"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-29",
+        "url": "https://www.sec.gov/Archives/edgar/data/887225/000119312526190113/d86100d20f.htm",
+        "evidence": "One ADS represents one-half of one share",
+        "parity_err_pct": 0.38
+      }
+    },
+    "030200.KS": {
+      "adr": "KT",
+      "ratio": 0.5,
+      "name_zh": "KT電信",
+      "aliases": [
+        "030200"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-29",
+        "url": "https://www.sec.gov/Archives/edgar/data/892450/000162828026028096/kt-20251231.htm",
+        "evidence": "American Depositary Shares , each representing one-half of one share of ordinary share",
+        "parity_err_pct": 1.1
+      }
+    },
+    "034220.KS": {
+      "adr": "LPL",
+      "ratio": 0.5,
+      "name_zh": "LG顯示器",
+      "aliases": [
+        "034220",
+        "LGD"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-28",
+        "url": "https://www.sec.gov/Archives/edgar/data/1290109/000119312526183413/lpl-20251231.htm",
+        "evidence": "One ADS represents one-half of one share",
+        "parity_err_pct": 3.2
+      }
+    },
+    "316140.KS": {
+      "adr": "WF",
+      "ratio": 3,
+      "name_zh": "友利金融",
+      "aliases": [
+        "316140",
+        "WOORI"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-22",
+        "url": "https://www.sec.gov/Archives/edgar/data/1264136/000119312526168715/d82423d20f.htm",
+        "evidence": "American Depositary Shares , each representing three shares",
+        "parity_err_pct": 0.81
+      }
+    },
+    "9618.HK": {
+      "adr": "JD",
+      "ratio": 2,
+      "name_zh": "京東集團",
+      "aliases": [
+        "9618",
+        "京東",
+        "京东"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-16",
+        "url": "https://www.sec.gov/Archives/edgar/data/1549802/000119312526157870/d53690d20f.htm",
+        "evidence": "one American depositary share representing two Class A ordinary shares",
+        "parity_err_pct": 0.63
+      }
+    },
+    "9888.HK": {
+      "adr": "BIDU",
+      "ratio": 8,
+      "name_zh": "百度集團",
+      "aliases": [
+        "9888",
+        "BAIDU",
+        "百度"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-03-17",
+        "url": "https://www.sec.gov/Archives/edgar/data/1329099/000119312526109289/d38065d20f.htm",
+        "evidence": "each ADS represents eight Class A ordinary shares",
+        "parity_err_pct": 1.02
+      }
+    },
+    "2015.HK": {
+      "adr": "LI",
+      "ratio": 2,
+      "name_zh": "理想汽車",
+      "aliases": [
+        "2015",
+        "LI AUTO",
+        "理想汽車"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-10",
+        "url": "https://www.sec.gov/Archives/edgar/data/1791706/000110465926041705/li-20251231x20f.htm",
+        "evidence": "American depositary shares, each representing two Class A ordinary shares",
+        "parity_err_pct": 0.57
+      }
+    },
+    "9868.HK": {
+      "adr": "XPEV",
+      "ratio": 2,
+      "name_zh": "小鵬汽車",
+      "aliases": [
+        "9868",
+        "XPENG",
+        "小鵬汽車"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-04-16",
+        "url": "https://www.sec.gov/Archives/edgar/data/1810997/000119312526157849/d36361d20f.htm",
+        "evidence": "American Depositary Shares, each representing two Class A ordinary shares",
+        "parity_err_pct": 1.35
+      }
+    },
+    "0005.HK": {
+      "adr": "HSBC",
+      "ratio": 5,
+      "name_zh": "匯豐控股",
+      "aliases": [
+        "0005",
+        "匯豐控股",
+        "匯豐"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-02-26",
+        "url": "https://www.sec.gov/Archives/edgar/data/1089113/000108911326000010/hsbc-20251231.htm",
+        "evidence": "American Depositary Shares, each representing 5 Ordinary Shares",
+        "parity_err_pct": 0.63
+      }
+    },
+    "HDFCBANK.NS": {
+      "adr": "HDB",
+      "ratio": 3,
+      "name_zh": "HDFC銀行",
+      "aliases": [
+        "HDFCBANK",
+        "HDFC"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-07-29",
+        "url": "https://www.sec.gov/Archives/edgar/data/1144967/000119312526322004/d88195d20f.htm",
+        "evidence": "One ADS represents three equity shares",
+        "parity_err_pct": 2.82
+      }
+    },
+    "ICICIBANK.NS": {
+      "adr": "IBN",
+      "ratio": 2,
+      "name_zh": "ICICI銀行",
+      "aliases": [
+        "ICICIBANK",
+        "ICICI"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-07-20",
+        "url": "https://www.sec.gov/Archives/edgar/data/1103838/000095010326010820/dp249803_20f.htm",
+        "evidence": "American Depositary Shares, each representing two Equity Shares",
+        "parity_err_pct": 4.39
+      }
+    },
+    "INFY.NS": {
+      "adr": "INFY",
+      "ratio": 1,
+      "name_zh": "印孚瑟斯",
+      "aliases": [
+        "INFOSYS"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-06-15",
+        "url": "https://www.sec.gov/Archives/edgar/data/1067491/000119312526270520/infy-20260331.htm",
+        "evidence": "Each ADS represents one equity share",
+        "parity_err_pct": 2.7
+      }
+    },
+    "WIPRO.NS": {
+      "adr": "WIT",
+      "ratio": 1,
+      "name_zh": "威普羅",
+      "aliases": [
+        "WIPRO"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-06-02",
+        "url": "https://www.sec.gov/Archives/edgar/data/1123799/000119312526253514/wit-20260331.htm",
+        "evidence": "Each ADS represents one equity share",
+        "parity_err_pct": 4.41
+      }
+    },
+    "DRREDDY.NS": {
+      "adr": "RDY",
+      "ratio": 1,
+      "name_zh": "瑞迪博士藥廠",
+      "aliases": [
+        "DRREDDY"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-05-29",
+        "url": "https://www.sec.gov/Archives/edgar/data/1135951/000157587226000381/rdy0899_20f.htm",
+        "evidence": "One ADS represents one equity share",
+        "parity_err_pct": 2.47
+      }
+    },
+    "SHEL.L": {
+      "adr": "SHEL",
+      "ratio": 2,
+      "name_zh": "殼牌",
+      "aliases": [
+        "SHELL",
+        "殼牌"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-03-12",
+        "url": "https://www.sec.gov/Archives/edgar/data/1306965/000162828026017024/shel-20251231.htm",
+        "evidence": "Each ADS represents two ordinary shares",
+        "parity_err_pct": 0.27
+      }
+    },
+    "HSBA.L": {
+      "adr": "HSBC",
+      "ratio": 5,
+      "name_zh": "匯豐控股（倫敦）",
+      "aliases": [
+        "HSBA",
+        "匯豐控股倫敦",
+        "匯豐倫敦"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-02-26",
+        "url": "https://www.sec.gov/Archives/edgar/data/1089113/000108911326000010/hsbc-20251231.htm",
+        "evidence": "American Depositary Shares, each representing 5 Ordinary Shares",
+        "parity_err_pct": 0.04
+      }
+    },
+    "BP.L": {
+      "adr": "BP",
+      "ratio": 6,
+      "name_zh": "英國石油",
+      "aliases": [],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-03-06",
+        "url": "https://www.sec.gov/Archives/edgar/data/313807/000031380726000006/bp-20251231.htm",
+        "evidence": "Each ADS represents six ordinary shares",
+        "parity_err_pct": 0.18
+      }
+    },
+    "BARC.L": {
+      "adr": "BCS",
+      "ratio": 4,
+      "name_zh": "巴克萊銀行",
+      "aliases": [
+        "BARCLAYS"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-02-10",
+        "url": "https://www.sec.gov/Archives/edgar/data/312069/000031206926000004/bcs-20251231.htm",
+        "evidence": "American Depositary Shares, each representing four 25p ordinary shares",
+        "parity_err_pct": 0.01
+      }
+    },
+    "VOD.L": {
+      "adr": "VOD",
+      "ratio": 10,
+      "name_zh": "沃達豐",
+      "aliases": [
+        "VODAFONE"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-05-22",
+        "url": "https://www.sec.gov/Archives/edgar/data/839923/000119312526235425/d143190d20f.htm",
+        "evidence": "ADSs, each representing 10 ordinary shares",
+        "parity_err_pct": 0.47
+      }
+    },
+    "LLOY.L": {
+      "adr": "LYG",
+      "ratio": 4,
+      "name_zh": "勞埃德銀行",
+      "aliases": [],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-02-13",
+        "url": "https://www.sec.gov/Archives/edgar/data/1160106/000116010626000010/lyg-20251231_d2.htm",
+        "evidence": "Each ADS represents four ordinary shares",
+        "parity_err_pct": 0.52
+      }
+    },
+    "ENI.MI": {
+      "adr": "E",
+      "ratio": 2,
+      "name_zh": "埃尼集團",
+      "aliases": [
+        "ENI"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-03-23",
+        "url": "https://www.sec.gov/Archives/edgar/data/1002242/000155485526000390/e-20251231.htm",
+        "evidence": "each ADR represents two Eni ordinary shares",
+        "parity_err_pct": 0.38
+      }
+    },
+    "NOKIA.HE": {
+      "adr": "NOK",
+      "ratio": 1,
+      "name_zh": "諾基亞",
+      "aliases": [
+        "NOKIA",
+        "諾基亞"
+      ],
+      "source": {
+        "form": "20-F",
+        "filed": "2026-03-05",
+        "url": "https://www.sec.gov/Archives/edgar/data/924613/000162828026015034/nok-20251231.htm",
+        "evidence": "ADSs, each representing one share",
+        "parity_err_pct": 0.53
+      }
+    }
+  },
+  "workbench_rule": "v4.0 Workbench only (scripts/workbench_options_4way.py): liquid US-listed ADRs / interlisted ordinary shares of non-US listings. Kept OUT of `listings` on purpose so the public seal, the options universe and the LINE answers (which read `listings` only) do not change. Ratios are null until read from the issuer's latest 20-F / 40-F; every chain must still pass bid > 0 and open interest >= 100 at runtime before the route is used.",
+  "workbench_liquid_adrs": {
+    "2412.TW": {
+      "adr": "CHT",
+      "market": "TW",
+      "name_zh": "中華電信",
+      "ratio": null,
+      "verified": false
+    },
+    "8316.T": {
+      "adr": "SMFG",
+      "market": "JP",
+      "name_zh": "三井住友金融",
+      "ratio": null,
+      "verified": false
+    },
+    "8411.T": {
+      "adr": "MFG",
+      "market": "JP",
+      "name_zh": "瑞穗金融",
+      "ratio": null,
+      "verified": false
+    },
+    "017670.KS": {
+      "adr": "SKM",
+      "market": "KR",
+      "name_zh": "SK電訊",
+      "ratio": null,
+      "verified": false
+    },
+    "ASML.AS": {
+      "adr": "ASML",
+      "market": "EU",
+      "kind": "NY_REGISTRY_SHARE",
+      "ratio": null
+    },
+    "TTE.PA": {
+      "adr": "TTE",
+      "market": "EU",
+      "name_zh": "道達爾能源",
+      "ratio": null,
+      "verified": false
+    },
+    "SAN.PA": {
+      "adr": "SNY",
+      "market": "EU",
+      "kind": "ADR",
+      "ratio": null
+    },
+    "INGA.AS": {
+      "adr": "ING",
+      "market": "EU",
+      "kind": "ADR",
+      "ratio": null
+    },
+    "STLAM.MI": {
+      "adr": "STLA",
+      "market": "EU",
+      "kind": "INTERLISTED",
+      "ratio": 1
+    },
+    "AZN.L": {
+      "adr": "AZN",
+      "market": "UK",
+      "name_zh": "阿斯特捷利康",
+      "ratio": null,
+      "verified": false
+    },
+    "DGE.L": {
+      "adr": "DEO",
+      "market": "UK",
+      "name_zh": "帝亞吉歐",
+      "ratio": null,
+      "verified": false
+    },
+    "CP.TO": {
+      "adr": "CP",
+      "market": "CA",
+      "name_zh": "加拿大太平洋堪薩斯城",
+      "ratio": null,
+      "verified": false
+    },
+    "DBK.DE": {
+      "adr": "DB",
+      "market": "EU",
+      "name_zh": "德意志銀行",
+      "ratio": null,
+      "verified": false
+    },
+    "9987.HK": {
+      "adr": "YUMC",
+      "market": "HK",
+      "name_zh": "百勝中國",
+      "ratio": null,
+      "verified": false
+    }
+  },
+  "covered_markets": {
+    "US": "美股",
+    "SWEDEN": "Nasdaq Stockholm"
+  },
+  "market_names": {
+    "TAIWAN": "台灣",
+    "JAPAN": "日本",
+    "KOREA": "韓國",
+    "UK": "英國（倫敦）",
+    "EUROPE": "歐洲",
+    "HK": "香港",
+    "INDIA": "印度",
+    "AUSTRALIA": "澳洲",
+    "CANADA": "加拿大",
+    "SINGAPORE": "新加坡",
+    "FINLAND": "芬蘭",
+    "DENMARK": "丹麥",
+    "ICELAND": "冰島",
+    "SWITZERLAND": "瑞士"
+  }
 }

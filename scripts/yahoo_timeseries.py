@@ -2,7 +2,15 @@ from __future__ import annotations
 import json, urllib.parse
 from datetime import date
 from typing import Any
-BASES_Q = ("TotalRevenue", "GrossProfit", "NetIncome", "OperatingIncome", "FreeCashFlow", "OperatingCashFlow", "CapitalExpenditure", "EBITDA", "TotalDebt", "CashAndCashEquivalents", "StockholdersEquity", "AccountsReceivable", "OrdinarySharesNumber", "Inventory", "CurrentDeferredRevenue", "TotalAssets"); BASES_A = ("TotalRevenue", "GrossProfit", "NetIncome", "OperatingIncome", "FreeCashFlow", "EBITDA", "TotalDebt", "CashAndCashEquivalents", "StockholdersEquity", "AccountsReceivable", "OrdinarySharesNumber", "Inventory", "CurrentDeferredRevenue", "TotalAssets"); TYPES = tuple("quarterly" + b for b in BASES_Q) + tuple("annual" + b for b in BASES_A); URL = "https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{symbol}?symbol={symbol}&type={types}&period1={p1}&period2={p2}&merge=false&padTimeSeries=true"; NON_SEC_SUFFIXES = (".ST", ".KS", ".KQ", ".T", ".DE", ".PA", ".AS", ".BR", ".MI", ".TO", ".TW", ".TWO", ".L", ".HK", ".LS", ".IR", ".AX", ".SW", ".NS", ".SI", ".HE", ".CO", ".OL", ".IC"); url_for = lambda symbol, p1, p2: URL.format(symbol=urllib.parse.quote(symbol, safe=""), types=",".join(TYPES), p1=p1, p2=p2)
+BASES_Q = ("TotalRevenue", "GrossProfit", "NetIncome", "OperatingIncome", "FreeCashFlow", "OperatingCashFlow", "CapitalExpenditure", "EBITDA", "TotalDebt", "CashAndCashEquivalents", "StockholdersEquity", "AccountsReceivable", "OrdinarySharesNumber", "Inventory", "CurrentDeferredRevenue", "TotalAssets"); BASES_A = ("TotalRevenue", "GrossProfit", "NetIncome", "OperatingIncome", "FreeCashFlow", "EBITDA", "TotalDebt", "CashAndCashEquivalents", "StockholdersEquity", "AccountsReceivable", "OrdinarySharesNumber", "Inventory", "CurrentDeferredRevenue", "TotalAssets"); TYPES = tuple("quarterly" + b for b in BASES_Q) + tuple("annual" + b for b in BASES_A); URL = "https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{symbol}?symbol={symbol}&type={types}&period1={p1}&period2={p2}&merge=false&padTimeSeries=true"; NON_SEC_SUFFIXES = (".ST", ".KS", ".KQ", ".T", ".DE", ".PA", ".AS", ".BR", ".MI", ".TO", ".V", ".TW", ".TWO", ".L", ".HK", ".LS", ".IR", ".AX", ".SW", ".NS", ".SI", ".HE", ".CO", ".OL", ".IC"); url_for = lambda symbol, p1, p2: URL.format(symbol=urllib.parse.quote(symbol, safe=""), types=",".join(TYPES), p1=p1, p2=p2); url_windows_for = lambda symbol, now_ts: (url_for(symbol, now_ts - 8 * 365 * 86400, now_ts - int(3.5 * 365 * 86400)), url_for(symbol, now_ts - 4 * 365 * 86400, now_ts))
+def fetch_multi_window(symbol: str, now_ts: int, fetch_fn: Any, limiter: Any = None) -> dict[str, list[dict[str, Any]]]:
+    merged: dict[str, list[dict[str, Any]]] = {}; last_err: Exception | None = None
+    for url in url_windows_for(symbol, now_ts):
+        if limiter is not None: limiter.acquire()
+        try: merged = merge_series(merged, parse(fetch_fn(url)))
+        except Exception as err: last_err = err
+    if merged: return merged
+    raise last_err if last_err is not None else ValueError("NO_REVENUE_ROWS")
 def parse(raw: bytes) -> dict[str, list[dict[str, Any]]]:
     out: dict[str, list[dict[str, Any]]] = {}
     for res in json.loads(raw.decode("utf-8"))["timeseries"]["result"] or []:

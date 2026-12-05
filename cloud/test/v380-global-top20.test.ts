@@ -10,7 +10,11 @@ import { V342_NO_FREE_FORM_REPLY, v342BareTickerToken, v342QueryKind, v342SecLin
 import { v342LegacyOptionsAnswer, withHvFallback } from "../src/v213/v342-options-legacy";
 import { optionsUnavailableReport } from "../src/v213/options-product";
 import { NON_US_NOTE, parseLookup, resolveLookup, unknownSymbolReason } from "../src/v213/v348-lookup";
-import { identitySymbolKey } from "../src/v213/identity-shards";
+import { adrNote } from "../src/v213/option-routes";
+import { loadIdentityCatalogForQuery, identitySymbolKey } from "../src/v213/identity-shards";
+import { resolveGlobalIdentity } from "../src/v213/global-identity";
+import { loadDetailedOptionObservation, observationSymbol, OPTIONS_SHARD_KEYS } from "../src/v213/market-observations";
+import { admitPublicOption, OPTION_RIGHTS_NOT_ADMITTED } from "../src/v213/public-options-admission";
 import { sha256Hex } from "../src/v213/shared-kit";
 import { SNAPSHOT_SEAL_KEY } from "../src/v213/snapshot-seal";
 import optFixture from "./fixtures/v13-nordic-options.json";
@@ -79,5 +83,22 @@ describe("v4.0.0 CE-37..CE-41 LINE Serenity, global options monthly fallback & n
     const envOf = (muCard: any) => patchSeal(base, { [VM_COMPANY_KEY]: JSON.stringify({ ...one, cards: { ...one.cards, MU: muCard } }) }), [envPlain, envSr] = await Promise.all([envOf(muPlain), envOf({ ...muPlain, sr: srFull })]); expect(JSON.stringify(await v342SecLineAnswer({ ...envSr, V352_UX: "0" } as any, parseQuery("Top20 公司 MU")))).toBe(JSON.stringify(await v342SecLineAnswer({ ...envPlain, V352_UX: "0" } as any, parseQuery("Top20 公司 MU"))));
     const onSr = (await v342SecLineAnswer({ ...envSr, V352_UX: "1" } as any, parseQuery("Top20 公司 MU"))) as any[], flat = JSON.stringify(onSr); assertLineMessages(onSr); hasAll(flat, [srFull.ue, srFull.fq, srFull.lc, srFull.vg, srFull.rt]); expect(flat).not.toContain("資料暫不可用");
     expect(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/.test(nodesOf(onSr, n => n.type === "text" && typeof n.text === "string").map(n => n.text).join("\n"))).toBe(false); expect(nodesOf(onSr, n => n.type === "text" && ("width" in n || "height" in n))).toEqual([]); for (const re of BANNED) expect(re.test(flat), `CE-47:${re}`).toBe(false);
+  });
+  it("CE-77..81: v5.2 21-feed identity shards, 5 option shards, strict .ST/SEK admission, and generalized adrNote", async () => {
+    const base = await sealWithNordicAndEvicted(), optDoc = structuredClone((optFixture as any).both);
+    const s4Opt = { ...optDoc.options["SIVE.ST"], monthly: { ...optDoc.options["SIVE.ST"].monthly, timestamp: GENERATED, asof_date: GENERATED.slice(0, 10), expiry: "2026-12-18", dte: 21 } };
+    const mkFeeds = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `f${i}`, url: `https://example.invalid/${i}`, retrieved_at: GENERATED, sha256: "b".repeat(64) }));
+    const sh21 = (n: number) => JSON.stringify({ schema: "v213-identity-shard-v2", kind: "symbol", bucket: "N", generated_at: GENERATED, feeds: mkFeeds(n), rows: [["NOKIA", "NASDAQ HELSINKI", "FINLAND", "Finland", "Nokia Oyj", null, "COMMON_STOCK", "EUR", 0, null]] });
+    const env21 = await patchSeal(base, { [identitySymbolKey("N")]: sh21(21), [OPTIONS_SHARD_KEYS[4]]: JSON.stringify({ schema: "v213-options-v2", generated_at: GENERATED, options: { "SIVE.ST": { monthly: s4Opt.monthly } } }) });
+    const cat21 = await loadIdentityCatalogForQuery(await pin(env21) as any, "NOKIA.HE"); expect(cat21?.records_count).toBe(1); expect(resolveGlobalIdentity(cat21, "NOKIA.HE").status).toBe("RESOLVED");
+    const env33 = await patchSeal(base, { [identitySymbolKey("N")]: sh21(33) }); expect(await loadIdentityCatalogForQuery(await pin(env33) as any, "NOKIA.HE")).toBeNull();
+    expect(OPTIONS_SHARD_KEYS).toHaveLength(5); const s4Res = await loadDetailedOptionObservation(await pin(env21) as any, "SIVE.ST", "monthly", NOW); expect(s4Res.status).toBe("FOUND");
+    for (const [s, o] of [[{ symbol: "RELIANCE", market: "INDIA", venue: "NSE" }, "RELIANCE.NS"], [{ symbol: "BHP", market: "AUSTRALIA", venue: "ASX" }, "BHP.AX"], [{ symbol: "SHOP", market: "CANADA", venue: "TSX" }, "SHOP.TO"], [{ symbol: "ONE", market: "CANADA", venue: "TSXV" }, "ONE.V"], [{ symbol: "D05", market: "SINGAPORE", venue: "SGX" }, "D05.SI"], [{ symbol: "NOKIA", market: "FINLAND", venue: "NASDAQ HELSINKI" }, "NOKIA.HE"], [{ symbol: "NOVO-B", market: "DENMARK", venue: "NASDAQ COPENHAGEN" }, "NOVO-B.CO"], [{ symbol: "SAP", market: "EUROPE", venue: "XETRA" }, "SAP.DE"]] as const) expect(observationSymbol(s)).toBe(o);
+    const seBase = { provider_id: "nasdaq_nordic_option_chain", jurisdiction: "SE", venue: "NASDAQ_STOCKHOLM_OPTIONS", instrument_kind: "equity_option", quote_basis: "delayed", publication_scope: "public_line_quote" }, optDay = Date.parse("2026-11-15T12:00:00Z");
+    expect(admitPublicOption({ ...seBase, ticker: "SIVE.ST", currency: "SEK" }, optDay).ok).toBe(true);
+    for (const bad of [{ ticker: "NOKIA.HE", currency: "SEK" }, { ticker: "SIVE.ST", currency: "EUR" }, { ticker: "NOVO-B.CO", currency: "DKK" }]) expect(admitPublicOption({ ...seBase, ...bad }, optDay)).toEqual({ ok: false, reason: OPTION_RIGHTS_NOT_ADMITTED });
+    expect(admitPublicOption({ provider_id: "yahoo_finance_option_chain", jurisdiction: "US", venue: "US_LISTED_OPTIONS", instrument_kind: "equity_option", quote_basis: "delayed", publication_scope: "public_line_quote", ticker: "NOKIA.HE", currency: "USD" }, optDay).ok).toBe(false);
+    expect(adrNote({ listing: "2330.TW", adr: "TSM", ratio: 5, name_zh: "台積電" })).toContain("台股個股期權");
+    expect(adrNote({ listing: "6758.T", adr: "SONY", ratio: 1, name_zh: "索尼" })).toContain("當地掛牌個股期權");
   });
 });
