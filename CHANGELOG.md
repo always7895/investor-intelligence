@@ -2,6 +2,17 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v5.2.0 (2026-12-05 — 100x Global Data Sources, Dual-Track Global Options & Theorems 19-22 / CE-71..84)
+
+### 繁體中文說明（v5.2.0）
+- **百倍全球公開資料源與台歐亞覆蓋擴展**：新增官方台股 MOPS 季報 PIT 擷取（[tw_quarterly_pit.py](scripts/tw_quarterly_pit.py)，具彈性面額每股與法定公開日下限保護）、SEC 公開批次 `submissions.zip`/`companyfacts.zip` 及 `67` 檔已驗證 ADR 對應（[sec_bulk_ingest.py](scripts/sec_bulk_ingest.py)、300x 比率與 256 MiB 串流防護）、日本 EDINET／韓國 OpenDART／香港 HKEX 公開財報解析（[official_asia_filings.py](scripts/official_asia_filings.py)），並於 [global_universe.py](scripts/global_universe.py) 與 [dynamic_pool.py](scripts/dynamic_pool.py) 對齊 26 個全球交易所後綴（含 `.V` 加幣、`.IC` 北歐本地路由、HKEX 限 HKD 股權及 `RY.TO`/`RBC` 互斥別名）。
+- **全球雙軌期權架構**：強化 `TAIFEX` 本機結算鏈優先採用 `oi > 0`（[fetch_options.py](scripts/fetch_options.py)）與未對沖 EOD 結算邊界防護，並涵蓋 `EUREX`/`JPX`/`HKEX`/`KRX`/`OSE` 合約公開權利閘門。
+- **形式化定理與審查修復**：新增 SymPy `Theorem 19–22` 與 `CE-71..CE-84` 屬性測試（[test_v400_properties_and_invariants.py](tests/test_v400_properties_and_invariants.py)），並完成 Gemini Web 雙軌（Chat + Task 最高推理）對抗審查之 7 項實體強化。
+
+- **100x Global Data Sources & Cross-Market Hardening**: added official TWSE/TPEx quarterly PIT ingestion (`scripts/tw_quarterly_pit.py`) with flexible-par share normalization and statutory filing floor, SEC bulk zip/67-ADR resolution (`scripts/sec_bulk_ingest.py`) with `300x` ratio and `256 MiB` guards, Asia official filings (`scripts/official_asia_filings.py`), and 26-suffix routing across `scripts/global_universe.py` and `scripts/dynamic_pool.py` (`.V` CAD, `.IC` local Nordic routing, HKEX `HKD`-only equity filter, disjoint `RY.TO`/`RBC` aliases).
+- **Dual-Track Global Options**: added `TAIFEX` EOD settlement chain with `oi > 0` priority (`scripts/fetch_options.py`) and `UNHEDGED_EOD_SETTLEMENT` guard plus `EUREX`/`JPX`/`HKEX`/`KRX`/`OSE` provider gates.
+- **Formal Proofs & Adversarial Hardening**: added SymPy Theorems 19-22 and property tests `CE-71..CE-84` (`tests/test_v400_properties_and_invariants.py`) and fixed all 7 validated Gemini Web dual-track review findings.
+
 ## v5.1.0 (Serenity Logic Gap Closure, 100x Hot-Path Acceleration, >=50% Code Slimming & Theorems 14-18 / CE-59..70)
 
 ### 繁體中文說明（v5.1.0）

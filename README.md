@@ -2,9 +2,9 @@
 
 [RUNBOOK](RUNBOOK.md) (install and operate / 安裝與維運) · [STATUS](state/STATUS.md) (live receipt / 正式線現況) · [SECURITY](SECURITY.md) (boundaries / 安全邊界)
 
-## 繁體中文說明（v5.1.0）
+## 繁體中文說明（v5.2.0）
 
-- **系統定位**：隱私優先、零雲端推論費用的公開市場研究系統。每日依嚴格 Serenity 成長與品質準則篩選全球 18 市場／24 後綴股票與 SEC 申報證據，於每日 UTC `01:00`、`09:00`、`17:00` 三次封存 Top 20，並由 Cloudflare Worker 從已封存公開 KV 唯讀回覆 LINE（不依賴任何 AI 模型）。
+- **系統定位**：隱私優先、零雲端推論費用的公開市場研究系統。每日依嚴格 Serenity 成長與品質準則篩選全球 26 後綴股票、SEC／TWSE／亞歐官方財報與雙軌公開期權，於每日 UTC `01:00`、`09:00`、`17:00` 三次封存 Top 20，並由 Cloudflare Worker 從已封存公開 KV 唯讀回覆 LINE（不依賴任何 AI 模型）。
 - **明確不做的事**：不執行券商自動下單、不暴露個人投資組合、不提供投資報酬保證或任何股價預估（非目標價）、不在免費資料源失敗時自動啟用付費回退。
 - **核心硬紅線**：LINE 僅接受公開研究查詢；IBKR 僅限本機唯讀使用且完全隔離於 Worker、LINE 與公開 KV；缺漏事實一律保留為缺失不填零；任何正式環境變更（KV、排程、部署與實機推播）皆須當次明確授權。
 - **本機開發與離線驗證**：需求 Python 3.12（雜湊鎖定 `requirements-ci.txt`）、Node 20+、Git 與 PowerShell；執行 `python scripts/security_check.py`、`python scripts/documentation_boundary_gate.py`、`python scripts/documentation_structure_gate.py`，Worker 測試位於 `cloud/`（`npm run typecheck && npm test`）。以上皆為離線驗證，不會部署或發送實機訊息。
