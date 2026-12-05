@@ -1,4 +1,4 @@
-"""v5.1 property-based tests for every fixed bug (R1, v4.0/v5.0/v5.1 slimming & fixes, CE-1 .. CE-70) + SymPy formal symbolic and exhaustive state-space proofs (Theorems 1 .. 18)."""
+"""v5.2 property-based tests for every fixed bug (R1, v4.0/v5.0/v5.1/v5.2 slimming & fixes, CE-1 .. CE-82) + SymPy formal symbolic and exhaustive state-space proofs (Theorems 1 .. 22)."""
 from __future__ import annotations
 
 import importlib, json, math, os, random, re, shutil, sqlite3, subprocess, sys, tempfile, urllib.error
@@ -2301,6 +2301,230 @@ def test_prop_ce70_wave3_slimming_contract_and_code_budget_guard():
     exts = {".py", ".ts", ".js", ".mjs", ".ps1"}
     tot = sum(len((ROOT / f).read_text("utf-8", "ignore").splitlines()) for f in files if (ROOT / f).is_file() and Path(f).suffix.lower() in exts)
     assert tot <= 27856 and not (ROOT / "tools/flex_preview.py").exists()
+
+
+# ==============================================================================
+# PART D: v5.2 Formal Proofs (Theorems 19 .. 22) and Counterexamples (CE-71 .. CE-82)
+# ==============================================================================
+def test_formal_proof_theorem19_tw_ytd_decumulation_and_par_invariance():
+    import tw_quarterly_pit as twq
+    y1, y2, y3, y4, cap, p = sp.symbols("y1 y2 y3 y4 cap p", positive=True)
+    assert sp.simplify(y1 + (y2 - y1) + (y3 - y2) + (y4 - y3) - y4) == 0
+    assert sp.simplify((cap / p) * p - cap) == 0 and sp.simplify((cap / 10) * 10 - cap) == 0
+    for _ in range(30):
+        qs = [RNG.uniform(1e5, 9e5) for _ in range(4)]
+        ytds = [sum(qs[:i + 1]) for i in range(4)]
+        par = RNG.choice(("新台幣 1元", "新台幣 5.0000元", "新台幣 10元"))
+        par_v = twq.parse_par_value_twd(par)
+        cap_k = RNG.uniform(1e5, 5e6)
+        q4_prev = [{"公司代號": "2330", "年度": "114", "季別": "4", "出表日期": "1150330", "營業收入": str(round(sum(qs) * 0.8, 3)), "營業毛利（毛損）": "1000"}]
+        is_rows = [*q4_prev, *({"公司代號": "2330", "年度": "115", "季別": str(i + 1), "出表日期": f"115{3*(i+1):02d}28", "營業收入": str(ytds[i]), "營業毛利（毛損）": str(round(ytds[i] * 0.4, 3))} for i in range(4))]
+        bs_rows = [{"公司代號": "2330", "年度": "115", "季別": "4", "出表日期": "1160315", "資產總計": "9000000", "歸屬於母公司業主之權益合計": "5000000", "股本": str(cap_k)}]
+        eps_rows = [{"公司代號": "2330", "年度": "115", "季別": "4", "出表日期": "1160315", "普通股每股面額": par}]
+        feeds = {twq.TWSE_IS: json.dumps(is_rows).encode(), twq.TWSE_BS: json.dumps(bs_rows).encode(), twq.TWSE_EPS: json.dumps(eps_rows).encode(), twq.TPEX_IS: b"[]", twq.TPEX_BS: b"[]"}
+        ser, _, _, diag = twq.collect_tw_quarterly(lambda u: feeds[u], today=date(2027, 4, 1))
+        revs26 = [r["reportedValue"]["raw"] for r in ser["2330.TW"]["quarterlyTotalRevenue"] if r["asOfDate"].startswith("2026-")]
+        assert len(revs26) == 4 and revs26[0] == pytest.approx(qs[0] * 1000.0) and sum(revs26) == pytest.approx(ytds[-1] * 1000.0)
+        sm = ser["2330.TW"]["_tw_share_meta"][0]
+        assert sm["econ_shares"] == pytest.approx(cap_k * 1000.0 / 10.0) and sm["raw_shares"] == pytest.approx(cap_k * 1000.0 / par_v) and diag["ytd_rejected"] == 0
+
+
+def test_formal_proof_theorem20_audited_residual_bridge_identities():
+    a0, a1, q1, q2, q3, y_curr, r_ov = sp.symbols("a0 a1 q1 q2 q3 y_curr r_ov", positive=True)
+    assert sp.simplify(q1 + q2 + q3 + (a1 - (q1 + q2 + q3)) - a1) == 0 and sp.expand((a1 + r_ov) - a1) == r_ov
+    ann = [("2024-12-31", 100.0), ("2025-12-31", 140.0)]
+    assert gu._audited_residual_bridge([("2025-03-31", 30.0), ("2025-06-30", 35.0), ("2025-09-30", 35.0), ("2025-12-31", 40.0)], ann, 0.2) == (None, None, "TTM_OVERLAP_DOUBLE_COUNT")
+    assert gu._audited_residual_bridge([("2026-03-31", 40.0), ("2026-06-30", 42.0), ("2026-09-30", 45.0), ("2026-12-31", 48.0)], ann, 0.2) == (None, None, "FISCAL_CALENDAR_MISMATCH")
+    assert gu._audited_residual_bridge([("2025-06-30", 70.0), ("2025-09-30", 80.0), ("2025-12-31", 40.0), ("2026-03-31", 45.0)], ann, 0.2) == (None, None, "YTD_NON_MONOTONE_OR_RESTATED")
+    assert gu._audited_residual_bridge([("2025-06-30", 20.0), ("2025-09-30", 20.0), ("2025-12-31", 10.0), ("2026-03-31", 90.0)], ann, 0.2) == (None, None, "SEASONALITY_ALIENATION")
+    for _ in range(30):
+        base = RNG.uniform(80.0, 200.0)
+        q25 = [base * 0.2, base * 0.25, base * 0.3, base * 0.25]
+        g = RNG.uniform(0.25, 0.8)
+        g_c, g_p, err = gu._audited_residual_bridge([("2025-09-30", q25[2]), ("2025-12-31", q25[3]), ("2026-03-31", q25[0] * (1 + g)), ("2026-06-30", q25[1] * (1 + g))], [("2024-12-31", base * 0.7), ("2025-12-31", base)], 0.2)
+        assert err is None and g_c == pytest.approx(g) and g_p == pytest.approx(base / (base * 0.7) - 1.0)
+
+
+def test_formal_proof_theorem21_gk_rs_vol_nonnegativity_and_flat_bar_guard():
+    a, b, d, x = sp.symbols("a b d x", nonnegative=True)
+    rs_poly = sp.Poly(sp.expand(a * (a + b) + d * (d + b)), a, b, d)
+    assert all(c > 0 for c in rs_poly.coeffs()) and rs_poly.eval({a: 0, b: 0, d: 0}) == 0
+    xp = sp.Symbol("xp", positive=True)
+    assert sp.simplify(sp.Rational(1, 2) * sp.log(xp / xp) ** 2 - (2 * sp.log(2) - 1) * sp.log(xp / xp) ** 2) == 0
+    for _ in range(30):
+        c0 = 100.0; good_bars = []
+        for _k in range(25):
+            r = RNG.uniform(-0.02, 0.02); o = c0; c0 = o * math.exp(r); h = max(o, c0) * RNG.uniform(1.002, 1.02); lo = min(o, c0) * RNG.uniform(0.98, 0.998)
+            good_bars.append({"open": o, "high": h, "low": lo, "close": c0, "ohlc_real": True})
+        vp = w4.vol_pack(good_bars)
+        assert vp["ohlc_degraded"] is False and vp["parkinson"] > 0 and vp["garman_klass20"] > 0 and vp["rogers_satchell20"] >= 0
+        flat = good_bars[:20] + [{"open": 10.0, "high": 10.0, "low": 10.0, "close": 10.0, "ohlc_real": True} for _ in range(5)]
+        vp_flat = w4.vol_pack(flat)
+        assert (vp_flat["ohlc_degraded"], vp_flat["parkinson"], vp_flat["garman_klass20"], vp_flat["rogers_satchell20"]) == (True, None, None, None)
+
+
+def test_formal_proof_theorem22_adr_parity_circuit_breaker_and_eod_isolation():
+    L, fx, R, S, k = sp.symbols("L fx R S k", positive=True)
+    assert sp.simplify((L * k) * (fx / k) * R / S - L * fx * R / S) == 0 and (L * fx * R / S - 1).subs({L: 100, fx: 1, R: 1, S: 100}) == 0
+    src_adr = w4.resolve_option_source("6758.T", adr_chain={"rows": [{"bid": 1.2, "oi": 200}]})
+    adr_chain = {"spot": 20.0, "rows": [{"type": "C", "strike": 22.0, "expiry": "2026-12-18", "bid": 0.4, "ask": 0.44, "delta": 0.25, "iv": 0.35, "oi": 200, "volume": 50}, {"type": "P", "strike": 18.0, "expiry": "2026-12-18", "bid": 0.4, "ask": 0.44, "delta": -0.25, "iv": 0.35, "oi": 200, "volume": 50}]}
+    out_brk = w4.recommend_4way_options(adr_chain, {"phase": "EMERGING_BOTTLENECK", "hv30": 0.30, "local_spot": 3600.0, "fx_rate": 0.0065, "bear_floor": 2800.0}, as_of=AS_OF, source=src_adr)
+    assert "RATIO_UNVERIFIED_HOLD" in out_brk["source"]["flags"] and "BEAR_FLOOR_ADR_UNCONVERTED" in out_brk["cycles"]["MONTHLY"]["SELL_PUT"]["flags"] and out_brk["public_kv"] is False
+    src_tw = w4.resolve_option_source("2330.TW")
+    tfx_chain = {"spot": 1000.0, "settlement_only": True, "venue": "TAIFEX", "flags": ["EOD_SETTLEMENT_NON_EXECUTABLE"], "rows": [{"type": "C", "strike": 1080.0, "expiry": "2026-12-16", "bid": None, "ask": None, "settlement_price": 12.5, "delta": None, "oi": 500, "volume": 100}, {"type": "P", "strike": 920.0, "expiry": "2026-12-16", "bid": None, "ask": None, "settlement_price": 11.0, "delta": None, "oi": 500, "volume": 100}]}
+    for ph in ("EMERGING_BOTTLENECK", "PROVEN_LEADER"):
+        for bear in (False, True):
+            for ltop in (False, True):
+                res = w4.recommend_4way_options(tfx_chain, {"phase": ph, "bearish": bear, "long_top20": ltop, "hv30": 0.32}, as_of=AS_OF, source=src_tw)
+                m = res["cycles"]["MONTHLY"]
+                assert res["public_kv"] is False and m["SELL_CALL"]["status"] == "EOD_SETTLEMENT_REFERENCE_ONLY" and m["SELL_CALL"]["bid"] is None and m["SELL_PUT"]["ask"] is None
+                assert m["BUY_CALL"]["status"] == "REJECTED" and "SOURCE_NOT_EXECUTABLE:EOD_SETTLEMENT_NON_EXECUTABLE" in m["BUY_CALL"]["rejection_reasons"] and m["BUY_PUT"]["status"] == "REJECTED"
+
+
+def test_prop_ce71_sec_bulk_zip_guards_currency_quarantine_and_ifrs_parity(tmp_path):
+    import pit_store, sec_bulk_ingest as sbi, v351_metrics as m351, zipfile
+    assert all(("ifrs-full", t) in pit_store.CONCEPTS for k in ("rev", "gp") for t in m351.IFRS_TAGS[k])
+    fpi_doc = {"cik": 1, "entityName": "ASML", "facts": {"ifrs-full": {"Revenue": {"units": {"EUR": [{"start": "2026-07-01", "end": "2026-09-30", "filed": "2026-10-20", "form": "6-K", "val": 7.5e9}, {"start": "2025-10-01", "end": "2026-09-30", "filed": "2026-10-20", "form": "20-F", "val": 2.8e10}], "USD": [{"start": "2026-07-01", "end": "2026-09-30", "filed": "2026-10-20", "form": "6-K", "val": 8.1e9}]}}, "GrossProfit": {"units": {"EUR": [{"start": "2026-07-01", "end": "2026-09-30", "filed": "2026-10-20", "form": "6-K", "val": 3.8e9}]}}}}}
+    ccy, qf = sbi.canonical_fpi_currency(fpi_doc, "ASML")
+    assert ccy == "EUR" and "CURRENCY_MIX_QUARANTINE" in qf
+    zp = tmp_path / "cf.zip"; pit_dir = tmp_path / "sec_pit"; man = tmp_path / "man.json"; conn = gps.connect(tmp_path / "gp.sqlite")
+    with zipfile.ZipFile(zp, "w") as zf: zf.writestr("CIK0000000001.json", json.dumps(fpi_doc))
+    utc_day = datetime.now(timezone.utc).date().isoformat()
+    res = sbi.stream_ingest_zip(zp, pit_dir, pit_conn=conn, manifest_path=man, cik_symbols={1: "ASML"}, today=AS_OF)
+    assert res["written"] == 1 and res["currency_quarantined"] == 1 and gps.pit_rows(conn, utc_day, ["ASML"]) and not gps.pit_rows(conn, "2026-10-19", ["ASML"])
+    gps.close_safely(conn)
+    for bad in ("../evil.json", "foo.json", "/abs/CIK0000000001.json"):
+        with pytest.raises(ValueError): sbi.validate_zip_member(zipfile.ZipInfo(bad))
+    zinfo = zipfile.ZipInfo("CIK0000000002.json"); zinfo.file_size = sbi.MAX_MEMBER_BYTES + 1; zinfo.compress_size = 10
+    with pytest.raises(ValueError): sbi.validate_zip_member(zinfo)
+
+
+def test_prop_ce72_tw_quarterly_roc_clamp_ytd_gaps_and_par_normalization():
+    import tw_quarterly_pit as twq
+    feeds = {twq.TWSE_IS: json.dumps([{"公司代號": "6488", "年度": "115", "季別": "2", "出表日期": "1151231", "營業收入": "2000"}, {"公司代號": "6489", "年度": "115", "季別": "1", "出表日期": "1150510", "營業收入": "500"}, {"公司代號": "6489", "年度": "115", "季別": "2", "出表日期": "1150810", "營業收入": "400"}]).encode(), twq.TWSE_BS: json.dumps([{"公司代號": "6488", "年度": "115", "季別": "2", "出表日期": "1150801", "股本": "10000"}]).encode(), twq.TWSE_EPS: json.dumps([{"公司代號": "6488", "年度": "115", "季別": "2", "出表日期": "1150801", "普通股每股面額": "新台幣 1元"}]).encode(), twq.TPEX_IS: b"[]", twq.TPEX_BS: b"[]"}
+    ser, _, pit_rows, diag = twq.collect_tw_quarterly(lambda u: feeds[u], today=date(2026, 8, 20))
+    assert any(r["metric"] == "ytdTotalRevenue_Q2" for r in pit_rows if r["symbol"] == "6488.TW") and diag["missing_prior_ytd"] == 1 and diag["ytd_rejected"] == 1
+    assert any(d["code"] == "YTD_NON_MONOTONE_OR_RESTATED" for d in ser["6489.TW"]["_diag"]) and ser["6488.TW"]["_tw_share_meta"][0]["raw_shares"] == pytest.approx(1e7)
+    assert all(r["filed_date"] <= "2026-08-20" for r in pit_rows)
+
+
+def test_prop_ce73_audited_residual_bridge_rejects_overlap_and_calendar_drift(tmp_path):
+    rt = _v51_min_rt(tmp_path / "ce73"); inp = dp.Inputs(rt); inp.fx_rates = {"USD": 1.0, "TWD": 0.03}
+    inp.bars = lambda _s: [[int((AS_OF - timedelta(days=25 - i)).strftime("%Y%m%d")), 100.0, 100.0, 2e6] for i in range(26)]
+    ser = {"quarterlyTotalRevenue": [{"asOfDate": d, "currencyCode": "TWD", "reportedValue": {"raw": v}} for d, v in (("2025-09-30", 6e9), ("2025-12-31", 6e9), ("2026-03-31", 8e9), ("2026-06-30", 8e9))],
+           "annualTotalRevenue": [{"asOfDate": "2024-12-31", "currencyCode": "TWD", "reportedValue": {"raw": 1.6e10}}, {"asOfDate": "2025-12-31", "currencyCode": "TWD", "reportedValue": {"raw": 2.2e10}}]}
+    ev = gu.evaluate_global_symbol("BRG1.TW", ser, AS_OF, inp)
+    assert "NONUS_AUDITED_RESIDUAL_BRIDGE" in ev["flags"] and ev["yoy"] == pytest.approx(16.0 / 10.0 - 1.0)
+
+
+def test_prop_ce74_asia_filings_dart_cfs_priority_and_edinet_withdrawal_filter(monkeypatch, tmp_path):
+    import official_asia_filings as oaf
+    monkeypatch.delenv("OPENDART_API_KEY", raising=False); monkeypatch.delenv("EDINET_API_KEY", raising=False)
+    res0 = oaf.collect_asia_filings(tmp_path, NOW, kr_targets={"005930.KS": "00126380"}, jp_targets=["6758.T"])
+    assert (res0["kr"], res0["jp"]) == ("SKIPPED_UNCONFIGURED", "SKIPPED_UNCONFIGURED")
+    monkeypatch.setenv("OPENDART_API_KEY", "test_key"); monkeypatch.setenv("EDINET_API_KEY", "test_key")
+    def kr_get(url):
+        if "reprt_code=11011" in url and "fs_div=CFS" in url: return json.dumps({"status": "000", "list": [{"fs_div": "OFS", "currency": "KRW", "account_nm": "매출액", "rcept_dt": "20260320", "thstrm_amount": "100"}, {"fs_div": "CFS", "currency": "KRW", "account_nm": "매출액", "rcept_dt": "20260320", "thstrm_amount": "900"}]}).encode()
+        return json.dumps({"status": "013", "list": []}).encode()
+    kr = oaf.collect_kr_opendart([{"symbol": "005930.KS", "corp_code": "00126380", "bsns_year": 2025}], fetch_fn=kr_get, today=date(2026, 4, 1), sleep_fn=lambda _s: None)
+    assert kr["symbols"]["005930.KS"]["annualTotalRevenue"][0]["reportedValue"]["raw"] == 900.0
+    ed_hdrs = {}
+    def jp_get(url, hdrs):
+        ed_hdrs.update(hdrs)
+        return json.dumps({"results": [{"secCode": "67580", "withdrawalStatus": "1", "docTypeCode": "120", "submitDateTime": "2026-06-18", "periodEnd": "2026-03-31", "currency": "JPY", "revenue": "999"}, {"secCode": "67580", "withdrawalStatus": "0", "docTypeCode": "120", "submitDateTime": "2026-06-18", "periodEnd": "2026-03-31", "currency": "JPY", "revenue": "5000"}]}).encode()
+    jp = oaf.collect_jp_edinet(["6758.T"], fetch_fn=jp_get, today=date(2026, 6, 18), sleep_fn=lambda _s: None)
+    assert ed_hdrs.get("Subscription-Key") == "test_key" and jp["symbols"]["6758.T"]["annualTotalRevenue"][0]["reportedValue"]["raw"] == 5000.0
+
+
+def test_prop_ce75_yahoo_multi_window_tsxv_and_v345_ytd_key_preservation():
+    assert ".V" in yts.NON_SEC_SUFFIXES and len(yts.url_windows_for("SHOP.V", 1_796_000_000)) == 2
+    assert vc.NONSEC_FUND_BATCH_PER_RUN == 75 and vc.NONSEC_MAX_STORED_SYMBOLS == 12_000
+    calls = []
+    def mock_yget(u):
+        calls.append(u); tag = "2025-03-31" if "period2=168" in u or u == calls[0] else "2026-09-30"
+        return json.dumps({"timeseries": {"result": [{"quarterlyTotalRevenue": [{"asOfDate": tag, "currencyCode": "CAD", "reportedValue": {"raw": 1e8}}]}]}}).encode()
+    m = yts.fetch_multi_window("DEMO.V", 1_796_000_000, mock_yget)
+    assert len(calls) == 2 and [r["asOfDate"] for r in m["quarterlyTotalRevenue"]] == ["2025-03-31", "2026-09-30"]
+    kept = {k: v for k, v in {"quarterlyTotalRevenue": [1], "ytdTotalRevenue_Q2": [2], "_diag": [3], "_tw_share_meta": [4]}.items() if not k.startswith("_")}
+    assert set(kept) == {"quarterlyTotalRevenue", "ytdTotalRevenue_Q2"}
+
+
+def test_prop_ce76_global_pit_index_ohlc_schema_and_universe_prices_validation(tmp_path):
+    dbp = tmp_path / "legacy.sqlite"
+    with sqlite3.connect(dbp) as c0:
+        c0.execute("CREATE TABLE prices_daily(symbol TEXT NOT NULL, trade_date TEXT NOT NULL, close REAL, adj_close REAL, volume REAL, ccy TEXT, PRIMARY KEY(symbol, trade_date)) WITHOUT ROWID")
+    conn = gps.connect(dbp)
+    assert "ix_fund_lookup" in {r[1] for r in conn.execute("PRAGMA index_list('fundamentals_pit')")} and {"open", "high", "low"}.issubset({r[1] for r in conn.execute("PRAGMA table_info('prices_daily')")})
+    gps.close_safely(conn)
+    chart = {"chart": {"result": [{"meta": {"currency": "USD"}, "timestamp": [1764547200, 1764633600], "indicators": {"quote": [{"open": [10.0, 12.0], "high": [12.0, 9.0], "low": [9.0, 11.0], "close": [11.0, 11.5], "volume": [1e5, 1e5]}], "adjclose": [{"adjclose": [10.5, 11.0]}]}}]}}
+    bars = up.parse_bars(json.dumps(chart).encode())
+    assert len(bars[0]) == 7 and len(bars[1]) == 4
+    bpath = tmp_path / "data/cache/universe_prices/bars"; bpath.mkdir(parents=True)
+    cp.atomic_write_json(bpath / "TEST.json", bars, fsync_dir=False)
+    rb = gu.runtime_bars(tmp_path, "TEST", date(2026, 12, 31))
+    assert (rb[0]["ohlc_real"], rb[1]["ohlc_real"]) == (True, False) and rb[0]["high"] == pytest.approx(12.0 * 10.5 / 11.0)
+
+
+def test_prop_ce77_identity_21_feeds_hkex_rmb_exclusion_and_optional_tolerance():
+    import build_identity_shards as bis, io, zipfile
+    assert len(bis.FEEDS) == 21 and "hkex-listed" in bis.OPTIONAL_FEEDS and bis.NORDIC_VENUES["nasdaq-hel"][1] == "FINLAND"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>')
+        zf.writestr("xl/workbook.xml", '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>')
+        zf.writestr("xl/worksheets/sheet1.xml", '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c t="inlineStr"><is><t>Stock Code</t></is></c><c t="inlineStr"><is><t>Name of Securities</t></is></c><c t="inlineStr"><is><t>Category</t></is></c><c t="inlineStr"><is><t>Trading Currency</t></is></c><c t="inlineStr"><is><t>RMB Counter</t></is></c></row><row><c t="inlineStr"><is><t>00700</t></is></c><c t="inlineStr"><is><t>Tencent</t></is></c><c t="inlineStr"><is><t>Equity</t></is></c><c t="inlineStr"><is><t>HKD</t></is></c><c t="inlineStr"><is><t></t></is></c></row><row><c t="inlineStr"><is><t>80700</t></is></c><c t="inlineStr"><is><t>Tencent-R</t></is></c><c t="inlineStr"><is><t>Equity</t></is></c><c t="inlineStr"><is><t>CNY</t></is></c><c t="inlineStr"><is><t>Y</t></is></c></row></sheetData></worksheet>')
+    rows = bis.parse_feed("hkex-listed", buf.getvalue())
+    assert [r[0] for r in rows] == ["0700"]
+
+
+def test_prop_ce78_public_options_strict_st_sek_and_us_usd_coupling():
+    import public_options_provider_gate as pg
+    pol = pg.load_public_option_policy(ROOT, today=date(2026, 11, 15))
+    se = {"provider_id": "nasdaq_nordic_option_chain", "jurisdiction": "SE", "venue": "NASDAQ_STOCKHOLM_OPTIONS", "instrument_kind": "equity_option", "quote_basis": "delayed", "publication_scope": "public_line_quote"}
+    assert pg.public_option_cycle_admission({**se, "ticker": "SIVE.ST", "currency": "SEK"}, pol) is None
+    for bad in ({"ticker": "NOKIA.HE", "currency": "SEK"}, {"ticker": "NOVO-B.CO", "currency": "DKK"}, {"ticker": "SIVE.ST", "currency": "EUR"}):
+        assert pg.public_option_cycle_admission({**se, **bad}, pol) == pg.OPTION_RIGHTS_NOT_ADMITTED
+    assert pg.public_option_cycle_admission({"provider_id": "yahoo_finance_option_chain", "jurisdiction": "US", "venue": "US_LISTED_OPTIONS", "instrument_kind": "equity_option", "quote_basis": "delayed", "publication_scope": "public_line_quote", "ticker": "NOKIA.HE", "currency": "USD"}, pol) == pg.OPTION_RIGHTS_NOT_ADMITTED
+
+
+def test_prop_ce79_vol_pack_gk_rs_estimators_and_ohlc_degraded_flag():
+    bars = [{"open": 100.0 + i * 0.2, "high": 102.0 + i * 0.2, "low": 98.5 + i * 0.2, "close": 100.5 + i * 0.2, "ohlc_real": True} for i in range(25)]
+    ok = w4.vol_pack(bars); assert not ok["ohlc_degraded"] and ok["garman_klass20"] > 0 and ok["rogers_satchell20"] >= 0
+    bad_synth = w4.vol_pack([{**b, "ohlc_real": False} if i == 24 else b for i, b in enumerate(bars)])
+    bad_env = w4.vol_pack([{**b, "low": b["open"] + 0.5} if i == 24 else b for i, b in enumerate(bars)])
+    assert bad_synth["ohlc_degraded"] and bad_synth["garman_klass20"] is None and bad_env["ohlc_degraded"] and bad_env["rogers_satchell20"] is None
+
+
+def test_prop_ce80_taifex_eod_settlement_chain_and_nordic_local_route(tmp_path):
+    assert w4.resolve_option_source("NOKIA.HE", adr_chain=None)["route"] == "NORDIC_LOCAL_WORKBENCH"
+    assert w4.resolve_option_source("NOVO-B.CO", adr_chain=None)["route"] == "NORDIC_LOCAL_WORKBENCH"
+    (tmp_path / "data/cache").mkdir(parents=True)
+    cp.atomic_write_json(tmp_path / "data/cache/taifex-options-eod-latest.json", {"items": [{"contract_code": "CDO", "contract_month_week": "202612", "option_type": "call", "strike": 1080, "settlement_price": 14.0, "contract_multiplier": 1000, "open_interest_contracts": 50}, {"contract_code": "CDO", "contract_month_week": "202612", "option_type": "put", "strike": 920, "settlement_price": 12.0, "contract_multiplier": 2000, "open_interest_contracts": 50}]}, fsync_dir=False)
+    ch = w4.load_taifex_local_chain("2330.TW", root=tmp_path, as_of=AS_OF, spot=1000.0)
+    assert ch["settlement_only"] is True and ch["rows"][0]["expiry"] == "2026-12-16" and ch["rows"][0]["bid"] is None and ch["rows"][0]["ask"] is None and "NONSTANDARD_CONTRACT_MULTIPLIER" in ch["flags"]
+
+
+def test_prop_ce81_adr_map_50plus_disjoint_aliases_and_parity_circuit_breaker():
+    doc = json.loads((ROOT / "config/option-adr-map-v1.json").read_text("utf-8"))
+    listings = doc["listings"]; adrs = {v["adr"].upper() for v in listings.values()}; seen: set[str] = set()
+    assert len(listings) >= 50 and doc["covered_markets"] == {"US": "美股", "SWEDEN": "Nasdaq Stockholm"}
+    for sym, row in listings.items():
+        assert row["ratio"] > 0 and row.get("source")
+        for a in row.get("aliases", []):
+            au = a.upper(); assert au != sym.upper() and au not in adrs and au not in seen; seen.add(au)
+    src = w4.resolve_option_source("6758.T", adr_chain={"rows": [{"bid": 0.8, "oi": 150}]})
+    ok_res = w4.recommend_4way_options({"spot": 20.0, "rows": [{"type": "C", "strike": 22.0, "expiry": "2026-12-18", "bid": 0.4, "ask": 0.44, "delta": 0.25, "iv": 0.35, "oi": 200, "volume": 50}]}, {"phase": "EMERGING_BOTTLENECK", "hv30": 0.3, "local_spot": 3080.0, "fx_rate": 0.0065}, as_of=AS_OF, source=src)
+    assert "RATIO_UNVERIFIED_HOLD" not in ok_res["source"]["flags"]
+
+
+def test_prop_ce82_dual_track_isolation_and_cycle_blob_budget_lock():
+    import v342_cadence as cadence, v342_sec_seal as seal
+    doc = json.loads((ROOT / "config/option-adr-map-v1.json").read_text("utf-8"))
+    wb_only = {v["adr"].upper() for v in doc["workbench_liquid_adrs"].values()} - {v["adr"].upper() for v in doc["listings"].values()}
+    scope = seal.option_scope({"universe": [{"ticker": "NVDA"}]})
+    assert not (scope & wb_only) and "NOK" in scope and cadence.CYCLE_BLOBS_MAX == 18 and vm.COMPANY_SHARDS_MAX == 3 and len(vm.OPTION_SHARD_KEYS) == 5
+    pol = json.loads((ROOT / "tests/golive/flag-policy.json").read_text("utf-8"))["names"]
+    assert all(k in pol and pol[k]["required_in_scan"] is False for k in ("OPENDART_API_KEY", "EDINET_API_KEY"))
 
 
 

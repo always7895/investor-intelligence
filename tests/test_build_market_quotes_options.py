@@ -62,7 +62,7 @@ class SuggestionTests(unittest.TestCase):
 class UniverseTests(unittest.TestCase):
     def test_carried_top20_tickers_join_the_universe_despite_the_state_file(self):
         lkg = mkd(self); (lkg / "20260926T010000Z-0123456789ab.json").write_text(json.dumps({"payloads": {"top20_json": json.dumps([{"ticker": "PATH"}, {"ticker": "AFRM"}])}}), "utf-8"); (lkg / "refresh-state.json").write_text("{}", "utf-8")
-        with patch.multiple(builder, TOP20=lkg, V3=lkg / "absent.json", LAYERS=lkg / "absent.json"): self.assertEqual((builder.universe()[:2], builder.universe()[2:]), (["PATH", "AFRM"], ["TSM", "UMC", "ASX"]))
+        with patch.multiple(builder, TOP20=lkg, V3=lkg / "absent.json", LAYERS=lkg / "absent.json"): adrs = {v["adr"].upper() for v in json.loads((Path(__file__).resolve().parents[1] / "config/option-adr-map-v1.json").read_text("utf-8"))["listings"].values()}; self.assertEqual(builder.universe()[:2], ["PATH", "AFRM"]); self.assertEqual(set(builder.universe()[2:]), adrs); self.assertGreaterEqual(len(adrs), 50)
 class BroadUniverseTests(unittest.TestCase):
     NOW = datetime(2026, 9, 26, 6, 0, tzinfo=timezone.utc)
     def fake_http(self, url):

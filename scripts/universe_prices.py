@@ -15,7 +15,15 @@ _req = lambda ok, msg="INVALID": None if ok else (_ for _ in ()).throw(ValueErro
 def _try(fn, default=None, exc=Exception):
     try: return fn()
     except exc: return default() if callable(default) else default
-def parse_bars_with_meta(raw: bytes) -> tuple[list[list[Any]], str | None]: result = ((json.loads(raw.decode("utf-8")).get("chart") or {}).get("result") or [None])[0]; _req(isinstance(result, dict), "YAHOO_CHART_EMPTY"); times, ind = result.get("timestamp") or [], result.get("indicators") or {}; q = (ind.get("quote") or [{}])[0]; close, vol, adj = q.get("close") or [], q.get("volume") or [], ((ind.get("adjclose") or [{}])[0].get("adjclose")) or []; _req(len(times) <= 4096 and len(close) == len(times), "MARKET_HISTORY_BOUND"); by_day: dict[int, list[Any]] = {}; [by_day.__setitem__(d, [d, c, a if a and a > 0 else c, int(v) if v and v > 0 else 0]) for i, ts in enumerate(times) if type(ts) is int and (c := t05._finite(close[i])) is not None and c > 0 for d, a, v in ((day_int(datetime.fromtimestamp(ts, timezone.utc).date()), (t05._finite(adj[i]) if i < len(adj) else None), (t05._finite(vol[i]) if i < len(vol) else None)),)]; return [by_day[k] for k in sorted(by_day)], (t05.normalize_quote_currency((result.get("meta") or {}).get("currency"), "") or None)
+def parse_bars_with_meta(raw: bytes) -> tuple[list[list[Any]], str | None]:
+    result = ((json.loads(raw.decode("utf-8")).get("chart") or {}).get("result") or [None])[0]; _req(isinstance(result, dict), "YAHOO_CHART_EMPTY"); times, ind = result.get("timestamp") or [], result.get("indicators") or {}; q = (ind.get("quote") or [{}])[0]; close, vol, adj = q.get("close") or [], q.get("volume") or [], ((ind.get("adjclose") or [{}])[0].get("adjclose")) or []; opn, high, low = q.get("open") or [], q.get("high") or [], q.get("low") or []; _req(len(times) <= 4096 and len(close) == len(times), "MARKET_HISTORY_BOUND"); by_day: dict[int, list[Any]] = {}
+    for i, ts in enumerate(times):
+        if type(ts) is not int or (c := t05._finite(close[i])) is None or c <= 0: continue
+        d = day_int(datetime.fromtimestamp(ts, timezone.utc).date()); a, v = (t05._finite(adj[i]) if i < len(adj) else None), (t05._finite(vol[i]) if i < len(vol) else None)
+        o, h, lo = ((t05._finite(arr[i]) if i < len(arr) else None) for arr in (opn, high, low))
+        ohlc_ok = o is not None and h is not None and lo is not None and 0 < lo <= min(o, c) and max(o, c) <= h
+        by_day[d] = [d, c, a if a and a > 0 else c, int(v) if v and v > 0 else 0, *([o, h, lo] if ohlc_ok else ())]
+    return [by_day[k] for k in sorted(by_day)], (t05.normalize_quote_currency((result.get("meta") or {}).get("currency"), "") or None)
 parse_bars = lambda raw: parse_bars_with_meta(raw)[0]
 def merge_bars(old: list[list[Any]], new: list[list[Any]], today: date) -> list[list[Any]]: keep = day_int(listing_lineage.request_start(today, HISTORY_YEARS) - timedelta(days=10)); merged = {b[0]: b for b in old} | {b[0]: b for b in new}; return [merged[k] for k in sorted(merged) if k >= keep]
 def bars_file(bars_dir: Path, ticker: str) -> Path: _req(ticker and len(ticker) <= 12 and set(ticker) <= _TICKER_OK and not ticker.startswith("."), "UNIVERSE_TICKER_INVALID"); return bars_dir / f"{ticker}.json"

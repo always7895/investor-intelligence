@@ -10,10 +10,12 @@ from urllib.parse import quote
 import core_primitives as cp
 
 DEFAULT_REL = Path("data") / "cache" / "global_pit.sqlite"
+WAL_BATCH_SIZE, WAL_CHECKPOINT_BYTES = 5_000, 64 * 1024 * 1024
 SCHEMA = """CREATE TABLE IF NOT EXISTS prices_daily(symbol TEXT NOT NULL, trade_date TEXT NOT NULL, open REAL, high REAL, low REAL, close REAL, adj_close REAL, volume REAL, ccy TEXT, PRIMARY KEY(symbol, trade_date)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_prices_day ON prices_daily(trade_date);
 CREATE TABLE IF NOT EXISTS fundamentals_pit(symbol TEXT NOT NULL, metric TEXT NOT NULL, period_end TEXT NOT NULL, filed_date TEXT NOT NULL, observed_at_utc TEXT NOT NULL DEFAULT '', value REAL NOT NULL, ccy TEXT, tier INTEGER, source_id TEXT NOT NULL, PRIMARY KEY(symbol, metric, period_end, filed_date, observed_at_utc, source_id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_fund_filed ON fundamentals_pit(filed_date);
+CREATE INDEX IF NOT EXISTS ix_fund_lookup ON fundamentals_pit(symbol, metric, period_end, filed_date);
 CREATE TABLE IF NOT EXISTS filings_cursor(symbol TEXT NOT NULL, source_id TEXT NOT NULL, last_filed_date TEXT, last_checked_utc TEXT, etag TEXT, PRIMARY KEY(symbol, source_id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS fx_daily(ccy TEXT NOT NULL, rate_date TEXT NOT NULL, usd_per_unit REAL NOT NULL, source_id TEXT NOT NULL, PRIMARY KEY(ccy, rate_date)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS symbol_terminal(symbol TEXT NOT NULL PRIMARY KEY, terminal_status TEXT NOT NULL, terminal_date TEXT NOT NULL, observed_at_utc TEXT NOT NULL, source_id TEXT NOT NULL) WITHOUT ROWID;
@@ -44,7 +46,18 @@ def connect(path: Path | str = ":memory:", *, readonly: bool = False) -> sqlite3
         if (cols := {r[1] for r in conn.execute("PRAGMA table_info(fundamentals_pit)")}) and "observed_at_utc" not in cols:
             with conn: conn.execute("ALTER TABLE fundamentals_pit RENAME TO _fundamentals_pit_old"); conn.executescript(SCHEMA); conn.execute("INSERT INTO fundamentals_pit SELECT symbol, metric, period_end, filed_date, '', value, ccy, tier, source_id FROM _fundamentals_pit_old"); conn.execute("DROP TABLE _fundamentals_pit_old")
         else: conn.executescript(SCHEMA)
+        pcols = {r[1] for r in conn.execute("PRAGMA table_info(prices_daily)")}
+        for col in ("open", "high", "low"):
+            if col not in pcols: conn.execute(f"ALTER TABLE prices_daily ADD COLUMN {col} REAL")
     return conn
+
+def _maybe_checkpoint(conn: sqlite3.Connection, max_wal_bytes: int = WAL_CHECKPOINT_BYTES) -> bool:
+    try:
+        db_file = next((r[2] for r in conn.execute("PRAGMA database_list").fetchall() if r[1] == "main" and r[2]), "")
+        if not db_file or not (wal := Path(db_file + "-wal")).is_file() or wal.stat().st_size <= max_wal_bytes: return False
+        if not conn.in_transaction: conn.execute("PRAGMA wal_checkpoint(TRUNCATE)"); return True
+    except (sqlite3.Error, OSError): pass
+    return False
 
 def close_safely(conn: sqlite3.Connection | None) -> None:
     if conn is None: return
@@ -94,7 +107,9 @@ def upsert_prices(conn: sqlite3.Connection, rows: Iterable[Mapping[str, Any]]) -
         o, h, lo, adj, vol = (cp.finite_float(r.get(k)) for k in ("open", "high", "low", "adj_close", "volume"))
         if any(x is not None and x <= 0 for x in (o, h, lo, adj)) or (vol is not None and vol < 0) or (lo is not None and h is not None and lo > h): continue
         keep.append((str(r["symbol"]).upper(), r["trade_date"], o, h, lo, c, adj, vol, r.get("ccy")))
-    with conn: conn.executemany("INSERT OR REPLACE INTO prices_daily VALUES (?,?,?,?,?,?,?,?,?)", keep)
+    for i in range(0, len(keep), WAL_BATCH_SIZE):
+        with conn: conn.executemany("INSERT OR REPLACE INTO prices_daily VALUES (?,?,?,?,?,?,?,?,?)", keep[i:i + WAL_BATCH_SIZE])
+    _maybe_checkpoint(conn)
     return len(keep)
 
 def _tier(t: Any) -> int | None:
@@ -108,9 +123,11 @@ def upsert_fundamentals(conn: sqlite3.Connection, rows: Iterable[Mapping[str, An
         filed = r.get("filed_date") or (obs[:10] if cp.canonical_day(obs[:10]) else None)
         if metric and cp.canonical_day(r.get("period_end")) and cp.canonical_day(filed) and filed >= r["period_end"] and cp.finite_float(r.get("value")) is not None:
             (obs_rows if obs else legacy_rows).append((str(r["symbol"]).upper(), metric, r["period_end"], filed, obs, float(r["value"]), r.get("ccy"), tier, str(r.get("source_id") or "unknown")))
-    with conn:
-        if obs_rows: conn.executemany("INSERT OR IGNORE INTO fundamentals_pit VALUES (?,?,?,?,?,?,?,?,?)", obs_rows)
-        if legacy_rows: conn.executemany("INSERT OR REPLACE INTO fundamentals_pit VALUES (?,?,?,?,?,?,?,?,?)", legacy_rows)
+    for i in range(0, len(obs_rows), WAL_BATCH_SIZE):
+        with conn: conn.executemany("INSERT OR IGNORE INTO fundamentals_pit VALUES (?,?,?,?,?,?,?,?,?)", obs_rows[i:i + WAL_BATCH_SIZE])
+    for i in range(0, len(legacy_rows), WAL_BATCH_SIZE):
+        with conn: conn.executemany("INSERT OR REPLACE INTO fundamentals_pit VALUES (?,?,?,?,?,?,?,?,?)", legacy_rows[i:i + WAL_BATCH_SIZE])
+    _maybe_checkpoint(conn)
     return len(obs_rows) + len(legacy_rows)
 
 def upsert_cursor(conn: sqlite3.Connection, symbol: str, source_id: str, last_filed_date: str | None, last_checked_utc: str | None, etag: str | None = None) -> None:
@@ -234,7 +251,8 @@ def sync_runtime_caches(root: Path, db_path: Path, as_of: date, *, symbols: Iter
         q, mkt = quotes.get(sym) if isinstance(quotes.get(sym), dict) else {}, gu.market_code_of(sym)
         ccy = q.get("currency") or ("GBX" if mkt == "UK" else gu.MARKET_TO_CCY.get(mkt, "USD"))
         for b in raw if isinstance(raw := cp.safe_read_json(rt / "data/cache/universe_prices/bars" / f"{sym}.json", []) if gu._SYM_OK.fullmatch(sym) else [], list) else ():
-            if isinstance(b, list) and len(b) >= 3 and isinstance(b[0], int) and b[0] <= cut: d = str(b[0]); p_rows.append({"symbol": sym, "trade_date": f"{d[:4]}-{d[4:6]}-{d[6:8]}", "close": b[1], "adj_close": b[2], "volume": b[3] if len(b) > 3 else None, "ccy": ccy})
+            if isinstance(b, list) and len(b) >= 3 and isinstance(b[0], int) and b[0] <= cut:
+                d = str(b[0]); p_rows.append({"symbol": sym, "trade_date": f"{d[:4]}-{d[4:6]}-{d[6:8]}", "close": b[1], "adj_close": b[2], "volume": b[3] if len(b) > 3 else None, **({"open": b[4], "high": b[5], "low": b[6]} if len(b) >= 7 else {}), "ccy": ccy})
     for b, info in (px.get("benchmarks") or {}).items():
         for row in (info.get("closes_w") or ()) if isinstance(info, dict) else ():
             if isinstance(row, list) and len(row) >= 2 and cp.canonical_day(row[0]) and row[0] <= asof: p_rows.append({"symbol": b, "trade_date": row[0], "close": row[1], "ccy": info.get("currency") or "USD"})

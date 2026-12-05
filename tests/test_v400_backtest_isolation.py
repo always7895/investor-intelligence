@@ -107,7 +107,9 @@ def test_seal_side_never_imports_or_reads_workbench(tmp_path):
 
 def test_workbench_adrs_do_not_widen_public_option_scope_or_parents():
     import v342_sec_seal as seal, v358_u4
-    assert seal.option_scope({"universe": [{"ticker": "AAA"}]}) == {"AAA", "TSM", "UMC", "ASX"}; assert v358_u4.adr_parents(ROOT) == {"TSM": "2330.TW", "UMC": "2303.TW", "ASX": "3711.TW"}
+    doc = json.loads((ROOT / "config/option-adr-map-v1.json").read_text("utf-8"))
+    adrs = {v["adr"].upper() for v in doc["listings"].values()}; wb_only = {v["adr"].upper() for v in doc["workbench_liquid_adrs"].values()} - adrs
+    scope = seal.option_scope({"universe": [{"ticker": "AAA"}]}); assert scope == ({"AAA"} | adrs) and not (scope & wb_only); assert v358_u4.adr_parents(ROOT) == {"TSM": "2330.TW", "UMC": "2303.TW", "ASX": "3711.TW"}
 
 def test_sealed_views_stay_clean_while_workbench_artifacts_exist(tmp_path):
     import v345_view_models as vm; from test_v360_denylist import REPORT, violations

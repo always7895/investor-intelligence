@@ -76,7 +76,7 @@
       "rights_status": "reviewed_public_access",
       "automated_access_allowed": true,
       "rights_reviewed_at": "2026-11-26",
-      "review_notes": "TWSE OpenAPI public open-data endpoints (t187ap03_L listing directory, t187ap05_L monthly revenue, t187ap04_L material notices) published under Taiwan Open Government Data License v1 (OGDLv1) allowing free automated access and public display with source attribution. Approved under operator D6 (2026-11-26).",
+      "review_notes": "TWSE OpenAPI public open-data endpoints (t187ap03_L listing directory, t187ap05_L monthly revenue, t187ap04_L material notices, t187ap06_L_ci/t187ap07_L_ci/t187ap14_L quarterly financial statements) published under Taiwan Open Government Data License v1 (OGDLv1) allowing free automated access and public display with source attribution. Approved under operator D6 (2026-11-26).",
       "adapter_status": "adapter_reviewed",
       "runtime_enabled": true,
       "line_display_eligible": true,
@@ -84,7 +84,8 @@
       "admitted_scopes": [
         {"jurisdiction": "TW", "venue": "TWSE_OPENAPI", "data_kind": "listing_directory", "publication_scope": "public_line_display"},
         {"jurisdiction": "TW", "venue": "TWSE_OPENAPI", "data_kind": "issuer_monthly_revenue", "publication_scope": "public_line_display"},
-        {"jurisdiction": "TW", "venue": "TWSE_OPENAPI", "data_kind": "exchange_notice_metadata", "publication_scope": "public_line_display"}
+        {"jurisdiction": "TW", "venue": "TWSE_OPENAPI", "data_kind": "exchange_notice_metadata", "publication_scope": "public_line_display"},
+        {"jurisdiction": "TW", "venue": "TWSE_OPENAPI", "data_kind": "statutory_financial_filings", "publication_scope": "public_line_display"}
       ]
     },
     {
@@ -98,7 +99,7 @@
       "rights_status": "reviewed_public_access",
       "automated_access_allowed": true,
       "rights_reviewed_at": "2026-11-26",
-      "review_notes": "TPEx OpenAPI public open-data endpoints (mopsfin_t187ap03_O listing directory, mopsfin_t187ap05_O monthly revenue, mopsfin_t187ap04_O material notices) published under Taiwan Open Government Data License v1 (OGDLv1) allowing free automated access and public display with attribution. Approved under operator D6 (2026-11-26).",
+      "review_notes": "TPEx OpenAPI public open-data endpoints (mopsfin_t187ap03_O listing directory, mopsfin_t187ap05_O monthly revenue, mopsfin_t187ap04_O material notices, mopsfin_t187ap06_O_ci/mopsfin_t187ap07_O_ci quarterly financial statements) published under Taiwan Open Government Data License v1 (OGDLv1) allowing free automated access and public display with attribution. Approved under operator D6 (2026-11-26).",
       "adapter_status": "adapter_reviewed",
       "runtime_enabled": true,
       "line_display_eligible": true,
@@ -106,7 +107,8 @@
       "admitted_scopes": [
         {"jurisdiction": "TW", "venue": "TPEX_OPENAPI", "data_kind": "listing_directory", "publication_scope": "public_line_display"},
         {"jurisdiction": "TW", "venue": "TPEX_OPENAPI", "data_kind": "issuer_monthly_revenue", "publication_scope": "public_line_display"},
-        {"jurisdiction": "TW", "venue": "TPEX_OPENAPI", "data_kind": "exchange_notice_metadata", "publication_scope": "public_line_display"}
+        {"jurisdiction": "TW", "venue": "TPEX_OPENAPI", "data_kind": "exchange_notice_metadata", "publication_scope": "public_line_display"},
+        {"jurisdiction": "TW", "venue": "TPEX_OPENAPI", "data_kind": "statutory_financial_filings", "publication_scope": "public_line_display"}
       ]
     },
     {
@@ -120,8 +122,8 @@
       "rights_status": "reviewed_public_access",
       "automated_access_allowed": true,
       "rights_reviewed_at": "2026-11-26",
-      "review_notes": "Statutory Korean corporate filing repository (FSS DART). Public RSS metadata is unauthenticated; structured financial statement Open DART API requires a free registered API key with statutory source attribution. Runtime display stays disabled until T04b delivers the reviewed DART financial adapter.",
-      "adapter_status": "candidate_implemented",
+      "review_notes": "Statutory Korean corporate filing repository (FSS DART). Public RSS metadata is unauthenticated; structured financial statement Open DART API requires a free registered API key with statutory source attribution. Runtime display stays disabled until operator enables public KR display.",
+      "adapter_status": "adapter_reviewed",
       "runtime_enabled": false,
       "line_display_eligible": false,
       "review_valid_through": "2027-11-26",
@@ -141,8 +143,8 @@
       "rights_status": "reviewed_public_access",
       "automated_access_allowed": true,
       "rights_reviewed_at": "2026-11-26",
-      "review_notes": "Japan FSA EDINET v2 statutory corporate filing API (free subscription key, public statutory disclosure attribution). Runtime display stays disabled until T04b delivers the reviewed EDINET adapter.",
-      "adapter_status": "not_implemented",
+      "review_notes": "Japan FSA EDINET v2 statutory corporate filing API (free subscription key, public statutory disclosure attribution). Runtime display stays disabled until operator enables public JP display.",
+      "adapter_status": "adapter_reviewed",
       "runtime_enabled": false,
       "line_display_eligible": false,
       "review_valid_through": "2027-11-26",

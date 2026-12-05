@@ -1,6 +1,6 @@
 # Live receipt / 正式線現況帳本
 
-Facts only. Procedures: [RUNBOOK](../RUNBOOK.md). History: [CHANGELOG](../CHANGELOG.md). A file in Git never proves a deployment.
+Facts only. Procedures: [RUNBOOK](../RUNBOOK.md). History: [CHANGELOG](../CHANGELOG.md) (history lives in Git; older status text: `git show 38860e7:state/STATUS.md` from the v3.4.2 era). A file in Git never proves a deployment.
 
 ## 繁體中文現況摘要
 
