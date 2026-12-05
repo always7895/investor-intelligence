@@ -2,6 +2,21 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v5.4.0 (2026-12-06: Serenity 100x Slim, Accounting Gap Guards, 46x PIT Backtest, 122 Files / 16,057 Lines & CE-103..108)
+
+### 繁體中文說明（v5.4.0）
+- **一併發布未單獨上線的 v5.3**：Serenity 100x 篩選與鑑識、SymPy `Theorem 23–28` 與 `CE-85..CE-102`，以及純 Serenity 18 細分產業宏觀 Top-5 大卡加第 6 名以後溢位卡。
+- **Phase 1 會計、宏觀與資本修正（`CE-103..CE-108`）**：[pool_quality.py](scripts/pool_quality.py) 補 `AdjustmentForAmortization`／`AmortizationOfAcquiredIntangibleAssets` 攤銷標籤，併購期（商譽或無形資產增加）預收款抵銷減半，`v=1` 庫存無攤銷時附內部旗標 `SCHEMA_V1_NO_AMORT`（不進公開卡片）；[serenity_archetypes.py](scripts/serenity_archetypes.py) 高槓桿再融資脆弱度、SIC 快取型別隔離與年化增量 ROC；[industry_rotation.py](scripts/industry_rotation.py) 台股月營收以 USD/TWD 平減、多業務巨頭 0.5 權重與前五大占比上限 100%、營益率擴張不判為成本轉嫁；[capital_capture.py](scripts/capital_capture.py) 以股利後 FCF 限制回購抵銷 SBC；[core_primitives.py](scripts/core_primitives.py) 52/53 週單季 105 天與年度 385 天、Q2/Q3 減數衝突拒推與跨標籤 Q4 橋接；[pit_store.py](scripts/pit_store.py) 損毀 gzip、`filed < end` 與 NaN 防護。`cp.ttm_sum` 的 4 季連續性守門（相鄰季末 65 至 125 天）統一為 `core_primitives`、`bottleneck_top20_v3` 與 `pool_quality` 共用語義。
+- **Phase 2 熱路徑加速**：ST-7 1,641 檔面板 `4x run_pit_backtest` 由 `151.67s` 降至 `3.29s`（`46.1x`，結果 SHA `3b682187d25bb188` 不變），`cliff_v2` `out_sha[1641] = 039faf94e8ec1242` 不變；SQLite WAL 批次寫入（每 5,000 筆一次提交、WAL 超過 64 MiB 截斷檢查點）合併為單一路徑，語義不變。
+- **Phase 3 Track A 無損瘦身**：追蹤程式碼由 `392` 檔／`27,850` 行降至 `122` 檔／`16,057` 行（`-42.3%`；`CE-70` 上限 `16,157` 行／`130` 檔），`CE-67` 釘選檔位元一致；[conftest.py](tests/conftest.py) 讓全套 `pytest` 在 `55s` 內完成；GoLive 封裝成員範圍 `MEMBER_RANGE = (3000, 3850)`。
+- **Phase 4 審查修正**：年度桶上限 385 天與 `validate_basis` 一致（`CE-107`）、SIC 後備成員帶 ticker 讓多業務巨頭權重生效、新興群聚宏觀卡改用全球同業文案且不輸出 `None`（`CE-105`）。延後處理：`ttm_sum` 期末錨點距離守門、`invested_capital` 生產端、`CE-106` 正式管線欄位（`summarize_candidate` 傳入 SBC 與回購）、缺負債資料時的淨現金判定。
+
+- **Includes the unreleased v5.3**: Serenity 100x screening and forensics, SymPy Theorems 23-28 and `CE-85..CE-102`, and the pure-Serenity 18 sub-industry macro Top-5 cards plus an overflow card.
+- **Phase 1 accounting, macro and capital fixes (`CE-103..CE-108`)**: amortization tags, a halved deferred-revenue offset during acquisitions and the internal-only `SCHEMA_V1_NO_AMORT` flag (`scripts/pool_quality.py`); leverage-aware refinancing fragility, a type-isolated SIC cache and annualized incremental ROC (`scripts/serenity_archetypes.py`); USD/TWD-deflated Taiwan YoY, 0.5 multi-segment weights with a 100% Top-5 share clamp and an operating-margin pass-through exemption (`scripts/industry_rotation.py`); a post-dividend FCF cap on buyback SBC offsets (`scripts/capital_capture.py`); 52/53-week 105-day quarter and 385-day annual buckets, Q2/Q3 subtrahend conflicts and a split-tag Q4 bridge (`scripts/core_primitives.py`, `scripts/bottleneck_top20_v3.py`); corrupt-gzip, `filed < end` and NaN guards (`scripts/pit_store.py`). One `cp.ttm_sum` contiguity guard (consecutive quarter ends 65..125 days apart) now serves `core_primitives`, `bottleneck_top20_v3` and `pool_quality`.
+- **Phase 2 hot paths**: `4x run_pit_backtest` on the 1,641-stock ST-7 panel `151.67s -> 3.29s` (`46.1x`, result SHA `3b682187d25bb188` unchanged); `cliff_v2` `out_sha[1641] = 039faf94e8ec1242` unchanged; SQLite WAL batch writers (one commit per 5,000 rows, TRUNCATE checkpoint past 64 MiB) merged into one path with the same semantics.
+- **Phase 3 Track A slimming**: tracked code `392 -> 122` files and `27,850 -> 16,057` lines (`-42.3%`; `CE-70` guard `16,157` lines / `130` files), `CE-67` pinned modules byte-exact, full `pytest` within `55s` via `tests/conftest.py`, GoLive package `MEMBER_RANGE = (3000, 3850)`.
+- **Phase 4 review fixes**: 385-day annual bucket parity with `validate_basis` (`CE-107`), SIC-fallback members carry their ticker so multi-segment weights apply, and emerging-cluster macro cards use global-peer text without `None` (`CE-105`). Deferred: a `ttm_sum` end-anchor distance guard, an `invested_capital` producer, `CE-106` live pipeline fields (`summarize_candidate` passing SBC and buybacks), and net-cash handling when debt data is missing.
+
 ## v5.2.0 (2026-12-05 — 100x Global Data Sources, Dual-Track Global Options & Theorems 19-22 / CE-71..84)
 
 ### 繁體中文說明（v5.2.0）

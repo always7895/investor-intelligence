@@ -2,7 +2,7 @@
 
 [RUNBOOK](RUNBOOK.md) (install and operate / 安裝與維運) · [STATUS](state/STATUS.md) (live receipt / 正式線現況) · [SECURITY](SECURITY.md) (boundaries / 安全邊界)
 
-## 繁體中文說明（v5.2.0）
+## 繁體中文說明（v5.4.0）
 
 - **系統定位**：隱私優先、零雲端推論費用的公開市場研究系統。每日依嚴格 Serenity 成長與品質準則篩選全球 26 後綴股票、SEC／TWSE／亞歐官方財報與雙軌公開期權，於每日 UTC `01:00`、`09:00`、`17:00` 三次封存 Top 20，並由 Cloudflare Worker 從已封存公開 KV 唯讀回覆 LINE（不依賴任何 AI 模型）。
 - **明確不做的事**：不執行券商自動下單、不暴露個人投資組合、不提供投資報酬保證或任何股價預估（非目標價）、不在免費資料源失敗時自動啟用付費回退。
