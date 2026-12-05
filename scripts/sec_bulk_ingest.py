@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 import core_primitives as cp, global_pit_store as gps, pit_store, ranking_write_policy as policy, sec_contact_headers as sch, v345_sec_lock as sec_lock, v351_metrics as m351
 SEC_BULK_URL, ALLOWED_HOSTS = "https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip", frozenset(("www.sec.gov", "data.sec.gov"))
 BULK_LOCK_REL, MANIFEST_NAME, ZIP_NAME = "data/v342-publication/sec-bulk-download.lock", "manifest.v1.json", "companyfacts.zip"
-MAX_ZIP_BYTES, MAX_MEMBERS, MAX_MEMBER_BYTES, MAX_RATIO, MAX_TOTAL_UNCOMPRESSED = 2_500_000_000, 30_000, 128 * 1024 * 1024, 80.0, 25 * 1024 ** 3
+MAX_ZIP_BYTES, MAX_MEMBERS, MAX_MEMBER_BYTES, MAX_RATIO, MAX_TOTAL_UNCOMPRESSED = 2_500_000_000, 30_000, 256 * 1024 * 1024, 300.0, 40 * 1024 ** 3
 CHUNK_BYTES, WAL_BATCH, CURSOR_CHECKPOINT_EVERY = 1024 * 1024, 5_000, 500
 CIK_MEMBER_RE, CCY_RE, FPI_CURRENCY = re.compile(r"^CIK(\d{10})\.json$"), re.compile(r"^[A-Z]{3}$"), {"TSM": "TWD", "ASX": "TWD", "CCJ": "CAD"}
 _bad_https = lambda u: (p := urlparse(u)).scheme != "https" or p.hostname not in ALLOWED_HOSTS or p.port not in (None, 443) or bool(p.username or p.password)

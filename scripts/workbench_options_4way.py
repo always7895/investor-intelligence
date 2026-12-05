@@ -49,7 +49,7 @@ def resolve_option_source(symbol: str, *, adr_chain: dict[str, Any] | None = Non
             return {**base, "route": "US_ADR_CHAIN", "underlying": adr["adr"], "adr_ratio": adr["ratio"], "adr_ratio_verified": adr["ratio_verified"], "status": us["quote_basis"], "providers": list(us["providers"]), "flags": [*us["flags"], "ADR_PROXY"], "executable": True}
         reason = "ADR_CHAIN_ILLIQUID" if rows else "ADR_CHAIN_NOT_READ"
     else: reason = "NO_LIQUID_US_ADR"
-    if mkt in ("FI", "DK"): return {**base, "route": "NORDIC_LOCAL_WORKBENCH", "status": "DELAYED_PUBLIC_WORKBENCH_ONLY", "providers": ["nasdaq_nordic_option_chain_local"], "flags": ["WORKBENCH_ONLY", "NEVER_PUBLIC_KV", "INDICATIVE"], "executable": True, **({"adr_alternate": adr["adr"]} if adr else {})}
+    if mkt in ("FI", "DK", "IS"): return {**base, "route": "NORDIC_LOCAL_WORKBENCH", "status": "DELAYED_PUBLIC_WORKBENCH_ONLY", "providers": ["nasdaq_nordic_option_chain_local"], "flags": ["WORKBENCH_ONLY", "NEVER_PUBLIC_KV", "INDICATIVE"], "executable": True, **({"adr_alternate": adr["adr"]} if adr else {})}
     return {**base, "route": "THEORETICAL", "status": "NO_LICENSED_PUBLIC_CHAIN", "providers": [], "executable": False, "flags": ["THEORETICAL_REFERENCE_ONLY", reason], "adr": adr["adr"] if adr else None}
 
 def _taifex_index(root: Path) -> dict[str, list[dict[str, Any]]]:
@@ -187,17 +187,18 @@ def _buy(rows: list[dict[str, Any]], kind: str, spot: float, ctx: dict[str, Any]
 def _taifex_sell(rows: list[dict[str, Any]], kind: str, spot: float, dte: int, ctx: dict[str, Any], cfg: dict[str, Any], ch_flags: Iterable[str]) -> dict[str, Any]:
     put = kind == "SELL_PUT"; otm = [r for r in rows if r.get("type") == ("P" if put else "C") and _f(r.get("settlement_price")) and (r["strike"] < spot if put else r["strike"] > spot)]
     if not otm: return {"status": "NO_CANDIDATE", "reasons": ["NO_POSITIVE_SETTLEMENT_CONTRACT"], "flags": []}
+    liq_otm = [r for r in otm if (_f(r.get("oi")) or 0) > 0 or (_f(r.get("volume")) or 0) > 0]
     vp = ctx.get("vol") or {}; vol = max((v for v in (_f(vp.get("hv30")), _f(vp.get("parkinson")), _f(ctx.get("hv30")), 0.30) if v and v > 0)); years = rules.effective_days(dte) / 365; rate = cfg["theoretical"]["rate"]; scored = []
-    for r in otm:
+    for r in (liq_otm or otm):
         d = _f(r.get("delta")); est = False
         if d is None:
             cd = bs.bs_call_delta(spot, r["strike"], years, vol, rate, None); d = (cd - 1.0 if put else cd) if cd is not None else None; est = d is not None
         if d is not None: scored.append((abs(abs(d) - rules.MIDDLE_DELTA), round(d, 4), est, r))
-    if not scored: pick, pdelta, est = min(otm, key=lambda r: abs(r["strike"] / spot - (0.92 if put else 1.08))), None, False
+    if not scored: pick, pdelta, est = min(liq_otm or otm, key=lambda r: abs(r["strike"] / spot - (0.92 if put else 1.08))), None, False
     else:
         band = [x for x in scored if 0.20 <= abs(x[1]) <= 0.30]
         _, pdelta, est, pick = min(band or scored, key=lambda x: x[0])
-    flags = list(dict.fromkeys(["EOD_SETTLEMENT_NON_EXECUTABLE", "DERIVED_TAIFEX_3RD_WED", *ch_flags, *(["BS_DELTA_REF"] if est else ())]))
+    flags = list(dict.fromkeys(["EOD_SETTLEMENT_NON_EXECUTABLE", "DERIVED_TAIFEX_3RD_WED", "UNHEDGED_EOD_SETTLEMENT", *ch_flags, *(["BS_DELTA_REF"] if est else ()), *(["ZERO_OI_VOL_THEORETICAL_MARK"] if not liq_otm else ())]))
     return {"status": "EOD_SETTLEMENT_REFERENCE_ONLY", "strike": pick["strike"], "bid": None, "ask": None, "settlement_price": pick["settlement_price"], "delta": pdelta, "oi": pick.get("oi"), "volume": pick.get("volume"), "moneyness": round(pick["strike"] / spot, 4), "flags": flags}
 
 def recommend_4way_options(chain: dict[str, Any] | None, ctx: dict[str, Any] | None = None, *, as_of: date, source: dict[str, Any] | None = None, cfg: dict[str, Any] | None = None) -> dict[str, Any]:

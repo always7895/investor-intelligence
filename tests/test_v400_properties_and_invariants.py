@@ -1,4 +1,4 @@
-"""v5.2 property-based tests for every fixed bug (R1, v4.0/v5.0/v5.1/v5.2 slimming & fixes, CE-1 .. CE-82) + SymPy formal symbolic and exhaustive state-space proofs (Theorems 1 .. 22)."""
+"""v5.2 property-based tests for every fixed bug (R1, v4.0/v5.0/v5.1/v5.2 slimming & fixes, CE-1 .. CE-84) + SymPy formal symbolic and exhaustive state-space proofs (Theorems 1 .. 22)."""
 from __future__ import annotations
 
 import importlib, json, math, os, random, re, shutil, sqlite3, subprocess, sys, tempfile, urllib.error
@@ -2525,6 +2525,37 @@ def test_prop_ce82_dual_track_isolation_and_cycle_blob_budget_lock():
     assert not (scope & wb_only) and "NOK" in scope and cadence.CYCLE_BLOBS_MAX == 18 and vm.COMPANY_SHARDS_MAX == 3 and len(vm.OPTION_SHARD_KEYS) == 5
     pol = json.loads((ROOT / "tests/golive/flag-policy.json").read_text("utf-8"))["names"]
     assert all(k in pol and pol[k]["required_in_scan"] is False for k in ("OPENDART_API_KEY", "EDINET_API_KEY"))
+
+
+def test_prop_ce83_tw_flexible_par_statutory_delay_ic_local_and_tsxv_ccy():
+    import tw_quarterly_pit as twq
+    feeds = {twq.TWSE_IS: json.dumps([{"公司代號": "6531", "年度": "115", "季別": "1", "出表日期": "1150331", "營業收入": "2000", "營業毛利（毛損）": "900"}, {"公司代號": "6531", "年度": "115", "季別": "2", "出表日期": "1150810", "營業收入": "4200", "營業毛利（毛損）": "700"}]).encode(),
+             twq.TWSE_BS: json.dumps([{"公司代號": "6531", "年度": "115", "季別": "2", "出表日期": "1150810", "股本": "800000"}, {"公司代號": "4157", "年度": "115", "季別": "2", "出表日期": "1150810", "股本": "100000"}]).encode(),
+             twq.TWSE_EPS: json.dumps([{"公司代號": "6531", "年度": "115", "季別": "2", "出表日期": "1150810", "普通股每股面額": "新台幣 5.0000元"}, {"公司代號": "4157", "年度": "115", "季別": "2", "出表日期": "1150810", "普通股每股面額": "美元 0.001元"}]).encode(), twq.TPEX_IS: b"[]", twq.TPEX_BS: b"[]"}
+    ser, _, pit_rows, _ = twq.collect_tw_quarterly(lambda u: feeds[u], today=date(2026, 9, 1))
+    assert ser["6531.TW"]["quarterlyGrossProfit"][-1]["reportedValue"]["raw"] == pytest.approx(-2e5)
+    assert [r["filed_date"] for r in pit_rows if r["symbol"] == "6531.TW" and r["period_end"] == "2026-03-31"][0] == "2026-05-15"
+    assert gu._nonus_fin(ser["6531.TW"], "2026-09-01")["shares"] == pytest.approx(1.6e8) and gu._nonus_fin(ser["6531.TW"], "2026-09-01")["metrics"]["shares_yoy"] is None
+    assert "quarterlyActualShares" not in ser["4157.TW"]
+    assert t05.symbol_market_currency("DEMO.V") == ("CANADA", "CAD") and w4.resolve_option_source("ICE.IC")["route"] == "NORDIC_LOCAL_WORKBENCH"
+
+
+def test_prop_ce84_xbrl_ratio_taifex_oi_hkex_hkd_and_ry_alias_disjoint():
+    import build_identity_shards as bis, io, sec_bulk_ingest as sbi, zipfile
+    zok = zipfile.ZipInfo("CIK0000000001.json"); zok.file_size = 133_000_000; zok.compress_size = 1_000_000
+    assert sbi.MAX_RATIO == 300.0 and sbi.validate_zip_member(zok) == 1
+    zbad = zipfile.ZipInfo("CIK0000000001.json"); zbad.file_size = 301_000_000; zbad.compress_size = 1_000_000
+    with pytest.raises(ValueError): sbi.validate_zip_member(zbad)
+    liq = w4._taifex_sell([{"type": "C", "strike": 1080.0, "settlement_price": 15.0, "delta": 0.25, "oi": 0.0, "volume": 0.0}, {"type": "C", "strike": 1090.0, "settlement_price": 12.0, "delta": 0.22, "oi": 50.0, "volume": 10.0}], "SELL_CALL", 1000.0, 20, {"hv30": 0.3}, w4.load_cfg(), [])
+    zmark = w4._taifex_sell([{"type": "C", "strike": 1080.0, "settlement_price": 15.0, "delta": 0.25, "oi": 0.0, "volume": 0.0}], "SELL_CALL", 1000.0, 20, {"hv30": 0.3}, w4.load_cfg(), [])
+    assert liq["strike"] == 1090.0 and "UNHEDGED_EOD_SETTLEMENT" in liq["flags"] and "ZERO_OI_VOL_THEORETICAL_MARK" in zmark["flags"]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>')
+        zf.writestr("xl/workbook.xml", '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>')
+        zf.writestr("xl/worksheets/sheet1.xml", '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c t="inlineStr"><is><t>Stock Code</t></is></c><c t="inlineStr"><is><t>Name of Securities</t></is></c><c t="inlineStr"><is><t>Category</t></is></c><c t="inlineStr"><is><t>Trading Currency</t></is></c><c t="inlineStr"><is><t>RMB Counter</t></is></c></row><row><c t="inlineStr"><is><t>09988</t></is></c><c t="inlineStr"><is><t>Alibaba-W</t></is></c><c t="inlineStr"><is><t>Equity</t></is></c><c t="inlineStr"><is><t>HKD</t></is></c><c t="inlineStr"><is><t></t></is></c></row><row><c t="inlineStr"><is><t>08001</t></is></c><c t="inlineStr"><is><t>GEM Co</t></is></c><c t="inlineStr"><is><t>Equity</t></is></c><c t="inlineStr"><is><t>HKD</t></is></c><c t="inlineStr"><is><t></t></is></c></row><row><c t="inlineStr"><is><t>09988</t></is></c><c t="inlineStr"><is><t>USD Counter</t></is></c><c t="inlineStr"><is><t>Equity</t></is></c><c t="inlineStr"><is><t>USD</t></is></c><c t="inlineStr"><is><t></t></is></c></row></sheetData></worksheet>')
+    assert [r[0] for r in bis.parse_feed("hkex-listed", buf.getvalue())] == ["9988", "8001"]
+    assert "RBC" not in json.loads((ROOT / "config/option-adr-map-v1.json").read_text("utf-8"))["listings"]["RY.TO"]["aliases"]
 
 
 

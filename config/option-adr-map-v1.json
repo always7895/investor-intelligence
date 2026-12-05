@@ -454,9 +454,7 @@
       "adr": "RY",
       "ratio": 1,
       "name_zh": "加拿大皇家銀行",
-      "aliases": [
-        "RBC"
-      ],
+      "aliases": [],
       "source": {
         "form": "40-F",
         "filed": "2026-12-03",

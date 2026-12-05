@@ -24,7 +24,8 @@ def _roc_ymd(raw: Any) -> date | None:
     try: return date(int(s[:-4]) + 1911, int(s[-4:-2]), int(s[-2:]))
     except ValueError: return None
 def _filed_day(raw: Any, period_end: str, q: int, today: date) -> str:
-    pe = date.fromisoformat(period_end); return max(pe, min(_roc_ymd(raw) or (pe + timedelta(days=90 if q == 4 else 45)), today)).isoformat()
+    pe = date.fromisoformat(period_end); d = roc if (roc := _roc_ymd(raw)) is not None and roc > pe else (pe + timedelta(days=90 if q == 4 else 45))
+    return max(pe, min(d, today)).isoformat()
 def _parse_fy_q(r: Mapping[str, Any]) -> tuple[int, int] | None:
     try:
         y_raw, q_raw = int(str(r.get("年度") or r.get("Year") or "").strip()), int(str(r.get("季別") or r.get("Season") or "").strip())
@@ -50,7 +51,9 @@ def collect_tw_quarterly(fetch_fn: Callable[[str], bytes], *, prev_ytd: Mapping[
             if kind in ("is", "eps"):
                 for fld, v in (("rev", _pick(r, "營業收入")), ("gp", _pick(r, "營業毛利（毛損）淨額", "營業毛利（毛損）")), ("oi", _pick(r, "營業利益（損失）", "營業利益")), ("ni", _pick(r, "本期淨利（淨損）", "淨利（淨損）歸屬於母公司業主", "稅後淨利"))):
                     if v is not None and (kind == "is" or fld not in cur): cur[fld] = v
-                if kind == "eps" and (par := parse_par_value_twd(r.get("普通股每股面額"))) is not None: cur["par"] = par
+                if kind == "eps" and (par_raw := str(r.get("普通股每股面額") or "").strip()):
+                    cur["par_raw"] = par_raw
+                    if (par := parse_par_value_twd(par_raw)) is not None: cur["par"] = par
             else:
                 for fld, v in (("assets", _pick(r, "資產總計", "資產總額")), ("eq", _pick(r, "歸屬於母公司業主之權益合計", "權益總計", "權益總額")), ("cap", _pick(r, "股本"))):
                     if v is not None: cur[fld] = v
@@ -66,6 +69,7 @@ def collect_tw_quarterly(fetch_fn: Callable[[str], bytes], *, prev_ytd: Mapping[
         for bkey, fld in (("quarterlyTotalAssets", "assets"), ("quarterlyStockholdersEquity", "eq")): _add(bkey, rec.get(fld), bkey)
         if (cap := rec.get("cap")) and cap > 0:
             _add("quarterlyOrdinarySharesNumber", cap / 10.0, "quarterlyOrdinarySharesNumber")
+            if rec.get("par") or not rec.get("par_raw"): _add("quarterlyActualShares", cap / (rec.get("par") or 10.0), "quarterlyActualShares")
             if rec.get("par"): ser.setdefault("_tw_share_meta", []).append({"asOfDate": end, "par_value_twd": rec["par"], "raw_shares": cap / rec["par"], "econ_shares": cap / 10.0})
         if (crev := rec.get("rev")) is None: continue
         if q == 1: prev = {"rev": 0.0, "gp": 0.0, "oi": 0.0, "ni": 0.0}
