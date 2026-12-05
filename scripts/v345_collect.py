@@ -124,7 +124,7 @@ def collect_sec_companyfacts(root: Path, now: datetime, *, fetch: Callable[[str]
         index, rotating = (queue.pop(0), False) if queue else (cursor, True); item = universe[index]; cik, cik_key = item["cik"], f"{item['cik']:010d}"; cik_file, meta = _assert_inside(base_dir, ciks_dir / f"CIK{cik_key}.json"), prev_entries.get(cik_key); fresh = (isinstance(meta, dict) and cik_file.is_file() and (stamp := _parse_utc(meta.get("collected_at"))) is not None and 0 <= (now - stamp).total_seconds() < ttl_seconds) or (cik_key in empty or (not item["tickers"] and have.get(cik, 0.0) >= stale_ts)) or cik_key in quarantined or cik_key in run_fails
         if fresh:
             skipped_fresh += 1
-            if cik not in have and not _try(lambda cf=cik_file, c=cik: pit_write(json.loads(cf.read_bytes().decode("utf-8")), c, cf), False, (OSError, ValueError, UnicodeError)): pit_failed += 1
+            if (cik not in have or (cik_file.is_file() and pit_store.read(pit_dir, cik, min_version=pit_store.VERSION) is None)) and not _try(lambda cf=cik_file, c=cik: pit_write(json.loads(cf.read_bytes().decode("utf-8")), c, cf), False, (OSError, ValueError, UnicodeError)): pit_failed += 1
         else:
             try:
                 raw = locked_fetch(SEC_COMPANYFACTS_URL.format(cik=cik)); parsed = json.loads(raw.decode("utf-8")); _req(isinstance(parsed, dict) and int(parsed.get("cik", -1)) == cik, "SEC_COMPANYFACTS_CIK_MISMATCH"); atomic_write_bytes(cik_file, raw); recorded = pit_write(parsed, cik, cik_file)

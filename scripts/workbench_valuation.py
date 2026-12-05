@@ -156,7 +156,7 @@ def candidate_valuation(c: Mapping[str, Any], tw: Mapping[str, Any] | None = Non
         else:
             ev_cagr = min(max(g, EVIDENCE_CAGR_BOUNDS[0]), EVIDENCE_CAGR_BOUNDS[1])
             try:
-                val = ReverseDCFEngine(ev_usd=mult["ev_usd"], base_revenue_usd=rev * fin_fx, fcf_margin=round(min(margin, 0.6), 4)).analyze(evidence_cagr_pct=round(ev_cagr, 3), price=price * px_fx, shares=shares, net_debt_usd=(c.get("net_debt") or 0.0) * fin_fx, net_share_change_yoy_pct=nsc or 0.0)
+                val = ReverseDCFEngine(ev_usd=mult["ev_usd"], base_revenue_usd=rev * fin_fx, fcf_margin=round(min(max(margin, 0.02), 0.6), 4)).analyze(evidence_cagr_pct=round(ev_cagr, 3), price=price * px_fx, shares=shares, net_debt_usd=(c.get("net_debt") or 0.0) * fin_fx, net_share_change_yoy_pct=nsc or 0.0)
                 sc = val.get("scenarios") or {}; fvs = [cp.finite_float((sc.get(k) or {}).get("fair_value_per_share")) for k in ("bear", "base", "bull")]
                 if all(v is not None for v in fvs) and 0.0 < fvs[0] < fvs[1] < fvs[2]: val["target_price"], val["fair_value_per_share"] = fvs[1], fvs[1]
                 else: val["scenarios"], val["target_price"], val["fair_value_per_share"] = None, None, None; val.setdefault("flags", []).append("SCENARIOS_NON_MONOTONE_OR_NONPOSITIVE")

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "policy_id": "industry-rotation-v1",
   "authorship": "PROJECT_AUTHORED_DATA_DERIVED",
-  "description": "Industry universe defined by official classifications only (SEC SIC membership, BLS PPI industry series). No industry, score, narrative or beneficiary is written by hand; every value is computed from the latest official data at run time.",
+  "description": "Pure-play Serenity granular sub-industry universe: each sub-industry is evaluated on its configured US pure-play bellwethers (SEC XBRL frames via ticker to CIK), with SEC SIC membership as the fallback, plus exact TWSE/TPEx supply-chain codes and BLS PPI series. Membership lists are configuration; every number, signal and narrative is computed from the latest official data at run time.",
   "sources": {
     "bls_ppi": {
       "publisher": "U.S. Bureau of Labor Statistics, Producer Price Index (public domain)",
@@ -73,115 +73,307 @@
     "revenue_points_per_pct": 0.5,
     "inventory_gap_penalty_cap": 20.0,
     "tw_revenue_yoy_cap_pct": 40.0,
-    "tw_revenue_points_per_pct": 0.25
+    "tw_revenue_points_per_pct": 0.25,
+    "gm_expand_points_per_pp": 1.5,
+    "gm_expand_cap_pp": 10.0,
+    "accel_breadth_points": 6.0,
+    "dilution_penalty_per_pct": 1.0,
+    "dilution_penalty_cap": 10.0,
+    "passthrough_penalty_cap": 15.0
   },
   "industries": [
     {
-      "industry_id": "semiconductors",
-      "name_zh": "半導體元件（邏輯、記憶體、分離式元件）",
-      "name_en": "Semiconductors and related devices",
-      "sic": [
-        "3674"
-      ],
-      "ppi": [
-        "PCU334413334413"
-      ],
-      "tw_industry": [
-        "半導體業"
-      ]
-    },
-    {
-      "industry_id": "special_machinery_semicap",
-      "name_zh": "特殊產業機械（含半導體製造設備）",
-      "name_en": "Special industry machinery incl. semiconductor equipment",
-      "sic": [
-        "3559"
-      ],
-      "ppi": [
-        "PCU333242333242"
-      ]
-    },
-    {
-      "industry_id": "printed_circuit_boards",
-      "name_zh": "印刷電路板",
-      "name_en": "Printed circuit boards",
-      "sic": [
-        "3672"
-      ],
-      "ppi": [
-        "PCU334412334412"
-      ]
-    },
-    {
-      "industry_id": "electronic_components",
-      "name_zh": "電子零組件與連接器",
-      "name_en": "Electronic components and connectors",
-      "sic": [
-        "3677",
-        "3678",
-        "3679"
-      ],
-      "ppi": [
-        "PCU334419334419",
-        "PCU334417334417"
-      ],
-      "tw_industry": [
-        "電子零組件業"
-      ]
-    },
-    {
-      "industry_id": "computers_storage",
-      "name_zh": "電腦、伺服器與儲存設備",
-      "name_en": "Computers, servers and storage",
-      "sic": [
-        "3571",
-        "3572",
-        "3576",
-        "3577"
-      ],
-      "ppi": [
-        "PCU334111334111",
-        "PCU334112334112"
-      ],
-      "tw_industry": [
-        "電腦及週邊設備業"
-      ]
-    },
-    {
-      "industry_id": "communications_equipment",
-      "name_zh": "通訊設備（網通、無線、光通訊）",
-      "name_en": "Communications equipment",
+      "industry_id": "cpo_optical_interconnect",
+      "name_zh": "CPO 與高速光通訊",
+      "name_en": "Co-Packaged Optics & High-Speed Optical Interconnect",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
       "sic": [
         "3661",
-        "3663",
-        "3669"
+        "3663"
       ],
       "ppi": [
         "PCU334210334210",
-        "PCU334220334220"
+        "PCU335921335921"
+      ],
+      "tickers": [
+        "LITE",
+        "COHR",
+        "AAOI",
+        "FN",
+        "MTSI",
+        "CIEN"
+      ],
+      "tw_tickers": [
+        "3363",
+        "6451",
+        "4979",
+        "3450",
+        "3163",
+        "3081"
+      ],
+      "global_peers": [
+        "300308.SZ",
+        "300502.SZ",
+        "5802.T",
+        "5801.T"
       ],
       "tw_industry": [
         "通信網路業"
       ]
     },
     {
-      "industry_id": "wire_cable",
-      "name_zh": "通訊與電力線纜",
-      "name_en": "Communication and energy wire and cable",
+      "industry_id": "robotics_precision_motion",
+      "name_zh": "人形與工業機器人精密傳動",
+      "name_en": "Humanoid & Industrial Robotics Motion Control",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
       "sic": [
-        "3357"
+        "3569",
+        "3625"
       ],
       "ppi": [
-        "PCU335929335929"
+        "PCU333249333249",
+        "PCU335314335314"
+      ],
+      "tickers": [
+        "SYM",
+        "CGNX",
+        "ROK",
+        "TER",
+        "ZBRA"
+      ],
+      "tw_tickers": [
+        "2049",
+        "1590",
+        "4540",
+        "2359"
+      ],
+      "global_peers": [
+        "6506.T",
+        "6954.T",
+        "6324.T",
+        "6861.T",
+        "ABBN.SW"
       ],
       "tw_industry": [
-        "電器電纜"
+        "電機機械"
       ]
     },
     {
-      "industry_id": "power_transformers_switchgear",
-      "name_zh": "電力變壓器與開關設備",
-      "name_en": "Power transformers and switchgear",
+      "industry_id": "advanced_packaging_hbm",
+      "name_zh": "先進封裝與高頻寬記憶體",
+      "name_en": "Advanced Packaging & HBM Memory",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
+      "sic": [
+        "3674"
+      ],
+      "ppi": [
+        "PCU334413334413"
+      ],
+      "tickers": [
+        "MU",
+        "AMKR",
+        "KLIC",
+        "ONTO",
+        "CAMT"
+      ],
+      "tw_tickers": [
+        "2330",
+        "3711",
+        "6239",
+        "3131",
+        "3583",
+        "6515"
+      ],
+      "global_peers": [
+        "000660.KS",
+        "005930.KS",
+        "6857.T",
+        "BESI.AS"
+      ],
+      "tw_industry": [
+        "半導體業"
+      ]
+    },
+    {
+      "industry_id": "ai_liquid_cooling_thermal",
+      "name_zh": "AI 資料中心液冷與散熱系統",
+      "name_en": "AI Datacenter Liquid Cooling & Thermal",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
+      "sic": [
+        "3585",
+        "3443"
+      ],
+      "ppi": [
+        "PCU333415333415"
+      ],
+      "tickers": [
+        "VRT",
+        "MOD",
+        "NVT",
+        "JCI"
+      ],
+      "tw_tickers": [
+        "3017",
+        "3324",
+        "3653",
+        "8210",
+        "2308"
+      ],
+      "global_peers": [
+        "6367.T",
+        "SU.PA",
+        "002837.SZ"
+      ],
+      "tw_industry": [
+        "電子零組件業"
+      ]
+    },
+    {
+      "industry_id": "ai_compute_asic",
+      "name_zh": "AI 算力晶片與客製化 ASIC",
+      "name_en": "AI Accelerators & Custom ASIC Silicon",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
+      "sic": [
+        "3674"
+      ],
+      "ppi": [
+        "PCU334413334413"
+      ],
+      "tickers": [
+        "NVDA",
+        "AVGO",
+        "MRVL",
+        "AMD",
+        "ALAB"
+      ],
+      "tw_tickers": [
+        "3661",
+        "3443",
+        "2454",
+        "3035",
+        "6643"
+      ],
+      "global_peers": [
+        "6526.T",
+        "005930.KS"
+      ],
+      "tw_industry": [
+        "半導體業"
+      ]
+    },
+    {
+      "industry_id": "high_speed_interconnect_dsp",
+      "name_zh": "高速互連晶片、交換器與主動銅纜",
+      "name_en": "High-Speed Interconnect, Ethernet Switch & AEC",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
+      "sic": [
+        "3576",
+        "3678"
+      ],
+      "ppi": [
+        "PCU334210334210",
+        "PCU334417334417"
+      ],
+      "tickers": [
+        "ANET",
+        "CRDO",
+        "ALAB",
+        "MRVL",
+        "APH"
+      ],
+      "tw_tickers": [
+        "2345",
+        "3665",
+        "2383",
+        "6274",
+        "3533",
+        "5274"
+      ],
+      "global_peers": [
+        "6807.T",
+        "NOKIA.HE"
+      ],
+      "tw_industry": [
+        "通信網路業"
+      ]
+    },
+    {
+      "industry_id": "silicon_photonics_compound_semi",
+      "name_zh": "矽光子晶圓代工與化合物半導體基板",
+      "name_en": "Silicon Photonics Foundry & Compound Substrates",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
+      "sic": [
+        "3674",
+        "3679"
+      ],
+      "ppi": [
+        "PCU334413334413"
+      ],
+      "tickers": [
+        "TSEM",
+        "AXTI",
+        "COHR",
+        "SITM",
+        "POET"
+      ],
+      "tw_tickers": [
+        "3105",
+        "8086",
+        "2455",
+        "4991",
+        "6488"
+      ],
+      "global_peers": [
+        "SOI.PA",
+        "AIXA.DE",
+        "IQE.L"
+      ],
+      "tw_industry": [
+        "半導體業"
+      ]
+    },
+    {
+      "industry_id": "semicap_euv_etch_materials",
+      "name_zh": "半導體前段微影蝕刻設備與特用材料",
+      "name_en": "Front-End Semicap Equipment & Specialty Materials",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
+      "sic": [
+        "3559"
+      ],
+      "ppi": [
+        "PCU333242333242"
+      ],
+      "tickers": [
+        "AMAT",
+        "LRCX",
+        "KLAC",
+        "ENTG",
+        "MKSI"
+      ],
+      "tw_tickers": [
+        "3680",
+        "6187",
+        "3583",
+        "2404",
+        "4749",
+        "3131"
+      ],
+      "global_peers": [
+        "ASML.AS",
+        "8035.T",
+        "6857.T",
+        "4063.T",
+        "6920.T"
+      ],
+      "tw_industry": [
+        "半導體業"
+      ]
+    },
+    {
+      "industry_id": "grid_transformers_switchgear",
+      "name_zh": "電網高壓變壓器與配電開關設備",
+      "name_en": "Grid High-Voltage Transformers & Switchgear",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
       "sic": [
         "3612",
         "3613"
@@ -189,121 +381,210 @@
       "ppi": [
         "PCU335311335311",
         "PCU335313335313"
-      ]
-    },
-    {
-      "industry_id": "motors_generators",
-      "name_zh": "馬達與發電機",
-      "name_en": "Motors and generators",
-      "sic": [
-        "3621"
       ],
-      "ppi": [
-        "PCU335312335312"
+      "tickers": [
+        "ETN",
+        "POWL",
+        "HUBB",
+        "GEV"
+      ],
+      "tw_tickers": [
+        "1519",
+        "1503",
+        "1513",
+        "1514",
+        "1609"
+      ],
+      "global_peers": [
+        "SIE.DE",
+        "ENR.DE",
+        "ABBN.SW",
+        "6501.T",
+        "267260.KS",
+        "010120.KS"
       ],
       "tw_industry": [
         "電機機械"
       ]
     },
     {
-      "industry_id": "turbines",
-      "name_zh": "渦輪機與發電機組",
-      "name_en": "Turbines and turbine generator sets",
+      "industry_id": "on_site_power_nuclear_turbines",
+      "name_zh": "場域電力：燃氣渦輪、燃料電池與核能",
+      "name_en": "On-Site Power: Gas Turbines, Fuel Cells & Nuclear",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
       "sic": [
-        "3511"
+        "3511",
+        "3621"
       ],
       "ppi": [
-        "PCU333611333611"
+        "PCU333611333611",
+        "PCU335312335312"
+      ],
+      "tickers": [
+        "GEV",
+        "BE",
+        "BWXT",
+        "SMR",
+        "CEG"
+      ],
+      "tw_tickers": [
+        "1504",
+        "1513",
+        "9958",
+        "6806"
+      ],
+      "global_peers": [
+        "ENR.DE",
+        "RR.L",
+        "7011.T",
+        "034020.KS"
+      ],
+      "tw_industry": [
+        "電機機械"
       ]
     },
     {
-      "industry_id": "hvac_cooling",
-      "name_zh": "空調與冷卻設備（含資料中心散熱）",
-      "name_en": "HVAC and cooling equipment",
+      "industry_id": "ai_neocloud_powered_sites",
+      "name_zh": "AI 算力雲與高密度通電資料中心",
+      "name_en": "AI Neocloud & Powered Datacenter Sites",
+      "archetype": "SOFTWARE_CLOUD_NETWORK",
       "sic": [
-        "3585"
+        "7374"
       ],
       "ppi": [
-        "PCU333415333415"
+        "PCU518210518210"
+      ],
+      "tickers": [
+        "CRWV",
+        "NBIS",
+        "IREN",
+        "CIFR",
+        "APLD",
+        "EQIX"
+      ],
+      "tw_tickers": [
+        "2382",
+        "3231",
+        "6669",
+        "2356"
+      ],
+      "global_peers": [
+        "3778.T",
+        "9613.T",
+        "NXT.AX"
+      ],
+      "tw_industry": [
+        "數位雲端"
       ]
     },
     {
-      "industry_id": "electric_utilities",
-      "name_zh": "電力公用事業",
-      "name_en": "Electric utilities",
+      "industry_id": "enterprise_storage_hdd_nand",
+      "name_zh": "企業級高容量儲存與快閃記憶體",
+      "name_en": "Enterprise Nearline HDD & NAND Storage",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
       "sic": [
-        "4911",
-        "4931",
-        "4991"
+        "3572"
       ],
       "ppi": [
-        "PCU221122221122"
+        "PCU334112334112"
+      ],
+      "tickers": [
+        "STX",
+        "WDC",
+        "SNDK",
+        "SIMO",
+        "NTAP"
+      ],
+      "tw_tickers": [
+        "2408",
+        "8299",
+        "3260",
+        "4967",
+        "2451"
+      ],
+      "global_peers": [
+        "285A.T",
+        "000660.KS",
+        "005930.KS"
+      ],
+      "tw_industry": [
+        "電腦及週邊設備業"
       ]
     },
     {
-      "industry_id": "gas_pipelines",
-      "name_zh": "天然氣管線運輸",
-      "name_en": "Natural gas pipelines",
+      "industry_id": "aerospace_defense_uav",
+      "name_zh": "航太引擎、國防電子與無人自主載具",
+      "name_en": "Aerospace Propulsion, Defense Electronics & Autonomous UAV",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
       "sic": [
-        "4922",
-        "4923"
+        "3724",
+        "3812"
       ],
       "ppi": [
-        "PCU486210486210"
+        "PCU336412336412",
+        "PCU334511334511"
+      ],
+      "tickers": [
+        "GE",
+        "HWM",
+        "HEI",
+        "TDG",
+        "KTOS",
+        "AVAV"
+      ],
+      "tw_tickers": [
+        "2634",
+        "8222",
+        "4572",
+        "2645"
+      ],
+      "global_peers": [
+        "RR.L",
+        "SAF.PA",
+        "RHM.DE",
+        "012450.KS",
+        "MTX.DE"
       ]
     },
     {
-      "industry_id": "oil_gas_production",
-      "name_zh": "原油與天然氣開採",
-      "name_en": "Crude oil and natural gas extraction",
+      "industry_id": "cloud_cybersecurity_ai_infra",
+      "name_zh": "零信任資安與企業 AI 基礎軟體平台",
+      "name_en": "Zero-Trust Cybersecurity & Enterprise AI Data Platforms",
+      "archetype": "SOFTWARE_CLOUD_NETWORK",
       "sic": [
-        "1311"
+        "7372"
       ],
       "ppi": [
-        "PCU211120211120"
+        "PCU513210513210"
+      ],
+      "tickers": [
+        "CRWD",
+        "ZS",
+        "PANW",
+        "NET",
+        "DDOG",
+        "SNOW"
+      ],
+      "tw_tickers": [
+        "6214",
+        "6690",
+        "5203",
+        "4953"
+      ],
+      "global_peers": [
+        "4704.T",
+        "SAP.DE",
+        "CAP.PA"
+      ],
+      "tw_industry": [
+        "資訊服務業"
       ]
     },
     {
-      "industry_id": "copper_products",
-      "name_zh": "銅冶煉與銅材加工",
-      "name_en": "Copper smelting, rolling and drawing",
-      "sic": [
-        "3331",
-        "3351"
-      ],
-      "ppi": [
-        "PCU331420331420"
-      ]
-    },
-    {
-      "industry_id": "industrial_gases",
-      "name_zh": "工業氣體與無機化學品",
-      "name_en": "Industrial gases and inorganic chemicals",
-      "sic": [
-        "2810",
-        "2813"
-      ],
-      "ppi": [
-        "PCU325120325120"
-      ]
-    },
-    {
-      "industry_id": "aerospace",
-      "name_zh": "航太（飛機與引擎）",
-      "name_en": "Aircraft and engines",
-      "sic": [
-        "3721",
-        "3724"
-      ],
-      "ppi": [
-        "PCU336411336411",
-        "PCU336412336412"
-      ]
-    },
-    {
-      "industry_id": "medical_devices",
-      "name_zh": "醫療器材與電子醫療設備",
-      "name_en": "Medical and electromedical devices",
+      "industry_id": "surgical_robotics_medtech",
+      "name_zh": "手術機器人與精密微創電子醫材",
+      "name_en": "Surgical Robotics & Precision MedTech",
+      "archetype": "BIOTECH_PHARMA_MEDTECH",
       "sic": [
         "3841",
         "3845"
@@ -311,59 +592,132 @@
       "ppi": [
         "PCU339112339112",
         "PCU334510334510"
-      ]
-    },
-    {
-      "industry_id": "construction_machinery",
-      "name_zh": "營建機械",
-      "name_en": "Construction machinery",
-      "sic": [
-        "3531"
       ],
-      "ppi": [
-        "PCU333120333120"
-      ]
-    },
-    {
-      "industry_id": "steel",
-      "name_zh": "鋼鐵",
-      "name_en": "Steel works and mills",
-      "sic": [
-        "3312"
+      "tickers": [
+        "ISRG",
+        "SYK",
+        "BSX",
+        "PODD",
+        "DXCM"
       ],
-      "ppi": [
-        "PCU331110331110"
+      "tw_tickers": [
+        "4164",
+        "1786",
+        "4735",
+        "6612"
+      ],
+      "global_peers": [
+        "4543.T",
+        "7733.T",
+        "SN.L",
+        "PHIA.AS"
       ],
       "tw_industry": [
-        "鋼鐵工業"
+        "生技醫療業"
       ]
     },
     {
-      "industry_id": "data_hosting",
-      "name_zh": "資料處理與代管（雲端、資料中心服務）",
-      "name_en": "Data processing and hosting",
+      "industry_id": "biologics_glp1_precision_pharma",
+      "name_zh": "生物製劑、代謝新藥與精準腫瘤療法",
+      "name_en": "Biologics, Metabolic & Precision Oncology",
+      "archetype": "BIOTECH_PHARMA_MEDTECH",
       "sic": [
-        "7374"
+        "2834",
+        "2836"
       ],
       "ppi": [
-        "PCU518210518210"
+        "PCU325412325412",
+        "PCU325414325414"
+      ],
+      "tickers": [
+        "LLY",
+        "VRTX",
+        "REGN",
+        "ALNY",
+        "MDGL"
+      ],
+      "tw_tickers": [
+        "6446",
+        "6472",
+        "4147",
+        "1795"
+      ],
+      "global_peers": [
+        "NOVO-B.CO",
+        "4568.T",
+        "AZN.L",
+        "207940.KS"
       ],
       "tw_industry": [
-        "數位雲端"
+        "生技醫療業"
       ]
     },
     {
-      "industry_id": "software_publishers",
-      "name_zh": "軟體出版",
-      "name_en": "Software publishers",
+      "industry_id": "strategic_metals_copper_rare_earth",
+      "name_zh": "電氣化關鍵戰略金屬（銅／稀土／工業氣體）",
+      "name_en": "Electrification Strategic Metals: Copper & Rare Earths",
+      "archetype": "ENERGY_COMMODITY_CYCLICAL",
       "sic": [
-        "7372"
+        "3331",
+        "1000",
+        "2813"
       ],
       "ppi": [
-        "PCU513210513210"
+        "PCU331420331420",
+        "PCU325120325120"
+      ],
+      "tickers": [
+        "FCX",
+        "SCCO",
+        "MP",
+        "LIN",
+        "APD"
+      ],
+      "tw_tickers": [
+        "1605",
+        "2009",
+        "4721",
+        "1608"
+      ],
+      "global_peers": [
+        "5713.T",
+        "LYC.AX",
+        "ANTO.L",
+        "AI.PA"
       ],
       "tw_industry": [
-        "資訊服務業"
+        "電器電纜"
+      ]
+    },
+    {
+      "industry_id": "financial_exchange_clearing_infra",
+      "name_zh": "全球金融交易所與清算基礎設施",
+      "name_en": "Global Financial Exchanges & Clearing Infrastructure",
+      "archetype": "FINANCIAL_EXCHANGE_INFRA",
+      "sic": [
+        "6200"
+      ],
+      "ppi": [
+        "PCU523210523210"
+      ],
+      "tickers": [
+        "ICE",
+        "CME",
+        "NDAQ",
+        "CBOE",
+        "MKTX"
+      ],
+      "tw_tickers": [
+        "6024",
+        "2855",
+        "6005"
+      ],
+      "global_peers": [
+        "LSEG.L",
+        "DB1.DE",
+        "0388.HK",
+        "8697.T",
+        "ENX.PA"
       ]
     }
   ],
@@ -404,6 +758,22 @@
     "max_top1_share": 0.50,
     "kappa_0": 10,
     "min_z": 2.2,
-    "max_clusters": 5
+    "max_clusters": 5,
+    "sic_names_zh": {
+      "3827": "光學儀器與精密鏡頭",
+      "3823": "工業製程量測與控制儀器",
+      "3825": "電子量測與半導體測試儀器",
+      "3829": "精密量測與感測儀器",
+      "3672": "高階印刷電路板與載板",
+      "3677": "電子線圈與磁性元件",
+      "3357": "通訊與電力線纜",
+      "3690": "電池與電氣化零組件",
+      "3714": "車用電子與動力系統零組件",
+      "3728": "航太次系統與機體零組件",
+      "3826": "實驗室分析儀器",
+      "3851": "眼科與光學醫材",
+      "4911": "電力公用事業",
+      "4922": "天然氣管線運輸"
+    }
   }
 }

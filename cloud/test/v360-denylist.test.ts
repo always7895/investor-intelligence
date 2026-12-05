@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseQuery } from "../src/core";
 import { buildCompanyCardFromViewModel, buildTop20FlexFromViewModel } from "../src/v213/v345-view-models";
-import { buildMacroIndustryCardFlex, buildMacroIndustryCardText, buildMacroTop5OverviewText } from "../src/v213/macro-industry-product";
+import { buildMacroIndustryCardFlex, buildMacroIndustryCardText, buildMacroTop5OverviewFlex, buildMacroTop5OverviewText } from "../src/v213/macro-industry-product";
 import { buildPotentialRankingFlex, buildPotentialRankingText, buildOrderRealizationFlex, buildOrderRealizationText, buildPotentialReport, validatePotentialRanking } from "../src/v213/potential-ranking";
 import { buildCoveredCallMessages } from "../src/v213/covered-call";
 import { v342SecLineAnswer } from "../src/v213/v342-sec-growth";
@@ -33,7 +33,7 @@ describe("denylist over every reply the Worker builds", () => {
   });
   it("macro (overview flex and text, every industry card flex and text), options (flex and text) and the potential ranking are clean", () => {
     const o = macroOverview() as { industries: never[] }, all: [string, unknown][] = [["macro flex", macroMessages()], ["macro text", buildMacroTop5OverviewText(o as never)], ["options flex", optionsMessages()], ["options text", buildCoveredCallMessages(optionsCycle() as never, "每月期權", "text")]];
-    for (const [i, card] of o.industries.entries()) all.push([`macro card ${i} flex`, buildMacroIndustryCardFlex(card)], [`macro card ${i} text`, buildMacroIndustryCardText(card)]);
+    const o8 = { ...o, overflow_industries: o.industries.slice(0, 3).map((c: any, k) => ({ ...c, rank: 6 + k, industry_id: `sub_${k}` })) }; all.push(["macro 8 sub-industries flex", buildMacroTop5OverviewFlex(o8 as never)], ["macro 8 sub-industries text", buildMacroTop5OverviewText(o8 as never)]); for (const [i, card] of o.industries.entries()) all.push([`macro card ${i} flex`, buildMacroIndustryCardFlex(card)], [`macro card ${i} text`, buildMacroIndustryCardText(card)]);
     all.push(["potential flex", buildPotentialRankingFlex(POTENTIAL)], ["potential text", buildPotentialRankingText(POTENTIAL)], ["order flex", buildOrderRealizationFlex(POTENTIAL)], ["order text", buildOrderRealizationText(POTENTIAL)], ["report flex", buildPotentialReport(POTENTIAL, "SYNA", "2026-09-25T12:00:00Z")], ["report text", buildPotentialReport(POTENTIAL, "SYNA", "2026-09-25T12:00:00Z", true)]);
     for (const [label, msgs] of all) expect(hits(msgs), label).toEqual([]); expect(all.length).toBeGreaterThanOrEqual(20);
   });

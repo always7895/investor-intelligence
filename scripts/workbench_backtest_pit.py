@@ -15,9 +15,9 @@ SLIPPAGE_BPS, PRICE_SLACK_DAYS, TRACK, SEVERE_LOSS = {"US": 20.0, "NONUS": 40.0}
 settle_option, append_v4_ledger, load_v4_ledger, score_v4_ledger = sc.v4_option_pnl, sc.append_v4_ledger, sc.load_v4_ledger, sc.score_v4_ledger
 _d = lambda v: v if isinstance(v, date) else cp.parse_iso_day(v)  # noqa: E731
 slippage_bps = lambda symbol, market=None: SLIPPAGE_BPS["US" if (market or ("US" if "." not in str(symbol) else "NONUS")) == "US" else "NONUS"]  # noqa: E731
-_score, _canon = (lambda s: cp.finite_float(s.get("score"))), (lambda s: json.dumps(s, sort_keys=True, ensure_ascii=True, default=str))
+_score, _canon, _tupled = (lambda s: cp.finite_float(s.get("score"))), (lambda s: json.dumps(s, sort_keys=True, ensure_ascii=True, default=str)), (lambda prices: {k: tuple(tuple(r) if type(r) is list else r for r in v) if type(v) is list else v for k, v in prices.items()})  # _tupled: tuple rows are indexed without per-row copies; caller lists stay untouched
 
-_IDX: dict[int, tuple[Any, list[date], list[float]]] = {}  # id(series) -> (snapshot with copied rows, sorted unique days, first valid close per day); FIFO past 16,384 series. shortcut: dead series keep their snapshot until evicted (worst case ~16,384 x series size); cap by total cached rows if a long-lived process churns price dicts
+_IDX: dict[int, tuple[Any, list[date], list[float]]] = {}; _IDX_ROWS, _MAX_IDX_ROWS = [0], 5_000_000  # id(series) -> (snapshot with copied rows, sorted unique days, first valid close per day); FIFO past 16,384 series or 5M cached rows, so dead snapshots cannot grow memory without bound
 
 def _index(series: Any) -> tuple[list[date], list[float]]:
     # C-speed == against the snapshot sees appends, row/cell edits and reorders, so a mutated or recycled-id series is re-indexed, never served stale.
@@ -34,8 +34,8 @@ def _index(series: Any) -> tuple[list[date], list[float]]:
             if (dd := _d(d)) and (cc := cp.pos_float(c)) and dd not in first: first[dd] = cc  # first valid row wins a duplicate day, as the old scan did
         ds = sorted(first); cs = [first[d] for d in ds]
     if view is not None:
-        if len(_IDX) >= 16384: del _IDX[next(iter(_IDX))]  # evict the oldest series only: past 512 the old clear() rebuilt on every rotating lookup (G9, 3.4x slower)
-        _IDX[id(series)] = (view if isinstance(series, dict) else type(series)([r[:] if type(r) is list else r if type(r) is tuple else copy.copy(r) for r in series]), ds, cs)
+        while len(_IDX) >= 16384 or (_IDX and _IDX_ROWS[0] + len(ds) > _MAX_IDX_ROWS): _IDX_ROWS[0] -= len(_IDX.pop(next(iter(_IDX)))[1])  # evict the oldest series only: past 512 the old clear() rebuilt on every rotating lookup (G9, 3.4x slower)
+        _IDX_ROWS[0] = (_IDX_ROWS[0] if _IDX else 0) + len(ds) - len((_IDX.pop(id(series), None) or (0, ()))[1]); _IDX[id(series)] = (view if isinstance(series, dict) else type(series)([r[:] if type(r) is list else r if type(r) is tuple else copy.copy(r) for r in series]), ds, cs)
     return ds, cs
 
 def _latest_close(series: Any, hi: date, lo: date | None = None) -> tuple[date, float] | None:
@@ -169,7 +169,7 @@ def _hac_calibration_for(h: int, ws: list[dict[str, Any]], signals: list[dict[st
     return {"n": len(ws), "lag": lag, "step_days": step, **nw, "dsr": dsr, "staggered_max_drawdown": staggered_max_drawdown(ws, h, step, as_of=as_of), "spread_1_10": dec["spread_1_10"], "rank_ic": dec["rank_ic"], "calibration_status": "INSUFFICIENT_OOS_HISTORY" if n_eff < 12 else ("DSR_UNCONFIRMED" if dsr <= 0.50 else "CALIBRATED"), "pending_windows_withheld": pending}
 
 def run_pit_backtest(signals: list[dict[str, Any]], prices: dict[str, Any], rebalances: Iterable[Any], *, as_of: date | None = None, top_n: int = 20, horizons: tuple[int, ...] = HORIZONS, benchmarks: tuple[str, ...] = BENCHMARKS, delistings: dict[str, Any] | None = None, actions: dict[str, list[dict[str, Any]]] | None = None, n_trials: int = 6) -> dict[str, Any]:
-    windows, books, pending_by_h, rbs_by_h, withheld = [], [], {h: 0 for h in horizons}, {h: [] for h in horizons}, 0
+    windows, books, pending_by_h, rbs_by_h, withheld, prices = [], [], {h: 0 for h in horizons}, {h: [] for h in horizons}, 0, _tupled(prices)
     for rb in sorted(d for d in map(_d, rebalances) if d and (as_of is None or d <= as_of)):
         vis, fut = pit_visible(signals, rb); withheld += fut
         picks = sorted(vis.values(), key=lambda s: (-(_score(s) or 0.0), str(s["symbol"])))[:top_n]
@@ -189,7 +189,7 @@ def run_pit_backtest(signals: list[dict[str, Any]], prices: dict[str, Any], reba
 
 def run_ablation_study(variants: Mapping[str, Iterable[dict[str, Any]]], prices: dict[str, Any], *, rebalance_dates: Iterable[Any] | None = None, as_of: date | None = None, benchmarks: tuple[str, ...] = BENCHMARKS, actions: dict[str, list[dict[str, Any]]] | None = None, delistings: dict[str, Any] | None = None, top_n: int = 20, horizon: int = 90, n_trials: int | None = None) -> dict[str, Any]:
     """PIT factor/rule ablation: baseline ("baseline" key, else the first) vs every variant via run_pit_backtest on one shared schedule with identical benchmarks, slippage, delistings and actions; DSR deflates by n_trials >= len(variants)."""
-    sigs, h = {str(k): list(v) for k, v in variants.items()}, int(horizon)
+    sigs, h, prices = {str(k): list(v) for k, v in variants.items()}, int(horizon), _tupled(prices)  # one tuple copy shared by every variant, so the price index stays hot
     if not sigs: raise ValueError("ABLATION_NO_VARIANTS")
     base, trials = ("baseline" if "baseline" in sigs else next(iter(sigs))), max(int(n_trials or 6), len(sigs))
     if rebalance_dates is None and (fd := [f for s in sigs.values() for x in s if (f := _d(x.get("filed_date")))]) and (ld := [ds[-1] for s in prices.values() if (ds := _index(s)[0])]): rebalance_dates = [min(fd) + timedelta(days=30 * k) for k in range(max(0, (max(ld) - min(fd)).days) // 30 + 1)]  # default: one 30-day grid from the first filing

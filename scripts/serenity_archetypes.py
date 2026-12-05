@@ -183,9 +183,9 @@ def organic_growth_haircut(metrics: Mapping[str, Any], pre: tuple[float | None, 
     if rev_yoy is None: return None, 1.0, []
     assets_yoy, gw_delta, rev_ttm = _f(m, "assets_yoy"), _f(m, "goodwill_delta"), _f(m, "revenue_ttm")
     if gw_delta is None and (gw := _f(m, "goodwill")) is not None and (gw0 := _f(m, "goodwill_prior")) is not None: gw_delta = gw - gw0
-    rev_base = _f(m, "revenue_ttm_prior") or (rev_ttm / (1.0 + rev_yoy) if rev_ttm is not None and rev_yoy > -0.9 else prior_rev)  # 12-month goodwill delta needs annual revenue: US revenue_prior is one quarter (4x scale trap)
+    rev_base = _f(m, "revenue_ttm_prior") or (rev_ttm / (1.0 + rev_yoy) if rev_ttm is not None and rev_yoy > -0.9 else prior_rev); gw_delta = gw_delta if (ia := _f(m, "intangibles_ex_gw_delta")) is None else max(0.0, gw_delta or 0.0) + max(0.0, ia)  # acquired intangibles count with goodwill; 12-month goodwill delta needs annual revenue: US revenue_prior is one quarter (4x scale trap)
     ma_trigger = ((assets_yoy is not None and rev_yoy > 0 and assets_yoy >= max(0.35, 1.35 * rev_yoy)) or (gw_delta is not None and rev_base is not None and rev_base > 0 and gw_delta / rev_base >= 0.15)
-                  or (rev_yoy > 1.50 and gw_delta is not None and (rd := v if (v := _first(m, "rev_delta", "revenue_delta")) is not None else _lin(m, "revenue", "revenue_prior", -1.0)) is not None and rd > 0 and gw_delta / rd > 1.5)
+                  or (rev_yoy > 1.50 and gw_delta is not None and (rd := rev_base * rev_yoy if rev_base is not None else v if (v := _first(m, "rev_delta", "revenue_delta")) is not None else _lin(m, "revenue", "revenue_prior", -1.0)) is not None and rd > 0 and gw_delta / rd > 1.5)
                   or (rev_yoy > 2.0 and (ocf := v if (v := _f(m, "ocf")) is not None else _first(m, "cfo", "cfo_ttm")) is not None and ocf < 0)
                   or (rev_yoy > 0.50 and (shares_yoy or 0.0) >= 0.08 and bool((_mflags(m) | ({mf.upper() if isinstance(mf, str) else "ACQUISITION_UNQUANTIFIED"} if (mf := m.get("ma_flag")) is True or (isinstance(mf, str) and mf.strip()) else set())) & _MA_TOKENS)))
     g_org, m_org, flags = rev_yoy, 1.0, []
@@ -203,7 +203,7 @@ def _pv5_compiled(cfg: Mapping[str, Any]) -> tuple[Any, ...]:
     gks, fl = tuple((float(gk[k]["w"]), float(gk[k]["mu"]), float(gk[k]["tau"])) for k in ("rev_yoy", "rev_accel", "margin_lift")), lambda d, ks: tuple(float(d[k]) for k in ks.split())  # noqa: E731
     kernels = {arch: (tuple((key, _V5_GET.get(key), float(mu), float(tau), float(w), float(sgn)) for key, mu, tau, w, sgn in rows), sum(float(r[3]) for r in rows), cfg["archetypes"][arch]["thresholds"]) for arch, rows in pv5["kernels"].items()}
     res = (cfg, float(pv5["missing_prior"]), fl(cw, "growth unit_econ lead"), gks, sum(g[0] for g in gks) or 1.0, (float(damp.get("organic_haircut_mult", 0.65)), *fl(damp, "dil_missing atm_slope dil_slope dil_tau sloan_missing sloan_slope sloan_tau wc_slope wc_tau margin_anomaly_mult")), (float(eb["prior_strength"]), float(eb.get("full_tag_cap", pv5["missing_prior"])), float(eb["structural_cap"]), frozenset(str(x).upper() for x in eb["full_tag_regimes"])),
-           fl(ue, "passthrough_gm_max passthrough_tol passthrough_igm_ratio passthrough_slope coverage_min coverage_slope capex_heavy iroic_hurdle bloat_slope"), fl(cy, "peak_pct trough_pct inv_ref slope inv_gap_min"), kernels, ForensicQualityEngine(cfg), {})
+           fl(ue, "passthrough_gm_max passthrough_tol passthrough_igm_ratio passthrough_slope coverage_min coverage_slope coverage_floor capex_heavy iroic_hurdle bloat_slope"), fl(cy, "peak_pct trough_pct inv_ref slope inv_gap_min"), kernels, ForensicQualityEngine(cfg), {})
     if len(_PV5_CACHE) < 16: _PV5_CACHE[id(cfg)] = res
     return res
 
@@ -240,18 +240,18 @@ def precision_score_v5(symbol: str, sic: Any = None, industry_text: str = "", me
     g_wc = max(0.0, (ar_y - rev_y) if ar_y is not None and rev_y is not None else 0.0, (inv_y - rev_y) if inv_y is not None and rev_y is not None else 0.0)
     p_wc = (1.0 if g_wc <= wc_tau else exp(-wc_slope * (g_wc - wc_tau))) * (ma_mult if "MARGIN_ANOMALY" in forensic["flags"] else 1.0)
     f_fresh = 1.0 if freshness == 1.0 else max(0.0, min(1.0, 1.0 if (f_raw := cp.finite_float(freshness)) is None else f_raw))
-    pt_gm_max, pt_tol, pt_ratio, pt_slope, cov_min, cov_slope, capex_heavy, hurdle, bloat_slope = ue
+    pt_gm_max, pt_tol, pt_ratio, pt_slope, cov_min, cov_slope, cov_floor, capex_heavy, hurdle, bloat_slope = ue
     if gm_b is not None and gm_c is not None and (pt := gm_b - gm_c - pt_tol) > 0.0 and (gm_c < pt_gm_max or (igm is not None and igm < pt_ratio * gm_b)): p_pt = exp(-pt_slope * pt); flags.append("LOW_MARGIN_PASSTHROUGH_DRAG")
     if (fcf := _f(m, "fcf_margin")) is not None and fcf > 0.0 and (sbc := _sbc(m)) is not None and fcf <= sbc: flags.append("SBC_MASKED_FCF")
     td_opt, st_opt, lt_opt = _f(m, "total_debt"), _f(m, "short_term_debt"), _f(m, "long_term_debt")
     td = td_opt if td_opt is not None else (st_opt or 0.0) + (lt_opt or 0.0)
     ie, cov_v, cfo_t, ebitda_t, liq = abs(_f(m, "interest_expense") or 0.0), _f(m, "interest_coverage"), _f(m, "cfo_ttm"), _f(m, "ebitda_ttm"), (None if (c := _f(m, "cash")) is None else c + (_f(m, "short_term_investments") or 0.0))
     if ebit is not None and arch != "FINANCIAL_EXCHANGE_INFRA" and (ie > 0.0 or td > 0.0 or cov_v is not None):  # coverage distress (cash-flow aware, net-cash guarded at any EBIT sign) + capex bloat
-        net_cash_ok = liq is not None and liq >= td
+        net_cash_ok, lev_ok = liq is not None and liq >= td, (liq is None or td - liq > 1.5 * max(ebitda_t or 0.0, cfo_t or 0.0, 0.0)) and (cfo_t is None or ie <= 0.0 or cfo_t < 2.0 * ie)  # drag only when net debt > 1.5x cash earnings and CFO < 2x interest
         cov = max((x for x in (cov_v if cov_v is not None else ebit / ie if ie > 0.0 else None, *(v / ie for v in (ebitda_t, cfo_t) if v is not None and ie > 0.0)) if x is not None), default=None)  # reported (else EBIT) coverage, lifted only by period-aligned TTM EBITDA / CFO
-        cg = 0.0 if net_cash_ok else (min(2.0, max(0.0, 1.0 - cov / cov_min)) if cov is not None else float(ebit <= 0.0 and (cfo_t or 0.0) <= 0.0 and (ebitda_t or 0.0) <= 0.0 and not (liq is not None and liq > (st_opt or 0.0) and liq >= -2.0 * (cfo_t or 0.0))))  # no IE data: a GAAP loss fires only without CFO > 0, EBITDA > 0, liquidity above ST-debt wall or 8Q runway
+        cg = 1.0 if net_cash_ok or not lev_ok else max(cov_floor, exp(-cov_slope * max(0.0, cov_min - max(0.0, cov)))) if cov is not None else max(cov_floor, exp(-cov_slope * cov_min)) if (ebit <= 0.0 and (cfo_t or 0.0) <= 0.0 and (ebitda_t or 0.0) <= 0.0 and not (liq is not None and liq > (st_opt or 0.0) and liq >= -2.0 * (cfo_t or 0.0))) else 1.0  # no IE data: a GAAP loss fires only without CFO > 0, EBITDA > 0, liquidity above ST-debt wall or 8Q runway
         roc = (((ebit - e0) / (cx * r1)) if e0 is not None and r1 is not None and r1 > 0 else (ebit / ic if (ic := _f(m, "invested_capital")) is not None and ic > 0 else None)) if (cx := _f(m, "capex_to_revenue")) is not None and cx >= capex_heavy > 0 else None
-        xg = 0.0 if roc is None else min(1.0, max(0.0, 1.0 - roc / hurdle)); p_fr = exp(-cov_slope * cg - bloat_slope * xg); flags.extend(f for f, on in (("INTEREST_COVERAGE_DISTRESS", cg > 0.0), ("CAPEX_BLOAT_LOW_IROIC", xg > 0.0)) if on)
+        xg = 0.0 if roc is None else min(1.0, max(0.0, 1.0 - roc / hurdle)); p_fr = cg * exp(-bloat_slope * xg); flags.extend(f for f, on in (("INTEREST_COVERAGE_DISTRESS", cg < 1.0), ("CAPEX_BLOAT_LOW_IROIC", xg > 0.0)) if on)
     if m.get("gm_history") and (pct := _V5_GET["_gm_pct"](m, th)) is not None:  # HW/energy peak margin + inventory excess above inv_gap_min = trap (ramps from 0, no cliff); trough + turning margin keeps full upside
         if arch in ("HARDWARE_SUPPLY_BOTTLENECK", "ENERGY_COMMODITY_CYCLICAL") and pct > cy_peak and inv_y is not None and rev_y is not None and inv_y - rev_y > cy_gap: p_cy = exp(-cy_slope * (pct - cy_peak) / (1.0 - cy_peak) * min(1.0, (inv_y - rev_y - cy_gap) / (cy_inv - cy_gap))); flags.append("CYCLICAL_PEAK_INVENTORY_TRAP")
         elif pct <= cy_trough and (gmc or 0.0) > 0.0: flags.append("CYCLICAL_INFLECTION_BOTTOM")

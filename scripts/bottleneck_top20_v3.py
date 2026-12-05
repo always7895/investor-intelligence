@@ -34,7 +34,7 @@ def _quarter_series(facts: dict[str, Any], tags: list[tuple[str, str]]) -> tuple
     found, (lo, hi), ord_of = [], revenue_trend.Q4_NEIGHBOUR_BOUNDS, cp._day_ord
     for taxonomy, tag in tags:
         for unit, rows in facts.get("facts", {}).get(taxonomy, {}).get(tag, {}).get("units", {}).items():
-            series, six_m, nine_m, annual, conflicted = cp.scan_unit_quarter_buckets(rows, unit); series.update(cp.derive_q4_candidates(series, annual, nine_m, conflicted, unit))
+            series, six_m, nine_m, annual, conflicted = cp.scan_unit_quarter_buckets(rows, unit); series.update(cp.derive_q4_candidates(series, annual, nine_m, conflicted, unit)); series.update(cp.derive_q2_q3_candidates(series, six_m, nine_m, conflicted, unit))
             if six_m:
                 start_map = {r["start"]: r for r in series.values() if not r.get("derived") and r.get("start")}
                 for q1_end, q1_row in cp.derive_q1_candidates(series, six_m, conflicted, unit).items():

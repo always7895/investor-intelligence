@@ -184,3 +184,6 @@ def test_workbench_windows_junction_refused(tmp_path):
     c2, l2 = run_junc(safe_target_dir, junc_dossiers, lambda: cli.safe_target(wb_dir, "dossiers/DEMOUS.md"), wb_dir); assert c2 == 2; assert l2 == []
     wb_ledger_dir = tmp_path / "wb_ledger"; real_ledger = wb_ledger_dir / "real_ledger"; real_ledger.mkdir(parents=True); junc_ledger = wb_ledger_dir / "ledger"
     c3, l3 = run_junc(real_ledger, junc_ledger, lambda: cli.safe_target(wb_ledger_dir, "ledger/ledger_v4.jsonl"), wb_ledger_dir); assert c3 == 2; assert l3 == []
+def test_price_index_row_budget_evicts_oldest_and_tupled_copy_keeps_caller_lists(monkeypatch):
+    bt._IDX.clear(); monkeypatch.setattr(bt, "_MAX_IDX_ROWS", 100); ser = [series(10 + k, 20 + k, days=30) for k in range(5)]; [bt._index(s) for s in ser]; tup = bt._tupled({"A": ser[0], "D": {"2025-01-01": 1.0}})
+    assert (len(bt._IDX), bt._IDX_ROWS[0], id(ser[0]) in bt._IDX, id(ser[4]) in bt._IDX, bt.price_at(ser[0], D0)) == (3, 90, False, True, 10.0) and tup["A"] == tuple(map(tuple, ser[0])) and type(ser[0][0]) is list and tup["D"] == {"2025-01-01": 1.0}

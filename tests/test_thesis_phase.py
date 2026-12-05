@@ -1,5 +1,5 @@
 from __future__ import annotations
-import sys, unittest
+import json, re, sys, unittest
 from datetime import date
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT / "scripts"))
@@ -57,6 +57,12 @@ class ClusterPricingPowerTests(unittest.TestCase):
     def test_top1_share_is_capped_at_half_and_strength_uses_the_robust_yoy(self):
         cfg = ir.load_config(); loose = {**cfg, "emerging_discovery": {**cfg["emerging_discovery"], "max_top1_share": 0.9}}; self.assertEqual(cluster([(1.3e8, 1e8, 0.1)] * 7 + [(4e8, 1e8, 0.1)], cfg=loose), [])
         two_giants = cluster([(1.6e9, 1e9, 0.1)] * 2 + [(1.2e8, 1e8, 0.1)] * 6)[0]; self.assertEqual((two_giants["revenue"]["yoy_pct"], two_giants["winsorized_yoy_pct"], two_giants["strength"]), (50.77, 30.0, 15))
+class SubIndustryTests(unittest.TestCase):
+    def test_granular_sub_industries_pure_play_taiwan_codes_and_pricing_power_vs_pass_through(self):
+        cfg, arch, deny = ir.load_config(), set(json.loads((ROOT / "config/serenity-industry-archetypes-v1.json").read_text(encoding="utf-8"))["archetypes"]), [re.compile(w) for w in json.loads((ROOT / "config/denylist-v1.json").read_text(encoding="utf-8"))["words"]]; inds = {i["industry_id"]: i for i in cfg["industries"]}; self.assertTrue(len(inds) == 18 and {"cpo_optical_interconnect", "robotics_precision_motion"} <= set(inds) and "computers_storage" not in inds and all(i["archetype"] in arch and len(i["tickers"]) >= 3 and len(i["tw_tickers"]) >= 3 and i["global_peers"] and all(re.fullmatch(r"\d{4}", c) for c in i["tw_tickers"]) for i in inds.values()))
+        tw = lambda codes: {"month": date(2026, 10, 1), "categories": {"通信網路業": {"now": 100.0, "prior": 100.0, "count": 9}}, "by_code": {c: {"now": 130.0, "prior": 100.0, "count": 1} for c in codes}}; run = lambda gm, codes=(): ir.assess_industry(inds["cpo_optical_interconnect"], ppi={}, members=[{"cik": c} for c in (1, 2, 3)], frames={"revenue_now": {c: {"val": 150.0, "name": f"C{c}"} for c in (1, 2, 3)}, "revenue_prior": {c: {"val": 100.0} for c in (1, 2, 3)}, **({"gross_profit_now": {c: {"val": 150.0 * (0.4 + gm)} for c in (1, 2, 3)}, "gross_profit_prior": {c: {"val": 40.0} for c in (1, 2, 3)}} if gm is not None else {}), **{f"{k}_{t}": {} for k in ("backlog", "inventory") for t in ("now", "prior")}}, quarter=(2026, 3), config=cfg, today=date(2026, 12, 1), taiwan=tw(codes))
+        base, up, down, pure, fallback = run(None), run(0.05), run(-0.05), run(None, ("3363", "6451", "4979")), run(None, ("3363", "6451")); self.assertEqual((base["strength"], up["strength"], up["gm_change_pp"], down["strength"], down["pass_through"], pure["taiwan"]["tickers"], pure["taiwan"]["yoy_pct"], fallback["taiwan"]["categories"], fallback["taiwan"]["yoy_pct"]), (20, 28, 5.0, 12, True, ["3363", "6451", "4979"], 30.0, ["通信網路業"], 0.0)); self.assertIn("COMPANY_MARGIN", [s["kind"] for s in up["signals"]]); self.assertIn("非定價權", ir.to_macro_card(down, 1, cfg)["pricing"])
+        self.assertFalse([w.pattern for r in (base, up, down, pure) for w in deny if w.search(json.dumps([ir.to_macro_card(r, 1, cfg), ir.to_deep_analysis(r, cfg)], ensure_ascii=False))])
 class RuleProvenanceTests(unittest.TestCase):
     CUT, SEC = date(2026, 11, 26), "https://data.sec.gov/api/xbrl/companyfacts/CIK0001045810.json"
     fund = lambda self, **kw: {"source": "SEC EDGAR XBRL companyfacts", "source_url": self.SEC, "filed": "2026-08-27", "quarter_end": "2026-07-27", "revenue_yoy": 0.5, **kw}; status = lambda self, rid, fund=None, market=None: next(r["status"] for r in vre.evaluate(fund, market, cutoff=self.CUT)["rules"] if r["rule_id"] == rid)

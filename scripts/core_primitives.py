@@ -322,6 +322,12 @@ def derive_q1_candidates(series: Mapping[str, dict[str, Any]], six_month: Mappin
             if valid_filed_fact(row): out[q1_end] = row
     return out
 
+def derive_q2_q3_candidates(series: Mapping[str, dict[str, Any]], six_month: Mapping[tuple[str, str], dict[str, Any]], nine_month: Mapping[tuple[str, str], dict[str, Any]], conflicted_ends: set[str], unit: str) -> dict[str, dict[str, Any]]:  # Q2 = 6M - Q1, Q3 = 9M - 6M: with Q4 = FY - 9M the quarters telescope back to FY
+    out: dict[str, dict[str, Any]] = {}; o = _day_ord
+    for kind, ytd, shorts in ((k, y, sh) for k, longs, sh in (("6m_minus_q1", six_month, list(series.values())), ("9m_minus_6m", nine_month, list(six_month.values()))) for y in _sort_by_rev(list(longs.values()))):
+        if (e := ytd["end"]) not in conflicted_ends and (e not in series or series[e].get("derived")) and (b := next((r for r in shorts if abs(o(r["start"]) - o(ytd["start"])) <= 5 and 80 <= o(e) - o(r["end"]) <= 105), None)) and valid_filed_fact(row := {**ytd, "start": date.fromordinal(o(b["end"]) + 1).isoformat(), "val": ytd["val"] - b["val"], "unit": unit, "derived": kind, "filed": max(ytd["filed"], b["filed"]), "operands": [fact_operand(ytd, unit), fact_operand(b, unit)]}): out[e] = row
+    return out
+
 def ttm_sum(series: Mapping[str, Mapping[str, Any]]) -> float | None:
     keys = sorted(series)[-4:]
     return sum(float(series[k]["val"]) for k in keys) if len(keys) == 4 else None
