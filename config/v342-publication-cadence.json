@@ -35,5 +35,5 @@
   "status": "V342_INSTALLED_CADENCED_PUBLICATION_UNSIGNED_PUT_LEDGER",
   "target_total_writes_ceiling": 950,
   "utc_day_put_ledger_cap": 600,
-  "version": "5.4.0"
+  "version": "5.4.1"
 }

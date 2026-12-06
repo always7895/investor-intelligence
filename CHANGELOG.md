@@ -2,6 +2,18 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v5.4.1 (2026-12-06: Gemini Review Fixes, TAIFEX EOD Restoration, Packaging Guards & CE-109..114)
+
+### 繁體中文說明（v5.4.1）
+- **Gemini 審查修正（Wave 1–3C）**：關閉 v5.4.0 審查之 Carbon `B-01..B-03`、`M-01..M-08`、`N-01..N-04` 與 Hydrogen `#2..#6`，以及 Neon／Carbon 複審阻斷項。`dynamic_pool` 補回 `seal` CLI 與 UTC `--day` 預設（`B-01`）；[capital_capture.py](scripts/capital_capture.py) 未抵銷 SBC 改為 `max(0, SBC - min(回購, max(0, FCF - 股利)))`，`summarize_candidate` 補傳 SBC、回購與股利（`B-02`）；`cp.ttm_sum` 與 `_fresh_ttm` 期末錨點 125 天守門（`B-03`）；冷啟動 overlay 失效化 bars 快取、`_v5_pre` 先填 PIT 並輸出 `invested_capital`、`validate_basis` 接受 YTD 推導 Q2/Q3、新興群聚多業務巨頭 0.5 權重、`workbench_payload` 對應活躍池 `yoy`（`M-02..M-06`）。
+- **會計與 PIT 守門**：CIK `0000708781` 現金加短期投資重複計算守門（純現金標籤於季末附近有列時才加計 STI，直接讀 PIT 列）；僅由商譽增量／前期營收比觸發的併購折減改為平滑斜坡（比率 `0.15` 時 `1.0`，線性降至 `0.30` 時的 `organic_haircut_mult` 下限 `0.65`；資產暴增、交易規模、負 OCF 與 S-4／8-K 2.01 仍直接取下限）；淨負債／現金盈餘 `3.5x` 上限不再依賴利息，無負債欄位時流動性低於利息 2 倍即判為槓桿；利息 TTM 容許一季落後、過期 CapEx 改扣 D&A、過期 SBC 不給 `FCF_POSITIVE_CONFIRMED`。
+- **TAIFEX EOD 補回**：新增 [fetch_public_source_observations.py](scripts/fetch_public_source_observations.py)（`InvestorIntelligence-TaifexOptionsEod` 排程目標，TAIFEX 11320 EOD，fail-closed、不發布；定寬文字去空白、日曆驗證日期、OHLC 全有或全無），並納入 GoLive 封裝。
+- **GoLive 封裝**：`MEMBER_RANGE = (2500, 4200)`（`build_v342_package.py`、`install-v342-runtime.ps1`、`v342.ps1` 三處一致）與 `TRACKED_MIN = 100`（`TRACKED_COUNT_TOO_LOW`，`M-07`）；`tracked_members` 短讀回 `BLOB_UNREADABLE`、`cat-file` 失敗回 `GIT_FAILED:cat-file`；`v342.ps1` 將 `/` 正規化為 `\` 後比對執行中程序。
+- **測試與工具**：[conftest.py](tests/conftest.py) 僅放行 loopback（`ipaddress` 解析含 IPv4-mapped 與 IPv6 scope，並守 `connect_ex`），`--collect-only` 與 xdist 不預取、session 結束 join 背景池（`M-08`）；PowerShell 測試批次與平行化，未刪任何測試或斷言；`cloud/test/test-harness.ts` 在 Windows 改用 System32 `tar.exe`，Git Bash 下 vitest 可解 git archive。
+- **形式化不變量**：`CE-69` 匯入鏈改走 AST（`M-01`；追蹤 `from . import x`，拒絕非字面 `__import__`／`import_module`），新增 `CE-109..CE-114`；[test_v400_properties_and_invariants.py](tests/test_v400_properties_and_invariants.py) `139 passed`（Theorem 1–28／`CE-1..CE-114`）。
+- **ST-7 回測（1,641 檔、50 次月度再平衡、h=90、滑價 20/40 bps）**：store-first Top-10 `9.679%`（v5.4.0 `9.031%`）、sMDD `-5.36%`（v5.4.0 `-5.86%`）、Top-20 `7.360%`、IC `0.0327`；`cliff_v2` `out_sha[1641] = 039faf94e8ec1242` 與 4x 回測 SHA `3b682187d25bb188` 不變。
+- **驗證**：`pytest` `969 passed, 2 skipped`（`362` subtests）、`tsc` `0` 錯誤、Cloud `13` 檔（`489 passed | 9 skipped`）、`CE-70` `16,144` 行／`123` 檔、`CE-67` 釘選檔位元一致。
+
 ## v5.4.0 (2026-12-06: Serenity 100x Slim, Accounting Gap Guards, 46x PIT Backtest, 122 Files / 16,057 Lines & CE-103..108)
 
 ### 繁體中文說明（v5.4.0）
