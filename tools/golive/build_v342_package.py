@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse, hashlib, json, re, shutil, subprocess, sys
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
-SCHEMA, VERSION_FILE, EXCLUDE_PREFIXES, EXCLUDE_FILES, VENDORED_PREFIXES, VENDORED_FILES, MEMBER_RANGE, ZIP_DATE = "B37_V342_WIRED_PACKAGE_V1", "config/v342-publication-cadence.json", ("tests/golive/", "cloud/test/golive/", "tools/"), ("RUNBOOK.md", "RUNBOOK-V342.md"), ("cloud/node_modules/",), ("InvestorIntelligence.exe",), (3000, 3850), (2026, 11, 30, 0, 0, 0)
+SCHEMA, VERSION_FILE, EXCLUDE_PREFIXES, EXCLUDE_FILES, VENDORED_PREFIXES, VENDORED_FILES, MEMBER_RANGE, TRACKED_MIN, ZIP_DATE = "B37_V342_WIRED_PACKAGE_V1", "config/v342-publication-cadence.json", ("tests/golive/", "cloud/test/golive/", "tools/"), ("RUNBOOK.md", "RUNBOOK-V342.md"), ("cloud/node_modules/",), ("InvestorIntelligence.exe",), (2500, 4200), 100, (2026, 11, 30, 0, 0, 0)
 class BuildError(Exception): pass
 sha256, is_vendored, is_excluded = (lambda data: hashlib.sha256(data).hexdigest()), (lambda path: path in VENDORED_FILES or path.startswith(VENDORED_PREFIXES)), (lambda path: path in EXCLUDE_FILES or path.startswith(EXCLUDE_PREFIXES))
 def sha256_file(path: Path) -> str:
@@ -44,6 +44,7 @@ def build(repo: Path, rev: str, vendor_zip: Path, vendor_sha: str, out: Path, ta
         for p in vendored: rows[p] = {"path": p, "bytes": prev[p]["bytes"], "sha256": prev[p]["sha256"], "mode": "0644"}
         ordered = [rows[p] for p in sorted(rows)]
         if not MEMBER_RANGE[0] <= len(ordered) <= MEMBER_RANGE[1]: raise BuildError("MEMBER_COUNT_OUT_OF_RANGE:%d" % len(ordered))
+        if len(members) < min(TRACKED_MIN, MEMBER_RANGE[0]): raise BuildError("TRACKED_COUNT_TOO_LOW:%d" % len(members))  # ~2,900 vendored files alone fill MEMBER_RANGE
         mod, add, rem = sorted(p for p in rows if p in prev and rows[p]["sha256"] != prev[p]["sha256"]), sorted(set(rows) - set(prev)), sorted(set(prev) - set(rows)); out.mkdir(parents=True, exist_ok=True)
         if any(out.iterdir()): raise BuildError("OUT_NOT_EMPTY")
         name = "investor-intelligence-" + version; zip_path = out / (name + ".zip"); write_zip(zip_path, ordered, members, vz)

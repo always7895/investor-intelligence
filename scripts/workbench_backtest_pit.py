@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""v4.0 Workbench strict point-in-time (PIT) backtester and 4-way option ledger rows (local-only, never sealed)."""; from __future__ import annotations; import bisect, copy, itertools, json, math, operator, sys; from datetime import date, timedelta; from pathlib import Path; from statistics import NormalDist; from typing import Any, Iterable, Mapping, Sequence; sys.path.insert(0, str(Path(__file__).resolve().parent))
+"""v4.0 Workbench strict point-in-time (PIT) backtester and 4-way option ledger rows (local-only, never sealed)."""; from __future__ import annotations; import bisect, copy, itertools, json, math, operator, sys, threading; from datetime import date, timedelta; from pathlib import Path; from statistics import NormalDist; from typing import Any, Iterable, Mapping, Sequence; sys.path.insert(0, str(Path(__file__).resolve().parent))
 import company_deep_report as sc, core_primitives as cp  # noqa: E402
 HORIZONS, BENCHMARKS, PRIMARY, SLIPPAGE_BPS, PRICE_SLACK_DAYS, TRACK, SEVERE_LOSS = (30, 90, 180, 365), ("ACWI", "SPY", "QQQ"), "ACWI", {"US": 20.0, "NONUS": 40.0}, 7, {"track": "WORKBENCH_LOCAL_ONLY", "public_kv": False}, -0.25; settle_option, append_v4_ledger, load_v4_ledger, score_v4_ledger = sc.v4_option_pnl, sc.append_v4_ledger, sc.load_v4_ledger, sc.score_v4_ledger; _d = lambda v: v if isinstance(v, date) else cp.parse_iso_day(v)  # noqa: E731
 slippage_bps = lambda symbol, market=None: SLIPPAGE_BPS["US" if (market or ("US" if "." not in str(symbol) else "NONUS")) == "US" else "NONUS"]  # noqa: E731
 class _PTDict(dict): pass
 _score, _canon, _tupled = (lambda s: cp.finite_float(s.get("score"))), (lambda s: json.dumps(s, sort_keys=True, ensure_ascii=True, default=str)), (lambda prices: prices if isinstance(prices, _PTDict) else _PTDict({k: tuple(tuple(r) if type(r) is list else r for r in v) if type(v) is list else v for k, v in prices.items()}))  # _tupled: tuple rows are indexed without per-row copies; caller lists stay untouched
-_IDX: dict[int, tuple[Any, list[date], list[float]]] = {}; _IDX_ROWS, _MAX_IDX_ROWS = [0], 5_000_000  # id(series) -> (snapshot with copied rows, sorted unique days, first valid close per day); FIFO past 16,384 series or 5M cached rows
+_IDX: dict[int, tuple[Any, list[date], list[float]]] = {}; _IDX_ROWS, _MAX_IDX_ROWS, _IDX_LOCK = [0], 5_000_000, threading.Lock()  # id(series) -> (snapshot with copied rows, sorted unique days, first valid close per day); FIFO past 16,384 series or 5M cached rows
 def _index(series: Any) -> tuple[list[date], list[float]]:
     # C-speed == against the snapshot sees appends, row/cell edits and reorders, so a mutated or recycled-id series is re-indexed, never served stale.
     view = (*series, *series.values()) if isinstance(series, dict) else series if type(series) in (list, tuple) else None
@@ -19,9 +19,10 @@ def _index(series: Any) -> tuple[list[date], list[float]]:
         for d, c in rows:
             if (dd := _d(d)) and (cc := cp.pos_float(c)) and dd not in first: first[dd] = cc  # first valid row wins a duplicate day
         ds = sorted(first); cs = [first[d] for d in ds]
-    if view is not None:
-        while len(_IDX) >= 16384 or (_IDX and _IDX_ROWS[0] + len(ds) > _MAX_IDX_ROWS): _IDX_ROWS[0] -= len(_IDX.pop(next(iter(_IDX)))[1])  # evict oldest only
-        _IDX_ROWS[0] = (_IDX_ROWS[0] if _IDX else 0) + len(ds) - len((_IDX.pop(id(series), None) or (0, ()))[1]); _IDX[id(series)] = (view if isinstance(series, dict) else type(series)([r[:] if type(r) is list else r if type(r) is tuple else copy.copy(r) for r in series]), ds, cs)
+    if view is not None and len(ds) <= _MAX_IDX_ROWS:  # an oversized series is indexed on the fly and never cached
+        with _IDX_LOCK:  # writers only; the dict.get hit check above is atomic
+            while len(_IDX) >= 16384 or (_IDX and _IDX_ROWS[0] + len(ds) > _MAX_IDX_ROWS): _IDX_ROWS[0] -= len(_IDX.pop(next(iter(_IDX)))[1])  # evict oldest only
+            _IDX_ROWS[0] = (_IDX_ROWS[0] if _IDX else 0) + len(ds) - len((_IDX.pop(id(series), None) or (0, ()))[1]); _IDX[id(series)] = (view if isinstance(series, dict) else type(series)([r[:] if type(r) is list else r if type(r) is tuple else copy.copy(r) for r in series]), ds, cs)
     return ds, cs
 _latest_close = lambda series, hi, lo=None: (lambda ds, cs: (lambda i: (ds[i], cs[i]) if i >= 0 and (lo is None or ds[i] > lo) else None)(bisect.bisect_right(ds, hi) - 1))(*_index(series)); price_at = lambda series, day, slack=PRICE_SLACK_DAYS: b[1] if (b := _latest_close(series, day)) and (day - b[0]).days <= slack else None  # noqa: E731
 _last_close_in = lambda series, start, end: b[1] if (b := _latest_close(series, end, start)) else None  # noqa: E731
@@ -44,7 +45,7 @@ def _sweep_visible(signals: Iterable[dict[str, Any]], rbs: Sequence[date]) -> di
         if (f := _d(s.get("filed_date"))) is None: bad_f += 1
         else: valid.append((f, sc, s))
     valid.sort(key=operator.itemgetter(0)); best: dict[str, list[Any]] = {}; ptr, n, out = 0, len(valid), {}
-    for rb in rbs:
+    for rb in sorted(rbs):
         if rb in out: continue
         while ptr < n and valid[ptr][0] <= rb: f, sc, s = valid[ptr]; ptr += 1; _vis_step(best, str(s["symbol"]).upper(), f, sc, s)
         out[rb] = ({k: v[3] for k, v in best.items()}, bad_f + (n - ptr))
@@ -110,7 +111,7 @@ def _hac_calibration_for(h: int, ws: list[dict[str, Any]], signals: list[dict[st
 def run_pit_backtest(signals: list[dict[str, Any]], prices: dict[str, Any], rebalances: Iterable[Any], *, as_of: date | None = None, top_n: int = 20, horizons: tuple[int, ...] = HORIZONS, benchmarks: tuple[str, ...] = BENCHMARKS, delistings: dict[str, Any] | None = None, actions: dict[str, list[dict[str, Any]]] | None = None, n_trials: int = 6) -> dict[str, Any]:
     rbs = sorted(d for d in map(_d, rebalances) if d and (as_of is None or d <= as_of)); vis_map, (px_idx, p_at, p_in), (dl_idx, act_idx) = _sweep_visible(signals, rbs), _px_lookup(prices), _prep_meta(delistings, actions); windows, books, pending_by_h, rbs_by_h, win_by_h, withheld = [], [], {h: 0 for h in horizons}, {h: [] for h in horizons}, {h: [] for h in horizons}, 0
     for rb in rbs:
-        vis, fut = vis_map[rb]; withheld += fut; picks = sorted(vis.values(), key=lambda s: (-(_score(s) or 0.0), str(s["symbol"])))[:top_n]; rb_iso = rb.isoformat()
+        vis, fut = vis_map[rb]; withheld += fut; picks = sorted(vis.values(), key=lambda s: (-(_score(s) or 0.0), str(s["symbol"]).upper()))[:top_n]; rb_iso = rb.isoformat()
         if any(_d(p["filed_date"]) > rb for p in picks): raise ValueError("PIT_VIOLATION")
         books.append((rb, [str(p["symbol"]).upper() for p in picks]))
         for h in horizons:
