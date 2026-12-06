@@ -1,4 +1,4 @@
-"""v3.4.2 go-live L1 harness."""; from __future__ import annotations; import argparse, ctypes, datetime as dt, hashlib, json, os, re, shutil, subprocess, sys, time; from pathlib import Path; HERE = Path(__file__).resolve().parent; sys.path.insert(0, str(HERE)); from h_common import *; CASES, RESULTS, OUTPUTS, X = [], [], [], {}; case = lambda fn: (CASES.append(fn), fn)[1]
+"""v3.4.2 go-live L1 harness."""; from __future__ import annotations; import argparse, ctypes, datetime as dt, hashlib, json, os, re, shutil, subprocess, sys, time; sys.dont_write_bytecode = True; from pathlib import Path; HERE = Path(__file__).resolve().parent; sys.path.insert(0, str(HERE)); from h_common import *; CASES, RESULTS, OUTPUTS, X = [], [], [], {}; case = lambda fn: (CASES.append(fn), fn)[1]
 class Cur: name, checks = "", []
 class SkipCase(Exception): pass
 def check(label, cond, detail=""): Cur.checks.append({"label": label, "ok": bool(cond), "detail": "" if cond else str(detail)[:300]}); return bool(cond)

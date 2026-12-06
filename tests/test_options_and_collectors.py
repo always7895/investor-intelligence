@@ -411,3 +411,15 @@ def test_global_multi_continent_unlock_and_residual_bridge_gap_guard(tmp_path):
     assert err_k0 is None and g_k0 == pytest.approx(12.8 / 10.4 - 1.0) and gp_k0 == pytest.approx((9.7 + 10.3 + 11.4) / (39.1 - 10.4) - 1.0)
     assert gu._five_q_annual_bridge(q5_de, [("2025-09-30", 39.1), ("2026-09-30", 60.0)])[2] == "YTD_NON_MONOTONE_OR_RESTATED"
     assert gu._five_q_annual_bridge(q5, [("2025-12-31", 180.0)])[2] == "YTD_NON_MONOTONE_OR_RESTATED"
+
+
+def test_build_price_shards_number_and_parse_feed_strings():
+    import json
+    import build_price_shards as bps
+    assert bps.number("$1,234.50") == 1234.5
+    assert bps.number("-0.4100") == -0.41
+    assert bps.number("N/A") is None
+    twse_raw = json.dumps([{"Date": "1151204", "Code": "2330", "ClosingPrice": "1,085.00", "Change": "+15.00"}]).encode("utf-8")
+    us_raw = json.dumps({"data": {"asOf": "Last Price as of Dec 4, 2026", "rows": [{"symbol": "NVDA", "lastsale": "$215.40", "pctchange": "2.5%"}]}}).encode("utf-8")
+    assert bps.parse_feed("twse-day-all", twse_raw, "2026-12-06T12:00:00Z")["2330"][:3] == [1085.0, 1.402, "2026-12-04"]
+    assert bps.parse_feed("nasdaq-us-screener", us_raw, "2026-12-06T12:00:00Z")["NVDA"] == [215.4, 2.5, "2026-12-04", "USD"]
