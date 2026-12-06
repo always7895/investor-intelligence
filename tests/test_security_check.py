@@ -49,15 +49,15 @@ class RuntimeTemporaryDirectory:
                 self._temporary.cleanup()
     def __enter__(self) -> str: return self.name
     def __exit__(self, exc_type, exc_value, traceback) -> None: self.cleanup()
-import os, re, shutil, subprocess, unittest, zipfile; RESOLVER, BOOTSTRAP = ROOT / "scripts/resolve_python.ps1", ROOT / "scripts/bootstrap_portable_python.ps1"
+import os, re, shutil, subprocess, unittest, zipfile; from concurrent.futures import ThreadPoolExecutor; RESOLVER, BOOTSTRAP = ROOT / "scripts/resolve_python.ps1", ROOT / "scripts/bootstrap_portable_python.ps1"; run_all = lambda argvs: within(ThreadPoolExecutor(len(argvs)), lambda pool: list(pool.map(lambda a: subprocess.run(a, capture_output=True, text=True, errors="backslashreplace", timeout=45), argvs)))  # each shell runs side by side in its own root
 def native_shells(case): shells = [shutil.which(n) for n in ("powershell.exe", "pwsh.exe")]; (((reason := "Native PS5.1+7 behavioral acceptance requires both shells on PATH; run II_REQUIRE_NATIVE_SHELLS=1 outside H5"), (case.fail(reason)) if os.environ.get("II_REQUIRE_NATIVE_SHELLS") == "1" else None, case.skipTest(reason))) if not all(shells) else None; return shells
 class CiPythonBootstrapPolicyTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows PowerShell runtime contract")
     def test_destinations_fail_closed_before_download_and_preserve_foreign_files(self):
+        runs = []
         for sh in native_shells(self):
-            with self.subTest(shell=sh), RuntimeTemporaryDirectory(prefix="ii-bootstrap-safety-") as tmp:
-                root = Path(tmp); foreign, shared = root / "foreign", root / ".portable-python-downloads"; foreign.mkdir(); shared.mkdir(); (foreign / "sentinel").write_text("keep", encoding="utf-8"); (shared / "sentinel").write_text("shared", encoding="utf-8"); script = root / "check.ps1"
-                script.write_text(r'''param([string]$Bootstrap, [string]$Root, [string]$Checkout)
+            root = Path(self.enterContext(RuntimeTemporaryDirectory(prefix="ii-bootstrap-safety-"))); foreign, shared = root / "foreign", root / ".portable-python-downloads"; foreign.mkdir(); shared.mkdir(); (foreign / "sentinel").write_text("keep", encoding="utf-8"); (shared / "sentinel").write_text("shared", encoding="utf-8"); script = root / "check.ps1"; runs.append([sh, "-NoProfile", "-NonInteractive", "-File", str(script), str(BOOTSTRAP), str(root), str(ROOT)])
+            script.write_text(r'''param([string]$Bootstrap, [string]$Root, [string]$Checkout)
 $ErrorActionPreference='Stop'; $global:downloads=0
 function Invoke-WebRequest { $global:downloads++; throw 'OFFLINE_TEST' }
 function Expect-Refusal([string]$Path) {
@@ -75,12 +75,12 @@ $link=Join-Path $Root 'junction'; New-Item -ItemType Junction -Path $link -Targe
 try { Expect-Refusal (Join-Path $link 'runtime') } finally { [IO.Directory]::Delete($link) }
 if ((Get-Content (Join-Path $Root 'foreign/sentinel')) -ne 'keep' -or (Get-Content (Join-Path $Root '.portable-python-downloads/sentinel')) -ne 'shared') { throw 'SENTINEL_CHANGED' }
 Write-Output 'SAFE_DESTINATION_PASS' ''', encoding="utf-8")
-                res = subprocess.run([sh, "-NoProfile", "-NonInteractive", "-File", str(script), str(BOOTSTRAP), str(root), str(ROOT)], capture_output=True, text=True, errors="backslashreplace", timeout=45); self.assertEqual(res.returncode, 0, res.stdout + res.stderr); self.assertIn("SAFE_DESTINATION_PASS", res.stdout)
+        [within(self.subTest(shell=argv[0]), lambda: (self.assertEqual(res.returncode, 0, res.stdout + res.stderr), self.assertIn("SAFE_DESTINATION_PASS", res.stdout))) for argv, res in zip(runs, run_all(runs))]
     @unittest.skipUnless(os.name == "nt", "Windows PowerShell runtime contract")
     def test_unique_ci_caller_paths_allow_repeat_success_without_deleting_prior_runtime(self):
-        shells = native_shells(self)
-        with RuntimeTemporaryDirectory(prefix="ii-bootstrap-repeat-") as tmp:
-            root = Path(tmp); cs, exe = root / "compile.ps1", root / "fake-python.exe"; cs.write_text("param($Output)\nAdd-Type -TypeDefinition 'public class FakePython { public static int Main(string[] a) { return 0; } }' -OutputAssembly $Output -OutputType ConsoleApplication", encoding="utf-8"); built = subprocess.run([shells[0], "-NoProfile", "-NonInteractive", "-File", str(cs), str(exe)], capture_output=True, text=True, errors="backslashreplace", timeout=45); self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        shells = native_shells(self); roots = [Path(self.enterContext(RuntimeTemporaryDirectory(prefix="ii-bootstrap-repeat-"))) for _ in shells]
+        cs, exe = roots[0] / "compile.ps1", roots[0] / "fake-python.exe"; cs.write_text("param($Output)\nAdd-Type -TypeDefinition 'public class FakePython { public static int Main(string[] a) { return 0; } }' -OutputAssembly $Output -OutputType ConsoleApplication", encoding="utf-8"); built = subprocess.run([shells[0], "-NoProfile", "-NonInteractive", "-File", str(cs), str(exe)], capture_output=True, text=True, errors="backslashreplace", timeout=45); self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        for root in roots:
             with zipfile.ZipFile(root / "python.zip", "w") as z: z.write(exe, "python.exe"); z.writestr("python312._pth", ".\n#import site\n")
             with zipfile.ZipFile(root / "pip.zip", "w") as z: z.writestr("pip/__init__.py", "__version__='mock'\n")
             script = root / "repeat.ps1"
@@ -104,7 +104,7 @@ foreach($caller in @('scripts/resolve_python.ps1','scripts/ci_v213_r75_validate.
 function Out-File { throw 'MOCK_EXPORT_WRITE_FAILURE' }; $orphan=Join-Path $Root ('export-failure-'+[guid]::NewGuid().ToString('N'))
 try { & $Bootstrap -DestinationPath $orphan -ExportGitHubEnvironment; throw 'UNEXPECTED_SUCCESS' } catch { if($_.Exception.Message -ne 'PORTABLE_ENV_EXPORT_FAILED_RUNTIME_PRESERVED'){throw} }
 if(-not (Test-Path (Join-Path $orphan 'python.exe'))){throw 'VERIFIED_RUNTIME_REMOVED_AFTER_EXPORT_FAILURE'}; Write-Output 'REPEAT_CALLER_SUCCESS_HASH_AND_IDENTITY_MOCKED' ''', encoding="utf-8")
-            [((res := subprocess.run([sh, "-NoProfile", "-NonInteractive", "-File", str(script), str(BOOTSTRAP), str(root), str(ROOT)], capture_output=True, text=True, errors="backslashreplace", timeout=45)), self.assertEqual(res.returncode, 0, res.stdout + res.stderr), self.assertIn("REPEAT_CALLER_SUCCESS_HASH_AND_IDENTITY_MOCKED", res.stdout)) for sh in shells]
+        [(self.assertEqual(res.returncode, 0, res.stdout + res.stderr), self.assertIn("REPEAT_CALLER_SUCCESS_HASH_AND_IDENTITY_MOCKED", res.stdout)) for res in run_all([[sh, "-NoProfile", "-NonInteractive", "-File", str(root / "repeat.ps1"), str(BOOTSTRAP), str(root), str(ROOT)] for sh, root in zip(shells, roots)])]
     def test_resolver_and_bootstrap_contracts(self): rt, bt = RESOLVER.read_text(encoding="utf-8"), BOOTSTRAP.read_text(encoding="utf-8"); [self.assertIn(tok, rt) for tok in ('$env:GITHUB_ACTIONS -eq "true"', 'bootstrap_portable_python.ps1', '-ExportGitHubEnvironment', 'portable-python-3.12.10-', 'PROJECT_PYTHON configured from reviewed portable CPython 3.12.10', 'PYTHON_FOR_RUNNER', 'C:\\Users\\*\\AppData\\Local\\Programs\\Python', '-m venv --copies', '[switch]$InstallLockedDependencies')]; self.assertNotRegex(rt, r"Remove-Item[^\n]*-Recurse"); self.assertEqual(len(re.findall(r"-m pip install --isolated --disable-pip-version-check `\s+--only-binary=:all: --index-url https://pypi\.org/simple `\s+--require-hashes -r \$requirements", rt)), 2); [self.assertIn(tok, bt) for tok in ("$PythonVersion = '3.12.10'", "$PipVersion = '26.1.2'", 'Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256', 'SHA-256 verification failed')]; [self.assertRegex(bt, pat) for pat in (r"\$PythonArchiveSha256 = '[0-9a-f]{64}'", r"\$PipWheelSha256 = '[0-9a-f]{64}'")]; urls = re.findall(r"https://[^\"']+", bt); self.assertTrue(urls and all(u.startswith(('https://www.python.org/', 'https://files.pythonhosted.org/')) for u in urls))
 import copy, importlib.util, unittest
 def load_gate():
