@@ -1021,7 +1021,7 @@
       }
     }
   },
-  "workbench_rule": "v4.0 Workbench only (scripts/workbench_options_4way.py): liquid US-listed ADRs / interlisted ordinary shares of non-US listings. Kept OUT of `listings` on purpose so the public seal, the options universe and the LINE answers (which read `listings` only) do not change. Ratios are null until read from the issuer's latest 20-F / 40-F; every chain must still pass bid > 0 and open interest >= 100 at runtime before the route is used.",
+  "workbench_rule": "v4.0 Workbench only (scripts/global_universe.py): liquid US-listed ADRs / interlisted ordinary shares of non-US listings. Kept OUT of `listings` on purpose so the public seal, the options universe and the LINE answers (which read `listings` only) do not change. Ratios are null until read from the issuer's latest 20-F / 40-F; every chain must still pass bid > 0 and open interest >= 100 at runtime before the route is used.",
   "workbench_liquid_adrs": {
     "2412.TW": {
       "adr": "CHT",

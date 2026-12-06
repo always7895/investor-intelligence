@@ -1,10 +1,611 @@
 #!/usr/bin/env python3
 from __future__ import annotations; import argparse, calendar, hashlib, html, inspect, json, math, os, re, sqlite3, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, xml.etree.ElementTree as ET, zipfile; from collections import Counter; from contextlib import contextmanager; from datetime import date, datetime, timedelta, timezone; from pathlib import Path; from typing import Any, Callable, Iterable, Iterator, Mapping; from urllib.parse import urlparse; ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT / "scripts"))
 import core_primitives as cp, ranking_write_policy as sec_lock, v342_cadence as cadence  # noqa: E402
-from leopold_positions import CIK, FORM_34, FORM_34_LIMIT, Fetch, MAX_SEC_BYTES, OWNERSHIP_FORMS, SUBMISSIONS, _amendment_kind, _iso_date, _load_json, _local, _number, _owned_by_fund, _parse_event_text, _report_periods, _validated_recent, counts_as_shares, cover_totals, currency, form_34_event_shares, load_cusip_map, load_regime_events, match_ticker, parse_info_table, parse_ownership_document, reconcile, resolve_ticker, stale_quarter, ticker_index, valid_cusip, worst_reconciliation  # noqa: E402
+# --- merged from leopold_positions.py
+CIK = "0002045724"
+SUBMISSIONS = f"https://data.sec.gov/submissions/CIK{CIK}.json"
+TICKERS = ROOT / "data" / "cache" / "v21" / "company_tickers_exchange.json"
+CUSIP_MAP = ROOT / "config" / "leopold-cusip-map-v1.json"
+REGIME_EVENTS = ROOT / "config" / "leopold-regime-events-v1.json"
+OWNERSHIP_FORMS = ("SC 13D", "SC 13D/A", "SC 13G", "SC 13G/A", "SCHEDULE 13D", "SCHEDULE 13D/A", "SCHEDULE 13G", "SCHEDULE 13G/A")
+SMALL_BOOK_FACTOR = 0.25
+RECON_FACTOR = 0.5
+FORM_34 = ("3", "3/A", "4", "4/A")
+FORM_34_LIMIT = 20
+OPEN_MARKET_CODES = ("P", "S")
+RECON_TOLERANCE = 0.005
+STALE_13F_DAYS = 200
+MAX_SEC_BYTES = 24 * 1024 * 1024
+SUFFIXES = re.compile(r"\b(?:inc|incorporated|corp|corporation|co|company|ltd|limited|plc|holdings?|group|sa|nv|ag|se|"
+                      r"class [a-z]|cl [a-z]|com|common stock|new|del|adr|ads|sponsored|the)\b")
+Fetch = Callable[[str], bytes]
+def normalize(name: str) -> str:
+    text = re.sub(r"[^a-z0-9 ]", " ", name.lower().replace("&", " and "))
+    return re.sub(r"\s+", " ", SUFFIXES.sub(" ", text)).strip()
+def ticker_index(path: Path = TICKERS) -> dict[str, str]:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    fields = document["fields"]
+    index: dict[str, str] = {}
+    for row in document["data"]:
+        item = dict(zip(fields, row))
+        key = normalize(str(item["name"]))
+        if key and key not in index:  # first (primary) listing wins
+            index[key] = str(item["ticker"])
+    return index
+def match_ticker(issuer: str, index: dict[str, str]) -> str | None:
+    """Exact normalized name, else a unique prefix match (13F issuer names are truncated to about 28 characters)."""
+    key = normalize(issuer)
+    if not key:
+        return None
+    if key in index:
+        return index[key]
+    candidates = {ticker for name, ticker in index.items() if len(key) >= 6 and (name.startswith(key) or key.startswith(name + " "))}
+    return next(iter(candidates)) if len(candidates) == 1 else None
+def parse_info_table(raw: bytes) -> list[dict[str, Any]]:
+    root = ET.fromstring(raw)
+    rows = []
+    for node in root.iter():
+        if not node.tag.endswith("infoTable"):
+            continue
+        get = lambda name: next((child.text or "" for child in node.iter() if child.tag.endswith(name)), "")  # noqa: E731
+        value, shares = float(get("value")), float(get("sshPrnamt"))
+        put_call = get("putCall").strip().upper() or None
+        prn_type = get("sshPrnamtType").strip().upper() or "SH"
+        if (not all(math.isfinite(number) and number >= 0 for number in (value, shares))
+                or put_call not in (None, "PUT", "CALL") or prn_type not in ("SH", "PRN")):
+            raise ValueError("LEOPOLD_TABLE_ROW_INVALID")
+        rows.append({"issuer": get("nameOfIssuer").strip(), "cusip": get("cusip").strip().upper(),
+                     "value_usd": value, "shares": shares, "put_call": put_call, "prn_type": prn_type})
+    return rows
+def counts_as_shares(row: dict[str, Any]) -> bool:
+    """Share count of a row: not an option row and not a principal amount (PRN keeps its value, never its amount as shares)."""
+    return not row["put_call"] and row.get("prn_type", "SH") != "PRN"
+def valid_cusip(cusip: str) -> bool:
+    """9 characters; the ninth is the modulus-10 double-add-double check digit of the first eight (A=10.., * @ # = 36 37 38)."""
+    cusip = (cusip or "").strip().upper()
+    if len(cusip) != 9 or not cusip[8].isdigit():
+        return False
+    total = 0
+    for i, char in enumerate(cusip[:8]):
+        if char.isdigit():
+            value = int(char)
+        elif "A" <= char <= "Z":
+            value = ord(char) - 55
+        elif char in "*@#":
+            value = 36 + "*@#".index(char)
+        else:
+            return False
+        if i % 2 == 1:
+            value *= 2
+        total += value // 10 + value % 10
+    return int(cusip[8]) == (10 - total % 10) % 10
+def _load_json(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+def load_cusip_map(path: Path = CUSIP_MAP) -> dict[str, dict[str, Any]]:
+    entries = dict(_load_json(path)["entries"])
+    for key in entries:
+        if not valid_cusip(key):
+            raise ValueError(f"LEOPOLD_CUSIP_MAP_INVALID: {key}")
+    return entries
+def load_regime_events(path: Path = REGIME_EVENTS) -> list[dict[str, Any]]:
+    return list(_load_json(path)["events"])
+def resolve_ticker(issuer: str, cusip: str, index: dict[str, str], cusip_map: dict[str, dict[str, Any]]) -> tuple[str | None, str]:
+    """CUSIP map first (a null entry is final), then the normalized issuer name, else NONE."""
+    if not valid_cusip(cusip):
+        return None, "NONE"  # a failed check digit is never name-matched
+    entry = cusip_map.get(cusip)
+    if entry is not None:
+        ticker = entry.get("ticker")
+        return (ticker, "CUSIP_MAP") if ticker else (None, "NONE")
+    ticker = match_ticker(issuer, index)
+    return (ticker, "NAME") if ticker else (None, "NONE")
+def LP_folder_url(accession: str) -> str:
+    if not isinstance(accession, str) or not re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession):
+        raise ValueError("LEOPOLD_ACCESSION_INVALID")
+    return f"https://www.sec.gov/Archives/edgar/data/{int(CIK)}/{accession.replace('-', '')}/"
+def LP_filing_table(fetch: Fetch, accession: str) -> tuple[str, list[dict[str, Any]]]:
+    folder = LP_folder_url(accession)
+    index = json.loads(fetch(folder + "index.json").decode("utf-8"))
+    names = [item["name"] for item in index["directory"]["item"]
+             if isinstance(item.get("name"), str) and re.fullmatch(r"[A-Za-z0-9._-]+\.xml", item["name"], re.I)
+             and "primary_doc" not in item["name"].lower()]
+    matches = []
+    for name in names:
+        url = folder + name
+        raw = fetch(url)
+        root = ET.fromstring(raw)
+        if _local(root.tag) == "informationTable":
+            matches.append((url, parse_info_table(raw)))
+    if len(matches) != 1:
+        raise ValueError("LEOPOLD_INFO_TABLE_MISSING_OR_AMBIGUOUS")
+    return matches[0]
+def LP_cover_root(fetch: Fetch, accession: str) -> ET.Element | None:
+    try:
+        return ET.fromstring(fetch(LP_folder_url(accession) + "primary_doc.xml"))
+    except (ET.ParseError, OSError, KeyError, ValueError):
+        return None
+def _amendment_kind(root: ET.Element | None) -> str | None:
+    if root is None:
+        return None
+    for node in root.iter():
+        if node.tag.endswith("amendmentType") and (node.text or "").strip():
+            return " ".join((node.text or "").upper().split())
+    return None
+def cover_totals(root: ET.Element | None) -> dict[str, Any] | None:
+    """tableEntryTotal, tableValueTotal and isConfidentialOmitted of a 13F primary_doc.xml; None when unreadable."""
+    if root is None:
+        return None
+    found: dict[str, str] = {}
+    for node in root.iter():
+        name = _local(node.tag)
+        if name in ("tableEntryTotal", "tableValueTotal", "isConfidentialOmitted") and name not in found:
+            found[name] = (node.text or "").strip()
+    entries, value = _number(found.get("tableEntryTotal")), _number(found.get("tableValueTotal"))
+    return {"entries": None if entries is None else int(entries), "value": value,
+            "confidential_omitted": found.get("isConfidentialOmitted", "").lower() in ("true", "1", "yes")}
+def reconcile(rows: list[dict[str, Any]], cover: dict[str, Any] | None) -> dict[str, Any]:
+    """One filing's own parsed table against its own cover page. RECON_MISMATCH only on a real mismatch (row count or value
+    sum beyond 0.5 % of the cover total); a missing or unreadable cover is RECON_UNKNOWN, never an error."""
+    if (cover is None or cover["entries"] is None or cover["value"] is None or cover["value"] < 0
+            or (cover["value"] == 0 and cover["entries"] != 0)):
+        return {"entries_ok": None, "value_ok": None, "confidential_omitted": bool(cover and cover["confidential_omitted"]),
+                "status": "RECON_UNKNOWN"}
+    entries_ok = len(rows) == cover["entries"]
+    value_ok = abs(sum(row["value_usd"] for row in rows) - cover["value"]) <= RECON_TOLERANCE * cover["value"]
+    status = "RECON_MISMATCH" if not (entries_ok and value_ok) else "CONFIDENTIAL_OMITTED" if cover["confidential_omitted"] else "RECON_OK"
+    return {"entries_ok": entries_ok, "value_ok": value_ok, "confidential_omitted": cover["confidential_omitted"], "status": status}
+RECON_ORDER = ("RECON_MISMATCH", "RECON_UNKNOWN", "CONFIDENTIAL_OMITTED", "RECON_OK")
+def worst_reconciliation(parts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Worst status over the filings that form the table of record."""
+    if not parts:
+        return {"entries_ok": None, "value_ok": None, "confidential_omitted": False, "status": "RECON_UNKNOWN"}
+
+    def all_or_none(key: str) -> bool | None:
+        values = [part[key] for part in parts]
+        return None if any(value is None for value in values) else all(values)
+    return {"entries_ok": all_or_none("entries_ok"), "value_ok": all_or_none("value_ok"),
+            "confidential_omitted": any(part["confidential_omitted"] for part in parts),
+            "status": min((part["status"] for part in parts), key=RECON_ORDER.index)}
+def LP_period_table(fetch: Fetch, members: list[tuple[str, str, str, str]],
+                 recon: list[dict[str, Any]] | None = None, *,
+                 acceptance_times: dict[str, str] | None = None) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], tuple[str, str]]:
+    """Compose exactly one report period, in publication order.
+
+    RESTATEMENT replaces all entries; NEW HOLDINGS adds rows without deleting
+    pre-existing entries, including distinct lots/managers of the same CUSIP.
+    An untyped amendment or a NEW HOLDINGS filing without its base fails closed.
+    """
+    if not members or len({member[2] for member in members}) != 1:
+        raise ValueError("LEOPOLD_MIXED_OR_EMPTY_PERIOD")
+    times = {}
+    for accession, raw_time in (acceptance_times or {}).items():
+        if not raw_time:
+            continue
+        accepted = datetime.fromisoformat(raw_time.replace("Z", "+00:00"))
+        if accepted.tzinfo is None:
+            raise ValueError("LEOPOLD_ACCEPTANCE_TIME_UNVERIFIED")
+        times[accession] = accepted.astimezone(timezone.utc)
+    amendment_days: dict[str, list[str]] = {}
+    for accession, filed, _, form in members:
+        if form == "13F-HR/A":
+            amendment_days.setdefault(filed, []).append(accession)
+    for accessions in amendment_days.values():
+        if len(accessions) > 1 and (any(accession not in times for accession in accessions)
+                                   or len({times[accession] for accession in accessions}) != len(accessions)):
+            raise ValueError("LEOPOLD_AMENDMENT_ORDER_UNKNOWN")
+    floor = datetime.min.replace(tzinfo=timezone.utc)
+    ordered_members = sorted(members, key=lambda item: (item[1], times.get(item[0], floor),
+                                                       item[3] == "13F-HR/A", item[0]))
+    url = ""
+    rows: list[dict[str, Any]] = []
+    amendments: list[dict[str, Any]] = []
+    have_base = False
+    for accession, filed, _period, form in ordered_members:
+        table_url, table = LP_filing_table(fetch, accession)
+        root = LP_cover_root(fetch, accession)
+        if root is not None:
+            cover_period = next(((node.text or "").strip() for node in root.iter()
+                                 if _local(node.tag) in ("reportCalendarOrQuarter", "periodOfReport")), None)
+            if cover_period is not None and _iso_date(cover_period) != _period:
+                raise ValueError("LEOPOLD_COVER_PERIOD_MISMATCH")
+        own = reconcile(table, cover_totals(root)) if recon is not None else None
+        if form == "13F-HR/A":
+            kind = _amendment_kind(root)
+            amendments.append({"accession": accession, "filed": filed, "period": _period, "type": kind})
+            if kind not in ("NEW HOLDINGS", "RESTATEMENT"):
+                raise ValueError("LEOPOLD_AMENDMENT_TYPE_UNKNOWN")
+            if kind == "NEW HOLDINGS":
+                if not have_base:
+                    raise ValueError("LEOPOLD_AMENDMENT_BASE_MISSING")
+                rows.extend(table)
+                url = table_url
+                if own is not None:
+                    recon.append(own)
+                continue
+        elif form != "13F-HR" or have_base:
+            raise ValueError("LEOPOLD_DUPLICATE_OR_INVALID_BASE")
+        rows, have_base = table, True
+        url = table_url
+        if own is not None:
+            recon[:] = [own]  # the base or a restatement is the table of record; earlier covers are superseded
+    newest = ordered_members[-1]
+    return url, rows, amendments, (newest[0], newest[1])
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+def _number(text: str | None) -> float | None:
+    try:
+        value = float(str(text).replace(",", "").strip())
+        return value if math.isfinite(value) and value >= 0 else None
+    except (TypeError, ValueError):
+        return None
+def _iso_date(text: str | None) -> str | None:
+    text = (text or "").strip()
+    match = re.fullmatch(r"(\d{2})[/-](\d{2})[/-](\d{4})", text)
+    if match:
+        text = f"{match.group(3)}-{match.group(1)}-{match.group(2)}"
+    try:
+        return date.fromisoformat(text).isoformat() if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text) else None
+    except ValueError:
+        return None
+def LP_parse_event_document(raw: bytes) -> dict[str, Any]:
+    """Subject, event date, shares and percent of class of a Schedule 13D/G primary document.
+
+    Structured XML uses only the fund's identified reporting-person block, never
+    the largest unrelated holder. Unstructured cover text is parsed as an
+    unverified lead and cannot override a position without owner verification."""
+    result: dict[str, Any] = {"subject": None, "cusip": None, "event_date": None,
+                              "shares": None, "percent_of_class": None, "reporting_owner_verified": False}
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return _parse_event_text(raw.decode("utf-8", errors="replace"), result)
+    persons: list[dict[str, str]] = []
+    for node in root.iter():
+        name = _local(node.tag)
+        text = (node.text or "").strip()
+        if name in ("issuerName", "nameOfIssuer") and text and not result["subject"]:
+            result["subject"] = text
+        elif name in ("issuerCusipNumber", "issuerCusip", "cusip") and text and not result["cusip"]:
+            result["cusip"] = text
+        elif name in ("dateOfEvent", "eventDateRequiresFilingThisStatement") and text and not result["event_date"]:
+            result["event_date"] = _iso_date(text)
+        elif name in ("reportingPersonInfo", "coverPageHeaderReportingPersonDetails"):
+            persons.append({_local(child.tag): (child.text or "").strip() for child in node.iter()})
+    own_persons = [person for person in persons
+                   if person.get("reportingPersonCIK", "").lstrip("0") == CIK.lstrip("0")]
+    if len(own_persons) == 1:
+        person = own_persons[0]
+        result["shares"] = _number(person.get("aggregateAmountOwned") or person.get("reportingPersonBeneficiallyOwnedAggregateNumberOfShares"))
+        result["percent_of_class"] = _number(person.get("percentOfClass") or person.get("classPercent"))
+        result["reporting_owner_verified"] = True
+    if not persons and not result["cusip"]:  # well-formed markup without the 13D/G schema: read the cover page text
+        return _parse_event_text(raw.decode("utf-8", errors="replace"), result)
+    return result
+def _parse_event_text(text: str, result: dict[str, Any]) -> dict[str, Any]:
+    plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text))
+    cusip = re.search(r"CUSIP(?: No\.?| Number)?[:\s]+([0-9A-Z]{9})\b", plain, re.I)
+    result["cusip"] = cusip.group(1).upper() if cusip else None
+    event = re.search(r"Date of Event[^0-9]{0,80}(\d{2}/\d{2}/\d{4})", plain, re.I)
+    result["event_date"] = _iso_date(event.group(1)) if event else None
+    shares = re.search(r"Aggregate Amount Beneficially Owned[^0-9]{0,80}([\d,]{4,})", plain, re.I)
+    result["shares"] = _number(shares.group(1)) if shares else None
+    percent = re.search(r"Percent of Class[^0-9]{0,80}(\d+(?:\.\d+)?)\s*%?", plain, re.I)
+    result["percent_of_class"] = _number(percent.group(1)) if percent else None
+    return result
+def _text(node: ET.Element, name: str) -> str:
+    """Text of the first descendant called name (its own text, else its <value> child)."""
+    for child in node.iter():
+        if _local(child.tag) == name:
+            if (child.text or "").strip():
+                return child.text.strip()
+            return next(((sub.text or "").strip() for sub in child if _local(sub.tag) == "value"), "")
+    return ""
+def parse_ownership_document(raw: bytes) -> dict[str, Any]:
+    """Form 3/4 ownershipDocument: issuer symbol, reporting-owner CIKs and the non-derivative transactions (document order)."""
+    root = ET.fromstring(raw)
+    owners = [_text(node, "rpOwnerCik") for node in root.iter() if _local(node.tag) == "reportingOwner"]
+    transactions = []
+    for node in root.iter():
+        if _local(node.tag) != "nonDerivativeTransaction":
+            continue
+        transactions.append({"date": _iso_date(_text(node, "transactionDate")), "code": _text(node, "transactionCode").upper(),
+                             "shares": _number(_text(node, "transactionShares")),
+                             "owned_after": _number(_text(node, "sharesOwnedFollowingTransaction")),
+                             "nature": _text(node, "directOrIndirectOwnership").upper()})
+    return {"symbol": _text(root, "issuerTradingSymbol").upper(), "issuer": _text(root, "issuerName"),
+            "owners": [owner for owner in owners if owner], "transactions": transactions}
+def _owned_by_fund(owners: list[str]) -> bool:
+    for owner in owners:
+        try:
+            if int(owner) == int(CIK):
+                return True
+        except ValueError:
+            continue
+    return False
+def form_34_event_shares(transactions: list[dict[str, Any]]) -> tuple[float | None, str | None]:
+    """(shares owned after the newest open-market P or S row, its date); mixed ownership natures use the newest direct row."""
+    rows = [row for row in transactions if row["code"] in OPEN_MARKET_CODES and row["owned_after"] is not None and row["date"]]
+    if not rows:
+        return None, None
+    if len({row["nature"] for row in rows}) > 1:
+        rows = [row for row in rows if row["nature"] == "D"]
+        if not rows:
+            return None, None
+    newest = max(range(len(rows)), key=lambda i: (rows[i]["date"], i))  # ties: the later row in document order
+    return rows[newest]["owned_after"], rows[newest]["date"]
+def LP_form_34_events(fetch: Fetch, recent: dict[str, list[Any]], newest_period: str, index: dict[str, str],
+                   issues: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Public fund-owned Form 3/4 reports; unavailable documents remain explicit coverage gaps."""
+    candidates = sorted(((str(recent["filingDate"][i]), recent["accessionNumber"][i], i) for i, form in enumerate(recent["form"])
+                         if form in FORM_34 and str(recent["filingDate"][i]) > newest_period), reverse=True)
+    if len(candidates) > FORM_34_LIMIT and issues is not None:
+        issues.append({"status": "FORM4_WINDOW_TRUNCATED", "reason_zh": "公開持股異動超過單次讀取上限，不能宣稱完整更新。"})
+    candidates = candidates[:FORM_34_LIMIT]
+    symbols = set(index.values())
+    events = []
+    for filed, accession, i in candidates:
+        document = (recent.get("primaryDocument") or [None] * (i + 1))[i]
+        if not document:
+            if issues is not None:
+                issues.append({"form": recent["form"][i], "filed": filed, "status": "DOCUMENT_UNAVAILABLE",
+                               "reason_zh": "公開持股異動缺原始文件；不能視為沒有異動。"})
+            continue
+        try:
+            parsed = parse_ownership_document(fetch(LP_folder_url(accession) + str(document).rsplit("/", 1)[-1]))
+        except (ET.ParseError, OSError, KeyError, ValueError, TypeError):
+            if issues is not None:
+                issues.append({"form": recent["form"][i], "filed": filed, "status": "DOCUMENT_UNAVAILABLE",
+                               "reason_zh": "公開持股異動原文無法讀取或解析；保留未驗證。"})
+            continue
+        if not _owned_by_fund(parsed["owners"]):
+            continue
+        shares, event_date = form_34_event_shares(parsed["transactions"])
+        events.append({"form": recent["form"][i], "accession": accession, "filed": filed, "event_date": event_date,
+                       "subject": parsed["issuer"] or None, "cusip": None, "ticker": parsed["symbol"] if parsed["symbol"] in symbols else None,
+                       "shares": shares, "percent_of_class": None, "source_url": LP_folder_url(accession) + str(document).rsplit("/", 1)[-1],
+                       "reporting_owner_verified": True})
+    return events
+def LP_ownership_events(fetch: Fetch, recent: dict[str, list[Any]], newest_period: str, index: dict[str, str],
+                     cusip_map: dict[str, dict[str, Any]], issues: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Schedule 13D/13G filings made by the fund after the newest 13F period end, newest first."""
+    events: list[dict[str, Any]] = []
+    for i, form in enumerate(recent["form"]):
+        if form not in OWNERSHIP_FORMS or str(recent["filingDate"][i]) <= newest_period:
+            continue
+        accession, filed = recent["accessionNumber"][i], recent["filingDate"][i]
+        parsed: dict[str, Any] = {"subject": None, "cusip": None, "event_date": None, "shares": None, "percent_of_class": None}
+        names = ["primary_doc.xml"]
+        document = (recent.get("primaryDocument") or [None] * (i + 1))[i]
+        if document:
+            names.append(str(document).rsplit("/", 1)[-1])
+        source_url = None
+        for name in dict.fromkeys(names):
+            try:
+                parsed = LP_parse_event_document(fetch(LP_folder_url(accession) + name))
+                source_url = LP_folder_url(accession) + name
+                break
+            except (OSError, KeyError, ValueError):
+                continue
+        if source_url is None and issues is not None:
+            issues.append({"form": form, "filed": filed, "status": "DOCUMENT_UNAVAILABLE",
+                           "reason_zh": "公開 13D／G 原文無法取得；不能宣稱完整更新。"})
+        if not parsed.get("reporting_owner_verified"):
+            parsed["shares"], parsed["percent_of_class"] = None, None
+            if source_url is not None and issues is not None:
+                issues.append({"form": form, "filed": filed, "status": "OWNER_IDENTITY_UNVERIFIED",
+                               "reason_zh": "未能從原文確認基金申報人身分，不採用其他申報人的持股數。"})
+        entry = cusip_map.get(parsed["cusip"] or "")
+        ticker = entry.get("ticker") if entry else (match_ticker(parsed["subject"], index) if parsed["subject"] else None)
+        events.append({"form": form, "accession": accession, "filed": filed, "event_date": parsed["event_date"],
+                       "subject": parsed["subject"], "cusip": parsed["cusip"], "ticker": ticker, "shares": parsed["shares"],
+                       "percent_of_class": parsed["percent_of_class"], "source_url": source_url,
+                       "reporting_owner_verified": parsed.get("reporting_owner_verified", False)})
+    events += LP_form_34_events(fetch, recent, newest_period, index, issues)
+    return sorted(events, key=lambda event: (event["filed"], event["accession"]), reverse=True)
+def currency(item: dict[str, Any], *, small_book: bool, regimes: list[dict[str, Any]], event: dict[str, Any] | None,
+             recon_mismatch: bool = False) -> tuple[float, list[str]]:
+    """Currency factor of one position and its reasons (SMALL_BOOK, REGIME_<id>, EVENT_<form>_<filed>, RECON_MISMATCH), in that order."""
+    factor, reasons = 1.0, []
+    if small_book:
+        factor *= SMALL_BOOK_FACTOR
+        reasons.append("SMALL_BOOK")
+    event_date = (event or {}).get("event_date") or (event or {}).get("filed") or ""
+    event_shares = (event or {}).get("shares")
+    sized = event is not None and event_shares is not None and item["long_shares"] > 0
+    for regime in regimes:
+        if sized and event_date >= regime["date"]:
+            continue  # the ownership event is dated after the regime event: it measures the position directly
+        factor *= float(regime["factor"])
+        reasons.append("REGIME_" + regime["id"])
+    if event is not None:
+        if sized:
+            factor *= min(1.0, event_shares / item["long_shares"])
+            reasons.append(f"EVENT_{event['form']}_{event['filed']}")
+        elif event_shares is None:
+            reasons.append("EVENT_SHARES_UNKNOWN")
+    if recon_mismatch:
+        factor *= RECON_FACTOR
+        reasons.append("RECON_MISMATCH")
+    return factor, reasons
+def _validated_recent(raw: Any) -> dict[str, list[Any]]:
+    keys = ("form", "accessionNumber", "filingDate", "reportDate")
+    if (not isinstance(raw, dict) or not all(isinstance(raw.get(key), list) for key in keys)
+            or len({len(raw[key]) for key in keys}) != 1):
+        raise ValueError("LEOPOLD_SUBMISSION_SHAPE")
+    result = {key: list(raw[key]) for key in keys}
+    primary = raw.get("primaryDocument", [""] * len(result["form"]))
+    if not isinstance(primary, list) or len(primary) != len(result["form"]):
+        raise ValueError("LEOPOLD_SUBMISSION_LENGTH")
+    result["primaryDocument"] = list(primary)
+    accepted = raw.get("acceptanceDateTime", [""] * len(result["form"]))
+    if not isinstance(accepted, list) or len(accepted) != len(result["form"]) or not all(isinstance(value, str) for value in accepted):
+        raise ValueError("LEOPOLD_ACCEPTANCE_TIME_SHAPE")
+    result["acceptanceDateTime"] = list(accepted)
+    return result
+def _report_periods(recent: dict[str, list[Any]], today: date) -> dict[str, list[tuple[str, str, str, str]]]:
+    periods: dict[str, list[tuple[str, str, str, str]]] = {}
+    seen = {}
+    for i, form in enumerate(recent["form"]):
+        filed = _iso_date(recent["filingDate"][i])
+        if filed is None:
+            raise ValueError("LEOPOLD_FILING_DATE_INVALID")
+        if date.fromisoformat(filed) > today:
+            continue
+        if form not in ("13F-HR", "13F-HR/A"):
+            continue
+        period = _iso_date(recent["reportDate"][i])
+        if (period is None or period[5:] not in ("03-31", "06-30", "09-30", "12-31")
+                or period > filed):
+            raise ValueError("LEOPOLD_REPORT_PERIOD_INVALID")
+        accession = recent["accessionNumber"][i]
+        LP_folder_url(accession)
+        member = (accession, filed, period, form)
+        if accession in seen:
+            if seen[accession] != member:
+                raise ValueError("LEOPOLD_ACCESSION_CONFLICT")
+            continue
+        seen[accession] = member
+        periods.setdefault(period, []).append(member)
+    return periods
+def stale_quarter(period: str, now: datetime) -> dict[str, Any]:
+    """Expose the existing 200-day ranking discount, without changing or stacking score weights."""
+    age = (now.date() - date.fromisoformat(period)).days
+    stale = age > STALE_13F_DAYS
+    return {"period": period, "age_days": age, "threshold_days": STALE_13F_DAYS,
+            "factor": 0.0 if stale else 1.0, "status": "STALE_QUARTER" if stale else "LAGGED_QUARTER_END",
+            "applied_by": "RANKING_AGE_GATE",
+            "reason_zh": "申報季末超過 200 天，投資線索權重歸零。" if stale else "13F 僅代表申報季末部位，並非即時持股。"}
+def LP_build(fetch: Fetch, index: dict[str, str], now: datetime, cusip_map: dict[str, dict[str, Any]] | None = None,
+          regime_events: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    cusip_map = load_cusip_map() if cusip_map is None else cusip_map
+    regime_events = load_regime_events() if regime_events is None else regime_events
+    submissions_bytes = fetch(SUBMISSIONS)
+    submissions = json.loads(submissions_bytes.decode("utf-8"))
+    if submissions.get("cik") is not None and int(submissions["cik"]) != int(CIK):
+        raise ValueError("LEOPOLD_FUND_IDENTITY_MISMATCH")
+    recent = _validated_recent(submissions["filings"]["recent"])
+    periods = _report_periods(recent, now.date())
+    newest = sorted(periods, reverse=True)[:2]
+    needs_history = len(newest) < 2 or any(
+        not any(member[3] == "13F-HR" for member in periods[period]) for period in newest)
+    archives = submissions["filings"].get("files", []) if needs_history else []
+    if not isinstance(archives, list) or len(archives) > 8:
+        raise ValueError("LEOPOLD_HISTORY_WINDOW_UNVERIFIED")
+    for archive in archives:
+        name = archive.get("name", "")
+        if not re.fullmatch(r"CIK\d{10}-submissions-\d+\.json", name) or not name.startswith(f"CIK{CIK}-"):
+            raise ValueError("LEOPOLD_HISTORY_SOURCE_INVALID")
+        older = _validated_recent(json.loads(fetch("https://data.sec.gov/submissions/" + name)))
+        for key in recent:
+            recent[key].extend(older[key])
+    periods = _report_periods(recent, now.date())
+    eligible = [i for i, filed in enumerate(recent["filingDate"]) if date.fromisoformat(filed) <= now.date()]
+    recent = {key: [values[i] for i in eligible] for key, values in recent.items()}
+    acceptance_times = dict(zip(recent["accessionNumber"], recent["acceptanceDateTime"]))
+    if not periods:
+        raise ValueError("LEOPOLD_NO_13F")
+    ordered = sorted(periods, reverse=True)
+    latest_period = ordered[0]
+    recon: list[dict[str, Any]] = []
+    latest_url, latest_rows, amendments, (latest_accession, latest_filed) = LP_period_table(
+        fetch, periods[latest_period], recon, acceptance_times=acceptance_times)
+    reconciliation = worst_reconciliation(recon)
+    prior_recon: list[dict[str, Any]] = []
+    prior_rows: list[dict[str, Any]] = []
+    prior_meta = None
+    if len(ordered) > 1:
+        _, prior_rows, prior_amendments, newest_prior = LP_period_table(
+            fetch, periods[ordered[1]], prior_recon, acceptance_times=acceptance_times)
+        prior_meta = (newest_prior[0], newest_prior[1], ordered[1])
+        amendments = amendments + prior_amendments
+    prior_shares: dict[str, float] = {}  # sum over every non-option row of a CUSIP; PRN amounts are not shares
+    for row in prior_rows:
+        if not row["put_call"]:
+            prior_shares[row["cusip"]] = prior_shares.get(row["cusip"], 0.0) + (row["shares"] if counts_as_shares(row) else 0.0)
+    invalid_cusips = sum(1 for row in latest_rows if not valid_cusip(row["cusip"]))
+    long_total = sum(row["value_usd"] for row in latest_rows if not row["put_call"])
+    prior_total = sum(row["value_usd"] for row in prior_rows if not row["put_call"])
+    positions: dict[str, dict[str, Any]] = {}
+    options_book = {"long_usd": sum(row["value_usd"] for row in latest_rows if not row["put_call"]),
+                    "put_notional_usd": 0.0, "call_notional_usd": 0.0}
+    for row in latest_rows:
+        ticker, match = resolve_ticker(row["issuer"], row["cusip"], index, cusip_map)
+        key = ticker or f"CUSIP:{row['cusip']}"
+        item = positions.setdefault(key, {"ticker": ticker, "issuer": row["issuer"], "cusip": row["cusip"], "match": match,
+                                          "cusips": [], "long_value_usd": 0.0, "long_shares": 0.0, "principal_usd": 0.0, "options": [],
+                                          "put_notional_usd": 0.0, "call_notional_usd": 0.0})
+        if row["cusip"] not in item["cusips"]:
+            item["cusips"].append(row["cusip"])
+        if row["put_call"]:
+            item["options"].append({"type": row["put_call"], "value_usd": row["value_usd"], "shares": row["shares"]})
+            side = "put_notional_usd" if row["put_call"] == "PUT" else "call_notional_usd"
+            item[side] += row["value_usd"]  # 13F value of an option row is the underlying notional
+            options_book[side] += row["value_usd"]
+        else:
+            item["long_value_usd"] += row["value_usd"]
+            if counts_as_shares(row):
+                item["long_shares"] += row["shares"]
+            else:
+                item["principal_usd"] += row["value_usd"]  # PRN rows keep their value, never their amount as shares
+    issues: list[dict[str, Any]] = []
+    if prior_meta is not None and worst_reconciliation(prior_recon)["status"] != "RECON_OK":
+        issues.append({"status": "PRIOR_QUARTER_UNVERIFIED", "reason_zh": "前季比較基準未完整核對；不能將持股變動標為完整更新。"})
+    events = LP_ownership_events(fetch, recent, latest_period, index, cusip_map, issues)
+    quarter = stale_quarter(latest_period, now)
+    applying = [event for event in regime_events if latest_period < event["superseded_by_13f_period_on_or_after"]
+                and latest_period < event["date"]]
+    today = now.strftime("%Y-%m-%d")
+    for event in events:
+        if event.get("event_date") and event["event_date"] > event["filed"]:
+            issues.append({"form": event["form"], "filed": event["filed"], "status": "EVENT_DATE_UNVERIFIED",
+                           "reason_zh": "持股異動日期晚於申報日期，未核實前不覆寫季末部位線索。"})
+    overdue = any(today > event["review_by"] for event in applying)
+    small_book = bool(prior_total) and long_total < 0.10 * prior_total
+    for item in positions.values():
+        item["long_weight"] = round(item["long_value_usd"] / long_total, 4) if long_total else 0.0
+        item["stale_quarter_factor"] = quarter["factor"]
+        seen = [prior_shares[cusip] for cusip in item["cusips"] if cusip in prior_shares]
+        before = sum(seen) if seen else None
+        item["prior_shares"] = before
+        item["shares_change"] = None if before is None else item["long_shares"] - before
+        item["status"] = ("UNKNOWN_PRIOR" if prior_meta is None else
+                          "NEW" if before is None and item["long_shares"] > 0 else "HELD")
+        newest = next((event for event in events
+                       if (event["cusip"] == item["cusip"] or (item["ticker"] and event["ticker"] == item["ticker"]))
+                       and (event.get("event_date") is None or latest_period < event["event_date"] <= event["filed"])), None)
+        item["post_period_event"] = newest
+        item["currency_factor"], item["currency_reason"] = currency(item, small_book=small_book, regimes=applying, event=newest,
+                                                                 recon_mismatch=reconciliation["status"] == "RECON_MISMATCH")
+    ranked = sorted(positions.values(), key=lambda item: -item["long_value_usd"])
+    regime = None
+    if regime_events:
+        shown = applying or regime_events
+        regime = {"id": shown[0]["id"], "applies": bool(applying),
+                  "factor": round(math.prod(float(event["factor"]) for event in applying), 6) if applying else 1.0,
+                  "review_overdue": overdue}
+    caveat = "13F shows quarter-end holdings filed up to 45 days later; later trades are not visible."
+    if applying:
+        caveat += (f" Regime event {applying[0]['id']} ({applying[0]['kind']}, {applying[0]['date']}, press reports of one lineage, "
+                   f"no primary confirmation) is later than the 13F period: positions are discounted by currency_factor.")
+    if reconciliation["status"] in ("RECON_UNKNOWN", "RECON_MISMATCH", "CONFIDENTIAL_OMITTED"):
+        issues.append({"status": reconciliation["status"], "reason_zh": "申報表核對未完整通過或含保密省略，不可宣稱完整持股更新。"})
+    if invalid_cusips:
+        issues.append({"status": "ISSUER_IDENTITY_UNVERIFIED", "reason_zh": "部分申報證券識別碼無法核實，不能自動建立股票身分。"})
+    return {"schema_version": 2, "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "submissions_sha256": hashlib.sha256(submissions_bytes).hexdigest(),
+            "refresh_status": "PARTIAL" if issues else "COMPLETE",
+            "freshness_status": "NOT_FULLY_VERIFIED" if issues else "VERIFIED_QUARTER_END_ONLY",
+            "source_issues": issues, "stale_quarter": quarter,
+            "fund": "Situational Awareness LP", "cik": CIK, "authority": "LEAD_ONLY_NOT_COMPANY_FACT",
+            "filing": {"accession": latest_accession, "filed": latest_filed, "period": latest_period, "url": latest_url,
+                       "reconciliation": reconciliation, "invalid_cusips": invalid_cusips},
+            "prior_filing": None if prior_meta is None else {"accession": prior_meta[0], "filed": prior_meta[1], "period": prior_meta[2],
+                                                           "reconciliation": worst_reconciliation(prior_recon)},
+            "amendments": amendments, "long_book_usd": long_total, "options_book": options_book, "positions": ranked,
+            "events": events, "regime": regime, "regime_review_overdue": overdue, "caveat": caveat}
 CACHE_SCHEMA, MAX_SEC_RPS, DEFAULT_SEC_RPS, DEFAULT_SEC_BATCH_SIZE = "V345_OFFSLOT_CACHE_V1", 8.0, 6.5, 250; SEC_TICKERS_URL, SEC_TICKERS_EXCHANGE_URL = "https://www.sec.gov/files/company_tickers.json", "https://www.sec.gov/files/company_tickers_exchange.json"; SEC_COMPANYFACTS_URL, SEC_SUBMISSIONS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json", "https://data.sec.gov/submissions/CIK{cik:010d}.json"; SEC_MAX_PAYLOAD_BYTES, SEC_CACHE_MAX_BYTES, SEC_CACHE_MAX_AGE_DAYS, SEC_LOCK_WAIT_SECONDS = 32 * 1024 * 1024, 4 * 1024 ** 3, 30.0, 60.0; ALLOWED_SEC_HOSTS, COMPANYFACTS_CACHE_DIRNAME, SUBPROCESS_COLLECTORS = frozenset(("www.sec.gov", "data.sec.gov")), "Cache", ("macro_industry", "public_events", "zh_names", "identity_shards"); COLLECTOR_DEADLINE_SECONDS, DEGRADED_RETRY_HOURS = (cadence.COLLECTOR_TASK_LIMIT_MINUTES - 5) * 60.0, 24.0; NONUS_MAX_RPS, NONUS_MAX_REQUESTS, NONUS_6K_LOOKBACK_DAYS, NONUS_INDEX_FILES_PER_FILING, NONUS_COVER_MAX_BYTES, NONUS_QUARTERS_WANTED, NONUS_ISSUER_REQUESTS = 2.0, 250, 800, 3, 40_000, 8, 90; _TWSE, _TPEX = ("twse_openapi_public", "TW", "TWSE_OPENAPI"), ("tpex_openapi_public", "TW", "TPEX_OPENAPI")
 GATE_CLAIMS: dict[str, tuple[tuple[str, str, str, str], ...]] = {"macro_industry": (("bls_public_data_ppi", "US", "BLS_PUBLIC_API", "macro_ppi_series"), (*_TWSE, "issuer_monthly_revenue"), (*_TPEX, "issuer_monthly_revenue")), "public_events": ((*_TWSE, "exchange_notice_metadata"), (*_TPEX, "exchange_notice_metadata")), "zh_names": (("wikidata_zh_labels", "GLOBAL", "WIKIDATA_SPARQL", "issuer_zh_names"),), "identity_shards": ((*_TWSE, "listing_directory"), (*_TPEX, "listing_directory")), "nonus_revenue": ((*_TWSE, "issuer_monthly_revenue"), (*_TPEX, "issuer_monthly_revenue")), "tw_quarterly": ((*_TWSE, "statutory_financial_filings"), (*_TPEX, "statutory_financial_filings")), "nonsec_fundamentals": (("yahoo_finance_fundamentals_timeseries", "GLOBAL", "YAHOO_FUNDAMENTALS_TIMESERIES", "issuer_fundamentals_timeseries"),)}
-COLLECTOR_SPECS: dict[str, dict[str, Any]] = {"macro_industry": {"refresh_hours": 20.0, "max_age_hours": 24.0, "timeout_seconds": 600}, "public_events": {"refresh_hours": 6.0, "max_age_hours": 24.0, "timeout_seconds": 480}, "zh_names": {"refresh_hours": 168.0, "max_age_hours": 192.0, "timeout_seconds": 600}, "identity_shards": {"refresh_hours": 168.0, "max_age_hours": 192.0, "timeout_seconds": 480}, "sec_bulk": {"refresh_hours": 168.0, "max_age_hours": 336.0, "timeout_seconds": 1800}, "sec_companyfacts": {"refresh_hours": 1.0, "max_age_hours": 168.0, "timeout_seconds": 900}, "nonus_revenue": {"refresh_hours": 20.0, "max_age_hours": 72.0, "timeout_seconds": 900}, "nonsec_fundamentals": {"refresh_hours": 1.0, "max_age_hours": 96.0, "timeout_seconds": 600}, "asia_filings": {"refresh_hours": 24.0, "max_age_hours": 96.0, "timeout_seconds": 600}, "prices_fx": {"refresh_hours": 20.0, "max_age_hours": 96.0, "timeout_seconds": 900}, "leopold_13f": {"refresh_hours": 20.0, "max_age_hours": 96.0, "timeout_seconds": 900}, "sec_filings": {"refresh_hours": 20.0, "max_age_hours": 72.0, "timeout_seconds": 900}, "sec_universe": {"refresh_hours": 1.0, "max_age_hours": 240.0, "timeout_seconds": 2700}, "universe_prices": {"refresh_hours": 1.0, "max_age_hours": 72.0, "timeout_seconds": 900}, "news_radar": {"refresh_hours": 0.75, "max_age_hours": 12.0, "timeout_seconds": 600}}; COLLECTOR_ORDER = ("macro_industry", "public_events", "zh_names", "identity_shards", "sec_companyfacts", "nonus_revenue", "prices_fx", "nonsec_fundamentals", "leopold_13f", "sec_filings", "news_radar", "universe_prices", "sec_universe"); _NAME_RE, _CIK_FILE_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$"), re.compile(r"^CIK(\d{10})\.json$")
+COLLECTOR_SPECS: dict[str, dict[str, Any]] = {"macro_industry": {"refresh_hours": 20.0, "max_age_hours": 24.0, "timeout_seconds": 600}, "public_events": {"refresh_hours": 6.0, "max_age_hours": 24.0, "timeout_seconds": 480}, "zh_names": {"refresh_hours": 168.0, "max_age_hours": 192.0, "timeout_seconds": 600}, "identity_shards": {"refresh_hours": 72.0, "max_age_hours": 192.0, "timeout_seconds": 480}, "sec_bulk": {"refresh_hours": 168.0, "max_age_hours": 336.0, "timeout_seconds": 1800}, "sec_companyfacts": {"refresh_hours": 1.0, "max_age_hours": 168.0, "timeout_seconds": 900}, "nonus_revenue": {"refresh_hours": 20.0, "max_age_hours": 72.0, "timeout_seconds": 900}, "nonsec_fundamentals": {"refresh_hours": 1.0, "max_age_hours": 96.0, "timeout_seconds": 600}, "asia_filings": {"refresh_hours": 24.0, "max_age_hours": 96.0, "timeout_seconds": 600}, "prices_fx": {"refresh_hours": 20.0, "max_age_hours": 96.0, "timeout_seconds": 900}, "leopold_13f": {"refresh_hours": 20.0, "max_age_hours": 96.0, "timeout_seconds": 900}, "sec_filings": {"refresh_hours": 20.0, "max_age_hours": 72.0, "timeout_seconds": 900}, "sec_universe": {"refresh_hours": 1.0, "max_age_hours": 240.0, "timeout_seconds": 2700}, "universe_prices": {"refresh_hours": 1.0, "max_age_hours": 72.0, "timeout_seconds": 900}, "news_radar": {"refresh_hours": 0.75, "max_age_hours": 12.0, "timeout_seconds": 600}}; COLLECTOR_ORDER = ("macro_industry", "public_events", "zh_names", "identity_shards", "sec_companyfacts", "nonus_revenue", "prices_fx", "nonsec_fundamentals", "leopold_13f", "sec_filings", "news_radar", "universe_prices", "sec_universe"); _NAME_RE, _CIK_FILE_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$"), re.compile(r"^CIK(\d{10})\.json$")
 STALL_FAILED_RUNS, PIT_FAIL_CAP, PIT_QUARANTINE_RUNS, PIT_QUARANTINE_DAYS, STALL_RECORDS_HOURS = 3, 200, 3, 7, 6.0; UNIVERSE_RECORD_MAX_AGE_DAYS, UNIVERSE_SAVE_EVERY, UNIVERSE_FAILURES_MAX, UNIVERSE_TEXT_DOCS = 7.0, 400, 3, ("10-K", "10-K405", "10-KT", "10-K/A"); UNIVERSE_PRICES_MAX_NAMES, UNIVERSE_PRICES_MAX_SECONDS, UNIVERSE_PRICES_MIN_INTERVAL, UNIVERSE_PRICES_TERMINAL_PER_RUN, UNIVERSE_PRICES_UNIVERSE_DAYS, UNIVERSE_PRICES_SAVE_EVERY, UNIVERSE_PRICES_CANDIDATE_CAP = 400, 900.0, 0.6, 150, 7, 100, 1000; NONSEC_FUND_MAX_RPS, NONSEC_MAX_STORED_SYMBOLS, GLOBAL_PRICES_BATCH_PER_RUN, NONSEC_FUND_BATCH_PER_RUN, PRICES_FX_MIN_SECONDS, COLLECTOR_SAFE_STOP_SECONDS, NONSEC_PIT_COMMIT_EVERY = 1.0, 12_000, 120, 75, 300.0, 1650.0, 25; LEOPOLD_13F_MIN_SECONDS, LEOPOLD_13F_MAX_REQUESTS, LEOPOLD_13F_MAX_RPS, LEOPOLD_13F_RETRY_HOURS = 300.0, 400, 4.0, 6.0; SEC_FILINGS_MIN_SECONDS, SEC_FILINGS_MAX_REQUESTS, SEC_FILINGS_FAILURES_MAX = 120.0, 800, 3; _FPI_CURRENCY = FPI_CURRENCY = {"TSM": "TWD", "ASX": "TWD", "CCJ": "CAD"}
 _utc_now, _iso, _parse_utc, _canon_bytes, _sha256_bytes, _assert_inside, atomic_write_bytes, _req = (lambda: cp.utc_now(floor_sec=True)), cp.utc_iso, (lambda r: cp.parse_utc_iso(r, strict_z=True)), cp.canon_bytes, cp.sha256_hex, cp.assert_inside, cp.atomic_write_bytes, cp.req; atomic_write_json, companyfacts_cache_dir, _rj = (lambda p, v: cp.atomic_write_json(p, v, newline=True)), (lambda root: Path(root).resolve().parent / COMPANYFACTS_CACHE_DIRNAME / "sec_companyfacts"), cp.rjson
 _try = lambda fn, default=None, exc=(OSError, ValueError, KeyError, TypeError): cp.try_do(fn, default, exc)
@@ -14,7 +615,7 @@ class _NoRedir(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl): (self._check(newurl) if callable(self._check) else (_ for _ in ()).throw(ValueError(self._check))); return super().redirect_request(req, fp, code, msg, headers, newurl)
 _no_redirect_opener = lambda check: urllib.request.build_opener(_NoRedir(check))
 def _make_sec_get(check_url: Callable[[Any], None], *, err_redir: str, err_size: str, max_bytes: int, timeout: float = 45.0, pace: float | None = None) -> Callable[[str], bytes]:
-    from sec_contact_headers import sec_identity_headers; headers, opener = sec_identity_headers(), _no_redirect_opener(err_redir)
+    from core_primitives import sec_identity_headers; headers, opener = sec_identity_headers(), _no_redirect_opener(err_redir)
     def fetch(url: str) -> bytes:
         check_url(urlparse(url)); (time.sleep(pace) if pace is not None else None)
         with opener.open(urllib.request.Request(url, headers=headers), timeout=timeout) as r: return cp.read_bounded_stream(r, max_bytes, err=err_size, exc_cls=ValueError)
@@ -52,12 +653,12 @@ def _run_subproc_collector(root: Path, now: datetime, name: str, rel_native: str
     native = _assert_inside(root, root / rel_native); native.parent.mkdir(parents=True, exist_ok=True)
     if (code := runner([sys.executable, "-B", str(root / "scripts" / script), *prefix_args, "--if-older-than-hours", "0" if force else str(spec["refresh_hours"]), "--output", str(native)], root, int(spec["timeout_seconds"]), _collector_env())) != 0 or not native.is_file(): return {"collector": name, "status": "FAILED", "exit_code": code}
     payload = _rj(native); write_stamped_cache(root, name, payload, now=now, max_age_hours=spec["max_age_hours"], source_meta={"native_relative": rel_native}); return {"collector": name, "status": "OK", **({count_key: len(payload.get(count_key, {} if count_key == "names" else []))} if count_key else {})}
-collect_macro_industry, collect_public_events, collect_zh_names = (lambda root, now, *, runner=_run_subprocess, force=False: _run_subproc_collector(root, now, "macro_industry", "data/v342-macro/industry_rotation_latest.json", "industry_rotation.py", ("--refresh",), None, runner=runner, force=force)), (lambda root, now, *, runner=_run_subprocess, force=False: _run_subproc_collector(root, now, "public_events", "data/cache/public_event_research_latest.json", "public_event_research.py", ("--refresh-sec",), "events", runner=runner, force=force)), (lambda root, now, *, runner=_run_subprocess, force=False: _run_subproc_collector(root, now, "zh_names", "data/cache/zh_names_latest.json", "build_zh_names.py", (), "names", runner=runner, force=force))
+collect_macro_industry, collect_public_events, collect_zh_names = (lambda root, now, *, runner=_run_subprocess, force=False: _run_subproc_collector(root, now, "macro_industry", "data/v342-macro/industry_rotation_latest.json", "industry_rotation.py", ("--refresh",), None, runner=runner, force=force)), (lambda root, now, *, runner=_run_subprocess, force=False: _run_subproc_collector(root, now, "public_events", "data/cache/public_event_research_latest.json", "industry_rotation.py", ("--public-events", "--refresh-sec"), "events", runner=runner, force=force)), (lambda root, now, *, runner=_run_subprocess, force=False: _run_subproc_collector(root, now, "zh_names", "data/cache/zh_names_latest.json", "build_identity_shards.py", ("--zh-names",), "names", runner=runner, force=force))
 def collect_identity_shards(root: Path, now: datetime, *, runner: Callable[[list[str], Path, int, dict[str, str]], int] = _run_subprocess, force: bool = False) -> dict[str, Any]:
     spec, cached, native = COLLECTOR_SPECS["identity_shards"], load_fresh_cache(root, "identity_shards", now), _assert_inside(root, root / "data/cache/identity_shards_latest.json")
     if not force and _is_fresh_for_refresh(root, "identity_shards", now, DEGRADED_RETRY_HOURS if bool(cached and cached["payload"].get("degraded")) else spec["refresh_hours"]): return {"collector": "identity_shards", "status": "SKIPPED_FRESH"}
     native.parent.mkdir(parents=True, exist_ok=True)
-    if (code := runner([sys.executable, "-B", str(root / "scripts/build_identity_shards.py"), "--weekly", "--if-older-than-hours", str(spec["refresh_hours"]), "--output", str(native)], root, int(spec["timeout_seconds"]), _collector_env())) not in (0, 2) or not native.is_file(): return {"collector": "identity_shards", "status": "FAILED", "exit_code": code}
+    if (code := runner([sys.executable, "-B", str(root / "scripts/build_identity_shards.py"), "--if-older-than-hours", str(spec["refresh_hours"]), "--output", str(native)], root, int(spec["timeout_seconds"]), _collector_env())) not in (0, 2) or not native.is_file(): return {"collector": "identity_shards", "status": "FAILED", "exit_code": code}
     doc = json.loads(raw := native.read_bytes()); meta = {"schema": doc.get("schema"), "generated_at": doc.get("generated_at"), "records": doc.get("records", 0), "symbol_shards": len(doc.get("symbol_shards", {})), "name_shards": len(doc.get("name_shards", {})), "token_shards": len(doc.get("token_shards", {})), "degraded": code == 2, "degraded_feeds": doc.get("degraded_feeds", []), "native_sha256": _sha256_bytes(raw)}; write_stamped_cache(root, "identity_shards", meta, now=now, max_age_hours=spec["max_age_hours"], source_meta={"native_relative": "data/cache/identity_shards_latest.json"}); return {"collector": "identity_shards", "status": "OK"} if code != 2 else ({"collector": "identity_shards", "status": "DEGRADED_US_FALLBACK+DEGRADED_FEEDS" if any(f.get("fallback_for") for f in doc.get("feeds", [])) else "DEGRADED_FEEDS", "reason": ",".join(meta["degraded_feeds"])} if meta["degraded_feeds"] else {"collector": "identity_shards", "status": "DEGRADED_US_FALLBACK"})
 parse_sec_universe = lambda raw: (doc := json.loads(raw.decode("utf-8")), _req(isinstance(doc, dict) and not (isinstance(doc.get("fields"), list) and isinstance(doc.get("data"), list) and not {"cik", "ticker", "name"}.issubset(doc["fields"])), "SEC_UNIVERSE_SCHEMA_INVALID"), by_cik := {}, [(entry := by_cik.setdefault(cik, {"cik": cik, "tickers": [], "name": name, "exchange": exchange}), ticker not in entry["tickers"] and entry["tickers"].append(ticker)) for cik, ticker, name, exchange in cp.iter_sec_tickers(doc) if cik > 0 and ticker], [{**by_cik[c], "tickers": sorted(by_cik[c]["tickers"])} for c in sorted(by_cik)])[4]
 sec_http_fetcher = lambda: _make_sec_get(lambda p: _req(p.scheme == "https" and p.hostname in ALLOWED_SEC_HOSTS and p.port in (None, 443) and not (p.username or p.password or p.fragment or p.query), "SEC_URL_REFUSED"), err_redir="SEC_REDIRECT_REFUSED", err_size="SEC_PAYLOAD_TOO_LARGE", max_bytes=SEC_MAX_PAYLOAD_BYTES)
@@ -79,7 +680,7 @@ def _locked_sec_call(runtime: Path, rate: SecRateLimiter, fetch_fn: Callable[[st
 def collect_sec_bulk(root: Path, now: datetime, *, opener: Any = None, force: bool = False, cache_dir: Path | None = None, deadline: float | None = None, clock_fn: Callable[[], float] = time.monotonic, max_members: int | None = None) -> dict[str, Any]:
     spec, runtime = COLLECTOR_SPECS["sec_bulk"], Path(root).resolve()
     if not force and _is_fresh_for_refresh(runtime, "sec_bulk", now, spec["refresh_hours"]): return {"collector": "sec_bulk", "status": "SKIPPED_FRESH"}
-    import global_pit_store as gps; base_dir, pit_dir = _sec_base_dir(runtime, cache_dir), _sec_base_dir(runtime, cache_dir).parent / "sec_pit"
+    import global_universe as gps; base_dir, pit_dir = _sec_base_dir(runtime, cache_dir), _sec_base_dir(runtime, cache_dir).parent / "sec_pit"
     try: dl = download_companyfacts_zip(base_dir, opener=opener, force=force, lock_path=runtime / BULK_LOCK_REL)
     except sec_lock.SecLockBusy: return {"collector": "sec_bulk", "status": "SKIPPED_SEC_BUSY"}
     tmap, conn = _try(lambda: {it["cik"]: it["tickers"][0] for it in parse_sec_universe((base_dir / "company_tickers.json").read_bytes()) if it.get("tickers")}), _try(lambda: gps.connect(runtime / gps.DEFAULT_REL), None, (ValueError, OSError, gps.sqlite3.Error))
@@ -90,7 +691,7 @@ def collect_sec_companyfacts(root: Path, now: datetime, *, fetch: Callable[[str]
     _req(0 < batch_size <= 2000, "SEC_BATCH_SIZE_INVALID"); runtime, base_dir, rate = _sec_ctx(root, limiter, max_rps, cache_dir); ciks_dir, tickers_file = _assert_inside(base_dir, base_dir / "ciks"), _assert_inside(base_dir, base_dir / "company_tickers.json"); ciks_dir.mkdir(parents=True, exist_ok=True); locked_fetch = _locked_sec_call(runtime, rate, fetch or sec_http_fetcher(), lock_wait_seconds)
     if not _refresh_24h_file(tickers_file, SEC_TICKERS_URL, locked_fetch, now): return {"collector": "sec_companyfacts", "status": "SKIPPED_SEC_BUSY"}
     _req(universe := parse_sec_universe(tickers_file.read_bytes()), "SEC_UNIVERSE_EMPTY")
-    import active_pool, build_identity_shards as sec_full_index, pit_store; n_current, known = len(universe), {it["cik"] for it in universe}; universe += [{"cik": c, "tickers": [], "name": h["name"], "exchange": ""} for c, h in sorted(sec_full_index.load_cached(cache_path(runtime, "universe_prices").parent / "fullindex", now.date()).items(), key=lambda kv: kv[1]["lf"], reverse=True) if c not in known]; ppay = _old_payload(root, "sec_companyfacts", now); prev_entries, cursor = (dict(ppay["ciks"]) if isinstance(ppay.get("ciks"), dict) else {}), (ppay["cursor"] % len(universe) if isinstance(ppay.get("cursor"), int) and ppay["cursor"] >= 0 else 0); prev_stall, total, fetched = ppay.get("stall"), len(universe), 0; cohort = _try(lambda: set(active_pool.symbols(runtime)), set); queue = [n for n, e in enumerate(universe) if cohort.intersection(e["tickers"])]; keep, pit_dir, have, pit_written, pit_failed, stale_ts, v1_cohort = frozenset(f"{universe[n]['cik']:010d}" for n in queue), base_dir.parent / "sec_pit", {}, 0, 0, now.timestamp() - pit_store.REFRESH_DAYS * 86400.0, set()
+    import core_primitives as active_pool, build_identity_shards as sec_full_index, global_universe as pit_store; n_current, known = len(universe), {it["cik"] for it in universe}; universe += [{"cik": c, "tickers": [], "name": h["name"], "exchange": ""} for c, h in sorted(sec_full_index.load_cached(cache_path(runtime, "universe_prices").parent / "fullindex", now.date()).items(), key=lambda kv: kv[1]["lf"], reverse=True) if c not in known]; ppay = _old_payload(root, "sec_companyfacts", now); prev_entries, cursor = (dict(ppay["ciks"]) if isinstance(ppay.get("ciks"), dict) else {}), (ppay["cursor"] % len(universe) if isinstance(ppay.get("cursor"), int) and ppay["cursor"] >= 0 else 0); prev_stall, total, fetched = ppay.get("stall"), len(universe), 0; cohort = _try(lambda: set(active_pool.symbols(runtime)), set); queue = [n for n, e in enumerate(universe) if cohort.intersection(e["tickers"])]; keep, pit_dir, have, pit_written, pit_failed, stale_ts, v1_cohort = frozenset(f"{universe[n]['cik']:010d}" for n in queue), base_dir.parent / "sec_pit", {}, 0, 0, now.timestamp() - pit_store.REFRESH_DAYS * 86400.0, set()
     try: have, listed = pit_store.listing(pit_dir), _try(lambda: {x["cik"] for x in pit_store.parse_exchange_lines((base_dir / "company_tickers_exchange.json").read_bytes()) if x["exchange"].lower() in pit_store.US_EXCHANGES}, None, (OSError, ValueError)); v1_cohort = {c for n in queue if (c := universe[n]["cik"]) in have and not (ciks_dir / f"CIK{c:010d}.json").is_file() and pit_store.read(pit_dir, c, min_version=pit_store.VERSION) is None}; queue = sorted(queue, key=lambda n: universe[n]["cik"] not in v1_cohort) if v1_cohort else queue; queued = set(queue); queue += sorted((n for n in range(total) if universe[n]["cik"] not in have and n not in queued), key=lambda n: (n >= n_current, listed is not None and universe[n]["cik"] not in listed, n if n >= n_current else universe[n]["cik"])); queue += sorted((n for n in range(total) if have.get(universe[n]["cik"], stale_ts) < stale_ts and n not in queued), key=lambda n: have[universe[n]["cik"]]); pit_error = None
     except Exception as err: pit_error = type(err).__name__
     empty, fails = {k: v for k, v in (ppay.get("empty") or {}).items() if v >= (now - timedelta(days=pit_store.REFRESH_DAYS)).date().isoformat()}, {k: v for k, v in (ppay.get("fails") or {}).items() if isinstance(v, dict)}; quarantine_from = (now - timedelta(days=PIT_QUARANTINE_DAYS)).date().isoformat(); quarantined = {k for k, v in fails.items() if fail_quarantined(v) and str(v.get("last")) > quarantine_from}; stats, run_fails, ttl_seconds, started = [0, 0, 0, False, 0], {}, item_ttl_hours * 3600.0, [None]
@@ -112,9 +713,9 @@ def collect_sec_companyfacts(root: Path, now: datetime, *, fetch: Callable[[str]
             except (OSError, ValueError, TypeError, KeyError, UnicodeError) as err: run_fails[cik_key] = fail_reason(err)
         if rotating: cursor = (cursor + 1) % total; stats[2] += 1
     skipped_fresh, failed, _, busy, not_found = stats; today, n_new = now.date().isoformat(), len(run_fails); ok_day = today if fetched + not_found > 0 else str(ppay.get("ok_day") or ""); skip_rec = n_new >= 20 or (n_new >= 3 and n_new * 10 >= rate.requests); [((fail_record(fails, key, reason, retry or ok_day < (fails.get(key) or {}).get("first", today), now)), stats.__setitem__(1, stats[1] + int(not fail_quarantined(fails.get(key))))) for key, (reason, retry) in (() if skip_rec else run_fails.items())]; failed = stats[1] + (n_new if skip_rec else 0); quar_keys, pruned = [k for k, v in fails.items() if fail_quarantined(v) and str(v.get("last")) > quarantine_from], prune_companyfacts_cache(ciks_dir, prev_entries, now, max_bytes=cache_max_bytes, max_age_days=cache_max_age_days, keep=keep); payload = {"universe_count": total, "cached_count": len(prev_entries), "cache_pruned": pruned, "pit": {"written": pit_written, "failed": pit_failed, "records": len(have)}, "stall": stall_next(prev_stall, now, failed, len(have), busy), "empty": empty, "fails": fails, "ok_day": ok_day, "quarantined_uncovered": sum(1 for k in quar_keys if int(k) not in have), "quarantined": len(quar_keys), "cursor": cursor, "max_rps": rate.max_rps, "batch_size": batch_size, "last_run": {"fetched": fetched, "skipped_fresh": skipped_fresh, "failed": failed, "requests": rate.requests}, "ciks": prev_entries}; write_stamped_cache(root, "sec_companyfacts", payload, now=now, max_age_hours=COLLECTOR_SPECS["sec_companyfacts"]["max_age_hours"], source_meta={"tickers_source": SEC_TICKERS_URL, "max_rps": rate.max_rps}); return {"collector": "sec_companyfacts", "status": "SKIPPED_SEC_BUSY" if busy else ("OK" if failed == 0 else "PARTIAL"), "universe_count": total, "cached_count": len(prev_entries), "fetched": fetched, "skipped_fresh": skipped_fresh, "failed": failed, "quarantined": len(quar_keys), "pit_written": pit_written, "pit_failed": pit_failed, **({"pit_error": pit_error} if pit_error else {}), "max_rps": rate.max_rps}
-_universe_save = lambda root, now, state, base_dir, universe_count, complete: (lambda t11: (summary := t11.summary(state["records"], universe_count), write_stamped_cache(root, "sec_universe", {**state, "summary": summary, "complete": complete, "mapping_sha256": t11.mapping_sha256(), "gate": t11.gate(summary, (state.get("receipt") or {}).get("anchor_audit") or {})}, now=now, max_age_hours=COLLECTOR_SPECS["sec_universe"]["max_age_hours"], source_meta={"tickers_source": SEC_TICKERS_URL, "max_rps": DEFAULT_SEC_RPS}))[1])(__import__("sec_universe_t11a"))
+_universe_save = lambda root, now, state, base_dir, universe_count, complete: (lambda t11: (summary := t11.summary(state["records"], universe_count), write_stamped_cache(root, "sec_universe", {**state, "summary": summary, "complete": complete, "mapping_sha256": t11.mapping_sha256(), "gate": t11.gate(summary, (state.get("receipt") or {}).get("anchor_audit") or {})}, now=now, max_age_hours=COLLECTOR_SPECS["sec_universe"]["max_age_hours"], source_meta={"tickers_source": SEC_TICKERS_URL, "max_rps": DEFAULT_SEC_RPS}))[1])(__import__("global_universe"))
 def collect_sec_universe(root: Path, now: datetime, *, fetch: Callable[[str], bytes] | None = None, limiter: SecRateLimiter | None = None, max_rps: float = DEFAULT_SEC_RPS, cache_dir: Path | None = None, lock_wait_seconds: float = SEC_LOCK_WAIT_SECONDS, deadline: float | None = None, clock_fn: Callable[[], float] = time.monotonic, force: bool = False, max_items: int | None = None, macro: dict[str, Any] | None = None) -> dict[str, Any]:
-    import sec_universe_t11a as t11; runtime, base_dir, rate = _sec_ctx(root, limiter, max_rps, cache_dir); tickers_file = base_dir / "company_tickers.json"; locked_fetch = _locked_sec_call(runtime, rate, fetch or sec_http_fetcher(), lock_wait_seconds)
+    import global_universe as t11; runtime, base_dir, rate = _sec_ctx(root, limiter, max_rps, cache_dir); tickers_file = base_dir / "company_tickers.json"; locked_fetch = _locked_sec_call(runtime, rate, fetch or sec_http_fetcher(), lock_wait_seconds)
     if not _refresh_24h_file(tickers_file, SEC_TICKERS_URL, locked_fetch, now, allow_cached=True): return {"collector": "sec_universe", "status": "SKIPPED_SEC_BUSY"}
     universe, ppay = parse_sec_universe(tickers_file.read_bytes()), _old_payload(root, "sec_universe", now); state: dict[str, Any] = {"records": dict(ppay.get("records", {})), **({"rotation": ppay["rotation"]} if ppay.get("rotation") else {})}; records, day, floor = state["records"], now.date().isoformat(), (now - timedelta(days=UNIVERSE_RECORD_MAX_AGE_DAYS)).date().isoformat()
     if not (todo := sorted((it for it in universe if force or not records.get(f"{it['cik']:010d}") or (records[f"{it['cik']:010d}"].get("u") or "") < floor), key=lambda it: ((records.get(f"{it['cik']:010d}") or {}).get("u") or "", it["cik"]))): return {"collector": "sec_universe", "status": "SKIPPED_FRESH", "universe": len(universe), "records": len(records)}
@@ -140,7 +741,7 @@ def _collect_universe_prices(root: Path, now: datetime, *, fetch: Callable[[str]
     if not _refresh_24h_file(lines_file, SEC_TICKERS_EXCHANGE_URL, locked_fetch, now, allow_cached=True): return {"collector": "universe_prices", "status": "SKIPPED_SEC_BUSY"}
     state: dict[str, Any] = dict(_old_payload(runtime, "universe_prices", now)); names, terms, uni, started = state.setdefault("names", {}), state.setdefault("terms", {}), state.get("universe"), clock_fn(); rebuilt = universe_only or not uni or (today - date.fromisoformat(uni["asof"])).days >= UNIVERSE_PRICES_UNIVERSE_DAYS; out_of_time = lambda: _safe_stop(started, now, clock_fn, deadline, cur=(cur := clock_fn())) or (max_seconds is not None and cur - started >= max_seconds); save = lambda: (state.__setitem__("settle", {k: v for k, v in up.settle(state["universe"]["members"], names, today, terms).items() if k != "eligible_rows"}), write_stamped_cache(runtime, "universe_prices", state, now=now, max_age_hours=COLLECTOR_SPECS["universe_prices"]["max_age_hours"], source_meta={"provider": t05.PROVIDER_ID, "min_interval": min_interval, "kv": False}))[1]
     if rebuilt:
-        import active_pool, build_identity_shards as sec_full_index, sec_universe_t11a as t11
+        import core_primitives as active_pool, build_identity_shards as sec_full_index, global_universe as t11
         records, last_tickers = _old_payload(runtime, "sec_universe", now).get("records") or {}, {int(k): v["tickers"][0] for k, v in (_old_payload(runtime, "sec_companyfacts", now).get("ciks") or {}).items() if v.get("tickers")}; last_tickers.update({int(k): r["t"] for k, r in records.items() if r.get("t") and int(k) not in last_tickers}); cohort = _try(lambda: active_pool.symbols(runtime), []); fi_dir = cache_path(runtime, "universe_prices").parent / "fullindex"; index_run = _try(lambda: sec_full_index.refresh(fi_dir, today, now, locked_fetch), {"fetched": 0, "failed": 0, "busy": True}, sec_lock.SecLockBusy); cap_s = min((x for x in (rebuild_seconds if rebuild_seconds is not None else up.REBUILD_MAX_SECONDS, None if deadline is None else max(0.0, deadline - clock_fn()), None if max_seconds is None else max(0.0, max_seconds - (clock_fn() - started))) if x is not None)); built = up.rebuild(lines_file.read_bytes(), base_dir / "ciks", (Path(pit_dir).resolve() if pit_dir is not None else base_dir.parent / "sec_pit"), today, historical=sec_full_index.load_cached(fi_dir, today), sic={int(k): r.get("s") for k, r in records.items()}, last_tickers=last_tickers, names={int(k): r.get("n", "") for k, r in records.items()}, cohort_tickers=cohort, top_ciks=[r["c"] for r in t11.ranked(records)[:up.TOP_N]], cap=candidate_cap, max_seconds=cap_s, clock_fn=clock_fn, listing={int(k): v.get("xd") or v.get("x301d") for k, v in terms.items() if "xd" in v})
         if built["complete"]: uni = state["universe"] = {k: built[k] for k in ("asof", "receipt", "members")} | {"rebuild_seconds": built["seconds"], "full_index": index_run}; gone = up.prune_bars(cache_path(runtime, "universe_prices").parent / "bars", {t for m in uni["members"] for t in m["lines"]} | set(_global_price_targets(runtime, now)), now.timestamp()); [names.pop(t, None) for t in gone]; uni["bars_pruned"] = len(gone)
         elif not uni: return {"collector": "universe_prices", "status": "PARTIAL_UNIVERSE_SCAN", "scanned": built["scanned"], "remaining": built["remaining"], "seconds": built["seconds"]}
@@ -149,19 +750,20 @@ def _collect_universe_prices(root: Path, now: datetime, *, fetch: Callable[[str]
         if not rebuilt: return {"collector": "universe_prices", "status": "PARTIAL_UNIVERSE_SCAN", "scanned": built["scanned"], "remaining": built["remaining"], "seconds": built["seconds"]}
         save(); return {"collector": "universe_prices", "status": "UNIVERSE_OK", "seconds": built["seconds"], "scanned": built["scanned"], "receipt": uni["receipt"]}
     members = uni["members"]; tickers, plan_todo = sorted(t for m in members for t in m["lines"]), up.plan(members, names, today)
-    import active_pool as ap_mod; hot = _try(lambda: ["NVDA", "MSFT", "AAPL", *(s for s in ap_mod.symbols(runtime) if "." not in s), *(s for s in ap_mod.evicted(runtime, today) if "." not in s)], ["NVDA", "MSFT", "AAPL"]); hot_todo = [t for t in dict.fromkeys(hot) if t in set(plan_todo)]; todo, global_todo, bars_dir = [*hot_todo, *(t for t in plan_todo if t not in set(hot_todo))], [s for s in _global_price_targets(runtime, now) if (names.get(s) or {}).get("u") != day], cache_path(runtime, "universe_prices").parent / "bars"; ended_lookups = lambda: [m for m in members if up.needs_terminal(m, names, today, terms)]
+    import core_primitives as ap_mod; hot = _try(lambda: ["NVDA", "MSFT", "AAPL", *(s for s in ap_mod.symbols(runtime) if "." not in s), *(s for s in ap_mod.evicted(runtime, today) if "." not in s)], ["NVDA", "MSFT", "AAPL"]); hot_todo = [t for t in dict.fromkeys(hot) if t in set(plan_todo)]; todo, global_todo, bars_dir = [*hot_todo, *(t for t in plan_todo if t not in set(hot_todo))], [s for s in _global_price_targets(runtime, now) if (names.get(s) or {}).get("u") != day], cache_path(runtime, "universe_prices").parent / "bars"; ended_lookups = lambda: [m for m in members if up.needs_terminal(m, names, today, terms)]
     if not todo and not global_todo and not ended_lookups() and not rebuilt: return {"collector": "universe_prices", "status": "SKIPPED_FRESH", "lines": len(tickers)}
-    yahoo, raw_fetch, done, failed, lookups, global_done, busy, streak_429 = t05.RateLimiter(min_interval, sleep_fn=sleep_fn), fetch or t05.default_http_fetch, 0, 0, 0, 0, False, 0; _gbox = [streak_429]
+    yahoo, raw_fetch, done, us_done, failed, lookups, global_done, busy, streak_429 = t05.RateLimiter(min_interval, sleep_fn=sleep_fn), fetch or t05.default_http_fetch, 0, 0, 0, 0, 0, False, 0; _gbox = [streak_429]
     def _guarded_fetch(url: str) -> tuple[bytes, str]:
         try: res = raw_fetch(url); _gbox[0] = 0; return res
         except Exception as exc: _gbox[0] = (_gbox[0] + 1) if _is_http_429(exc) else 0; raise
     px_doc, pit_px_rows, pit_px_syms = _old_payload(runtime, "prices", now), [], 0; px_ccys = {str(k).upper(): t05.normalize_quote_currency(v.get("currency"), "") for k, v in (px_doc.get("symbols") or {}).items() if isinstance(v, dict) and isinstance(v.get("currency"), str) and v.get("currency").strip()}
-    import global_pit_store as gps; pit_conn = _try(lambda: gps.connect(runtime / gps.DEFAULT_REL), None, (ValueError, OSError, gps.sqlite3.Error)) if global_todo else None
+    import global_universe as gps; pit_conn = _try(lambda: gps.connect(runtime / gps.DEFAULT_REL), None, (ValueError, OSError, gps.sqlite3.Error)) if global_todo else None
+    g_cap = int((_try(lambda: _rj(runtime / "config/dynamic-pool-v1.json"), {}).get("candidates") or {}).get("global_price_batch_per_run", GLOBAL_PRICES_BATCH_PER_RUN))
     try:
         for is_global, seq in ((False, todo), (True, global_todo)):
             for t in seq:
-                if done >= max_names or _gbox[0] >= 3 or (is_global and global_done >= GLOBAL_PRICES_BATCH_PER_RUN) or out_of_time(): break
-                names[t] = up.refresh(t, names.get(t), bars_dir, _guarded_fetch, yahoo, today, sleep_fn); failed += names[t]["s"] == "FETCH_FAILED"; done += 1; global_done += int(is_global)
+                if _gbox[0] >= 3 or (global_done >= g_cap if is_global else us_done >= max_names) or out_of_time(): break
+                names[t] = up.refresh(t, names.get(t), bars_dir, _guarded_fetch, yahoo, today, sleep_fn); failed += names[t]["s"] == "FETCH_FAILED"; done += 1; us_done += int(not is_global); global_done += int(is_global)
                 if is_global and pit_conn is not None and names[t].get("s") == "OK": ccy = names[t].get("c") or px_ccys.get(t.upper()) or ("GBX" if t.endswith(".L") else t05.symbol_market_currency(t)[1]); pit_px_rows.extend({"symbol": t, "trade_date": f"{(ds := str(b[0]))[:4]}-{ds[4:6]}-{ds[6:8]}", "close": b[1], "adj_close": b[2], "volume": b[3], **({"open": b[4], "high": b[5], "low": b[6]} if len(b) >= 7 else {}), "ccy": ccy} for b in up.load_bars(bars_dir, t)[-260:] if isinstance(b, list) and len(b) >= 4); pit_px_syms += 1; ((gps.upsert_prices(pit_conn, pit_px_rows), pit_px_rows.clear(), pit_px_syms := 0) if pit_px_syms >= NONSEC_PIT_COMMIT_EVERY else None)
                 (save() if done % UNIVERSE_PRICES_SAVE_EVERY == 0 else None)
     finally: _pit_write_close(pit_conn, pit_px_rows, gps.upsert_prices, gps)
@@ -171,7 +773,7 @@ def _collect_universe_prices(root: Path, now: datetime, *, fetch: Callable[[str]
         try: doc = json.loads(locked_fetch(SEC_SUBMISSIONS_URL.format(cik=m["cik"])).decode("utf-8")); anchor, recent = (names.get(line) or {}).get("last") or m.get("lf"), (doc.get("filings") or {}).get("recent") or {}; reason = up.terminal_reason(recent, date.fromisoformat(anchor) if anchor else None, today, str(doc.get("sic") or "") or None); (terms.__setitem__(f"{m['cik']:010d}", {"term": up.LIVE_OTC if (m.get("own") and any(up.is_live(names[t]) for t in m["lines"] if t in names)) else reason, "xd": up.delisting_day(recent), "x301d": up.item_day(recent, "3.01"), "x103d": up.item_day(recent, "1.03"), "tu": day}) if m.get("bt") else names[line].update(term=reason, x301d=up.item_day(recent, "3.01"), x103d=up.item_day(recent, "1.03"), tu=day)); lookups += 1
         except sec_lock.SecLockBusy: busy = True; break
         except (OSError, ValueError, TypeError, KeyError, UnicodeError): failed += 1; lookups += 1
-    save(); receipt = state["settle"]; complete = not busy and receipt["complete"] and done >= len(todo) and failed == 0; return {"collector": "universe_prices", "status": "SKIPPED_SEC_BUSY" if busy else ("OK" if complete else "PARTIAL"), "lines": len(tickers), "processed": done, "failed": failed, "remaining": len(todo) - done, "terminal_lookups": lookups, "members": receipt["members"], "eligible": receipt["eligible"], "complete": complete, "universe_rebuilt": rebuilt}
+    save(); receipt = state["settle"]; complete = not busy and receipt["complete"] and us_done >= len(todo) and failed == 0; return {"collector": "universe_prices", "status": "SKIPPED_SEC_BUSY" if busy else ("OK" if complete else "PARTIAL"), "lines": len(tickers), "processed": done, "failed": failed, "remaining": len(todo) - us_done, "terminal_lookups": lookups, "members": receipt["members"], "eligible": receipt["eligible"], "complete": complete, "universe_rebuilt": rebuilt}
 def _wrap_collect(name: str, fn: Any, *args: Any, catch_busy: bool = False, **kwargs: Any) -> dict[str, Any]:
     try: return fn(*args, **kwargs)
     except (sec_lock.SecLockBusy if catch_busy else ()): return {"collector": name, "status": "SKIPPED_SEC_BUSY"}
@@ -179,7 +781,7 @@ def _wrap_collect(name: str, fn: Any, *args: Any, catch_busy: bool = False, **kw
 collect_universe_prices, collect_news_radar = (lambda *a, **kw: _wrap_collect("universe_prices", _collect_universe_prices, *a, catch_busy=True, **kw)), (lambda *a, **kw: _wrap_collect("news_radar", collect, *a, **kw)); _macro_payload = lambda root, now: c["payload"] if (c := load_fresh_cache(root, "macro_industry", now, ignore_age=True)) and isinstance(c.get("payload"), dict) else None
 def rights_gate(root: Path, name: str, now: datetime) -> list[str]:
     if not (claims := GATE_CLAIMS.get(name)): return []
-    import public_data_provider_gate as gate; policy = gate.load_public_data_policy(Path(root), today=now.date()); return sorted({c[0] for c in claims if gate.public_data_source_admission({"provider_id": c[0], "jurisdiction": c[1], "venue": c[2], "data_kind": c[3], "publication_scope": "public_line_display"}, policy) is not None})
+    import public_options_provider_gate as gate; policy = gate.load_public_data_policy(Path(root), today=now.date()); return sorted({c[0] for c in claims if gate.public_data_source_admission({"provider_id": c[0], "jurisdiction": c[1], "venue": c[2], "data_kind": c[3], "publication_scope": "public_line_display"}, policy) is not None})
 def _sec_6k_observations(t04a: Any, ticker: str, cik: int, filing: dict[str, str], get: Callable[[str], bytes]) -> list[dict[str, Any]]:
     base, names, tried_index = f"https://www.sec.gov/Archives/edgar/data/{cik}/{filing['acc'].replace('-', '')}/", [filing["primary"]], False
     while names:
@@ -209,18 +811,27 @@ def collect_nonus_revenue(root: Path, now: datetime, *, fetch: Callable[[str], b
         except (TimeoutError, OSError, ValueError, t04a.NonUsSourceError): state["failed"] += 1; fresh = {}
         [tw_months.__setitem__(sym, t04a.merge_monthly_history(tw_months.get(sym), rec["months"])) for sym, rec in fresh.items()]; [results.__setitem__(sym, t04a.aggregate_tw_monthly_to_trend_basis(sym, tw_months.get(sym, {}), report_day=now.date(), source_id=source_id, source_url=url)) for sym in symbols]
     [bases.__setitem__(sym, res["revenue_trend_basis"]) if res.get("status") == "OK" and res.get("revenue_trend_basis") is not None else reasons.__setitem__(sym, str(res.get("reason") or "NO_DATA")) for sym, res in results.items()]; write_stamped_cache(root, "nonus_revenue", {"bases": bases, "reasons": reasons, "sec6k": sec6k, "tw_months": tw_months, "requests": state["requests"], "coverage": t04a.summarize_t04a_coverage(results, results.keys())}, now=now, max_age_hours=spec["max_age_hours"], source_meta={"max_rps": limiter.max_rps}); return {"collector": "nonus_revenue", "status": "SKIPPED_SEC_BUSY" if busy else ("OK" if state["failed"] == 0 else "PARTIAL"), "bases": len(bases), "targets": len(results), "requests": state["requests"], "failed": state["failed"]}
-_cache_tw_raw_feed, _global_price_targets = (lambda root, source_id, raw_bytes: _try(lambda: isinstance(parsed := json.loads(raw_bytes.decode("utf-8-sig")), list) and parsed and atomic_write_bytes(_assert_inside(root, Path(root) / "data/cache/tw_monthly_feeds" / ("twse.json" if source_id == "TWSE" else "tpex.json")), raw_bytes), exc=(OSError, ValueError, UnicodeError))), (lambda root, now: (lambda active_pool, yts: list(dict.fromkeys(str(s).upper() for s in [*_try(lambda: active_pool.global_symbols(root), []), *sorted((_old_payload(root, "nonsec_fundamentals", now).get("symbols")) or ())] if str(s).upper().endswith(yts.NON_SEC_SUFFIXES))))(__import__("active_pool"), __import__("build_price_shards")))
+_cache_tw_raw_feed = lambda root, source_id, raw_bytes: _try(lambda: isinstance(parsed := json.loads(raw_bytes.decode("utf-8-sig")), list) and parsed and atomic_write_bytes(_assert_inside(root, Path(root) / "data/cache/tw_monthly_feeds" / ("twse.json" if source_id == "TWSE" else "tpex.json")), raw_bytes), exc=(OSError, ValueError, UnicodeError))
+def _global_price_targets(root: Path, now: datetime) -> list[str]:
+    import build_price_shards as yts, global_universe as gu
+    bars_dir, anchors, cached = cache_path(root, "universe_prices").parent / "bars", gu.nonsec_priority_anchors(Path(root)), gu.interleave_nonsec_markets((_old_payload(root, "nonsec_fundamentals", now).get("symbols")) or ())
+    ok = lambda s: len(s) <= 12 and set(s) <= yts._TICKER_OK and not s.startswith("."); valid = [s for s in dict.fromkeys([*anchors, *cached]) if ok(s)]; missing = [s for s in valid if not (bars_dir / f"{s}.json").is_file()]; have = [s for s in valid if (bars_dir / f"{s}.json").is_file()]; return [*missing, *have]
 def _append_pit_obs(pit_rows: list[dict[str, Any]], sym: str, old_sym: dict[str, Any], parsed: dict[str, Any], now_stamp: str) -> None:
-    import global_pit_store as gps; [pit_rows.extend({"symbol": sym, "metric": key, "period_end": end, "filed_date": filed, "observed_at_utc": now_stamp, "value": val, "ccy": r.get("currencyCode"), "tier": 2, "source_id": "nonsec-timeseries-lag"} for r in rows for end, val in ((r["asOfDate"], float(r["reportedValue"]["raw"])),) if not (end in old_by_end and abs(old_by_end[end] - val) <= 1e-12) and (filed := (date.fromisoformat(end) + timedelta(days=lag)).isoformat()) >= end) for key, rows in parsed.items() for old_by_end, lag in (({str(r.get("asOfDate")): float(r["reportedValue"]["raw"]) for r in (old_sym.get(key) or ()) if isinstance(r, dict) and r.get("asOfDate") and isinstance((r.get("reportedValue") or {}).get("raw"), (int, float))}, gps.NONSEC_LAG_DAYS["quarterly" if key.startswith("quarterly") else "annual"]),)]
+    import global_universe as gps; [pit_rows.extend({"symbol": sym, "metric": key, "period_end": end, "filed_date": filed, "observed_at_utc": now_stamp, "value": val, "ccy": r.get("currencyCode"), "tier": 2, "source_id": "nonsec-timeseries-lag"} for r in rows for end, val in ((r["asOfDate"], float(r["reportedValue"]["raw"])),) if not (end in old_by_end and abs(old_by_end[end] - val) <= 1e-12) and (filed := (date.fromisoformat(end) + timedelta(days=lag)).isoformat()) >= end) for key, rows in parsed.items() for old_by_end, lag in (({str(r.get("asOfDate")): float(r["reportedValue"]["raw"]) for r in (old_sym.get(key) or ()) if isinstance(r, dict) and r.get("asOfDate") and isinstance((r.get("reportedValue") or {}).get("raw"), (int, float))}, gps.NONSEC_LAG_DAYS["quarterly" if key.startswith("quarterly") else "annual"]),)]
 def collect_nonsec_fundamentals(root: Path, now: datetime, *, fetch: Callable[[str], bytes] | None = None, force: bool = False, deadline: float | None = None, clock_fn: Callable[[], float] = time.monotonic, sleep_fn: Callable[[float], None] = time.sleep, max_rps: float = NONSEC_FUND_MAX_RPS) -> dict[str, Any]:
     spec = COLLECTOR_SPECS["nonsec_fundamentals"]
     if denied := rights_gate(root, "nonsec_fundamentals", now): return {"collector": "nonsec_fundamentals", "status": "SKIPPED_RIGHTS_GATE", "providers": denied}
     if not force and _is_fresh_for_refresh(root, "nonsec_fundamentals", now, spec["refresh_hours"]): return {"collector": "nonsec_fundamentals", "status": "SKIPPED_FRESH"}
-    import active_pool, build_price_shards as t05, dynamic_pool as dp, global_pit_store as gps, global_universe as gu; t04a = twq = sys.modules[__name__]; yts = t05; runtime, raw, limiter, started = Path(root).resolve(), fetch or (lambda u: t05.default_http_fetch(u)[0]), SecRateLimiter(max_rps=max_rps, sleep_fn=sleep_fn), [None]; old = _old_payload(root, "nonsec_fundamentals", now); symbols, fetched_at = dict(old.get("symbols") or {}), ({str(k).upper(): str(v) for k, v in (old.get("fetched_at") or {}).items()} if isinstance(old.get("fetched_at"), dict) else {}); tw, reasons, failed, streak_429, now_stamp, p2 = dict(old.get("tw") or {}), {}, 0, 0, now.strftime("%Y-%m-%dT%H:%M:%SZ"), int(now.timestamp()); pool_cfg = _try(lambda: dp.load_config(runtime / "config/dynamic-pool-v1.json") if (runtime / "config/dynamic-pool-v1.json").is_file() else dp.load_config(), {}, (OSError, ValueError)); targets, next_cursor, total_global = gu.select_nonsec_batch(runtime, cursor=int(old.get("cursor") or 0) if isinstance(old.get("cursor"), int) else 0, batch_size=int((pool_cfg.get("candidates") or {}).get("global_fund_batch_per_run", NONSEC_FUND_BATCH_PER_RUN)), cfg=pool_cfg); pit_conn, pit_rows, pit_syms, tw_ytd = _try(lambda: gps.connect(runtime / gps.DEFAULT_REL), None, (ValueError, OSError, gps.sqlite3.Error)), [], 0, dict(old.get("tw_ytd_state") or {})
+    import core_primitives as active_pool, build_price_shards as t05, dynamic_pool as dp, global_universe as gps, global_universe as gu; t04a = twq = sys.modules[__name__]; yts = t05; runtime, raw, limiter, started = Path(root).resolve(), fetch or (lambda u: t05.default_http_fetch(u)[0]), SecRateLimiter(max_rps=max_rps, sleep_fn=sleep_fn), [None]; old = _old_payload(root, "nonsec_fundamentals", now); symbols, fetched_at = dict(old.get("symbols") or {}), ({str(k).upper(): str(v) for k, v in (old.get("fetched_at") or {}).items()} if isinstance(old.get("fetched_at"), dict) else {}); tw, reasons, failed, streak_429, now_stamp, p2 = dict(old.get("tw") or {}), {}, 0, 0, now.strftime("%Y-%m-%dT%H:%M:%SZ"), int(now.timestamp()); pool_cfg = _try(lambda: dp.load_config(runtime / "config/dynamic-pool-v1.json") if (runtime / "config/dynamic-pool-v1.json").is_file() else dp.load_config(), {}, (OSError, ValueError)); batch_n, prev_cursor = int((pool_cfg.get("candidates") or {}).get("global_fund_batch_per_run", NONSEC_FUND_BATCH_PER_RUN)), (int(old.get("cursor") or 0) if isinstance(old.get("cursor"), int) else 0); targets, next_cursor, total_global = gu.select_nonsec_batch(runtime, cursor=prev_cursor, batch_size=batch_n, cfg=pool_cfg); pit_conn, pit_rows, pit_syms, tw_ytd = _try(lambda: gps.connect(runtime / gps.DEFAULT_REL), None, (ValueError, OSError, gps.sqlite3.Error)), [], 0, dict(old.get("tw_ytd_state") or {}); fetch_cap, fetched_now, stopped_early = max(batch_n + 80, 330), 0, False
+    _clean_fresh = lambda sym: (not force and (ts := fetched_at.get(sym)) is not None and (dt := _parse_utc(ts)) is not None and 0 <= (now - dt).total_seconds() < 7 * 86400 and not gu.nonsec_needs_repair(symbols.get(sym), fetched_at_ts=ts, now=now))
     try:
         for sym in targets:
-            if streak_429 >= 3 or _safe_stop(started, now, clock_fn, deadline): reasons[sym] = "HTTP_429_BREAKER" if streak_429 >= 3 else "FEED_BREAKER_OR_DEADLINE"; continue
-            limiter.acquire()
+            if _clean_fresh(sym): continue
+            if fetched_now >= fetch_cap or streak_429 >= 3 or _safe_stop(started, now, clock_fn, deadline):
+                stopped_early = True
+                if streak_429 >= 3 or _safe_stop(started, now, clock_fn, deadline): reasons[sym] = "HTTP_429_BREAKER" if streak_429 >= 3 else "FEED_BREAKER_OR_DEADLINE"; continue
+                break
+            limiter.acquire(); fetched_now += 1
             try:
                 parsed, old_sym = yts.parse(raw(yts.url_for(sym, p2 - 4 * 365 * 86400, p2))), symbols.get(sym) or {}; symbols[sym], fetched_at[sym], streak_429 = yts.merge_series(old_sym, parsed), now_stamp, 0
                 if pit_conn is not None:
@@ -238,13 +849,13 @@ def collect_nonsec_fundamentals(root: Path, now: datetime, *, fetch: Callable[[s
         for source_id, url, suffix in (("TWSE", t04a.TWSE_MONTHLY_URL, ".TW"), ("TPEX", t04a.TPEX_MONTHLY_URL, ".TWO")):
             try: limiter.acquire(); feed_raw = raw(url); _cache_tw_raw_feed(runtime, source_id, feed_raw); [tw.__setitem__(sym, {k: rec[k] for k in ("latest_month", "monthly_revenue_twd", "monthly_yoy", "ytd_yoy", "currency", "source_url")}) for sym, rec in t04a.parse_tw_monthly_feed(feed_raw, source_id=source_id, source_url=url, symbols=[s for s in issuers if s.endswith(suffix)]).items()]
             except (OSError, ValueError, t04a.NonUsSourceError): failed += 1
-    write_stamped_cache(root, "nonsec_fundamentals", {"symbols": symbols, "fetched_at": fetched_at, "tw": tw, "tw_ytd_state": tw_ytd, "reasons": reasons, "cursor": next_cursor, "global_nonus_total": total_global}, now=now, max_age_hours=spec["max_age_hours"], source_meta={"max_rps": max_rps}); return {"collector": "nonsec_fundamentals", "status": "OK" if failed == 0 else "PARTIAL", "symbols": len(symbols), "tw": len(tw), "failed": failed, "global_nonus_total": total_global}
+    write_stamped_cache(root, "nonsec_fundamentals", {"symbols": symbols, "fetched_at": fetched_at, "tw": tw, "tw_ytd_state": tw_ytd, "reasons": reasons, "cursor": prev_cursor if stopped_early else next_cursor, "global_nonus_total": total_global}, now=now, max_age_hours=spec["max_age_hours"], source_meta={"max_rps": max_rps}); return {"collector": "nonsec_fundamentals", "status": "OK" if failed == 0 else "PARTIAL", "symbols": len(symbols), "tw": len(tw), "failed": failed, "global_nonus_total": total_global}
 def collect_asia_filings_job(root: Path, now: datetime, *, force: bool = False) -> dict[str, Any]:
     spec, runtime = COLLECTOR_SPECS["asia_filings"], Path(root).resolve()
     if not force and _is_fresh_for_refresh(runtime, "asia_filings", now, spec["refresh_hours"]): return {"collector": "asia_filings", "status": "SKIPPED_FRESH"}
-    import global_pit_store as gps; res = gps.collect_asia_filings(runtime, now); (conn := _try(lambda: gps.connect(runtime / gps.DEFAULT_REL), None, (ValueError, OSError, gps.sqlite3.Error))) and _pit_write_close(conn, res["pit_rows"], gps.upsert_fundamentals, gps) if res["pit_rows"] else None; write_stamped_cache(runtime, "asia_filings", {k: res[k] for k in ("status", "kr", "jp", "failed")}, now=now, max_age_hours=spec["max_age_hours"]); return {k: v for k, v in res.items() if k not in ("symbols", "pit_rows")}
+    import global_universe as gps; res = gps.collect_asia_filings(runtime, now); (conn := _try(lambda: gps.connect(runtime / gps.DEFAULT_REL), None, (ValueError, OSError, gps.sqlite3.Error))) and _pit_write_close(conn, res["pit_rows"], gps.upsert_fundamentals, gps) if res["pit_rows"] else None; write_stamped_cache(runtime, "asia_filings", {k: res[k] for k in ("status", "kr", "jp", "failed")}, now=now, max_age_hours=spec["max_age_hours"]); return {k: v for k, v in res.items() if k not in ("symbols", "pit_rows")}
 def collect_prices_fx_job(root: Path, now: datetime, *, force: bool = False, deadline: float | None = None, clock_fn: Callable[[], float] = time.monotonic, collect: Callable[..., dict[str, Any]] | None = None) -> dict[str, Any]:
-    spec = COLLECTOR_SPECS["prices_fx"]; import active_pool, build_price_shards as t05, revenue_consensus_quarterly as ladder_inputs
+    spec = COLLECTOR_SPECS["prices_fx"]; import core_primitives as active_pool, build_price_shards as t05, revenue_consensus_quarterly as ladder_inputs
     if deadline is not None and deadline - clock_fn() < PRICES_FX_MIN_SECONDS: return {"collector": "prices_fx", "status": "SKIPPED_DEADLINE"}
     target = _assert_inside(root, Path(root) / "data/cache/prices/latest.json"); cached_prices = cp.safe_read_json(target) if not force and target.is_file() else None
     if isinstance(cached_prices, dict) and (stamp := _parse_utc(cached_prices.get("generated_at"))) is not None and 0 <= (now - stamp).total_seconds() < spec["refresh_hours"] * 3600.0 and not _try(lambda: bool(active_pool.load(Path(root)) is not None and isinstance(cs := cached_prices.get("symbols"), dict) and (set(active_pool.symbols(Path(root))) - set(cs))), False, Exception): return {"collector": "prices_fx", "status": "SKIPPED_FRESH"}
@@ -252,7 +863,7 @@ def collect_prices_fx_job(root: Path, now: datetime, *, force: bool = False, dea
     try: fn = collect or t05.collect_prices_fx; sig = inspect.signature(fn).parameters; has_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.values()); doc = fn(now=now, shares_map=shares, root=Path(root), **{k: v for k, v in (("deadline", deadline), ("monotonic_fn", clock_fn)) if has_kw or k in sig})
     except t05.price_gate.PublicPricesProviderError: return {"collector": "prices_fx", "status": "SKIPPED_RIGHTS_GATE", "providers": [t05.PROVIDER_ID]}
     t05.write_cache_atomic(target, doc)
-    if isinstance(doc.get("fx"), dict): import global_pit_store as gps; _try(lambda: t05.sync_fx_to_pit_store(doc, db_path=_assert_inside(Path(root).resolve(), Path(root).resolve() / gps.DEFAULT_REL)), None, (ValueError, OSError, gps.sqlite3.Error))
+    if isinstance(doc.get("fx"), dict): import global_universe as gps; _try(lambda: t05.sync_fx_to_pit_store(doc, db_path=_assert_inside(Path(root).resolve(), Path(root).resolve() / gps.DEFAULT_REL)), None, (ValueError, OSError, gps.sqlite3.Error))
     return {"collector": "prices_fx", "status": "OK", "quoted": doc["summary"]["quoted"], "no_quote": doc["summary"]["no_quote"]}
 def collect_leopold_13f(root: Path, now: datetime, *, fetch: Callable[[str], bytes] | None = None, force: bool = False, deadline: float | None = None, clock_fn: Callable[[], float] = time.monotonic, sleep_fn: Callable[[float], None] = time.sleep, max_rps: float = LEOPOLD_13F_MAX_RPS) -> dict[str, Any]:
     spec, target = COLLECTOR_SPECS["leopold_13f"], _doc_cache_path(root, "leopold_13f"); attempt = target.with_name("leopold_13f_t10_attempt.json")
@@ -269,7 +880,7 @@ def collect_sec_filings(root: Path, now: datetime, *, fetch: Callable[[str], byt
     spec = COLLECTOR_SPECS["sec_filings"]
     if deadline is not None and deadline - clock_fn() < SEC_FILINGS_MIN_SECONDS: return {"collector": "sec_filings", "status": "SKIPPED_DEADLINE"}
     fresh = load_fresh_cache(root, "sec_filings", now, max_age_hours=spec["refresh_hours"]) if spec["refresh_hours"] > 0 else None
-    import active_pool, bottleneck_top20_v3 as actions; runtime = Path(root).resolve()
+    import core_primitives as active_pool, bottleneck_top20_v3 as actions; runtime = Path(root).resolve()
     if not force and fresh is not None and (fresh.get("payload") or {}).get("complete") and _try(lambda: not any((s not in (rm := (fresh.get("payload") or {}).get("records") or {})) or (not rm[s].get("u") and rm[s].get("st") != "NO_CIK") for s in active_pool.symbols(runtime) if "." not in s and actions.SYMBOL.fullmatch(s)), True, Exception): return {"collector": "sec_filings", "status": "SKIPPED_FRESH"}
     runtime, base_dir, rate = _sec_ctx(root, limiter, max_rps, cache_dir); fetch, state = fetch or sec_http_fetcher(), {"busy": False}; locked_fetch = _locked_sec_call(runtime, rate, fetch, lock_wait_seconds, max_req=SEC_FILINGS_MAX_REQUESTS, err="SEC_FILINGS_BUDGET_EXHAUSTED")
     try: cik_by, symbols = {t: e["cik"] for e in parse_sec_universe((base_dir / "company_tickers.json").read_bytes()) for t in e["tickers"]}, sorted(s for s in active_pool.symbols(runtime) if "." not in s and actions.SYMBOL.fullmatch(s))
@@ -284,6 +895,20 @@ def collect_sec_filings(root: Path, now: datetime, *, fetch: Callable[[str], byt
             if isinstance(err, TimeoutError) and str(err) == "SEC_FILINGS_BUDGET_EXHAUSTED": records[sym] = old.get(sym) or {"st": "NOT_REACHED"}; break
             prior = old.get(sym) or {}; fails = int(prior.get("f", 0)) + 1; records[sym] = {**prior, "f": fails} if prior.get("u") and fails < SEC_FILINGS_FAILURES_MAX else {"st": "FETCH_FAILED", "f": fails}; failed += 1
     [records.setdefault(sym, old.get(sym) or {"st": "NOT_REACHED"}) for sym in symbols]; complete = not state["busy"] and all((r.get("u") or "") == day for r in records.values() if r.get("st") != "NO_CIK"); write_stamped_cache(root, "sec_filings", {"as_of": day, "records": records, "complete": complete, "requests": rate.requests}, now=now, max_age_hours=spec["max_age_hours"]); return {"collector": "sec_filings", "status": "SKIPPED_SEC_BUSY" if state["busy"] else ("OK" if complete else "PARTIAL"), "names": len(symbols), "processed": done, "failed": failed, "requests": rate.requests, "max_rps": rate.max_rps}
+PRICE_SHARDS_REFRESH_HOURS, PRICE_SHARDS_TIMEOUT_SECONDS = 20.0, 600
+def heal_stale_caches(root: Path, now: datetime, *, runner: Callable[[list[str], Path, int, dict[str, str]], int] = _run_subprocess, tw_bulk: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """Live runs only (main never calls this under --offline-check): the daily rebuilds run_daily_data_refresh.ps1 did before it was retired."""
+    native, out = _assert_inside(root, root / "data/cache/price_shards_latest.json"), {}
+    if _doc_fresh_within(native, now, PRICE_SHARDS_REFRESH_HOURS): out["price_shards"] = "SKIPPED_FRESH"
+    else:
+        code = runner([sys.executable, "-B", str(root / "scripts/build_price_shards.py"), "--if-older-than-hours", str(PRICE_SHARDS_REFRESH_HOURS), "--output", str(native)], root, PRICE_SHARDS_TIMEOUT_SECONDS, _collector_env())
+        out["price_shards"] = {0: "OK", 2: "PARTIAL"}.get(code, f"FAILED:{code}")  # 2 = written without some feeds
+    if denied := rights_gate(root, "nonus_revenue", now): out["tw_bulk"] = "SKIPPED_RIGHTS_GATE:" + ",".join(denied)
+    else:  # warms data/cache/free_sources (6 h TTL) for the dynamic pool discovery radar; cached roles cost no request
+        import global_free_sources as gfs
+        rows = _try(lambda: (tw_bulk or gfs.fetch_taiwan_full_market)(Path(root) / gfs.CFG["default_cache_dir"]), None, Exception)
+        out["tw_bulk"] = "FAILED" if not rows else f"OK:{len(rows)}"
+    return out
 def run_all(root: Path, *, collectors: tuple[str, ...] = COLLECTOR_ORDER, now: datetime | None = None, sec_batch_size: int = DEFAULT_SEC_BATCH_SIZE, sec_max_rps: float = DEFAULT_SEC_RPS, force: bool = False, deadline_seconds: float = COLLECTOR_DEADLINE_SECONDS, clock_fn: Callable[[], float] = time.monotonic) -> dict[str, Any]:
     started_val = clock_fn(); started, ref_now, results, deadline = [started_val], now or _utc_now(), [], started_val + min(deadline_seconds, COLLECTOR_SAFE_STOP_SECONDS); bounded_runner = lambda cmd, cwd, timeout, env: _run_subprocess(cmd, cwd, max(1, min(timeout, int(deadline - clock_fn()))), env)
     if cadence.overlaps_slot(ref_now, cadence.COLLECTOR_TASK_LIMIT_MINUTES): return {"schema": "V345_OFFSLOT_RUN_V1", "ran_at": _iso(ref_now), "results": [], "failed": 0, "skipped": "SLOT_WINDOW_OVERLAP", "real_kv_puts": 0}
@@ -307,11 +932,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.offline_check: now = _utc_now(); print(json.dumps({"status": "V345_OFFSLOT_CHECK_OK", "fresh": {n: offline_fresh(root, n, now) for n in selected}, "max_rps": args.sec_max_rps, "stale": stale_lines(root, now)}, sort_keys=True)); return 0
     summary = run_all(root, collectors=selected, sec_batch_size=args.sec_batch_size, sec_max_rps=args.sec_max_rps, force=args.force)
     if not summary.get("skipped"):
-        import company_deep_report as estimate_scorecard; summary["scorecard"] = estimate_scorecard.run(root, _utc_now())
+        summary["self_heal"] = heal_stale_caches(root, _utc_now())
+        import revenue_consensus_quarterly as estimate_scorecard; summary["scorecard"] = estimate_scorecard.run(root, _utc_now())
     summary["stale"] = stale_lines(root, _utc_now()); print(json.dumps(summary, sort_keys=True, separators=(",", ":"))); return 0 if summary["failed"] == 0 else 1
-LEOPOLD_OUTPUT, PANEL, FUND_NAME, QOQ_MIN_CHANGE, THIRTEEN_F_DEADLINE_DAYS, OWNERSHIP_TOLERANCE, _ACTIONS = ROOT / "data" / "cache" / "leopold_13f_t10_latest.json", ROOT / "config" / "leopold-13f-panel-v1.json", "situational awareness lp", 0.01, 45, 0.10, ("NEW", "ADD", "TRIM", "EXIT", "UNCHANGED"); _match_evt = lambda parsed, index, cusip_map: entry.get("ticker") if (entry := cusip_map.get(parsed["cusip"] or "")) else (match_ticker(parsed["subject"], index) if parsed["subject"] else None); sec_fetcher = lambda extra_ciks=(), pace=0.15: (lambda prefixes: _make_sec_get(lambda p: _req(p.scheme == "https" and ((p.hostname == "data.sec.gov" and p.path.startswith("/submissions/")) or (p.hostname == "www.sec.gov" and p.path.startswith(prefixes))) and not p.username and not p.password and p.port in (None, 443) and not p.query and not p.fragment, "LEOPOLD_SEC_URL_REFUSED"), err_redir="LEOPOLD_SEC_REDIRECT_REFUSED", err_size="LEOPOLD_SEC_PAYLOAD_LIMIT", max_bytes=MAX_SEC_BYTES, timeout=60.0, pace=pace))(tuple(f"/Archives/edgar/data/{int(cik)}/" for cik in (CIK, *extra_ciks))); folder_url = lambda accession, cik=CIK: (_req(isinstance(accession, str) and re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession), "LEOPOLD_ACCESSION_INVALID"), f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/")[1]
+PANEL, FUND_NAME, QOQ_MIN_CHANGE, THIRTEEN_F_DEADLINE_DAYS, OWNERSHIP_TOLERANCE, _ACTIONS = ROOT / "config" / "leopold-13f-panel-v1.json", "situational awareness lp", 0.01, 45, 0.10, ("NEW", "ADD", "TRIM", "EXIT", "UNCHANGED"); _match_evt = lambda parsed, index, cusip_map: entry.get("ticker") if (entry := cusip_map.get(parsed["cusip"] or "")) else (match_ticker(parsed["subject"], index) if parsed["subject"] else None); sec_fetcher = lambda extra_ciks=(), pace=0.15: (lambda prefixes: _make_sec_get(lambda p: _req(p.scheme == "https" and ((p.hostname == "data.sec.gov" and p.path.startswith("/submissions/")) or (p.hostname == "www.sec.gov" and p.path.startswith(prefixes))) and not p.username and not p.password and p.port in (None, 443) and not p.query and not p.fragment, "LEOPOLD_SEC_URL_REFUSED"), err_redir="LEOPOLD_SEC_REDIRECT_REFUSED", err_size="LEOPOLD_SEC_PAYLOAD_LIMIT", max_bytes=MAX_SEC_BYTES, timeout=60.0, pace=pace))(tuple(f"/Archives/edgar/data/{int(cik)}/" for cik in (CIK, *extra_ciks))); folder_url = lambda accession, cik=CIK: (_req(isinstance(accession, str) and re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession), "LEOPOLD_ACCESSION_INVALID"), f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/")[1]
 def filing_table(fetch: Fetch, accession: str, cik: str = CIK) -> tuple[str, list[dict[str, Any]]]: folder = folder_url(accession, cik); matches = [(url, parse_info_table(raw)) for item in json.loads(fetch(folder + "index.json").decode("utf-8"))["directory"]["item"] if isinstance(nm := item.get("name"), str) and re.fullmatch(r"[A-Za-z0-9._-]+\.xml", nm, re.I) and "primary_doc" not in nm.lower() and _local(ET.fromstring(raw := fetch(url := folder + nm)).tag) == "informationTable"]; _req(len(matches) == 1, "LEOPOLD_INFO_TABLE_MISSING_OR_AMBIGUOUS"); return matches[0]
-_cover_root, amendment_type = (lambda fetch, accession, cik=CIK: _try(lambda: ET.fromstring(fetch(folder_url(accession, cik) + "primary_doc.xml")), exc=(ET.ParseError, OSError, KeyError, ValueError))), (lambda fetch, accession: _amendment_kind(_cover_root(fetch, accession)))
+_cover_root = lambda fetch, accession, cik=CIK: _try(lambda: ET.fromstring(fetch(folder_url(accession, cik) + "primary_doc.xml")), exc=(ET.ParseError, OSError, KeyError, ValueError))
 def period_table(fetch: Fetch, members: list[tuple[str, str, str, str]], recon: list[dict[str, Any]] | None = None, *, acceptance_times: dict[str, str] | None = None, cik: str = CIK) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], tuple[str, str]]:
     _req(members and len({m[2] for m in members}) == 1, "LEOPOLD_MIXED_OR_EMPTY_PERIOD"); times, adays = {}, {}
     for acc, raw_t in (acceptance_times or {}).items():
@@ -409,14 +1035,6 @@ def build_extras(fetch: Fetch, document: dict[str, Any], submissions: dict[str, 
     try: focus = {it["ticker"] for it in document["positions"] if it["ticker"]} | {r["ticker"] for r in document["exits"] if r["ticker"]}; document["panel"] = build_panel(fetch, load_panel() if panel is None else panel, focus, index, cusip_map, now); [it.update({"panel": document["panel"]["by_ticker"].get(it["ticker"]) if it["ticker"] else None}) for it in document["positions"]]; status["panel"] = "OK" if document["panel"]["filers_ok"] == document["panel"]["filers_total"] else "PARTIAL"
     except ex_exc as err: status["panel"] = f"UNAVAILABLE:{type(err).__name__}"
     document["extras_status"] = status
-def leopold_main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("--if-older-than-hours", type=float, default=0.0); ap.add_argument("--output", type=Path, default=LEOPOLD_OUTPUT); args = ap.parse_args(argv); now, prev = cp.utc_now(floor_sec=True), _try(lambda: _rj(args.output) if args.if_older_than_hours > 0 and args.output.exists() else None, exc=(OSError, ValueError, KeyError, TypeError)); age = _try(lambda: (now - ts).total_seconds() / 3600 if prev and (ts := cp.parse_utc_iso(prev["generated_at"], strict_z=True)) else None, exc=(OSError, ValueError, KeyError, TypeError))
-    try:
-        panel = load_panel(); rfetch = sec_fetcher(tuple(f["cik"] for f in panel["filers"])); sub_b = rfetch(SUBMISSIONS)
-        if age is not None and 0 <= age < args.if_older_than_hours and prev and prev.get("submissions_sha256") == cp.sha256_hex(sub_b) and prev.get("refresh_status") == "COMPLETE": print(json.dumps({"status": "UNCHANGED_QUARTER_END", "age_hours": round(age, 1)})); return 0
-        idx = ticker_index(); fetch = lambda u: sub_b if u == SUBMISSIONS else rfetch(u); doc = build(fetch, idx, now); build_extras(fetch, doc, json.loads(sub_b.decode("utf-8")), idx, now, panel=panel)
-    except Exception as err: print(json.dumps({"status": "FAILED", "error": type(err).__name__, "reason_zh": "免費 SEC 原始資料無法完整核實；保留上次結果，不更新其時效。"}, ensure_ascii=False)); return 1
-    cp.atomic_write_bytes(args.output, cp.compact_json(doc).encode("utf-8"), fsync_dir=False); print(json.dumps({"status": doc["refresh_status"], "filing": doc["filing"]["period"], "source_issue_count": len(doc["source_issues"])}, ensure_ascii=False)); return 0
 EDGAR, MA_WINDOW_DAYS, MA_PER_NAME, PARSER_VERSION = "https://www.sec.gov/Archives/edgar/data/", 30, 2, 1
 def _read(get: Any, url: str) -> bytes | None:
     try: return get(url)
@@ -430,7 +1048,7 @@ ma_filings = lambda recent, cik, today, days=MA_WINDOW_DAYS: [[form, filed, path
 SHELF_FORMS, SHELF_WINDOW_DAYS, PROSPECTUS_WINDOW_DAYS, QUARTERLY_WINDOW_DAYS, TEXT_MAX_CHARS, ATM_HEAD_CHARS = ("S-3", "S-3ASR"), 3 * 365, 365, 135, 6_000_000, 8_000; _COVER, _SOLD, _MONEY, _PROCEEDS, _TAG = re.compile(r"(?:aggregate\s+(?:initial\s+)?offering\s+price|aggregate\s+amount)\s+(?:of\s+)?(?:up\s+to\s+)?(?:approximately\s+)?\$\s?([\d,]+(?:\.\d+)?)\s*(million|billion)?", re.I), re.compile(r"\b(?:sold|issued|received|raised|generated|sales\s+of)\b", re.I), re.compile(r"\$\s?([\d,]+(?:\.\d+)?)\s*(million|billion)?", re.I), re.compile(r"(?:proceeds\s+(?:to\s+(?:us|the\s+company)\s+)?(?:of|totall?ing|was|were)\s+(?:approximately\s+)?\$\s?([\d,]+(?:\.\d+)?)\s*(million|billion)?|\$\s?([\d,]+(?:\.\d+)?)\s*(million|billion)?\s+(?:in|of)\s+(?:aggregate\s+)?(?:gross\s+|net\s+)?proceeds)", re.I), re.compile(r"AtTheMarket|AtMarket|ATMOffering|AtmOffering|ATMProgram|AtmProgram|ATM[A-Z]"); plain, _usd = (lambda raw: re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", (raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)[:TEXT_MAX_CHARS * 3]))).strip()[:TEXT_MAX_CHARS]), (lambda amount, unit: float(amount.replace(",", "")) * {"million": 1e6, "billion": 1e9}.get((unit or "").lower(), 1.0))
 shelf_cap, _newest = (lambda raw: _usd(m[1], m[2]) if (m := _COVER.search(plain(raw)[:60_000])) else None), (lambda recent, forms, today, days: max(rows, key=lambda r: r[1]) if (rows := [r for r in _rows(recent) if r[0] in forms and (age := _age(r[1], today)) is not None and 0 <= age <= days]) else None)
 def killers_meta(recent: Any, cik: int, today: date, days: int | None = None) -> list[list[str]]:
-    import sec_universe_t11a as t09a; window, found = (t09a.KILLER_WINDOW_DAYS if days is None else int(days)), {}
+    import global_universe as t09a; window, found = (t09a.KILLER_WINDOW_DAYS if days is None else int(days)), {}
     for form, filed, _a, _p, items in sorted(_rows(recent), key=lambda r: (r[1], r[2]), reverse=True):
         if (age := _age(filed, today)) is None or not 0 <= age <= window: continue
         if form in t09a.TERMINAL_FORMS: found.setdefault(("DELISTING_OR_DEREGISTRATION", filed, form), ["DELISTING_OR_DEREGISTRATION", filed, form])
@@ -438,7 +1056,7 @@ def killers_meta(recent: Any, cik: int, today: date, days: int | None = None) ->
         elif form in ("8-K", "8-K/A"): [found.setdefault((t09a.KILLER_ITEMS[item], filed, item), [t09a.KILLER_ITEMS[item], filed, item]) for item in (i.strip() for i in items.split(",")) if item in t09a.KILLER_ITEMS]
     return sorted(found.values(), key=lambda r: (r[1], r[0], r[2]), reverse=True)
 def shelf_and_prospectus(recent: Any, cik: int, today: date, get: Any, prev: dict[str, Any] | None = None) -> dict[str, Any]:
-    import sec_universe_t11a as t09a; out: dict[str, Any] = {}; prior = ((prev or {}).get("atm") or {}) if (prev or {}).get("pv") == PARSER_VERSION else {}; (((old := prior.get("sh")), (raw := _read(get, EDGAR + path) if not (old and old[2] == path) and row[0] == "S-3" else b""), (out.__setitem__("sh", old if old and old[2] == path else [row[0], row[1], path, shelf_cap(raw) if row[0] == "S-3" else None]) if raw is not None else None)) if (row := _newest(recent, SHELF_FORMS, today, SHELF_WINDOW_DAYS)) and (path := rel_path(cik, row[2], row[3])) else None); b5_rows = sorted((r for r in _rows(recent) if r[0] == "424B5" and (age := _age(r[1], today)) is not None and 0 <= age <= PROSPECTUS_WINDOW_DAYS), key=lambda r: (r[1], r[2]), reverse=True)
+    import global_universe as t09a; out: dict[str, Any] = {}; prior = ((prev or {}).get("atm") or {}) if (prev or {}).get("pv") == PARSER_VERSION else {}; (((old := prior.get("sh")), (raw := _read(get, EDGAR + path) if not (old and old[2] == path) and row[0] == "S-3" else b""), (out.__setitem__("sh", old if old and old[2] == path else [row[0], row[1], path, shelf_cap(raw) if row[0] == "S-3" else None]) if raw is not None else None)) if (row := _newest(recent, SHELF_FORMS, today, SHELF_WINDOW_DAYS)) and (path := rel_path(cik, row[2], row[3])) else None); b5_rows = sorted((r for r in _rows(recent) if r[0] == "424B5" and (age := _age(r[1], today)) is not None and 0 <= age <= PROSPECTUS_WINDOW_DAYS), key=lambda r: (r[1], r[2]), reverse=True)
     if (row := b5_rows[0] if b5_rows else None) and (path := rel_path(cik, row[2], row[3])):
         old, old_tx = prior.get("p"), prior.get("tx"); valid_old_tx = isinstance(old_tx, list) and len(old_tx) == 3 and bool(old_tx[2]) and (tx_age := _age(str(old_tx[0]), today)) is not None and 0 <= tx_age <= PROSPECTUS_WINDOW_DAYS
         if old and old[1] == path: out["p"] = old; (out.__setitem__("tx", old_tx) if valid_old_tx else None)
@@ -449,7 +1067,7 @@ def shelf_and_prospectus(recent: Any, cik: int, today: date, get: Any, prev: dic
     return out
 tagged_atm_sales = lambda facts, recent, cik, today: None if (best := max(((r["filed"], float(r["val"]), str(r["accn"])) for concepts in ((facts or {}).get("facts") or {}).values() for name, body in (concepts or {}).items() if _TAG.search(name) for r in ((body or {}).get("units") or {}).get("USD") or [] if r.get("form") == "10-Q" and isinstance(r.get("val"), (int, float)) and r["val"] > 0 and r.get("filed") and r.get("accn") and (age := _age(str(r["filed"]), today)) is not None and 0 <= age <= QUARTERLY_WINDOW_DAYS), key=lambda x: x[0], default=None)) is None else [best[0], None, best[1], "tag", next((rel_path(cik, a, d) for _, _, a, d, _ in _rows(recent) if a == best[2]), None)]; _excerpt = lambda sentence, lo, hi: sentence if len(sentence) <= 200 else (lambda start: (lambda end: (lambda tail: ("…" if start else "") + (tail[:k] if end < len(sentence) and (k := tail.rfind(" ")) >= hi - start else tail) + ("…" if end < len(sentence) else ""))(sentence[start:end]))(start + 200 if hi - start <= 200 else hi))(0 if hi <= 200 else sentence.rfind(" ", 0, max(0, lo - 80)) + 1)
 def atm_sales_sentence(raw: bytes | str) -> tuple[str, float | None] | None:
-    import sec_universe_t11a as t09a
+    import global_universe as t09a
     for s in re.split(r"(?<=[.;])\s+(?=[A-Z])", plain(raw)):
         if len(s) <= 700 and t09a._ATM.search(s) and _SOLD.search(s):
             amount, (lo, hi) = (_usd(m[1] or m[3], m[2] or m[4]), m.span()) if (m := _PROCEEDS.search(s)) else (None, (0, 0))
@@ -502,7 +1120,7 @@ def sec_bulk_lock(lock_file: Path, *, wait_seconds: float = 0.0, clock_fn: Calla
     finally: holder.__exit__(None, None, None)
 def download_companyfacts_zip(dest_dir: Path, *, url: str = SEC_BULK_URL, opener: Any = None, force: bool = False, lock_path: Path | None = None, wait_seconds: float = 0.0, headers: dict[str, str] | None = None) -> dict[str, Any]:
     """Conditionally stream SEC companyfacts.zip into dest_dir using 1 MiB chunks and atomic rename."""
-    import sec_contact_headers as sch; dest = Path(os.path.abspath(dest_dir)); cp.assert_no_reparse(dest, check_file=False, err="SEC_BULK_UNSAFE_PATH"); _req(not _bad_https(url) and not urlparse(url).fragment, "SEC_BULK_URL_REFUSED"); dest.mkdir(parents=True, exist_ok=True); zpath, mpath, part = dest / ZIP_NAME, dest / MANIFEST_NAME, dest / (ZIP_NAME + ".part"); manifest = m if isinstance(m := cp.safe_read_json(mpath, {}), dict) else {}
+    import core_primitives as sch; dest = Path(os.path.abspath(dest_dir)); cp.assert_no_reparse(dest, check_file=False, err="SEC_BULK_UNSAFE_PATH"); _req(not _bad_https(url) and not urlparse(url).fragment, "SEC_BULK_URL_REFUSED"); dest.mkdir(parents=True, exist_ok=True); zpath, mpath, part = dest / ZIP_NAME, dest / MANIFEST_NAME, dest / (ZIP_NAME + ".part"); manifest = m if isinstance(m := cp.safe_read_json(mpath, {}), dict) else {}
     with sec_bulk_lock(lock_path or dest / "sec-bulk-download.lock", wait_seconds=wait_seconds):
         req_headers = dict(headers if headers is not None else sch.sec_identity_headers()); (req_headers.update({"If-None-Match": str(manifest["etag"])} if manifest.get("etag") else {}), req_headers.update({"If-Modified-Since": str(manifest["last_modified"])} if manifest.get("last_modified") else {})) if zpath.is_file() and not force else None; op, req = opener or _no_redirect_opener(lambda u: _req(not _bad_https(u), "SEC_BULK_REDIRECT_REFUSED")), urllib.request.Request(url, headers=req_headers)
         try: resp = op.open(req, timeout=60)
@@ -530,7 +1148,7 @@ def _read_member_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
     return bytes(buf)
 def stream_ingest_zip(zip_path: Path, pit_dir: Path, *, pit_conn: sqlite3.Connection | None = None, manifest_path: Path | None = None, cik_symbols: Mapping[int, str] | None = None, today: date | None = None, max_members: int | None = None, deadline: float | None = None, clock_fn: Callable[[], float] = time.monotonic, force: bool = False) -> dict[str, Any]:
     """Stream companyfacts.zip member-by-member into sec_pit and batched global_pit.sqlite with resume cursor."""
-    import global_pit_store as gps, pit_store; zpath = Path(os.path.abspath(zip_path)); cp.assert_no_reparse(zpath, err="SEC_BULK_UNSAFE_PATH"); day, obs_utc = (today or datetime.now(timezone.utc).date()), cp.utc_iso(); mdoc = m if isinstance(m := (cp.safe_read_json(manifest_path, {}) if manifest_path else {}), dict) else {}; fresh_run = force or mdoc.get("completed") is True; cursor_cik, base_ingested = (0, 0) if fresh_run else (int(mdoc.get("cursor_cik") or 0), int(mdoc.get("ingested") or 0)); processed, written, failed, quarantined, batch, floor_iso = 0, 0, 0, 0, [], (day - timedelta(days=int(365.25 * pit_store.WINDOW_YEARS))).isoformat()
+    import global_universe as gps, global_universe as pit_store; zpath = Path(os.path.abspath(zip_path)); cp.assert_no_reparse(zpath, err="SEC_BULK_UNSAFE_PATH"); day, obs_utc = (today or datetime.now(timezone.utc).date()), cp.utc_iso(); mdoc = m if isinstance(m := (cp.safe_read_json(manifest_path, {}) if manifest_path else {}), dict) else {}; fresh_run = force or mdoc.get("completed") is True; cursor_cik, base_ingested = (0, 0) if fresh_run else (int(mdoc.get("cursor_cik") or 0), int(mdoc.get("ingested") or 0)); processed, written, failed, quarantined, batch, floor_iso = 0, 0, 0, 0, [], (day - timedelta(days=int(365.25 * pit_store.WINDOW_YEARS))).isoformat()
     with zipfile.ZipFile(zpath, "r") as zf:
         infos = zf.infolist(); _req(len(infos) <= MAX_MEMBERS, "ZIP_MEMBER_COUNT_EXCEEDED"); pairs = sorted((validate_zip_member(i), i) for i in infos); _req(sum(i.file_size for _, i in pairs) <= MAX_TOTAL_UNCOMPRESSED, "ZIP_TOTAL_SIZE_EXCEEDED"); mtime_ns, total_members, hit_limit = zpath.stat().st_mtime_ns, len(pairs), False
         for cik, info in pairs:
@@ -546,10 +1164,10 @@ def stream_ingest_zip(zip_path: Path, pit_dir: Path, *, pit_conn: sqlite3.Connec
             processed += 1; cursor_cik = cik; (cp.atomic_write_json(manifest_path, {**mdoc, "cursor_cik": cursor_cik, "ingested": base_ingested + processed, "completed": False}, fsync_dir=False) if manifest_path and processed % CURSOR_CHECKPOINT_EVERY == 0 else None)
         if pit_conn is not None and batch: gps.upsert_fundamentals(pit_conn, batch); batch.clear()
     completed = not hit_limit; (cp.atomic_write_json(manifest_path, {**mdoc, "cursor_cik": cursor_cik, "ingested": base_ingested + processed, "completed": completed, "last_ingest_at": obs_utc}, fsync_dir=False) if manifest_path else None); return {"status": "OK" if completed else "PARTIAL", "total_members": total_members, "processed": processed, "written": written, "failed": failed, "currency_quarantined": quarantined, "cursor_cik": cursor_cik, "completed": completed}
-RIGHTS_PIN_PATH, ADR_MAP_PATH = ROOT / "config" / "nonus-revenue-rights-v1.json", ROOT / "config" / "option-adr-map-v1.json"; ALLOWED_HOSTS = frozenset(("data.sec.gov", "www.sec.gov", "openapi.twse.com.tw", "www.tpex.org.tw")); TWSE_MONTHLY_URL, TPEX_MONTHLY_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap05_L", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O"; TW_ENDPOINTS = {"TW": ("TWSE", TWSE_MONTHLY_URL), "TWO": ("TPEX", TPEX_MONTHLY_URL)}; IFRS_REVENUE_TAGS, T04A_FPI_ISSUERS, T04A_TW_ISSUERS, FAIR_INTERVAL_S, MAX_BODY_BYTES, _LAST_FETCH = (("ifrs-full", "Revenue"), ("ifrs-full", "RevenueFromContractsWithCustomers")), {"ASX": 1122411, "CCJ": 1009001, "NBIS": 1513845, "POET": 1437424, "TSM": 1046179}, ("3006.TW", "3363.TWO", "3661.TW", "5351.TWO", "6451.TW"), 0.22, 12_000_000, 0.0; _MONTH_MAP, _QUARTER_BOUNDS, _QUARTER_MONTHS = {**{n: i for i, n in enumerate(("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"), 1)}, **{n: i for i, n in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}, "sept": 9}, {1: ("01-01", "03-31"), 2: ("04-01", "06-30"), 3: ("07-01", "09-30"), 4: ("10-01", "12-31")}, {q: tuple(f"{m:02d}" for m in range(q * 3 - 2, q * 3 + 1)) for q in (1, 2, 3, 4)}
-tw_issuers = lambda root: tuple((ap := __import__("active_pool")).tw_symbols(root)) or (T04A_TW_ISSUERS if ap.load(root) is None else ())
+RIGHTS_PIN_PATH, ADR_MAP_PATH = ROOT / "config" / "nonus-revenue-rights-v1.json", ROOT / "config" / "option-adr-map-v1.json"; ALLOWED_HOSTS = frozenset(("data.sec.gov", "www.sec.gov", "openapi.twse.com.tw", "www.tpex.org.tw")); TWSE_MONTHLY_URL, TPEX_MONTHLY_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap05_L", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O"; IFRS_REVENUE_TAGS, T04A_FPI_ISSUERS, T04A_TW_ISSUERS, FAIR_INTERVAL_S, MAX_BODY_BYTES, _LAST_FETCH = (("ifrs-full", "Revenue"), ("ifrs-full", "RevenueFromContractsWithCustomers")), {"ASX": 1122411, "CCJ": 1009001, "NBIS": 1513845, "POET": 1437424, "TSM": 1046179}, ("3006.TW", "3363.TWO", "3661.TW", "5351.TWO", "6451.TW"), 0.22, 12_000_000, 0.0; _MONTH_MAP, _QUARTER_BOUNDS, _QUARTER_MONTHS = {**{n: i for i, n in enumerate(("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"), 1)}, **{n: i for i, n in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}, "sept": 9}, {1: ("01-01", "03-31"), 2: ("04-01", "06-30"), 3: ("07-01", "09-30"), 4: ("10-01", "12-31")}, {q: tuple(f"{m:02d}" for m in range(q * 3 - 2, q * 3 + 1)) for q in (1, 2, 3, 4)}
+tw_issuers = lambda root: tuple((ap := __import__("core_primitives")).tw_symbols(root)) or (T04A_TW_ISSUERS if ap.load(root) is None else ())
 def fpi_issuers(root: Path) -> dict[str, int]:
-    import active_pool, pit_store, sec_core_b33 as sec_b33
+    import core_primitives as active_pool, global_universe as pit_store, sec_core_b33 as sec_b33
     if (pool := active_pool.load(root)) is None: return dict(T04A_FPI_ISSUERS)
     syms, cbase = set(active_pool.symbols(root)), Path(root).resolve().parent / "Cache"; out = {t: c for t, c in T04A_FPI_ISSUERS.items() if t in syms}; ciks_dir, pit_dir = cbase / "sec_companyfacts" / "ciks", cbase / "sec_pit"; [out.__setitem__(sym, cik_int) for m in pool.get("members", []) if (sym := str(m.get("symbol") or "").upper()) and sym not in out and (cik := m.get("cik")) is not None and (cik_int := _try(lambda c=cik: int(c), None, (TypeError, ValueError))) is not None and (facts := cp.safe_read_json(ciks_dir / f"CIK{cik_int:010d}.json") or ({"cik": cik_int, "facts": rec["facts"]} if pit_dir.is_dir() and (rec := pit_store.read(pit_dir, cik_int)) and isinstance(rec.get("facts"), dict) else None)) and sec_b33._is_ifrs_or_fpi(facts)]; return out
 class NonUsSourceError(RuntimeError):
@@ -559,7 +1177,7 @@ def load_rights_pins(path: Path = RIGHTS_PIN_PATH) -> dict[str, dict[str, Any]]:
 def load_adr_identity_map(path: Path = ADR_MAP_PATH) -> dict[str, dict[str, Any]]: out = {}; [(out.__setitem__(adr, rec := {"adr_symbol": adr, "local_symbol": loc.upper(), "adr_ratio": ratio, "shares_per_adr": ratio, "separate_identity": True, "price_converted": False, "source_form": (row.get("source") or {}).get("form"), "source_filed": (row.get("source") or {}).get("filed")}), out.__setitem__(loc.upper(), rec)) for loc, row in (_rj(path).get("listings") or {}).items() if (adr := str(row.get("adr", "")).strip().upper()) and cp.pos_float(ratio := row.get("ratio"))]; return out
 assert_allowed_url = lambda url: (lambda p: _t04a_req(p.scheme == "https" and p.hostname in ALLOWED_HOSTS and not (p.username or p.password) and p.port in (None, 443) and not p.fragment, "NONUS_HOST_NOT_ALLOWED"))(urllib.parse.urlsplit(url))
 def fetch_public_bytes(url: str, *, timeout: int = 30) -> tuple[bytes, str]:
-    import sec_core_b32 as sec_b32; global _LAST_FETCH; assert_allowed_url(url); ua = sec_b32.declared_agent() if (urllib.parse.urlsplit(url).hostname or "").endswith("sec.gov") else "InvestorIntelligence-T04a/1.0 (public exchange OpenAPI)"; (time.sleep(delay) if (delay := _LAST_FETCH + FAIR_INTERVAL_S - time.monotonic()) > 0 else None); _LAST_FETCH = time.monotonic()
+    import sec_core_b33 as sec_b32; global _LAST_FETCH; assert_allowed_url(url); ua = sec_b32.declared_agent() if (urllib.parse.urlsplit(url).hostname or "").endswith("sec.gov") else "InvestorIntelligence-T04a/1.0 (public exchange OpenAPI)"; (time.sleep(delay) if (delay := _LAST_FETCH + FAIR_INTERVAL_S - time.monotonic()) > 0 else None); _LAST_FETCH = time.monotonic()
     with urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedir(assert_allowed_url)).open(urllib.request.Request(url, headers={"User-Agent": ua, "Accept": "application/json,text/html,*/*", "Accept-Encoding": "identity"}, method="GET"), timeout=timeout) as resp: _t04a_req(resp.getcode() == 200, "NONUS_HTTP_UNEXPECTED_STATUS"); raw = cp.read_bounded_stream(resp, MAX_BODY_BYTES, err="NONUS_BODY_TOO_LARGE", exc_cls=NonUsSourceError)
     return raw, _sha256(raw)
 _quarter_dates, _parse_number, _plain = (lambda year, quarter: (f"{year:04d}-{_QUARTER_BOUNDS[quarter][0]}", f"{year:04d}-{_QUARTER_BOUNDS[quarter][1]}")), (lambda text: None if not (cl := text.replace(",", "").replace("$", "").replace("NT", "").replace("US", "").replace("CA", "").strip()) or cl in ("-", "—", "–", "N/A", "n/a", "n/m") else cp.finite_float("-" + cl[1:-1].strip() if cl.startswith("(") and cl.endswith(")") else cl, allow_str=True)), (lambda s: html.unescape(re.sub(r"<[^>]+>", " ", s)).replace("\xa0", " ").replace("\u200b", " ")); _clean_html_text, _extract_html_tables = (lambda raw_html: "\n".join(re.sub(r"[ \t]+", " ", ln).strip() for ln in _plain(re.sub(r"(?i)</(td|th)[^>]*>", " | ", re.sub(r"(?i)</(tr|p|div|li|h[1-6]|br)[^>]*>", "\n", re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", raw_html)))).splitlines() if ln.strip())), (lambda raw_html: [rows for tm in re.finditer(r"(?is)<table\b[^>]*>(.*?)</table>", raw_html) if (rows := [r for rm in re.finditer(r"(?is)<tr\b[^>]*>(.*?)</tr>", tm.group(1)) if (r := [txt for cm in re.finditer(r"(?is)<t[dh]\b[^>]*>(.*?)</t[dh]>", rm.group(1)) if (txt := re.sub(r"\s+", " ", _plain(cm.group(1))).strip())])])])
@@ -684,7 +1302,7 @@ def headline_obs(text: str, group: str, matcher: Matcher, now: datetime, max_age
     out = []
     for r in parse_feed(text): (drops.__setitem__(k := ("NO_TIME" if r["ts"] is None else "OLD_ITEM"), drops[k] + 1) if (ts := r["ts"]) is None or now - ts > timedelta(days=max_age_days) else (ciks := matcher.find(r["title"].rsplit(" - ", 1)[0] if strip_publisher else r["title"]), drops.__setitem__("NO_COMPANY", drops["NO_COMPANY"] + (0 if ciks else 1)), out.extend((group, r["key"], cik, _iso(min(ts, now))) for cik in sorted(ciks))))
     return out
-serenity_obs = lambda path, now, matcher, cfg, drops: None if not path.is_file() or path.stat().st_size > cfg["serenity"]["max_bytes"] else (lambda posts, ss: [(cfg["serenity"]["group"], _h12(ss.post_key(post)), cik, _iso(stamp)) for post in (p for p in (posts if isinstance(posts, list) else []) if isinstance(p, dict)) if (stamp := ss.parse_time(post.get("createdAtISO"))) is not None and stamp <= now and now - stamp <= timedelta(days=cfg["window_days"]) and ss.source_kind(post) != "REPOST" for cik in sorted(matcher.find(str(post.get("text") or ""), names=False))])(_rj(path).get("posts", []), __import__("serenity_signals"))
+serenity_obs = lambda path, now, matcher, cfg, drops: None if not path.is_file() or path.stat().st_size > cfg["serenity"]["max_bytes"] else (lambda posts, ss: [(cfg["serenity"]["group"], _h12(ss.post_key(post)), cik, _iso(stamp)) for post in (p for p in (posts if isinstance(posts, list) else []) if isinstance(p, dict)) if (stamp := ss.parse_time(post.get("createdAtISO"))) is not None and stamp <= now and now - stamp <= timedelta(days=cfg["window_days"]) and ss.source_kind(post) != "REPOST" for cik in sorted(matcher.find(str(post.get("text") or ""), names=False))])(_rj(path).get("posts", []), __import__("bottleneck_top20_v3"))
 def merge_heat(hdir: Path, today: date, window_days: int, new: list[tuple[str, str, int, str]]) -> dict[str, str]:
     hdir.mkdir(parents=True, exist_ok=True); first, held, mine = today - timedelta(days=window_days - 1), {}, {}
     for item in (it for it in sorted(hdir.iterdir()) if _DAY.fullmatch(it.name) and it.is_file()):
@@ -703,7 +1321,7 @@ def http_fetcher(hosts: frozenset[str], user_agent: str) -> Callable[[str], byte
         try: return raw_get(url)
         except ValueError as e: raise ValueError("RADAR_PAYLOAD_TOO_LARGE" if str(e) == "PAYLOAD_TOO_LARGE" else str(e)) from None
     return fetch
-_radar_sec_fetcher = lambda: (lambda plain_get, brow_get: (lambda url: plain_get(url) if not (p := urlparse(url)).query and p.hostname == "www.sec.gov" else brow_get(url)))(sec_http_fetcher(), _make_sec_get(lambda p: _req(p.scheme == "https" and p.hostname == "www.sec.gov" and p.port in (None, 443) and not (p.username or p.password or p.fragment) and p.path == "/cgi-bin/browse-edgar" and urllib.parse.parse_qs(p.query).get("action") == ["getcurrent"], "SEC_URL_REFUSED"), err_redir="SEC_REDIRECT_REFUSED", err_size="SEC_PAYLOAD_TOO_LARGE", max_bytes=MAX_FEED_BYTES, timeout=30.0)); candidate_symbols = lambda runtime: sorted({s for s in __import__("active_pool").symbols(Path(runtime)) if "." not in s})
+_radar_sec_fetcher = lambda: (lambda plain_get, brow_get: (lambda url: plain_get(url) if not (p := urlparse(url)).query and p.hostname == "www.sec.gov" else brow_get(url)))(sec_http_fetcher(), _make_sec_get(lambda p: _req(p.scheme == "https" and p.hostname == "www.sec.gov" and p.port in (None, 443) and not (p.username or p.password or p.fragment) and p.path == "/cgi-bin/browse-edgar" and urllib.parse.parse_qs(p.query).get("action") == ["getcurrent"], "SEC_URL_REFUSED"), err_redir="SEC_REDIRECT_REFUSED", err_size="SEC_PAYLOAD_TOO_LARGE", max_bytes=MAX_FEED_BYTES, timeout=30.0)); candidate_symbols = lambda runtime: sorted({s for s in __import__("core_primitives").symbols(Path(runtime)) if "." not in s})
 def collect(root: Path, now: datetime, *, force: bool = False, deadline: float | None = None, clock_fn: Callable[[], float] = time.monotonic, sleep_fn: Callable[[float], None] = time.sleep, fetch: Callable[[str], bytes] | None = None, sec_fetch: Callable[[str], bytes] | None = None, max_rps: float = DEFAULT_SEC_RPS, limit: int | None = None, tickers_file: Path | None = None, candidates: list[str] | None = None, config: dict[str, Any] | None = None) -> dict[str, Any]:
     runtime, cfg = Path(root).resolve(), config or load_config(Path(root).resolve())
     if not force and load_fresh_cache(runtime, "news_radar", now, max_age_hours=cfg["refresh_hours"]) is not None: return {"collector": "news_radar", "status": "SKIPPED_FRESH"}
@@ -756,5 +1374,4 @@ def collect(root: Path, now: datetime, *, force: bool = False, deadline: float |
         if len(allowed) < len(urls): summary[key]["robots_disallowed"] = len(urls) - len(allowed)
     if cfg["serenity"]["enabled"]: summary["serenity"] = {"status": "OFF", "reason": "NO_TICKER_MAP"} if matcher is None else ({"status": "OFF", "reason": "ARCHIVE_ABSENT"} if (found := serenity_obs(runtime / cfg["serenity"]["archive"], now, matcher, cfg, drops)) is None else {"status": "OK", "items": len(found)}); (obs.extend(found) if matcher is not None and found else None)
     (drops.update(matcher.drops) if matcher is not None else None); [old.unlink() for old in (http_dir.glob("*.json") if http_dir.is_dir() else ()) if now.timestamp() - old.stat().st_mtime > 2 * 86400]; rows, trunc = heat_rows(merge_heat(base / "heat", now.date(), cfg["window_days"], obs), cfg["heat_rows_max"]); payload = {"schema": NEWS_RADAR_SCHEMA, "asof": _iso(now), "window_days": cfg["window_days"], "heat": rows, "heat_truncated": trunc, "sources": summary, "breakers": {k: v for k, v in breakers.items() if v}, "dropped_per_document": dict(sorted(drops.items()))}; write_stamped_cache(runtime, "news_radar", payload, now=now, max_age_hours=COLLECTOR_SPECS["news_radar"]["max_age_hours"]); live = [v for v in summary.values() if v["status"] in ("OK", "PARTIAL")]; return {"collector": "news_radar", "status": "OK" if live else "DEGRADED", "heat_rows": len(rows), "gate_ok": sum(r["gate_ok"] for r in rows), "new_observations": len(obs), "requests": sum(v.get("requests", 0) for v in summary.values()), "sources": {k: v["status"] + (":" + v["reason"] if v.get("reason") else "") for k, v in summary.items()}, "dropped_per_document": dict(sorted(drops.items()))}
-radar_main = lambda argv=None: (lambda args: (print(json.dumps(collect(args.runtime_root, _utc_now(), force=args.force, limit=args.limit), sort_keys=True, separators=(",", ":"))), 0)[1])((lambda p: ([p.add_argument("--runtime-root", type=Path, required=True), p.add_argument("--limit", type=int, default=None), p.add_argument("--force", action="store_true")], p.parse_args(argv))[1])(argparse.ArgumentParser(description="Run the news radar once.")))
 if __name__ == "__main__": raise SystemExit(main())

@@ -11,12 +11,9 @@ def acquired_at(body: bytes, cache: Path) -> datetime | None:
         if len(raw) > MAX_SIDECAR_BYTES: return None
         doc = _parse(raw); return None if not isinstance(doc, dict) or set(doc) != {"schema", "origin_url", "acquired_at", "body_sha256"} or doc["schema"] != ACQ_SCHEMA or doc["origin_url"] != ORIGIN or not isinstance(doc["body_sha256"], str) or re.fullmatch("[0-9a-f]{64}", doc["body_sha256"]) is None or cp.sha256_hex(body) != doc["body_sha256"] or not isinstance((stamp := doc["acquired_at"]), str) or re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", stamp) is None else datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except (OSError, ValueError, UnicodeError, RecursionError): return None
-SCHEMA_VERSION, CONTRACT_ID, MAX_FILE_BYTES = 1, "v213-global-identity-v1", 50 * 1024 * 1024; EXPECTED_OFFICIAL_URLS: dict[str, str] = {"nasdaq-listed": "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt", "other-us-listed": "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt", "twse-listed": "https://openapi.twse.com.tw/v1/opendata/t187ap03_L"}; VENUE_MAP_OTHER_US: dict[str, dict[str, str]] = {"A": {"venue": "NYSE American", "country": "United States", "market": "US"}, "N": {"venue": "NYSE", "country": "United States", "market": "US"}, "P": {"venue": "NYSE Arca", "country": "United States", "market": "US"}, "Z": {"venue": "Cboe BZX", "country": "United States", "market": "US"}, "V": {"venue": "IEX", "country": "United States", "market": "US"}}; DANGEROUS_OBJECT_KEYS = {"__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty", "isPrototypeOf"}
+SCHEMA_VERSION, CONTRACT_ID, MAX_FILE_BYTES = 1, "v213-global-identity-v1", 50 * 1024 * 1024; EXPECTED_OFFICIAL_URLS: dict[str, str] = {"nasdaq-listed": "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt", "other-us-listed": "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt", "twse-listed": "https://openapi.twse.com.tw/v1/opendata/t187ap03_L"}
 class GlobalIdentityError(ValueError): pass
 _gii_req, utc_now_iso = (lambda ok, msg: cp.req(ok, msg, GlobalIdentityError)), cp.utc_iso
-def _gii_try(fn: Any, fmt: str, excs: Any = Exception):
-    try: return fn()
-    except excs as exc: raise GlobalIdentityError(f"{fmt}: {exc}") from exc
 sha256_file = lambda path: cp.sha256_hex(path.read_bytes())
 def _is_symlink_or_junction(path: Path) -> bool:
     try: return bool(path.is_symlink() or os.path.islink(path) or (hasattr(os.path, "isjunction") and os.path.isjunction(path)) or (hasattr(path, "is_junction") and path.is_junction()) or (sys.platform == "win32" and getattr(os.lstat(path), "st_file_attributes", 0) & 1024))
@@ -30,37 +27,6 @@ class GlobalIdentityRecord:
     venue: str; market: str; country: str; symbol: str; native_symbol: str; security_name: str; native_name: str | None; security_class: str; currency: str; source_feed: str; source_url: str
     def to_dict(self) -> dict[str, Any]: return asdict(self)
 _CLASS_RULES = ((re.compile(r"(?:\bpreferred\b|\bpfd\b|%\s*pr\b|\bseries\s+[a-z0-9]+\s+pref|\bpr[a-z]?\b|\b特別股\b)", re.I), "PREFERRED_STOCK"), (re.compile(r"(?:\bwarrant\b|\bwarrants\b|\bwt\b|\bwts\b|\b認購權證\b|\b認售權證\b)", re.I), "WARRANT"), (re.compile(r"(?:\bunits?\b|\bunt\b)", re.I), "UNIT"), (re.compile(r"(?:\brights?\b|\brts?\b)", re.I), "RIGHTS"), (re.compile(r"(?:\bamerican\s+depositary\s+shares?\b|\bads\b|\badr\b|\bdepositary\s+shares?\b)", re.I), "ADR"), (re.compile(r"\b(?:common stock|ordinary shares?|common shares?)\b", re.I), "COMMON_STOCK")); classify_security, normalize_name_for_index = (lambda name, is_etf: "ETF" if is_etf else next((cls for rx, cls in _CLASS_RULES if rx.search(name)), "REVIEW_REQUIRED")), (lambda name: re.sub(r"\s+", " ", name).strip().lower())
-def parse_collection(collection_dir: Path) -> tuple[list[GlobalIdentityRecord], dict[str, list[dict[str, Any]]], str]:
-    collection_dir = validate_path_safety(collection_dir, must_exist=True); _gii_req(collection_dir.is_dir(), f"Collection path must be a directory: {collection_dir}"); _gii_req((receipts_path := collection_dir / "receipts.json").is_file(), f"Missing receipts.json in collection: {collection_dir}"); validate_path_safety(receipts_path, must_exist=True); _gii_req(receipts_path.stat().st_size <= MAX_FILE_BYTES, f"receipts.json exceeds size limit: {receipts_path}"); receipts_data = _gii_try(lambda: cp.rjson(receipts_path), "Invalid receipts.json"); receipts_sha, sources = sha256_file(receipts_path), receipts_data.get("sources", []); _gii_req(isinstance(sources, list) and sources, "receipts.json sources must be a non-empty list"); records, seen_venues_symbols, conflicts = [], {}, {}
-    for src in sources:
-        if not isinstance(src, dict) or (source_id := src.get("source")) not in EXPECTED_OFFICIAL_URLS: continue
-        _gii_req(EXPECTED_OFFICIAL_URLS[source_id] == (url := src.get("url", "")), f"Source URL mismatch for {source_id}: {url}")
-        if not (json_file := collection_dir / f"{source_id}.json").is_file(): continue
-        validate_path_safety(json_file, must_exist=True); _gii_req(json_file.stat().st_size <= MAX_FILE_BYTES, f"Data file exceeds size limit: {json_file}"); exp = src.get("projectedSha256")
-        if exp: _gii_req((act := sha256_file(json_file)) == exp, f"Projected SHA256 mismatch for {source_id}: expected {exp}, got {act}")
-        payload = _gii_try(lambda jf=json_file: cp.rjson(jf), f"Invalid JSON in {json_file}"); rows = payload if isinstance(payload, list) else next((payload[k] for k in ("data", "rows", "records") if isinstance(payload, dict) and isinstance(payload.get(k), list)), [])
-        for row in rows:
-            if not isinstance(row, dict): continue
-            rec: GlobalIdentityRecord | None = None
-            if source_id in ("nasdaq-listed", "other-us-listed"):
-                sym = str((row.get("Symbol") if source_id == "nasdaq-listed" else (row.get("ACT Symbol") or row.get("Symbol"))) or "").strip().upper()
-                if not sym or sym.startswith("FILE CREATION TIME") or str(row.get("Test Issue") or "N").strip().upper() == "Y": continue
-                v_info = {"venue": "NASDAQ", "market": "US", "country": "United States"} if source_id == "nasdaq-listed" else VENUE_MAP_OTHER_US.get(str(row.get("Exchange") or "").strip().upper(), {"venue": "OTHER_US", "country": "United States", "market": "US"}); name = str(row.get("Security Name") or "").strip(); rec = GlobalIdentityRecord(venue=v_info["venue"], market=v_info["market"], country=v_info["country"], symbol=sym, native_symbol=sym, security_name=name, native_name=None, security_class=classify_security(name, str(row.get("ETF") or "N").strip().upper() == "Y"), currency="USD", source_feed=source_id, source_url=url)
-            elif source_id == "twse-listed" and (code := str(row.get("公司代號") or row.get("Symbol") or "").strip()): name_zh, short_zh = str(row.get("公司名稱") or "").strip(), str(row.get("公司簡稱") or "").strip(); name_full = name_zh or short_zh; rec = GlobalIdentityRecord(venue="TWSE", market="TAIWAN", country="Taiwan", symbol=code, native_symbol=code, security_name=name_full, native_name=short_zh if short_zh != name_full else None, security_class="REVIEW_REQUIRED", currency="TWD", source_feed=source_id, source_url=url)
-            if rec is not None:
-                key, existing = f"{rec.venue}:{rec.symbol}", seen_venues_symbols.get(f"{rec.venue}:{rec.symbol}")
-                if existing is None: seen_venues_symbols[key] = rec; records.append(rec)
-                elif existing.security_name != rec.security_name or existing.security_class != rec.security_class: conflicts.setdefault(key, [existing.to_dict()]).append(rec.to_dict())
-    return ([r for r in records if f"{r.venue}:{r.symbol}" not in conflicts] if conflicts else records), conflicts, receipts_sha
-def build_catalog_and_indexes(records: list[GlobalIdentityRecord], conflicts: dict[str, list[dict[str, Any]]], receipts_sha: str) -> dict[str, Any]:
-    by_venue_and_symbol, by_symbol, by_name = {}, {}, {}
-    for idx, rec in enumerate(records):
-        by_venue_and_symbol[f"{rec.venue}:{rec.symbol}"] = idx
-        if (sym_key := rec.native_symbol.upper()) not in DANGEROUS_OBJECT_KEYS: by_symbol.setdefault(sym_key, []).append(idx)
-        norm_name = ""
-        if rec.security_name and (norm_name := normalize_name_for_index(rec.security_name)) and norm_name not in DANGEROUS_OBJECT_KEYS: by_name.setdefault(norm_name, []).append(idx)
-        if rec.native_name and (norm_native := normalize_name_for_index(rec.native_name)) and norm_native != norm_name and norm_native not in DANGEROUS_OBJECT_KEYS: by_name.setdefault(norm_native, []).append(idx)
-    return {"schema_version": SCHEMA_VERSION, "contract_id": CONTRACT_ID, "generated_at": utc_now_iso(), "collection_receipts_sha256": receipts_sha, "records_count": len(records), "indexed_symbols_count": len(by_symbol), "indexed_names_count": len(by_name), "conflicts_count": len(conflicts), "records": [r.to_dict() for r in records], "indexes": {"by_venue_and_symbol": by_venue_and_symbol, "by_symbol": by_symbol, "by_name": by_name}, "conflicts": conflicts}
 ADDITIONAL_VENUE_PARSERS: dict[str, dict[str, Any]] = {"TPEx": {"mic": "ROCO", "market": "TAIWAN", "country": "Taiwan", "ccy": "TWD", "suffix": ".TWO", "pad": 0, "sym": ("SecuritiesCompanyCode", "公司代號", "Code"), "name": ("CompanyName", "公司名稱", "Name")}, "JPX": {"mic": "XTKS", "market": "JAPAN", "country": "Japan", "ccy": "JPY", "suffix": ".T", "pad": 4, "sym": ("Local Code", "コード", "Code"), "name": ("Name (English)", "銘柄名", "Name")}, "KRX": {"mic": "XKRX", "market": "KOREA", "country": "Korea", "ccy": "KRW", "suffix": ".KS", "pad": 6, "sym": ("종목코드", "Code", "Symbol"), "name": ("회사명", "Name"), "route": ("시장구분", {"코스닥": ".KQ", "KOSDAQ": ".KQ"})}, "HKEX": {"mic": "XHKG", "market": "HONG_KONG", "country": "Hong Kong", "ccy": "HKD", "suffix": ".HK", "pad": 4, "sym": ("Stock Code", "Code"), "name": ("Name of Securities", "Name")}, "LSE": {"mic": "XLON", "market": "UK", "country": "United Kingdom", "ccy": "GBX", "suffix": ".L", "pad": 0, "sym": ("tidm", "TIDM", "Code"), "name": ("issuername", "Issuer Name", "Name")}, "Xetra": {"mic": "XETR", "market": "GERMANY", "country": "Germany", "ccy": "EUR", "suffix": ".DE", "pad": 0, "sym": ("Mnemonic", "Symbol"), "name": ("Instrument", "Name")}, "Euronext": {"mic": "XPAR", "market": "EUROPE", "country": "Europe", "ccy": "EUR", "suffix": ".PA", "pad": 0, "sym": ("Symbol",), "name": ("Name",), "route": ("Market", {"Euronext Paris": ".PA", "Euronext Amsterdam": ".AS", "Euronext Brussels": ".BR", "Euronext Lisbon": ".LS", "Euronext Milan": ".MI", "Oslo Børs": ".OL", "Euronext Dublin": ".IR"})}, "Nasdaq Nordic": {"mic": "XSTO", "market": "NORDIC", "country": "Nordic", "ccy": "SEK", "suffix": ".ST", "pad": 0, "sym": ("symbol", "Symbol"), "name": ("fullName", "Name"), "route": ("market", {"Stockholm": ".ST", "Helsinki": ".HE", "Copenhagen": ".CO", "Iceland": ".IC"})}, "TSX": {"mic": "XTSE", "market": "CANADA", "country": "Canada", "ccy": "CAD", "suffix": ".TO", "pad": 0, "sym": ("Symbol", "Root Ticker"), "name": ("Name", "Company")}, "ASX": {"mic": "XASX", "market": "AUSTRALIA", "country": "Australia", "ccy": "AUD", "suffix": ".AX", "pad": 0, "sym": ("ASX code", "Code"), "name": ("Company name", "Name")}, "SIX": {"mic": "XSWX", "market": "SWITZERLAND", "country": "Switzerland", "ccy": "CHF", "suffix": ".SW", "pad": 0, "sym": ("Symbol", "ShortName"), "name": ("Company", "Name")}, "NSE": {"mic": "XNSE", "market": "INDIA", "country": "India", "ccy": "INR", "suffix": ".NS", "pad": 0, "sym": ("SYMBOL", "Symbol"), "name": ("NAME OF COMPANY", "Name")}}
 _ROUTE_CCY, _RE_YAHOO_SAFE = {".HE": "EUR", ".CO": "DKK", ".IC": "ISK", ".OL": "NOK"}, re.compile(r"^[A-Z0-9][A-Z0-9\-&]{0,14}$")
 def canonical_yahoo_ticker(venue: str, native_symbol: str, route_value: str = "") -> str | None:
@@ -77,22 +43,12 @@ def parse_venue_rows(venue: str, rows: list[Mapping[str, Any]], *, source_url: s
     return [out[k] for k in sorted(out)]
 def load_venue_roster(path: Path, venue: str, *, source_url: str = "", adr_map: Mapping[str, str] | None = None) -> list[dict[str, Any]]: path = validate_path_safety(Path(path), must_exist=True); _gii_req(path.is_file() and path.stat().st_size <= MAX_FILE_BYTES, f"Roster file missing or over size limit: {path}"); text = path.read_text(encoding="utf-8-sig"); rows = (doc if isinstance(doc := json.loads(text), list) else next((doc[k] for k in ("data", "rows", "records") if isinstance(doc.get(k), list)), [])) if text.lstrip()[:1] in ("[", "{") else list(csv.DictReader(io.StringIO(text), delimiter=max(",;|\t", key=(text.splitlines()[0] if text else "").count))); return parse_venue_rows(venue, rows, source_url=source_url, adr_map=adr_map)
 roster_to_identity_rows = lambda records: [[r["yahoo_symbol"], r["venue"].upper(), r["market"], r["country"], r["name"], None, r["security_class"], r["currency"], 9, None] for r in records]
-def gii_main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__); ap.add_argument("--collection", required=True, help="Path to collection directory"); ap.add_argument("--output", required=True, help="Path to output JSON file"); args = ap.parse_args(); collection_path, output_path = Path(args.collection), Path(args.output)
-    try: _gii_req(".." not in output_path.parts, "Path traversal not permitted in output path"); validate_path_safety(output_path.parent, must_exist=True); records, conflicts, receipts_sha = parse_collection(collection_path); output_path.write_text(json.dumps(build_catalog_and_indexes(records, conflicts, receipts_sha), ensure_ascii=False, indent=2), encoding="utf-8"); print(f"GLOBAL_IDENTITY_INDEX_SUCCESS: {len(records)} records indexed from {collection_path} to {output_path}"); return 0
-    except Exception as exc: print(f"GLOBAL_IDENTITY_INDEX_ERROR: {exc}", file=sys.stderr); return 1
 FORMS, QUARTERS, REFRESH_HOURS, URL = frozenset(("10-K", "10-K405", "10-KT", "10-Q", "20-F", "40-F")), 12, 20.0, "https://www.sec.gov/Archives/edgar/full-index/{year}/QTR{q}/form.gz"; quarters, quarter_end, _fetched_at = (lambda today, n=QUARTERS: [(y, q0 + 1) for y, q0 in (divmod(today.year * 4 + (today.month - 1) // 3 - i, 4) for i in range(n))]), (lambda year, q: date(year, 3 * q, 1).replace(day=[31, 30, 30, 31][q - 1])), (lambda path: (cp.parse_utc_iso(doc.get("fetched"), strict_z=True) if isinstance(doc := cp.safe_read_json(path), dict) else None) or datetime.min.replace(tzinfo=timezone.utc))
 def parse(raw: bytes) -> dict[int, list[Any]]:
     out = {}
     for line in (gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw).decode("latin-1").splitlines():
         if len(parts := line.rstrip().rsplit(None, 3)) == 4 and parts[3].startswith("edgar/") and (head := parts[0].split(None, 1)) and head[0] in FORMS and parts[1].isdigit() and len(parts[2]) == 10 and parts[2][4] == "-" and ((cik := int(parts[1])) not in out or (filed := parts[2]) > out[cik][0]): out[cik] = [parts[2], head[0], head[1].strip() if len(head) > 1 else ""]
     return out
-def coverage_start(cache_dir: Path, today: date, n: int = QUARTERS) -> date | None:
-    start = None
-    for year, q in quarters(today, n):
-        if not isinstance(doc := cp.safe_read_json(cache_dir / f"{year}Q{q}.json"), dict) or "filers" not in doc: break
-        start = date(year, 3 * q - 2, 1)
-    return start
 def load_cached(cache_dir: Path, today: date, n: int = QUARTERS) -> dict[int, dict[str, str]]: out: dict[int, dict[str, str]] = {}; [cp.try_do(lambda d=doc: out.update((int(cik), {"lf": lf, "form": fm, "name": nm}) for cik, (lf, fm, nm) in d["filers"].items()), None, (ValueError, TypeError)) for year, q in reversed(quarters(today, n)) if isinstance(doc := cp.safe_read_json(cache_dir / f"{year}Q{q}.json"), dict) and isinstance(doc.get("filers"), dict)]; return out
 def refresh(cache_dir: Path, today: date, now: datetime, fetch: Callable[[str], bytes], n: int = QUARTERS) -> dict[str, Any]:
     fetched = failed = 0
@@ -199,4 +155,81 @@ def main(argv: list[str] | None = None) -> int:
     largest = max(len(dumps(s).encode("utf-8")) for s in [*doc["symbol_shards"].values(), *doc["name_shards"].values(), *doc.get("token_shards", {}).values()])
     if largest > 1_900_000: print(json.dumps({"status": "FAILED", "error": f"IDENTITY_SHARD_TOO_LARGE {largest}"})); return 1
     cp.atomic_write_bytes(args.output, dumps(doc).encode("utf-8"), fsync_dir=False); fb, df = [f for f in doc["feeds"] if f.get("fallback_for")], doc.get("degraded_feeds") or []; summary: dict[str, Any] = {"status": "+".join(n for n, on in (("DEGRADED_US_FALLBACK", fb), ("DEGRADED_FEEDS", df)) if on) or "OK", "records": doc["records"], "symbol_shards": len(doc["symbol_shards"]), "name_shards": len(doc["name_shards"]), "token_shards": len(doc.get("token_shards", {})), "largest_shard_bytes": largest, "feeds": {f["id"]: f["rows"] for f in doc["feeds"]}, **({"fallback": {"feed": fb[0]["id"], "retrieved_at": fb[0]["retrieved_at"], "retrieval_basis": fb[0]["retrieval_basis"], "reason": fb[0]["fallback_reason"]}} if fb else {}), **({"degraded_feeds": df} if df else {})}; print(json.dumps(summary)); return 2 if fb or df else 0
-if __name__ == "__main__": sys.exit(main())
+from core_primitives import atomic_write_bytes
+import time
+# --- merged from build_zh_names.py
+ZH_OUTPUT, TITLE_CACHE, OFFICIAL = ROOT / "data/cache/zh_names_latest.json", ROOT / "data/cache/zh_names_titles.json", ROOT / "config/company-zh-names-v1.json"
+ZH_SCHEMA, ZH_USER_AGENT = "v213-zh-names-v1", "InvestorIntelligence-research/1.0 (https://github.com/always7895/investor-intelligence)"
+SPARQL, ZHWIKI_API, TITLE_TTL_SECONDS = "https://query.wikidata.org/sparql", "https://zh.wikipedia.org/w/api.php", 30 * 86400
+EXCHANGES = {"Q82059": "US", "Q13677": "US", "Q217475": "JAPAN", "Q495372": "KOREA", "Q495364": "KOREA", "Q491503": "KOREA", "Q1019992": "SWEDEN", "Q2385849": "EUROPE", "Q478720": "EUROPE", "Q1146518": "EUROPE", "Q936563": "EUROPE", "Q171240": "UK", "Q496672": "HK"}
+QUERY = 'SELECT ?item ?ticker ?ex ?title ?tw ?hant ?pub WHERE { VALUES ?ex { %s } ?item p:P414 ?st . ?st ps:P414 ?ex ; pq:P249 ?ticker . FILTER NOT EXISTS { ?st pq:P582 ?ended } OPTIONAL { ?art schema:about ?item ; schema:isPartOf <https://zh.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?item rdfs:label ?tw FILTER(lang(?tw) = "zh-tw") } OPTIONAL { ?item rdfs:label ?hant FILTER(lang(?hant) = "zh-hant") } OPTIONAL { ?item wdt:P31 wd:Q891723 . BIND("1" AS ?pub) } }'
+CJK, LEGAL_SUFFIX, PARENTHETICAL, TAG = re.compile(r"[㐀-䶿一-鿿豈-﫿]"), re.compile(r"(股份有限公司|有限责任公司|有限責任公司|有限公司|有限|公司)$"), re.compile(r"\s*[（(][^）)]*[）)]\s*$"), re.compile(r"<[^>]+>")
+SOURCES, IDENTITY = ("OFFICIAL", "ZHWIKI", "WIKIDATA_LABEL"), ROOT / "data/cache/identity_shards_latest.json"
+SUFFIX_MARKET = {"TW": "TAIWAN", "TWO": "TAIWAN", "KS": "KOREA", "KQ": "KOREA", "T": "JAPAN", "ST": "SWEDEN", "PA": "EUROPE", "AS": "EUROPE", "BR": "EUROPE", "MI": "EUROPE", "L": "UK", "HK": "HK"}
+ZH_Fetch = Callable[[str], bytes]
+def ZH_http_get(url: str) -> bytes:
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": ZH_USER_AGENT, "Accept": "application/json"}), timeout=120) as r: return r.read()
+clean_name, ticker_key = (lambda raw: (name if CJK.search(name := shorter if CJK.search(shorter := LEGAL_SUFFIX.sub("", base).strip()) else base) and len(name) <= 40 else None) if raw and (base := PARENTHETICAL.sub("", TAG.sub("", raw)).strip()) is not None else None), (lambda market, ticker: f"{market}:{t}" if re.fullmatch(r"[A-Z0-9][A-Z0-9 .\-]{0,14}", t := (t0.lstrip("0").zfill(4) if market == "HK" and (t0 := ticker.strip().upper()).isdigit() else ticker.strip().upper())) else None)
+def listings(fetch: ZH_Fetch) -> list[dict[str, str]]:
+    rows = [{k: v["value"] for k, v in b.items()} for b in json.loads(fetch(SPARQL + "?format=json&query=" + urllib.parse.quote(QUERY % " ".join("wd:" + i for i in EXCHANGES))).decode("utf-8"))["results"]["bindings"]]
+    if len(rows) < 1000: raise RuntimeError(f"ZH_NAMES_LISTINGS_TOO_FEW {len(rows)}")
+    return rows
+def render_titles(titles: list[str], cache: dict[str, Any], fetch: ZH_Fetch, now: float, max_parse: int, checkpoint: Callable[[dict[str, Any]], None] | None = None) -> int:
+    parsed = 0
+    for title in titles:
+        if (entry := cache.get(title)) and now - entry.get("at", 0) < TITLE_TTL_SECONDS: continue
+        if parsed >= max_parse: break
+        try: shown = json.loads(fetch(ZHWIKI_API + "?action=parse&prop=displaytitle&format=json&formatversion=2&variant=zh-tw&page=" + urllib.parse.quote(title)).decode("utf-8")).get("parse", {}).get("displaytitle")
+        except Exception: continue
+        cache[title] = {"tw": TAG.sub("", shown or "").strip() or None, "at": now}; parsed += 1
+        if checkpoint and parsed % 200 == 0: checkpoint(cache)
+        time.sleep(0.05)
+    return parsed
+def load_official(path: Path = OFFICIAL) -> dict[str, list[str]]:
+    names: dict[str, list[str]] = {}
+    for e in json.loads(path.read_text(encoding="utf-8"))["names"]:
+        key, name, src, url = ticker_key(e["market"], e["symbol"]), clean_name(e["name_zh"]), str(e.get("source") or "OFFICIAL"), str(e.get("source_url", ""))
+        if not key or not name or not url.startswith("https://") or src not in ("OFFICIAL", "ZHWIKI") or (src == "ZHWIKI" and not url.startswith("https://zh.wikipedia.org/")): raise ValueError(f"ZH_OFFICIAL_ENTRY_INVALID {e.get('symbol')}")
+        names[key] = [name, src]
+    return names
+listing_key = lambda symbol: (lambda base, dot, suffix: (lambda mkt, body: f"{mkt}:{(body.replace('-', ' ') if mkt == 'SWEDEN' else body.replace('-', '.') if mkt == 'US' else (body.lstrip('0').zfill(4) if mkt == 'HK' and body.isdigit() else body))}")(*((SUFFIX_MARKET[suffix], base) if dot and suffix in SUFFIX_MARKET else ("US", symbol.upper()))))(*symbol.upper().rpartition("."))
+def names_for(symbols: list[str], identity_path: Path | None = None, names_path: Path | None = None, official_path: Path | None = None) -> dict[str, list[str]]:
+    keys = {s: listing_key(s) for s in symbols}; wanted, found, conflicted = set(keys.values()), {}, set()
+    try: found.update({k: v for k, v in load_official(official_path or OFFICIAL).items() if k in wanted})
+    except (OSError, ValueError, KeyError, TypeError): pass
+    try:
+        doc, retained, first_named = json.loads((identity_path or IDENTITY).read_bytes().decode("utf-8")), {}, {}
+        for sh in doc["symbol_shards"].values():
+            for row in sh["rows"]:
+                if (key := f"{row[2]}:{row[0]}") in wanted and key not in found:
+                    retained[(str(row[1]), key)] = retained.get((str(row[1]), key), 0) + 1
+                    if key not in first_named and len(row) >= 10 and row[9]: first_named[key] = list(row[9])
+        conflicted.update(k for (_v, k), cnt in retained.items() if cnt > 1); found.update({k: n for k, n in first_named.items() if k not in conflicted})
+    except (OSError, ValueError, KeyError, TypeError, AttributeError): pass
+    try: names = json.loads((names_path or ZH_OUTPUT).read_bytes().decode("utf-8"))["names"]; [found.__setitem__(k, list(names[k])) for k in wanted - set(found) - conflicted if isinstance(names.get(k), list)]
+    except (OSError, ValueError, KeyError, TypeError): pass
+    return {s: found[k] for s, k in keys.items() if k in found}
+def ZH_build(fetch: ZH_Fetch = ZH_http_get, now: datetime | None = None, cache: dict[str, Any] | None = None, max_parse: int = 400, official: dict[str, list[str]] | None = None, checkpoint: Callable[[dict[str, Any]], None] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    now, cache, rows = now or datetime.now(timezone.utc), ({} if cache is None else cache), listings(fetch); titles = sorted({r["title"] for r in rows if r.get("title")}); parsed = render_titles(titles, cache, fetch, now.timestamp(), max_parse, checkpoint); cands, public, names, amb = {}, {}, {}, 0
+    for r in rows:
+        if not (key := ticker_key(EXCHANGES[r["ex"].rsplit("/", 1)[1]], r["ticker"])): continue
+        t = r.get("title"); name, src = (clean_name((cache.get(t) or {}).get("tw")), "ZHWIKI") if t else (None, "ZHWIKI"); name, src = (name, src) if name else (clean_name(r.get("tw") or r.get("hant")), "WIKIDATA_LABEL")
+        if name: cands.setdefault(key, set()).add((name, src)); (public.setdefault(key, set()).add(name) if r.get("pub") else None)
+    for key, found in cands.items():
+        best = {n for n, s in found if s == "ZHWIKI"} or {n for n, _ in found}; best = (best & public[key]) if len(best) > 1 and len(best & public.get(key, set())) == 1 else best
+        if len(best) == 1: n = next(iter(best)); names[key] = [n, "ZHWIKI" if (n, "ZHWIKI") in found else "WIKIDATA_LABEL"]
+        else: amb += 1
+    names.update(official if official is not None else load_official()); doc = {"schema": ZH_SCHEMA, "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "sources": [{"id": "OFFICIAL", "url": "config/company-zh-names-v1.json"}, {"id": "ZHWIKI", "url": "https://zh.wikipedia.org/ (zh-tw display title)"}, {"id": "WIKIDATA_LABEL", "url": "https://www.wikidata.org/ (zh-tw/zh-hant label)"}], "stats": {"listings": len(rows), "titles": len(titles), "rendered_this_run": parsed, "names": len(names), "ambiguous_dropped": amb}, "names": dict(sorted(names.items()))}; return doc, cache
+write_json = lambda path, value: atomic_write_bytes(path, json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), fsync_dir=False)
+def ZH_main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); [p.add_argument(k, **kw) for k, kw in (("--output", {"type": Path, "default": ZH_OUTPUT}), ("--if-older-than-hours", {"type": float, "default": 0.0}), ("--max-parse", {"type": int, "default": 400}))]; args, now = p.parse_args(argv), datetime.now(timezone.utc)
+    try: cache = c if isinstance(c := json.loads(TITLE_CACHE.read_text(encoding="utf-8")), dict) else {}
+    except (OSError, ValueError): cache = {}
+    try: prev = json.loads(args.output.read_text(encoding="utf-8")); age, pending = (now - datetime.strptime(prev["generated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).total_seconds() / 3600, prev.get("stats", {}).get("rendered_this_run", 0) >= args.max_parse
+    except (OSError, ValueError, KeyError, TypeError): age, pending = None, False
+    if age is not None and age < args.if_older_than_hours and not pending: print(json.dumps({"status": "SKIPPED_FRESH", "age_hours": round(age, 1)})); return 0
+    try: doc, cache = ZH_build(now=now, cache=cache, max_parse=args.max_parse, checkpoint=lambda v: write_json(TITLE_CACHE, v))
+    except Exception as err: print(json.dumps({"status": "FAILED", "error": f"{type(err).__name__}: {str(err)[:160]}"})); return 1
+    for path, val in ((TITLE_CACHE, cache), (args.output, doc)): write_json(path, val)
+    print(json.dumps({"status": "OK", **doc["stats"]})); return 0
+if __name__ == "__main__": sys.exit(ZH_main(sys.argv[2:]) if sys.argv[1:2] == ["--zh-names"] else main())  # --zh-names: the merged Chinese-name collector

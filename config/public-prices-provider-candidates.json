@@ -17,7 +17,7 @@
       "rights_status": "operator_accepted_unlicensed",
       "automated_access_allowed": null,
       "rights_reviewed_at": "2026-11-26",
-      "review_notes": "NOT a rights review and NOT a vendor licence: no redistribution grant for Yahoo Finance daily chart data exists and none was obtained. Under Operator Decision D1 (2026-11-26, OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126, '恢復，所有好友'), Yahoo daily prices, returns and price-growth scenario inputs are restored for all friends accepting that exposure. Pinned to this provider id, decision and scope in scripts/public_prices_provider_gate.py. Revert: set runtime_enabled and line_quote_eligible to false together.",
+      "review_notes": "NOT a rights review and NOT a vendor licence: no redistribution grant for Yahoo Finance daily chart data exists and none was obtained. Under Operator Decision D1 (2026-11-26, OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126, '恢復，所有好友'), Yahoo daily prices, returns and price-growth scenario inputs are restored for all friends accepting that exposure. Pinned to this provider id, decision and scope in scripts/public_options_provider_gate.py. Revert: set runtime_enabled and line_quote_eligible to false together.",
       "adapter_status": "candidate_implemented",
       "runtime_enabled": true,
       "line_quote_eligible": true,

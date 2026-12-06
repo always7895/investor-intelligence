@@ -1,6 +1,6 @@
 {
  "schema": "dynamic-pool-v1",
- "_comment": "v3.5.9 dynamic pool (owner D5, 2026-12-01). Every threshold of the pool lives here; no other file holds one. Scores come from scripts/sec_universe_t11a.score (r4 SEC score, 0-100); gates filter and tie-break, never add points. Price momentum is never scored.",
+ "_comment": "v3.5.9 dynamic pool (owner D5, 2026-12-01). Every threshold of the pool lives here; no other file holds one. Scores come from scripts/global_universe.score_v5 (0-100); gates filter and tie-break, never add points. Price momentum is never scored.",
  "size": {
   "top_n": 20,
   "buffer": 10,
@@ -8,7 +8,7 @@
  },
  "rotation": {
   "min_delta": 3.0,
-  "_min_delta": "retained at 3.0 after empirical anti-whipsaw check (1.8 triggered A-B-A flip on +-2.0 jitter); matches scripts/rotation_t11b.MIN_DELTA",
+  "_min_delta": "retained at 3.0 after empirical anti-whipsaw check (1.8 triggered A-B-A flip on +-2.0 jitter)",
   "confirm_days": 2,
   "_confirm_days": "consecutive trading days the lead must hold before the seat changes",
   "max_changes_per_day": 2,
@@ -87,8 +87,8 @@
   "_phase": "phases come from industry_rotation_latest.json company_ranking when the name has one; BROKEN is excluded, phase_priority orders information-gap stages before unphased and CONSENSUS/RELIEVING on equal scores (display and tie-break only)"
  },
  "candidates": {
-  "us_prefilter_top": 600,
-  "_us_prefilter_top": "names of sec_universe_t11a.ranked(records) (all SEC filers, layered_only=False) re-scored point in time; supplemented by fresh PIT filings and gated news radar",
+  "us_prefilter_top": 0,
+  "_us_prefilter_top": "0 = no cap (the full SEC universe is evaluated); otherwise names of global_universe.ranked(records) (all SEC filers, layered_only=False) re-scored point in time; supplemented by fresh PIT filings and gated news radar",
   "serenity_lead_admission": true,
   "_serenity_lead_admission": "names in serenity_signals_latest.json enter the candidate set even below the prefilter; they get no score weight (RULES_KEPT=0)",
   "news_radar_admission": true,
@@ -98,13 +98,20 @@
   "borderless_global_mode": true,
   "_borderless_global_mode": "v4.0: one borderless Top 20 across all markets; global_prefilter_top no longer caps evaluation (borderless_prefilter_top, 0 = no cap) and data/cache/global_pit.sqlite supplies point-in-time series (filed_date <= asof) when present",
   "borderless_prefilter_top": 0,
-  "global_fund_batch_per_run": 75,
-  "global_price_batch_per_run": 120,
+  "global_fund_batch_per_run": 250,
+  "global_price_batch_per_run": 400,
   "tw_min_ytd_revenue_twd": 6000000000.0,
   "_tw_min_ytd_revenue_twd": "Taiwan names need cumulative revenue of at least NT$6bn (~US$200M, aligned with US revenue_ttm_min_usd)",
-  "tw_top": 25,
-  "_tw_top": "top Taiwan names by monthly YoY admitted as candidates",
+  "tw_top": 0,
+  "_tw_top": "0 = every Taiwan name passing the revenue and YoY floors is a candidate; otherwise the top N by monthly YoY",
   "tw_min_yoy_pct": 20.0
+ },
+ "discovery_radar": {
+  "enabled": true,
+  "top_n": 20,
+  "min_revenue_ttm_usd": 15000000.0,
+  "min_adv_usd": 300000.0,
+  "_comment": "display only: active_pool.json discovery_radar lists emerging names below the main-pool revenue / liquidity floors, scored by scripts/serenity_adaptive.py; never a seat, never a score input"
  },
  "cold_start": {
   "min_bars": 60,

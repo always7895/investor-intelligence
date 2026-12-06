@@ -61,9 +61,6 @@
   "B33_CACHE_NAMESPACE": {
    "class": "internal_set"
   },
-  "B32_COHORT_SEED": {
-   "class": "internal_set"
-  },
   "B33_NETWORK_GUARD_ACTIVE": {
    "class": "internal_set"
   },
@@ -77,21 +74,6 @@
    "class": "control_flow_seam"
   },
   "II_SNAPSHOT_ROOT": {
-   "class": "dead_in_v342"
-  },
-  "II_LLAMA_BASE_URL": {
-   "class": "dead_in_v342"
-  },
-  "II_LOCAL_LLM_MODEL": {
-   "class": "dead_in_v342"
-  },
-  "II_R2B_SHADOW_SIGNING_KEY": {
-   "class": "dead_in_v342"
-  },
-  "V213_MODEL_PROFILE_JSON": {
-   "class": "dead_in_v342"
-  },
-  "V213_RUNTIME_BINDING_JSON": {
    "class": "dead_in_v342"
   },
   "V343_OPTIONS_DISABLED": {
@@ -113,6 +95,9 @@
    "class": "optional_step_skip"
   },
   "V351_SEAL_METRICS": {
+   "class": "optional_step_skip"
+  },
+  "V600_SEAL_TAIFEX_EOD": {
    "class": "optional_step_skip"
   },
   "II_ROLLOUT_LAUNCH_PROOF": {

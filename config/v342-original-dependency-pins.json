@@ -1,8 +1,0 @@
-{
-  "byte_identical_original": true,
-  "pinned_hashes": {
-    "scripts/leopold_positions.py": "3dcb555886b73c45c1c1c331b067929564510b8980535253255e2cbfae328897",
-    "scripts/serenity_signals.py": "0eba7342c2106780937dcb11a7da257b195a37f4b8f0524641095e3cceed7a2e"
-  },
-  "schema": "B34_FROZEN_ORIGINAL_DEPENDENCY_PINS_V1"
-}

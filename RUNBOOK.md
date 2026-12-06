@@ -144,7 +144,7 @@ try {
   node node_modules\wrangler\bin\wrangler.js deployments list -c wrangler.v342.production.toml
 } finally { Pop-Location }
 ```
-Check: the newest deployment serves `100` percent. Worker gate: the new Worker must be deployed and read back at 100 percent at least 3 min before the next slot (UTC 01:00, 09:00 or 17:00). If it is not, run Contain (B3 7.1) at once so no new seal meets the old Worker (an old Worker rejects a newer seal, and Top20 is then unavailable). Install window: start Install after minute :10 of an hour and finish Install, capture and deploy well before the slot minus 3 min; never run it between :00 and :09 of a slot hour.
+Check: the newest deployment serves `100` percent. Worker gate: for upgrades (`v6.0.0+` or any release adding a lazy key such as `v213:taifex-eod:v1`), **deploy Worker `v6.0.0` and verify `/health` (`product_version: "6.0.0"`, `lazy_key_taifex_eod: true`) BEFORE running `v342.ps1 -Mode Install` or sealing snapshots containing `v213:taifex-eod:v1`** so the live Worker never meets an unrecognized lazy key. The new Worker must be deployed and read back at 100 percent at least 3 min before the next slot (UTC 01:00, 09:00 or 17:00). If it is not, run Contain (B3 7.1) at once so no new seal meets the old Worker (an old Worker rejects a newer seal, and Top20 is then unavailable). Install window: start Install after minute :10 of an hour and finish Install, capture and deploy well before the slot minus 3 min; never run it between :00 and :09 of a slot hour.
 
 ### A6 LINE channel, secrets, webhook (after the Worker is deployed)
 

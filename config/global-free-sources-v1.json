@@ -1,0 +1,196 @@
+{
+  "schema_version": "global-free-sources-v1",
+  "purpose": "Declarative catalog of free, keyless public HTTPS endpoints for the global free sources hub. Zero paid APIs, zero broker code. Redirects are refused, so every URL is the final 200 location.",
+  "verified_at": "2026-12-06",
+  "verification_notes": "2026-12-06 probe: HTTP 200 without redirect for TWSE, TPEx, TAIFEX, ASX, HKEX, M-X, Nasdaq (curl_cffi), Yahoo, Frankfurter (.app now 301s to api.frankfurter.dev/v1) and GLEIF. From the probe host FRED timed out, SEC answered 403 to a generic User-Agent and Wikipedia answered 429.",
+  "paid_apis": false,
+  "broker_code": false,
+  "default_cache_dir": "data/cache/free_sources",
+  "allowed_hosts": [
+    "openapi.twse.com.tw",
+    "www.twse.com.tw",
+    "www.tpex.org.tw",
+    "openapi.taifex.com.tw",
+    "asx.api.markitdigital.com",
+    "www.hkex.com.hk",
+    "www.m-x.ca",
+    "api.nasdaq.com",
+    "fc.yahoo.com",
+    "query1.finance.yahoo.com",
+    "query2.finance.yahoo.com",
+    "api.frankfurter.dev",
+    "fred.stlouisfed.org",
+    "api.gleif.org",
+    "www.sec.gov",
+    "zh.wikipedia.org"
+  ],
+  "user_agents": {"zh.wikipedia.org": "InvestorIntelligence/6.0 (public-research)"},
+  "user_agents_note": "per-host User-Agent; www.sec.gov uses core_primitives.sec_identity_headers (SEC fair-access contact), every other host the default browser header",
+  "macro_units": "fx_usd_rates = units per 1 USD; risk_free_rate decimal (^IRX, else FRED DTB3); vix index points; tnx_10y, hy_spread, yield_curve_2s10s percent",
+  "taiwan_code_keys": ["公司代號", "Code", "股票代號", "證券代號", "SecuritiesCompanyCode"],
+  "taiwan_fields_note": "role -> output field -> source key prefixes (first hit wins); _-prefixed fields are intermediates; debt = total liabilities",
+  "taiwan_fields": {
+    "profile": {"name_zh": ["公司簡稱", "CompanyAbbreviation"]},
+    "quotes": {"close": ["ClosingPrice", "Close"], "_name": ["Name", "CompanyName"]},
+    "valuation": {"pe": ["PEratio", "PriceEarningRatio"], "pb": ["PBratio", "PriceBookRatio"], "yield_pct": ["DividendYield", "YieldRatio"]},
+    "revenue": {"rev_mom_pct": ["營業收入-上月比較增減"], "rev_yoy_pct": ["營業收入-去年同月增減"], "ytd_yoy_pct": ["累計營業收入-前期比較增減"]},
+    "ratios": {"gm_pct": ["毛利率"], "om_pct": ["營業利益率"], "nm_pct": ["稅後純益率"]},
+    "income": {"_rev": ["營業收入"], "_gp": ["營業毛利"], "_op": ["營業利益"], "_ni": ["本期淨利"]},
+    "balance": {"cash": ["現金及約當現金"], "debt": ["負債總"], "ar": ["應收帳款"], "inventory": ["存貨"]},
+    "institutional": {"inst_net_shares": ["三大法人買賣超股數", "TotalDifference"]},
+    "margin": {"margin_bal": ["融資今日餘額"]}
+  },
+  "sources": {
+    "twse": {
+      "suffix": ".TW",
+      "authority_rank": 1,
+      "license": "Open Government Data License, version 1.0 (Taiwan)",
+      "delay_label": "EOD / latest filing",
+      "ttl_seconds": 21600,
+      "urls": {
+        "profile": "https://openapi.twse.com.tw/v1/opendata/t187ap03_L",
+        "revenue": "https://openapi.twse.com.tw/v1/opendata/t187ap05_L",
+        "income": "https://openapi.twse.com.tw/v1/opendata/t187ap06_L_ci",
+        "balance": "https://openapi.twse.com.tw/v1/opendata/t187ap07_L_ci",
+        "ratios": "https://openapi.twse.com.tw/v1/opendata/t187ap17_L",
+        "valuation": "https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL",
+        "quotes": "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL",
+        "margin": "https://openapi.twse.com.tw/v1/exchangeReport/MI_MARGN",
+        "institutional": "https://www.twse.com.tw/rwd/zh/fund/T86?response=json&selectType=ALLBUT0999"
+      }
+    },
+    "tpex": {
+      "suffix": ".TWO",
+      "authority_rank": 1,
+      "license": "Open Government Data License, version 1.0 (Taiwan)",
+      "delay_label": "EOD / latest filing",
+      "ttl_seconds": 21600,
+      "urls": {
+        "profile": "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O",
+        "revenue": "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O",
+        "income": "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap06_O_ci",
+        "balance": "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap07_O_ci",
+        "valuation": "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis",
+        "quotes": "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes",
+        "institutional": "https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading"
+      }
+    },
+    "taifex_options": {
+      "market": "TW", "exchange": "TAIFEX", "currency": "TWD",
+      "authority_rank": 1,
+      "license": "Open Government Data License, version 1.0 (Taiwan)",
+      "delay_label": "EOD",
+      "ttl_seconds": 21600,
+      "suffixes": [".TW", ".TWO", "^TWII"], "needs_id": true, "ids": {"^TWII": "TXO"},
+      "ids_file": "config/taifex-stock-option-underlyings-v1.json", "ids_file_suffix": ".TW",
+      "urls": {"chain": "https://openapi.taifex.com.tw/v1/DailyMarketReportOpt"}
+    },
+    "asx_options": {
+      "market": "AU", "exchange": "ASX", "currency": "AUD", "suffixes": [".AX"],
+      "authority_rank": 2,
+      "license": "ASX public research web API (Markit Digital); display only, no redistribution grant",
+      "delay_label": "delayed 20 min",
+      "ttl_seconds": 900,
+      "urls": {"chain": "https://asx.api.markitdigital.com/asx-research/1.0/derivatives/equity/{BASE}/options"}
+    },
+    "hkex_options": {
+      "market": "HK", "exchange": "HKEX", "currency": "HKD",
+      "authority_rank": 1,
+      "license": "HKEX website terms of use; public daily market report",
+      "delay_label": "EOD",
+      "ttl_seconds": 21600,
+      "lookback_days": 7,
+      "suffixes": [".HK"], "needs_id": true, "ids": {"0700.HK": "TCH"},
+      "urls": {"chain": "https://www.hkex.com.hk/eng/stat/dmstat/dayrpt/dqe{YYMMDD}.htm"}
+    },
+    "tmx_options": {
+      "market": "CA", "exchange": "MX", "currency": "CAD", "suffixes": [".TO"],
+      "authority_rank": 1,
+      "license": "Montreal Exchange (TMX) public quotes page terms of use",
+      "delay_label": "delayed 15 min",
+      "ttl_seconds": 900,
+      "urls": {"chain": "https://www.m-x.ca/en/trading/data/quotes?symbol={BASE}"}
+    },
+    "nordic_options": {
+      "market": "NORDIC", "exchange": "Nasdaq Nordic", "suffixes": [".ST", ".CO", ".HE"], "needs_id": true,
+      "currency_by_suffix": {".ST": "SEK", ".CO": "DKK", ".HE": "EUR"},
+      "authority_rank": 2,
+      "license": "Nasdaq public web API; operator-accepted unlicensed display",
+      "delay_label": "delayed 15 min",
+      "ttl_seconds": 900,
+      "urls": {"chain": "https://api.nasdaq.com/api/nordic/instruments/{ID}/option-chain?lang=en"}
+    },
+    "yahoo_options": {
+      "market": "US", "exchange": "US listed options", "currency": "USD",
+      "authority_rank": 3,
+      "license": "Yahoo Finance unofficial endpoint; operator-accepted unlicensed display",
+      "delay_label": "delayed 15 min",
+      "ttl_seconds": 900,
+      "urls": {
+        "cookie": "https://fc.yahoo.com",
+        "crumb": "https://query2.finance.yahoo.com/v1/test/getcrumb",
+        "chain": "https://query2.finance.yahoo.com/v7/finance/options/{SYM}?crumb={CRUMB}"
+      }
+    },
+    "nasdaq_us_options": {
+      "market": "US", "exchange": "US listed options", "currency": "USD",
+      "authority_rank": 2,
+      "license": "Nasdaq public web API; operator-accepted unlicensed display",
+      "delay_label": "delayed 15 min",
+      "ttl_seconds": 900,
+      "urls": {"chain": "https://api.nasdaq.com/api/quote/{SYM}/option-chain?assetclass=stocks"}
+    },
+    "frankfurter_fx": {
+      "authority_rank": 1,
+      "license": "ECB euro foreign exchange reference rates via Frankfurter (free, keyless)",
+      "delay_label": "daily ~16:00 CET",
+      "ttl_seconds": 3600,
+      "urls": {"latest": "https://api.frankfurter.dev/v1/latest?from=USD"}
+    },
+    "fred": {
+      "authority_rank": 1,
+      "license": "FRED public data; third-party series (ICE BofA) carry their own copyright notes",
+      "delay_label": "daily",
+      "ttl_seconds": 3600,
+      "series": ["DGS10", "T10Y2Y", "BAMLH0A0HYM2", "DTB3"],
+      "urls": {"csv": "https://fred.stlouisfed.org/graph/fredgraph.csv?id={ID}"}
+    },
+    "yahoo_macro": {
+      "authority_rank": 3,
+      "license": "Yahoo Finance unofficial endpoint; operator-accepted unlicensed display",
+      "delay_label": "delayed",
+      "ttl_seconds": 900,
+      "symbols": ["^IRX", "^VIX", "^TNX", "TWD=X"],
+      "symbols_note": "CCY=X charts fill USD rates ECB/Frankfurter does not publish (TWD)",
+      "urls": {"chart": "https://query1.finance.yahoo.com/v8/finance/chart/{SYM}?range=5d&interval=1d"}
+    },
+    "gleif": {
+      "authority_rank": 1,
+      "license": "GLEIF LEI data, CC0 1.0",
+      "delay_label": "daily golden copy",
+      "ttl_seconds": 86400,
+      "urls": {"lei_records": "https://api.gleif.org/api/v1/lei-records"}
+    },
+    "sec_tickers": {
+      "authority_rank": 1,
+      "license": "US government public data; SEC fair-access policy requires a descriptive User-Agent",
+      "delay_label": "daily",
+      "ttl_seconds": 86400,
+      "urls": {"tickers": "https://www.sec.gov/files/company_tickers_exchange.json"}
+    },
+    "wikipedia_zh": {
+      "authority_rank": 4,
+      "license": "Wikipedia content CC BY-SA 4.0; API etiquette requires a descriptive User-Agent",
+      "delay_label": "live",
+      "ttl_seconds": 86400,
+      "urls": {"api": "https://zh.wikipedia.org/w/api.php"}
+    }
+  },
+  "global_anchor_symbols": [
+    "ASML.AS", "ASM.AS", "BESI.AS", "SAP.DE", "ENR.DE", "SIE.DE", "IFX.DE", "RHM.DE", "MC.PA", "SU.PA", "SAF.PA", "AI.PA", "NOVO-B.CO", "ABB.SW", "NESN.SW", "ROG.SW", "PRY.MI", "RACE.MI",
+    "8035.T", "6857.T", "6146.T", "6920.T", "6501.T", "7011.T", "7203.T", "6758.T", "4062.T", "6976.T", "5803.T", "6315.T", "7735.T",
+    "000660.KS", "005930.KS", "267260.KS", "010120.KS", "298040.KS", "009540.KS", "042700.KS", "000720.KS",
+    "AZN.L", "RR.L", "ULVR.L", "IQE.L", "SIVE.ST", "ATCO-A.ST", "SAAB-B.ST", "SHOP.TO", "CSU.TO", "CCO.TO", "HPS-A.TO", "BHP.AX", "0700.HK", "9988.HK", "3690.HK",
+    "2330.TW", "2454.TW", "2059.TW", "5274.TWO", "6442.TW", "3661.TW", "2383.TW", "2308.TW", "3017.TW", "2345.TW", "3006.TW"
+  ]
+}

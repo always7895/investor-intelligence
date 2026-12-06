@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 from __future__ import annotations; import argparse, html, json, math, re, statistics, sys, time, urllib.parse, urllib.request, xml.etree.ElementTree as ET; from datetime import date, datetime, timedelta, timezone; from decimal import Decimal, InvalidOperation, localcontext; from pathlib import Path; from typing import Any, Callable, Iterable; from urllib.parse import urlparse, urlsplit
-from serenity_signals import source_input_sha256 as serenity_source_sha256; ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT / "scripts"))
+ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT / "scripts"))
 import build_price_shards as listing_lineage  # noqa: E402
 import core_primitives as cp  # noqa: E402
-import public_event_research  # noqa: E402
+import industry_rotation as public_event_research  # noqa: E402
 import ranking_write_policy  # noqa: E402
 import revenue_consensus_quarterly as official_quarterly_revenue  # noqa: E402
-LAYERS, KOREA_ORDERS, KOREA_FUNDAMENTALS = ROOT / "config/bottleneck-layers-v3.json", ROOT / "config/korea-ir-orders-v1.json", ROOT / "config/korea-ir-fundamentals-v1.json"; SERENITY, LEOPOLD, TICKERS = ROOT / "data/cache/serenity_signals_latest.json", ROOT / "data/cache/leopold_positions_latest.json", ROOT / "data/cache/v21/company_tickers_exchange.json"; CACHE, OUTPUT, CISION_CACHE, DISTRIBUTION_EVIDENCE = ROOT / "data/cache/v3", ROOT / "data/cache/bottleneck_top20_v3.json", ROOT / "data/cache/cision_interim_revenue.json", ROOT / "data/cache/distribution_return_evidence_latest.json"; COMPANYFACTS, EFTS, NASDAQ_ANALYST = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json", "https://efts.sec.gov/LATEST/search-index?q={query}&dateRange=custom&startdt={start}&enddt={end}", "https://api.nasdaq.com/api/analyst/{symbol}/{kind}"; REVENUE_TAGS = [("us-gaap", "Revenues"), ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"), ("us-gaap", "RevenueFromContractWithCustomerIncludingAssessedTax"), ("us-gaap", "SalesRevenueNet"), ("ifrs-full", "Revenue")]; GROSS_TAGS, COST_TAGS, RPO_TAGS, SHARES_TAGS, DILUTED_SHARES_TAG = [("us-gaap", "GrossProfit"), ("ifrs-full", "GrossProfit")], [("us-gaap", "CostOfRevenue"), ("us-gaap", "CostOfGoodsAndServicesSold"), ("ifrs-full", "CostOfSales")], [("us-gaap", "RevenueRemainingPerformanceObligation")], [("dei", "EntityCommonStockSharesOutstanding")], ("us-gaap", "WeightedAverageNumberOfDilutedSharesOutstanding"); DEI_COVER_MAX_LAG_DAYS, SERENITY_LEAD_LIMIT, TOP_N, MAX_PER_LAYER, EXPLOSION_CAP_USD = 105, 80, 20, 5, 10e9
+LAYERS, KOREA_ORDERS, KOREA_FUNDAMENTALS = ROOT / "config/bottleneck-layers-v3.json", ROOT / "config/korea-ir-orders-v1.json", ROOT / "config/korea-ir-fundamentals-v1.json"; SERENITY, LEOPOLD, TICKERS = ROOT / "data/cache/serenity_signals_latest.json", ROOT / "data/cache/leopold_positions_latest.json", ROOT / "data/cache/v21/company_tickers_exchange.json"; CACHE, OUTPUT, CISION_CACHE, DISTRIBUTION_EVIDENCE = ROOT / "data/cache/v3", ROOT / "data/cache/bottleneck_top20_v3.json", ROOT / "data/cache/cision_interim_revenue.json", ROOT / "data/cache/distribution_return_evidence_latest.json"; COMPANYFACTS, EFTS, NASDAQ_ANALYST = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json", "https://efts.sec.gov/LATEST/search-index?q={query}&dateRange=custom&startdt={start}&enddt={end}", "https://api.nasdaq.com/api/analyst/{symbol}/{kind}"; REVENUE_TAGS = [("us-gaap", "Revenues"), ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"), ("us-gaap", "RevenueFromContractWithCustomerIncludingAssessedTax"), ("us-gaap", "SalesRevenueNet"), ("ifrs-full", "Revenue"), ("ifrs-full", "RevenueFromContractsWithCustomers")]; GROSS_TAGS, COST_TAGS, RPO_TAGS, SHARES_TAGS, DILUTED_SHARES_TAG = [("us-gaap", "GrossProfit"), ("ifrs-full", "GrossProfit")], [("us-gaap", "CostOfRevenue"), ("us-gaap", "CostOfGoodsAndServicesSold"), ("ifrs-full", "CostOfSales")], [("us-gaap", "RevenueRemainingPerformanceObligation")], [("dei", "EntityCommonStockSharesOutstanding")], ("us-gaap", "WeightedAverageNumberOfDilutedSharesOutstanding"); DEI_COVER_MAX_LAG_DAYS, TOP_N, MAX_PER_LAYER, EXPLOSION_CAP_USD = 105, 20, 5, 10e9
 TAIWAN_MONTHLY_REVENUE = {"TW": ("TWSE", "https://openapi.twse.com.tw/v1/opendata/t187ap05_L"), "TWO": ("TPEX", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O")}; CISION_ISSUERS, CISION_RSS, CISION_RSS_MIN_HOURS, CISION_PARSER_VERSION = {"SIVE.ST": "sivers-semiconductors"}, "https://news.cision.com/{slug}/rss/releases", 20, 5; _REPORT_TITLE, _NET_SALES = re.compile(r"\binterim report\b|\byear-end report\b|\breports?\s+Q[1-4]\s+20\d{2}\s+results\b", re.I), re.compile(r"Net sales (?:amounted to|of|was|were|totalled|totaled)\s+SEK\s*(\d[\d,]*(?:\.\d+)?)\s*(?:m|million|MSEK)\b\s*\((\d[\d,]*(?:\.\d+)?)\)", re.I); _ORDINAL, _MONTHS = {"first": "1", "second": "2", "third": "3", "fourth": "4"}, ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]; _MONTH = "(" + "|".join(m.capitalize() for m in _MONTHS) + ")"; _PERIOD_LABEL = re.compile(rf"\b(first|second|third|fourth) quarter(?: of)?,?(?: (20\d\d))?\b|\bQ([1-4])(?:\s+(20\d\d))?\b|\b{_MONTH}\s*[-\u2013\u2014]\s*{_MONTH}(?:,?\s+(20\d\d))?\b|full[- ]year|twelve months|\b(?:six|nine|12|6|9)[- ]months?\b|first half|year[- ]to[- ]date|\bH1\b|\b9M\b", re.I); _BLOCK_TAG = re.compile(r"</?(?:h[1-6]|p|li|div|br|tr|td|th|ul|ol|table|section|article|header|footer)\b[^>]*>", re.I)
-DEFAULT_CHAIN_WEIGHTS, CHAIN_WEIGHT_FALLBACK, FUND_WEIGHT_CAP, FUND_LEAD_MAX, STALE_13F_DAYS, TRIM_FACTOR, HEDGE_FACTOR, TRIM_CUT, HEDGE_RATIO, MIRROR_FRESH_HOURS, MIRROR_STALE_DAYS = {1: 1.0, 2: 1.0, 3: 0.85, 4: 0.9, 5: 0.8, 6: 0.6, 7: 0.5}, 0.6, 0.30, 0.3, 200, 0.5, 0.75, 0.5, 0.5, 72, 14; utc_now, iso, load_json = (lambda: cp.utc_now(floor_sec=True)), cp.utc_iso, (lambda path: json.loads(path.read_bytes().decode("utf-8"))); clip = lambda value, low, high: 0.0 if value is None or not math.isfinite(value) else max(0.0, min(1.0, (value - low) / (high - low))); _fact_revision_key, _fact_operand, _valid_filed_fact, _latest_facts, _canonical_day, _near = cp.fact_revision_key, cp.fact_operand, cp.valid_filed_fact, cp.latest_facts, cp.canonical_day, cp.near_period; _iso_end, _finite, _req, _try = (lambda row: _canonical_day(row.get("end"))), (lambda value: cp.finite_float(value, allow_str=True)), cp.req, cp.try_do
-def sec_fetch_factory() -> Callable[[str], bytes]:
-    from sec_contact_headers import sec_identity_headers; hdrs = sec_identity_headers(); return lambda url: (time.sleep(0.15), urllib.request.urlopen(urllib.request.Request(url, headers=hdrs), timeout=90).__enter__().read())[1]
+DEFAULT_CHAIN_WEIGHTS, CHAIN_WEIGHT_FALLBACK, FUND_WEIGHT_CAP, FUND_LEAD_MAX, STALE_13F_DAYS, TRIM_FACTOR, HEDGE_FACTOR, TRIM_CUT, HEDGE_RATIO, MIRROR_FRESH_HOURS, MIRROR_STALE_DAYS = {1: 1.0, 2: 1.0, 3: 0.85, 4: 0.9, 5: 0.8, 6: 0.6, 7: 0.5}, 0.6, 0.30, 0.3, 200, 0.5, 0.75, 0.5, 0.5, 72, 14; utc_now, iso, load_json = (lambda: cp.utc_now(floor_sec=True)), cp.utc_iso, (lambda path: json.loads(path.read_bytes().decode("utf-8"))); clip = lambda value, low, high: 0.0 if value is None or not math.isfinite(value) else max(0.0, min(1.0, (value - low) / (high - low))); _fact_revision_key, _fact_operand, _latest_facts, _canonical_day, _near = cp.fact_revision_key, cp.fact_operand, cp.latest_facts, cp.canonical_day, cp.near_period; _iso_end, _finite, _req, _try = (lambda row: _canonical_day(row.get("end"))), (lambda value: cp.finite_float(value, allow_str=True)), cp.req, cp.try_do
 cik_index = lambda captured=None: {sym: cik for cik, sym, _, _ in cp.iter_sec_tickers(load_json(captured.operand("tickers") if captured else TICKERS))}
 def companyfacts(cik: int, fetch: Callable[[str], bytes] | None, max_age_hours: float = 20, *, captured=None) -> dict[str, Any] | None:
     if captured is not None: return load_json(it) if (it := captured.operand(f"facts/CIK{cik:010d}")).exists() else None
@@ -146,7 +144,7 @@ market_window_summary = lambda scored: {"positive_share": sum(n > 0 for n in val
 def build(fetch: Callable[[str], bytes] | None, now: datetime, with_news: bool = True, *, captured=None, cision_outputs=None) -> dict[str, Any]:
     if captured is not None:
         from publish_sealed_snapshot import CapturedPublicationInputs; _req(type(captured) is CapturedPublicationInputs, "RANKING_CAPTURE_OPERAND")
-    import active_pool
+    import core_primitives as active_pool
     act_doc = load_actions_bytes(captured.operand("corporate_actions").read_bytes(), today=now.date()) if captured is not None else load_actions(today=now.date()); pending_t, act_notes, dists = pending_targets(act_doc), public_notes(act_doc, asof=now.date()), completed_distributions(act_doc, asof=now.date()); ent_ev = load_evidence_document(captured.operand("entitlement_evidence") if captured is not None and "entitlement_evidence" in captured.manifest() else (DISTRIBUTION_EVIDENCE if captured is None else None)); layers_doc = load_json(captured.operand("layers") if captured else LAYERS); layers_doc = layers_doc if captured else active_pool.apply_pool(LAYERS.parent.parent, layers_doc); pool_rank = {} if captured else {m["symbol"].upper(): m["rank"] for m in (active_pool.load(LAYERS.parent.parent) or {"members": []})["members"]}; ev_reg = load_json(captured.operand("reviewed_events") if captured is not None else ROOT / "config/public-reviewed-events-v1.json"); layers, cwb = layers_doc["layers"], chain_weights(layers_doc); src_ser, src_leo = captured.operand("serenity") if captured else SERENITY, captured.operand("leopold") if captured else LEOPOLD; ser, leo = (load_json(src_ser) if src_ser.exists() else {"signals": [], "source": None}), (load_json(src_leo) if src_leo.exists() else {"positions": [], "filing": None}); ser_by, leo_by, ciks = {r["symbol"]: r for r in ser["signals"]}, ({r["ticker"]: r for r in leo["positions"] if r.get("ticker")} if leo.get("refresh_status") != "PARTIAL" else {}), cik_index(captured); members: dict[str, Any] = {}; [members.setdefault(cap["symbol"], {"layer": l, "capturer": cap}) for l in layers for cap in l["capturers"]]; rev_events, disc_cands = [], []; ev_src = captured.operand("event_feed") if captured is not None and "event_feed" in captured.manifest() else ((ROOT / "data/cache/public_event_research_latest.json") if captured is None else None)
     if ev_src is not None and ev_src.exists():
         try: pub = load_json(ev_src); _req(pub.get("schema") == public_event_research.SCHEMA and pub.get("generated_for", "") <= now.date().isoformat() and isinstance(pub.get("events"), list), "PUBLIC_EVENT_FEED_INVALID"); rev_events, disc_cands = pub["events"], public_event_research.open_discovery(pub.get("discovered_candidates", []), cutoff=now.date())
@@ -158,7 +156,7 @@ def build(fetch: Callable[[str], bytes] | None, now: datetime, with_news: bool =
         cap, ccy = (mkt.get("market_cap"), mkt.get("currency")) if mkt else (None, None); rate = captured_usd_rate(ccy, captured, fx) if captured else usd_rate(ccy, fx); companies[sym] = {"symbol": sym, "name": data.get("name") or m["capturer"].get("role"), "layer": m["layer"]["id"], "role": m["capturer"]["role"], "role_zh": m["capturer"].get("role_zh"), "role_source": {"url": m["capturer"]["source_url"], "date": m["capturer"]["source_date"]}, "fundamentals": fund, "market": mkt, "market_cap_usd": cap * rate if cap and rate else None, "outlook": outlook(sym, fund, data.get("consensus"), nasdaq_consensus(sym, (data.get("market") or {}).get("price"), (lambda u: json.loads(captured.operand("http/" + u).read_text())) if captured else None), captured=captured), "serenity": ser_by.get(sym), "leopold": leo_by.get(sym), "latest_event": public_event_research.latest_event(rev_events, symbol=sym, cutoff=now.date(), reviewed_events=ev_reg), **({"corporate_action": act_notes[sym]} if sym in act_notes else {})}
     [c.__setitem__("screen_conditions", evaluate(c["fundamentals"], c["market"], cutoff=now.date(), symbol=c["symbol"])) for c in companies.values()]; max_int, mirror, filing, industry = max((r["intensity"] for r in ser["signals"]), default=1.0) or 1.0, serenity_mirror_factor(ser.get("source"), now), leo.get("filing"), []
     for l in layers: rows = [c for c in companies.values() if c["layer"] == l["id"]]; yoys, accels, six = [c["fundamentals"]["revenue_yoy"] for c in rows if c["fundamentals"] and c["fundamentals"].get("revenue_yoy") is not None], [c["fundamentals"]["revenue_yoy"] - c["fundamentals"]["revenue_yoy_prev"] for c in rows if c["fundamentals"] and c["fundamentals"].get("revenue_yoy") is not None and c["fundamentals"].get("revenue_yoy_prev") is not None], [c["market"]["ret_6m"] for c in rows if c["market"] and c["market"].get("ret_6m") is not None]; fw_raw, fw = layer_fund_weight(rows, filing, now); sh = sum(serenity_intensity_eff(c["serenity"], mirror) for c in rows); news = news_momentum(l["filing_terms"], fetch, now.date()) if with_news else None; nr, myoy, macc, cw = (news or {}).get("ratio"), (statistics.median(yoys) if yoys else None), (statistics.median(accels) if accels else None), cwb.get(l["chain_rank"], CHAIN_WEIGHT_FALLBACK); industry.append({"id": l["id"], "name_zh": l["name_zh"], "chain": l["chain"], "chain_rank": l["chain_rank"], "leopold_constraint": l["leopold_constraint"], "leopold_constraint_zh": l.get("leopold_constraint_zh"), "heat": round(10 * clip(myoy, 0.0, 0.8) + 5 * clip(macc, -0.15, 0.25) + 5 * clip(nr, 0.8, 1.6) + 5 * clip(fw, 0.0, 0.3), 2), "explosiveness": round(35 * cw + 25 * clip(fw, 0.0, 0.4) + 20 * clip(macc, -0.15, 0.25) + 10 * clip(nr, 0.8, 1.6) + 10 * clip(sh / max_int, 0.0, 2.0), 1), "companies": len(rows), "median_revenue_yoy": myoy, "median_acceleration": macc, "median_return_6m": statistics.median(six) if six else None, "fund_13f_weight": round(fw_raw, 4), "fund_13f_weight_effective": round(fw, 4), "serenity_heat": round(sh, 2), "news": news})
-    heat_by = {r["id"]: r["heat"] for r in industry}; industry.sort(key=lambda r: -r["explosiveness"]); [r.__setitem__("rank", rk) for rk, r in enumerate(industry, 1)]; digest, act_src = (lambda v: cp.sha256_hex(json.dumps(v, sort_keys=True, ensure_ascii=True, allow_nan=False, default=str, separators=(",", ":")))), {**act_doc, "entries": [{k: v for k, v in e.items() if k != "flags"} for e in act_doc["entries"]]}; fps = [{"symbol": name, "prices": digest({k: v for k, v in mkt.items() if k not in {"history_request_start", "history_truncated"}} if isinstance(mkt := val.get("market"), dict) else mkt), "filings": digest(val.get("fundamentals")), "serenity": serenity_source_sha256(val.get("serenity")), "leopold": digest({k: v for k, v in pos.items() if k != "stale_quarter_factor"} if isinstance(pos := val.get("leopold"), dict) else pos), "events": digest({"reviewed": val.get("latest_event"), "corporate": val.get("corporate_action"), "pending_target": {k: v for k, v in ps.items() if k != "flags"} if (ps := pending_t.get(name)) is not None else None})} for name, val in sorted(companies.items())]; leo_src = {k: v for k, v in leo.items() if k not in {"generated_at", "stale_quarter", "freshness_status", "caveat", "regime_review_overdue"}}; leo_src["positions"] = [{k: v for k, v in r.items() if k != "stale_quarter_factor"} for r in leo.get("positions", [])]; (leo_src.__setitem__("regime", {k: v for k, v in leo_src["regime"].items() if k != "review_overdue"}) if isinstance(leo_src.get("regime"), dict) else None); scored, excluded = [], []
+    heat_by = {r["id"]: r["heat"] for r in industry}; industry.sort(key=lambda r: -r["explosiveness"]); [r.__setitem__("rank", rk) for rk, r in enumerate(industry, 1)]; digest, act_src = (lambda v: cp.sha256_hex(json.dumps(v, sort_keys=True, ensure_ascii=True, allow_nan=False, default=str, separators=(",", ":")))), {**act_doc, "entries": [{k: v for k, v in e.items() if k != "flags"} for e in act_doc["entries"]]}; fps = [{"symbol": name, "prices": digest({k: v for k, v in mkt.items() if k not in {"history_request_start", "history_truncated"}} if isinstance(mkt := val.get("market"), dict) else mkt), "filings": digest(val.get("fundamentals")), "serenity": source_input_sha256(val.get("serenity")), "leopold": digest({k: v for k, v in pos.items() if k != "stale_quarter_factor"} if isinstance(pos := val.get("leopold"), dict) else pos), "events": digest({"reviewed": val.get("latest_event"), "corporate": val.get("corporate_action"), "pending_target": {k: v for k, v in ps.items() if k != "flags"} if (ps := pending_t.get(name)) is not None else None})} for name, val in sorted(companies.items())]; leo_src = {k: v for k, v in leo.items() if k not in {"generated_at", "stale_quarter", "freshness_status", "caveat", "regime_review_overdue"}}; leo_src["positions"] = [{k: v for k, v in r.items() if k != "stale_quarter_factor"} for r in leo.get("positions", [])]; (leo_src.__setitem__("regime", {k: v for k, v in leo_src["regime"].items() if k != "review_overdue"}) if isinstance(leo_src.get("regime"), dict) else None); scored, excluded = [], []
     for c in companies.values():
         if (pend := pending_t.get(c["symbol"])) is not None: excluded.append({"symbol": c["symbol"], "reasons": ["DEAL_PENDING_TARGET"], "reason_zh": "併購待完成，暫不納入排行", "acquirer": pend["acquirer_symbol"], "kind": pend["kind"], "ratio": pend["exchange_ratio"], "expected_close": pend["expected_close"], "source_url": pend["source_url"], **({"corporate_action": c["corporate_action"]} if "corporate_action" in c else {})}); continue
         mkt, fund, sig, pos = c["market"], c["fundamentals"], c["serenity"], c["leopold"]; lt, reasons = long_term_gate(mkt); (reasons.append("SERENITY_BEARISH") if serenity_excluded(sig) else None)
@@ -168,8 +166,8 @@ def build(fetch: Callable[[str], bytes] | None, now: datetime, with_news: bool =
         else: conf = w["confirm"] * (0.55 * clip(mkt.get("ret_6m"), -0.2, 1.0) + 0.45 * clip(mkt.get("ret_1y"), 0.0, 2.0)); sz = size_score(c["market_cap_usd"]); tot, sp = lh + cap + lead + conf + sz - pen, {"layer_heat": lh, "capture": round(cap, 2), "capture_detail": cdet, "lead": round(lead, 2), "confirmation": round(conf, 2), "size": sz, "penalty": pen}
         c.update(long_term_return=lt, archetype=arch, direction_reason=direction_factor(pos)[1], score=round(max(0.0, tot), 1), score_parts=sp); scored.append(c)
     scored.sort(key=(lambda c: (pool_rank.get(c["symbol"].upper(), 10 ** 6), -c["score"], c["symbol"])) if pool_rank else (lambda c: (-c["score"], c["symbol"]))); top, per_layer, overflow = [], {}, []; [((top.append(c), per_layer.__setitem__(c["layer"], per_layer.get(c["layer"], 0) + 1)) if len(top) < TOP_N and (pool_rank or per_layer.get(c["layer"], 0) < MAX_PER_LAYER) else overflow.append(c)) for c in scored]; [c.__setitem__("rank", rk) for rk, c in enumerate(top, 1)]
-    return {"schema": "v213-bottleneck-top20-v3", "generated_at": iso(now), "method": "bottleneck-explosion-v3", "leads": {"serenity": ser.get("source"), "leopold": {"filing": leo.get("filing"), "caveat": leo.get("caveat")}}, "layers_source": "config/bottleneck-layers-v3.json", "top": top, "industries": industry, "market_window": market_window_summary(scored), "watch": [{"symbol": c["symbol"], "score": c["score"], "layer": c["layer"]} for c in overflow[:10]], "screener_shadow": [{"symbol": c["symbol"], "conditions": c["screen_conditions"]} for c in sorted(companies.values(), key=lambda x: x["symbol"])], "candidate_fingerprints": fps, "discovered_candidates": disc_cands, "input_context": {"prices": {r["symbol"]: r["prices"] for r in fps}, "filings": {r["symbol"]: r["filings"] for r in fps}, "serenity": serenity_source_sha256(ser), "leopold": digest(leo_src), "events": digest({"actions": act_src, "events": rev_events, "reviewed_registry": ev_reg, "candidates": cand_rows}), "context": {"layers": digest(layers_doc), "lineages": digest(lineages), "fx": digest(fx), "news": digest({r["id"]: r["news"] for r in industry}), "serenity_source_provenance": "ARCHIVE_ONLY_NOT_DIRECTLY_VERIFIED" if ser.get("schema_version") == 4 else "CAPTURED_OPERAND_UNVERIFIED"}}, "all_scores": [{"symbol": c["symbol"], "score": c["score"], "layer": c["layer"], "archetype": c["archetype"], "parts": c["score_parts"]} for c in scored], "excluded": excluded}
-RESEARCH_BENCHMARK_SHARES, MOD_THERMAL_EX_DATE = 100000, date(2026, 10, 2); MOD_SOURCE, MOD_TERMS_SOURCE, THRM_FINAL_SOURCE = "https://www.sec.gov/Archives/edgar/data/67347/000110465926112870/tm2626618d1_8k.htm", "https://www.sec.gov/Archives/edgar/data/67347/000110465926108614/tm2625565d1_ex99-1.htm", "https://www.sec.gov/Archives/edgar/data/903129/000119312526410776/d214921dex991.htm"; UNAVAILABLE_REASON_ZH = "尚缺可核對的一手歷史收盤價、完整配息與拆股紀錄及衍生報酬公開使用權；零股另須實際淨現金證明，跨配發權益日報酬暫不顯示。"
+    return {"schema": "v213-bottleneck-top20-v3", "generated_at": iso(now), "method": "bottleneck-explosion-v3", "leads": {"serenity": ser.get("source"), "leopold": {"filing": leo.get("filing"), "caveat": leo.get("caveat")}}, "layers_source": "config/bottleneck-layers-v3.json", "top": top, "industries": industry, "market_window": market_window_summary(scored), "watch": [{"symbol": c["symbol"], "score": c["score"], "layer": c["layer"]} for c in overflow[:10]], "screener_shadow": [{"symbol": c["symbol"], "conditions": c["screen_conditions"]} for c in sorted(companies.values(), key=lambda x: x["symbol"])], "candidate_fingerprints": fps, "discovered_candidates": disc_cands, "input_context": {"prices": {r["symbol"]: r["prices"] for r in fps}, "filings": {r["symbol"]: r["filings"] for r in fps}, "serenity": source_input_sha256(ser), "leopold": digest(leo_src), "events": digest({"actions": act_src, "events": rev_events, "reviewed_registry": ev_reg, "candidates": cand_rows}), "context": {"layers": digest(layers_doc), "lineages": digest(lineages), "fx": digest(fx), "news": digest({r["id"]: r["news"] for r in industry}), "serenity_source_provenance": "ARCHIVE_ONLY_NOT_DIRECTLY_VERIFIED" if ser.get("schema_version") == 4 else "CAPTURED_OPERAND_UNVERIFIED"}}, "all_scores": [{"symbol": c["symbol"], "score": c["score"], "layer": c["layer"], "archetype": c["archetype"], "parts": c["score_parts"]} for c in scored], "excluded": excluded}
+MOD_THERMAL_EX_DATE = date(2026, 10, 2); MOD_SOURCE, MOD_TERMS_SOURCE, THRM_FINAL_SOURCE = "https://www.sec.gov/Archives/edgar/data/67347/000110465926112870/tm2626618d1_8k.htm", "https://www.sec.gov/Archives/edgar/data/67347/000110465926108614/tm2625565d1_ex99-1.htm", "https://www.sec.gov/Archives/edgar/data/903129/000119312526410776/d214921dex991.htm"; UNAVAILABLE_REASON_ZH = "尚缺可核對的一手歷史收盤價、完整配息與拆股紀錄及衍生報酬公開使用權；零股另須實際淨現金證明，跨配發權益日報酬暫不顯示。"
 WINDOWS, SHA256, RECEIPT_FIELDS, _PRIMARY_HOSTS, _day = {"ret_6m": (182, False), "ret_1y": (365, False), "cagr_2y": (730, True)}, re.compile(r"[0-9a-f]{64}\Z"), frozenset({"evidence_sha256", "approved_on", "rights_scope", "primary_documents"}), {"www.sec.gov", "www.nyse.com", "www.nasdaq.com", "api.nasdaq.com"}, cp.parse_iso_day
 _sha_hex, _ann, _excerpt_in = (lambda v: isinstance(v, str) and bool(SHA256.fullmatch(v))), (lambda num, days, ann: (1 + num) ** (365.25 / days) - 1 if ann else num), (lambda ex, body: isinstance(ex, str) and bool(ex) and ex in body)
 _decimal = lambda value, *, positive=False: None if type(value) not in (int, float, str) or len(str(value)) > 64 or (n := _try(lambda: Decimal(str(value)), None, InvalidOperation)) is None else None if not n.is_finite() or n < 0 or (positive and n == 0) else n if n == 0 or -12 <= n.adjusted() <= 12 else None
@@ -233,7 +231,6 @@ def calculate_entitled_return(action: dict[str, Any], evidence: dict[str, Any], 
         elif cash_total != 0 or any(cil.get(k) is not None for k in ("paid_on", "document_id", "source_excerpt")): return None
         number = float((q["MOD"] * et + q["THRM"] * er + cash + cash_total) / (Decimal(shares) * sp) - 1)
     return None if not math.isfinite(number) else {'status': 'CALCULATED_RESEARCH_ONLY', 'return': number, 'start_day': start_day.isoformat(), 'end_day': end_day.isoformat(), 'benchmark_shares': shares, 'distributed_whole_shares': whole, 'cash_in_lieu_total': float(cash_total), 'currency': 'USD', 'price_basis': 'UNADJUSTED_OFFICIAL', 'method': 'CASH_HELD_NO_REINVESTMENT', 'evidence_sha256': _digest(evidence)}
-def restore_crossing_returns(market: dict[str, Any], action: dict[str, Any], evidences: dict[str, dict[str, Any]]) -> dict[str, Any]: res, asof = suppress_unproven_distribution_returns(market, [action]), _day(market.get("asof")); res["distribution_adjusted_candidates"] = {name: _ann(calc["return"], days, ann) for name, (days, ann) in WINDOWS.items() if asof and isinstance(ev := (evidences.get(name) if isinstance(evidences, dict) else None), dict) and (calc := calculate_entitled_return(action, ev, start_day=asof - timedelta(days=days), end_day=asof)) is not None}; return res
 def apply_qualified_market(market: dict[str, Any], distributions: list[dict[str, Any]], reviewed: dict[str, Any] | None) -> dict[str, Any]:
     guarded, asof = suppress_unproven_distribution_returns(market, distributions), _day(market.get("asof"))
     if not asof or type(reviewed) is not dict or len(distributions) != 1: return guarded
@@ -253,7 +250,7 @@ def load_evidence_document(source: Any) -> dict[str, dict[str, Any]]:
     try: doc = json.loads(raw, object_pairs_hook=pairs, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("NONFINITE_JSON")))
     except (ValueError, UnicodeDecodeError) as exc: raise ValueError("ENTITLEMENT_EVIDENCE_JSON") from exc
     rows = doc.get("rows") if type(doc) is dict and doc.get("schema") == "distribution-evidence-catalog-v1" else None; _req(type(rows) is list and len(rows) <= 30, "ENTITLEMENT_EVIDENCE_CATALOG"); out: dict[str, dict[str, Any]] = {}; [(_req(isinstance(sym := row.get("target_symbol") if type(row) is dict else None, str) and re.fullmatch(r"[A-Z0-9][A-Z0-9.-]{0,14}", sym) and sym not in out, "ENTITLEMENT_EVIDENCE_ROW"), out.__setitem__(sym, row)) for row in rows]; return out
-DEFAULT_CONFIG, DEFAULT_LAYERS, DEFAULT_TICKERS, REGISTRY_FIELDS = ROOT / "config" / "corporate-actions-v1.json", LAYERS, TICKERS, frozenset({"schema_version", "entries"}); ENTRY_FIELDS = frozenset({"target_market", "target_symbol", "acquirer_market", "acquirer_symbol", "kind", "exchange_ratio", "cash_per_share", "currency", "announced_on", "expected_close", "status", "status_on", "source_url", "source_date", "review_by"}); DISTRIBUTION_FIELDS = frozenset({"target_market", "target_symbol", "kind", "status", "distribution_date", "related_market", "related_symbol", "shares_per_share", "source_url", "source_date", "review_by"}); FORMS, SEC_FORMS_URL, TICKERS_URL = frozenset({"425", "DEFM14A", "PREM14A", "S-4", "SC TO-T", "SC 14D9"}), "https://data.sec.gov/submissions/CIK{cik:010d}.json", "https://www.sec.gov/files/company_tickers_exchange.json"; SYMBOL, CLOSE, MAX_FILE, MAX_SUBMISSION = re.compile(r"[A-Z0-9][A-Z0-9.-]{0,14}\Z"), re.compile(r"(?:20\d{2}-(?:H[12]|Q[1-4])|(?:first|second) half of calendar year 20\d{2})\Z"), 256 * 1024, 24 * 1024 * 1024
+DEFAULT_CONFIG, DEFAULT_LAYERS, DEFAULT_TICKERS, REGISTRY_FIELDS = ROOT / "config" / "corporate-actions-v1.json", LAYERS, TICKERS, frozenset({"schema_version", "entries"}); ENTRY_FIELDS = frozenset({"target_market", "target_symbol", "acquirer_market", "acquirer_symbol", "kind", "exchange_ratio", "cash_per_share", "currency", "announced_on", "expected_close", "status", "status_on", "source_url", "source_date", "review_by"}); DISTRIBUTION_FIELDS = frozenset({"target_market", "target_symbol", "kind", "status", "distribution_date", "related_market", "related_symbol", "shares_per_share", "source_url", "source_date", "review_by"}); FORMS, TICKERS_URL = frozenset({"425", "DEFM14A", "PREM14A", "S-4", "SC TO-T", "SC 14D9"}), "https://www.sec.gov/files/company_tickers_exchange.json"; SYMBOL, CLOSE, MAX_FILE, MAX_SUBMISSION = re.compile(r"[A-Z0-9][A-Z0-9.-]{0,14}\Z"), re.compile(r"(?:20\d{2}-(?:H[12]|Q[1-4])|(?:first|second) half of calendar year 20\d{2})\Z"), 256 * 1024, 24 * 1024 * 1024
 def _pairs(items: list[tuple[str, Any]]) -> dict[str, Any]: out: dict[str, Any] = {}; [(_req(k not in out, "CORPORATE_ACTION_DUPLICATE_JSON_KEY"), out.__setitem__(k, v)) for k, v in items]; return out
 _json, _ca_day, _finite_positive = (lambda raw, bound: (_req(len(raw) <= bound, "CORPORATE_ACTION_INPUT_TOO_LARGE"), json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("NONFINITE_JSON"))))[-1]), (lambda value: d if (d := cp.parse_iso_day(value)) is not None else (_ for _ in ()).throw(ValueError("CORPORATE_ACTION_BAD_DATE"))), (lambda v: cp.pos_float(v) is not None); _filing_url, load_actions = (lambda value: isinstance(value, str) and len(value) <= 400 and all(ord(c) >= 33 for c in value) and bool((p := _try(lambda: urlparse(value))) and p.scheme == "https" and p.hostname == "www.sec.gov" and not p.username and not p.password and p.port is None and not p.query and not p.fragment and re.fullmatch(r"/Archives/edgar/data/\d{1,10}/\d{18}/[A-Za-z0-9_.-]+\.html?", p.path))), (lambda path=None, *, today=None: load_actions_bytes(Path(DEFAULT_CONFIG if path is None else path).read_bytes(), today=today)); _check_syms = lambda raw, second, c_sym, c_mkt, c_self: [(_req(isinstance(raw[k], str) and bool(SYMBOL.fullmatch(raw[k])), c_sym)) for k in ("target_symbol", second)] and _req(raw["target_symbol"] != raw[second], c_self) or _req(raw["target_market"] == "US" and raw[second.replace("_symbol", "_market")] == "US", c_mkt)
 def load_actions_bytes(raw: bytes, *, today: date | None = None) -> dict[str, Any]:
@@ -276,31 +273,12 @@ def public_notes(doc: dict[str, Any], *, asof: date) -> dict[str, dict[str, Any]
 def completed_distributions(doc: dict[str, Any], *, asof: date | None = None) -> dict[str, list[dict[str, Any]]]: grouped: dict[str, list[dict[str, Any]]] = {}; [grouped.setdefault(e["target_symbol"], []).append(e) for e in doc["entries"] if e["kind"] == "DISTRIBUTION" and e["status"] == "CLOSED" and (asof is None or _ca_day(e["distribution_date"]) <= asof)]; return {k: sorted(v, key=lambda x: (x["distribution_date"], x["related_symbol"])) for k, v in grouped.items()}
 distribution_note = lambda entry: {k: entry[k] for k in ("target_market", "target_symbol", "kind", "status", "distribution_date", "related_market", "related_symbol", "shares_per_share", "source_url", "source_date", "review_by")}
 def _us_layer_symbols(layers_path: Path) -> list[str]:
-    import active_pool
+    import core_primitives as active_pool
     if Path(layers_path) == DEFAULT_LAYERS and active_pool.load(Path(layers_path).parent.parent) is not None: return sorted(s for s in active_pool.symbols(Path(layers_path).parent.parent) if "." not in s and SYMBOL.fullmatch(s))
     doc = _json(Path(layers_path).read_bytes(), MAX_SUBMISSION); _req(isinstance(doc, dict) and isinstance(doc.get("layers"), list), "CORPORATE_ACTION_LAYERS"); syms: set[str] = set()
     for layer in doc["layers"]: _req(isinstance(layer, dict) and isinstance(layer.get("capturers"), list), "CORPORATE_ACTION_LAYERS"); [(_req(isinstance(sym := cap.get("symbol") if isinstance(cap, dict) else None, str), "CORPORATE_ACTION_LAYER_SYMBOL"), syms.add(sym) if "." not in sym and SYMBOL.fullmatch(sym) else None) for cap in layer["capturers"]]
     return sorted(syms)
-def _cik_map(body: bytes) -> dict[str, int]: doc = _json(body, MAX_SUBMISSION); _req(isinstance(doc, dict) and isinstance(doc.get("fields"), list) and isinstance(doc.get("data"), list), "CORPORATE_ACTION_CIK_MAP"); fields = doc["fields"]; _req("ticker" in fields and "cik" in fields and len(fields) == len(set(fields)), "CORPORATE_ACTION_CIK_FIELDS"); out: dict[str, int] = {}; [(_req(isinstance(raw, list) and len(raw) == len(fields), "CORPORATE_ACTION_CIK_ROW"), row := dict(zip(fields, raw)), out.__setitem__(row["ticker"].upper(), row["cik"]) if isinstance(row["ticker"], str) and type(row["cik"]) is int and row["cik"] > 0 else None) for raw in doc["data"]]; return out
 def merger_rows(recent: Any, today: date, days: int = 30) -> list[tuple[str, str, str, str]]: _req(isinstance(recent, dict), "CORPORATE_ACTION_SEC_RECENT"); cols = [recent.get(k) for k in ("form", "filingDate", "accessionNumber", "primaryDocument")]; _req(not any(not isinstance(x, list) for x in cols) and len({len(x) for x in cols}) == 1, "CORPORATE_ACTION_SEC_COLUMNS"); cutoff, rows = today - timedelta(days=days), []; [(_req(all(isinstance(v, str) and len(v) <= 120 for v in (acc, pri)), "CORPORATE_ACTION_SEC_ROW"), rows.append((form, filed, acc, pri))) for form, filed, acc, pri in zip(*cols) if form in FORMS and cutoff <= _ca_day(filed) <= today]; return rows
-def discover_filings(*, today: date, fetch: Callable[[str], bytes], cik_by: dict[str, int], layers_path: Path = DEFAULT_LAYERS, config_path: Path = DEFAULT_CONFIG) -> dict[str, Any]:
-    actions, syms, results, missing = load_actions(config_path, today=today), _us_layer_symbols(layers_path), [], []; reg = {v for e in actions["entries"] for v in (e.get("target_symbol"), e.get("acquirer_symbol"), e.get("related_symbol")) if v is not None}
-    for sym in syms:
-        if type(cik := cik_by.get(sym)) is not int or not 0 < cik < 10**10: missing.append(sym); continue
-        url = SEC_FORMS_URL.format(cik=cik); data = _json(fetch(url), MAX_SUBMISSION); [results.append({"symbol": sym, "form": form, "filed": filed, "accession": acc, "sec_submissions_url": url, "registered": sym in reg}) for form, filed, acc, _ in merger_rows(data.get("filings", {}).get("recent") if isinstance(data, dict) else None, today)]
-    results.sort(key=lambda r: (r["symbol"], r["filed"], r["form"], r["accession"])); return {"as_of": today.isoformat(), "window_days": 30, "checked_symbols": syms, "missing_ciks": missing, "filings": results, "unregistered": [r for r in results if not r["registered"]], "review_overdue": [r["target_symbol"] for r in actions["entries"] if "REVIEW_OVERDUE" in r["flags"]]}
-def _sec_fetch(url: str) -> bytes:
-    _req(url.startswith("https://data.sec.gov/submissions/CIK") and url.endswith(".json") or url == TICKERS_URL, "CORPORATE_ACTION_SEC_HOST")
-    from sec_contact_headers import sec_identity_headers
-    with urllib.request.urlopen(urllib.request.Request(url, headers=sec_identity_headers("InvestorIntelligence/CorporateActions")), timeout=30) as resp: return resp.read()
-def corporate_actions_main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__); ap.add_argument("command", choices=("validate", "discover")); [ap.add_argument(k, type=Path, default=d) for k, d in (("--config", DEFAULT_CONFIG), ("--layers", DEFAULT_LAYERS), ("--tickers", DEFAULT_TICKERS), ("--fixture-dir", None))]; ap.add_argument("--as-of", type=str, default=date.today().isoformat()); args = ap.parse_args(argv)
-    try:
-        today = _ca_day(args.as_of)
-        if args.command == "validate": acts = load_actions(args.config, today=today); out = {"status": "OK", "entries": len(acts["entries"]), "overdue": [r["target_symbol"] for r in acts["entries"] if r["flags"]]}
-        else: fetch = _sec_fetch if args.fixture_dir is None else (lambda u: (args.fixture_dir / u.rsplit("/", 1)[-1]).read_bytes()); out = discover_filings(today=today, fetch=fetch, cik_by=_cik_map(args.tickers.read_bytes() if (args.fixture_dir is not None or args.tickers.exists()) else fetch(TICKERS_URL)), layers_path=args.layers, config_path=args.config)
-        print(json.dumps(out, ensure_ascii=False, sort_keys=True)); return 2 if args.command == "discover" and (out["unregistered"] or out["missing_ciks"]) else 0
-    except (OSError, ValueError, KeyError, TypeError, OverflowError, UnicodeError, RuntimeError) as err: print(json.dumps({"status": "FAILED", "reason": type(err).__name__, "code": str(err)[:100]})); return 1
 RULESET_VERSION, RULES_KEPT, MAX_FILING_AGE_DAYS, MAX_PERIOD_AGE_DAYS, MAX_QUOTE_AGE_DAYS = "r3-research-only-v1", 0, 180, 240, 7; RULES = (("R01_REV_GROWTH_20", "營收年增至少20%", "fundamentals", "revenue_yoy", 0.20, ">="), ("R02_REV_ACCEL_10PP", "營收年增加速至少10個百分點", "fundamentals", "revenue_acceleration", 0.10, ">="), ("R03_GM_EXPAND_2PP", "毛利率年增至少2個百分點", "fundamentals", "gross_margin_change", 0.02, ">="), ("R04_RPO_GROWTH_20", "剩餘履約義務年增至少20%", "fundamentals", "rpo_yoy", 0.20, ">="), ("R05_DILUTION_BELOW_5", "同季可比股數年增不超過5%", "fundamentals", "shares_yoy", 0.05, "<="), ("R06_REL_MOMENTUM_6M", "近6個月報酬高於QQQ", "market", "relative_qqq_6m", 0.0, ">"), ("R07_PRICE_2Y_POSITIVE", "近2年調整後價格報酬為正", "market", "cagr_2y", 0.0, ">"), ("R08_REL_MOMENTUM_SOXX_6M", "近6個月報酬高於SOXX", "market", "relative_soxx_6m", 0.0, ">"), ("R09_MAX_DRAWDOWN_12M", "近1年最大回撤不超過35%", "market", "max_drawdown_12m", -0.35, ">="), ("R10_ATM_MATERIAL_DILUTION", "已查證有效ATM及重大稀釋條款", "documents", "active_atm", 0.0, ">"), ("R13_INDEPENDENT_13F_POSITION_CHANGE", "已查證獨立機構13F持股變化", "documents", "independent_13f", 0.0, ">")); _v_finite, _hash = cp.finite_float, (lambda v: cp.sha256_hex(cp.canon_bytes(v, ensure_ascii=True, allow_nan=False)))
 def _source_url(value: Any, family: str) -> str | None:
     if not isinstance(value, str) or len(value) > 2048 or not (value.isascii() and value.isprintable()) or any(c in value for c in " \\") or (p := _try(lambda: urlsplit(value), None, ValueError)) is None: return None
@@ -335,3 +313,572 @@ def evaluate(fund: dict[str, Any] | None, market: dict[str, Any] | None, *, cuto
         rows.append({"rule_id": rule_id, "label_zh": label_zh, "status": status, "value": round(value, 6) if value is not None else None, "reason_zh": reason, **obs, "complete": status != "UNKNOWN", "provenance_hash": _hash({"rule_id": rule_id, "ruleset": RULESET_VERSION, "symbol": symbol, "observation": {k: v for k, v in obs.items() if k != "freshness"}, "operands": operands})})
     return {"state": "UNVERIFIED", "ruleset": RULESET_VERSION, "rules_kept": RULES_KEPT, "asof": cutoff.isoformat(), "rules": rows, "input_sha256": _hash({"ruleset": RULESET_VERSION, "symbol": symbol, "evidence": [r["provenance_hash"] for r in rows]})}
 def display_projection(screen: dict[str, Any] | None) -> dict[str, Any]: rows = screen.get("rules", []) if isinstance(screen, dict) and screen.get("state") == "UNVERIFIED" and screen.get("ruleset") == RULESET_VERSION else []; allowed = {rid: lbl for rid, lbl, *_ in RULES}; safe = [{"rule_id": r["rule_id"], "label_zh": allowed[r["rule_id"]], "status": r["status"]} for r in (rows if isinstance(rows, list) else []) if isinstance(r, dict) and r.get("rule_id") in allowed and r.get("status") in ("PASS", "FAIL", "UNKNOWN")]; return {"state": "UNVERIFIED", "rules": safe if len(safe) == len(RULES) and len({r["rule_id"] for r in safe}) == len(RULES) else [{"rule_id": k, "label_zh": l, "status": "UNKNOWN"} for k, l, *_ in RULES]}
+import hashlib
+# --- merged from serenity_signals.py
+WINDOW_DAYS = 120
+HALF_LIFE_DAYS = 30.0
+SCHEMA_VERSION = 4
+TRIM_WEIGHT = 0.5
+BEARISH_SHARE = 0.5
+SS_MIRROR_FRESH_HOURS = 72.0
+MIRROR_STALE_HOURS = 14 * 24.0
+CASHTAG = re.compile(r"\$([A-Za-z][A-Za-z0-9.]{0,7})\b")
+FP = r"(?P<fp>\b(?:i|we)(?:'ve|'m|\s+have|\s+am)?\s+(?:(?:just|finally|also)\s+){0,2})"
+NOT_OPTION = r"(?!(?:\s+[\w$.%/-]+){0,3}?\s+(?:puts?|calls?|options?|leaps)\b)"
+EXIT_PHRASES = re.compile(
+    r"(?:" + FP + r"(?:sold(?!\s+(?:out|covered|cash|premium)\b)" + NOT_OPTION + r"(?: off)?|dumped|closed (?:my|out)|"
+    r"(?:scaled|rotated) out of)\b|\bi(?:'m| am) out of\b)"
+    r"|\b(?:sold (?:my|all|the rest|out of)" + NOT_OPTION + r"|exited|exit(?:ing)? my|no longer (?:own|hold|long)|shorting|shorted|"
+    r"short(?=\s+\$)|(?:i'm|i am|am|went) short|(?<!\bsold )(?<!\bselling )puts?\s+on|bearish on|avoid|not a fan|overvalued|"
+    r"wouldn't touch)\b", re.I)
+TRIM_PHRASES = re.compile(
+    r"(?:" + FP + r"(?:scaled back|took some off)\b)"
+    r"|\b(?:trimmed|trimming|(?:took|taking) profits?|(?:reduced|reducing|cut|cutting) my (?:position|stake))\b", re.I)
+TOPIC_PHRASES = re.compile(r"\b(?:bottlenecks?|shortages?|sold out|allocations?|supply.constrained)\b", re.I)
+BULLISH_PHRASES = re.compile(
+    r"(?:" + FP + r"(?:doubled down on|loaded up on|(?:increased|raised) my (?:position|stake)|opened a position)\b)"
+    r"|\b(?:own(?:ing)?|holding|added|adding|add(?:ed)? more|bought|buying|my position|top holding|largest position|"
+    r"conviction|bullish on|long(?=\s+\$)|(?:i'm|i am|am|went|stay(?:ing)?|still) long\b(?!\W*(?:term|time))|"
+    r"started a (?:new )?position|initiated|accumulat\w*|cost.averag\w*)\b", re.I)
+NEGATION_BEFORE = re.compile(r"\b(?:not|never|no|don't|dont|didn't|didnt)\b\W+(?:\w+\W+){0,2}$", re.I)
+OWN_OF_MINE = re.compile(r"\b(?:my|your|our)\s+$", re.I)
+THIRD_PERSON_BEFORE = re.compile(
+    r"\b(?:he|she|they|his|her|their|its|fund|funds|leopold|aschenbrenner|citadel|insiders?|management|ceo)\b(?:\W+\w+){0,3}\W*$",
+    re.I)
+EXCEPT_MARKER = re.compile(r"\b(?:except|other than|apart from|aside from|besides)\b", re.I)
+PAST_VIEW_BEFORE = re.compile(r"\b(?:thought|used to think|used to)\b(?:\W+\w+){0,6}\W*$", re.I)
+HYPOTHETICAL_BEFORE = re.compile(r"\b(?:how to|guide (?:on|to)|if you(?:'re| are)?|in case you|(?:should|could|would)(?: not)?(?: have|'ve)|"
+                                 r"shoulda|coulda|woulda|wish i|if only i)\b"
+                                 r"(?:(?!\W*[,;:]|\W+(?:so|but|then|because|since)\b)\W+\w+){0,4}(?:(?![,;:])\W)*$", re.I)
+SATIRE = re.compile(r"\b(?:satire|satirical|parody|just kidding|(?:don't|do not) (?:actually )?take this (?:post )?seriously)\b"
+                    r"|(?<![\w/])/s(?![\w/])", re.I)
+THIRD_PARTY_HEADER = re.compile(
+    r"^\W*(?:[\w'-]+\s+){0,2}(?:people|everyone|folks|accounts)\s+(?:on|in)\s+(?:my\s+)?(?:x|twitter|fintwit|reddit|real life|"
+    r"irl|the replies|the comments|feed|timeline|tl|comments|replies|mentions|dms?)\b[^:\n$]{0,30}:", re.I)
+LIST_LINE = re.compile(r"^\s*(?:$|[-*>•–—]|\d+[.)]\s)")
+ANAPHORIC_OBJECT = re.compile(r"^\s*(?:(?:down|back)\s+)?(?:(?:all|both|most|some|many)\s+(?:of\s+)?)?(?:those|these|them)\b"
+                              r"(?:\s+(?:positions?|names|stocks|holdings))?", re.I)
+SLASH_GAP = re.compile(r"^\s*/\s*$")
+SOLD_OUT_OF = re.compile(r"^sold out of$", re.I)
+OBJECT_LEAD = re.compile(r"\s*(?:(?:my|the|all|any)\s+)?", re.I)
+LIST_GAP = re.compile(r"^[\s,&/+]*(?:(?:and|or)[\s,&/+]+)?$", re.I)
+SENTENCE_BREAK = re.compile(r"[\n;!?]+|(?:(?<=[A-Za-z]{2})|(?<=[0-9)\]]))\.\s+(?=[A-Z])")
+FUND_WORDS = re.compile(r"\b(?:situational awareness|leopold|aschenbrenner|13-?f)\b", re.I)
+REPORT_WORDS = re.compile(r"\b(?:holdings?|holds?|filed|filing|disclosed|bought|sold|stakes?|positions?|liquidat\w*)\b", re.I)
+FIRST_PERSON_I = re.compile(r"\bI(?:'m|'ve|'ll|'d)?(?![\w'])")
+FIRST_PERSON_WORDS = re.compile(r"\b(?:my|we|our|we're|we've)(?!\w)", re.I)
+FINANCING = re.compile(r"\b(?:ATM|dilut\w*|share offering|convertible|stock comp\w*)\b", re.I)
+IGNORED_TAGS = {"USD", "BTC", "ETH", "SPX", "SPY", "QQQ", "NDX", "VIX"}
+STATUS_ID = re.compile(r"/status/(\d+)")
+VICTORY_CLAIM = re.compile(
+    r"\b(?:told you|called it|i called (?:that|this)|my (?:position|stake|holding) (?:is )?up\s*\+?\d+(?:\.\d+)?%"
+    r"|(?:i|we) (?:made|banked|gained)\s+\+?\d+(?:\.\d+)?%?\b|up\s*\+?\d+(?:\.\d+)?%)",
+    re.I)
+def SS_iso(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+def listing_for_tag(tag: str, mapping: dict[str, Any], us: set[str]) -> dict[str, Any] | None:
+    tag = tag.upper().rstrip(".")
+    if tag in IGNORED_TAGS:
+        return None
+    if tag in mapping["cashtags"]:
+        return {"key": mapping["cashtags"][tag]["symbol"], **mapping["cashtags"][tag]}
+    if tag in us:
+        return {"key": tag, "symbol": tag, "exchange": "US", "currency": "USD"}
+    return None
+def listing_spans(text: str, mapping: dict[str, Any], us: set[str]) -> list[tuple[int, int, str, dict[str, Any]]]:
+    """Every cashtag and name occurrence as (start, end, key, listing), in text order."""
+    spans: list[tuple[int, int, str, dict[str, Any]]] = []
+    for match in CASHTAG.finditer(text):
+        listing = listing_for_tag(match.group(1), mapping, us)
+        if listing:
+            spans.append((match.start(), match.end(), listing["key"], listing))
+    lowered = text.lower()
+    for name, row in mapping["names"].items():
+        for match in re.finditer(r"(?<![a-z])" + re.escape(name) + r"(?![a-z])", lowered):
+            spans.append((match.start(), match.end(), row["symbol"], {"key": row["symbol"], **row}))
+    return sorted(spans, key=lambda item: (item[0], item[1]))
+def listings_in(text: str, mapping: dict[str, Any], us: set[str]) -> dict[str, dict[str, Any]]:
+    found: dict[str, dict[str, Any]] = {}
+    for tag in CASHTAG.findall(text):
+        listing = listing_for_tag(tag, mapping, us)
+        if listing:
+            found[listing["key"]] = listing
+    lowered = text.lower()
+    for name, row in mapping["names"].items():
+        if re.search(r"(?<![a-z])" + re.escape(name) + r"(?![a-z])", lowered):
+            found.setdefault(row["symbol"], {"key": row["symbol"], **row})
+    return found
+def parse_time(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return moment.astimezone(timezone.utc) if moment.tzinfo is not None else None
+    except (ValueError, OverflowError):
+        return None
+def has_stance(clause: str) -> bool:
+    return bool(EXIT_PHRASES.search(clause) or TRIM_PHRASES.search(clause) or BULLISH_PHRASES.search(clause))
+def split_clauses(text: str) -> list[str]:
+    """Newline, ';', '!', '?' and '. ' before an uppercase letter end a clause; a comma does when both sides hold a stance phrase."""
+    clauses: list[str] = []
+    for sentence in SENTENCE_BREAK.split(text.replace("’", "'")):
+        if not sentence or not sentence.strip():
+            continue
+        parts = sentence.split(",")
+        current = parts[0]
+        for part in parts[1:]:
+            if has_stance(current) and has_stance(part):
+                clauses.append(current)
+                current = part
+            else:
+                current = current + "," + part
+        clauses.append(current)
+    return [clause.strip() for clause in clauses if clause.strip()]
+def is_first_person(clause: str) -> bool:
+    return bool(FIRST_PERSON_I.search(clause) or FIRST_PERSON_WORDS.search(clause))
+def is_relay_clause(clause: str) -> bool:
+    return bool(FUND_WORDS.search(clause) and REPORT_WORDS.search(clause) and not is_first_person(clause))
+def phrase_matches(clause: str, spans: list[tuple[int, int, str, dict[str, Any]]] | None = None) -> list[tuple[int, int, str]]:
+    """Non-overlapping stance phrases of one clause as (start, end, kind); kind in EXIT, TRIM, TOPIC, BULL."""
+    taken: list[tuple[int, int]] = []
+    found: list[tuple[int, int, str]] = []
+    for kind, pattern in (("EXIT", EXIT_PHRASES), ("TRIM", TRIM_PHRASES), ("TOPIC", TOPIC_PHRASES), ("BULL", BULLISH_PHRASES)):
+        for match in pattern.finditer(clause):
+            start, end = match.span()
+            if any(start < taken_end and taken_start < end for taken_start, taken_end in taken):
+                continue
+            before = clause[:start]
+            if kind != "TOPIC" and HYPOTHETICAL_BEFORE.search(clause[:start + len(match.groupdict().get("fp") or "")]):
+                continue
+            if kind == "EXIT" and PAST_VIEW_BEFORE.search(before):
+                continue
+            if kind == "EXIT" and SOLD_OUT_OF.match(match.group(0)) and spans is not None:
+                # "sold out of $X" is an exit; "sold out of capacity" is supply talk (a thesis topic, no stance).
+                object_at = end + OBJECT_LEAD.match(clause[end:]).end()
+                if not any(item[0] == object_at for item in spans):
+                    taken.append((start, end))
+                    found.append((start, end, "TOPIC"))
+                    continue
+            if kind == "BULL":
+                if NEGATION_BEFORE.search(before):
+                    continue
+                if match.group(0).lower() in {"own", "owning", "holding"}:
+                    if THIRD_PERSON_BEFORE.search(before) or OWN_OF_MINE.search(before):
+                        continue
+            taken.append((start, end))
+            found.append((start, end, kind))
+    return sorted(found)
+def phrase_targets(start: int, end: int, clause: str, spans: list[tuple[int, int, str, dict[str, Any]]]) -> list[str]:
+    """Tickers a phrase applies to: the nearest following one (plus a plain list continuing it), else the nearest preceding."""
+    exception = EXCEPT_MARKER.search(clause, end)
+    limit = exception.start() if exception else len(clause)
+    following = [item for item in spans if item[0] >= end and item[1] <= limit]
+    if following:
+        chosen = [following[0]]
+        for item in following[1:]:
+            if LIST_GAP.match(clause[chosen[-1][1]:item[0]]):
+                chosen.append(item)
+            else:
+                break
+        return [item[2] for item in chosen]
+    if exception:
+        return []  # "trimmed everything except X": the excepted ticker is not the object
+    preceding = [item for item in spans if item[1] <= start]
+    if not preceding:
+        return []
+    chosen = [preceding[-1]]
+    for item in reversed(preceding[:-1]):
+        if LIST_GAP.match(clause[item[1]:chosen[-1][0]]):
+            chosen.append(item)
+        else:
+            break
+    return [item[2] for item in chosen]
+def post_lines(text: str) -> list[tuple[str, bool]]:
+    """The post's lines, each flagged True inside a third-party header block (the header line and the list under it)."""
+    lines: list[tuple[str, bool]] = []
+    inside = False
+    for line in text.split("\n"):
+        if THIRD_PARTY_HEADER.match(line):
+            inside = True
+        elif inside and not LIST_LINE.match(line):
+            inside = False
+        lines.append((line, inside))
+    return lines
+def anaphoric_targets(end: int, clause: str, spans: list[tuple[int, int, str, dict[str, Any]]],
+                      previous: tuple[str, list[tuple[int, int, str, dict[str, Any]]]] | None) -> list[str]:
+    """"I trimmed down those positions aside from X": the previous clause's listings, minus the excepted ones and listings
+    joined to an excepted one by "/" ("$EWY / SK Hynix")."""
+    if previous is None or not is_first_person(clause) or not ANAPHORIC_OBJECT.match(clause[end:]):
+        return []
+    prev_clause, prev_spans = previous
+    exception = EXCEPT_MARKER.search(clause, end)
+    excepted = {item[2] for item in spans if exception and item[0] >= exception.end()}
+    chosen: list[str] = []
+    for index, item in enumerate(prev_spans):
+        if item[2] in excepted:
+            continue
+        neighbours = [prev_spans[j] for j in (index - 1, index + 1) if 0 <= j < len(prev_spans)]
+        if any(other[2] in excepted and SLASH_GAP.match(prev_clause[min(other[1], item[1]):max(other[0], item[0])])
+               for other in neighbours):
+            continue
+        if item[2] not in chosen:
+            chosen.append(item[2])
+    return chosen
+def analyze_post(text: str, mapping: dict[str, Any], us: set[str]) -> dict[str, Any]:
+    """Per-post reading: listings, per-ticker last stance (BULLISH, TRIM, BEARISH), thesis keys and relay classification."""
+    found = listings_in(text, mapping, us)
+    stance: dict[str, str] = {}
+    thesis: set[str] = set()
+    relay_keys: set[str] = set()
+    nonrelay_keys: set[str] = set()
+    any_relay = False
+    any_first_person = False
+    satire = bool(SATIRE.search(text))
+    previous: tuple[str, list[tuple[int, int, str, dict[str, Any]]]] | None = None
+    # Clauses never span a newline (SENTENCE_BREAK), so the post is read line by line.
+    for line, third_party in post_lines(text):
+        for clause in split_clauses(line):
+            spans = listing_spans(clause, mapping, us)
+            keys = {item[2] for item in spans}
+            if is_first_person(clause):
+                any_first_person = True
+            if is_relay_clause(clause):
+                any_relay = True
+                relay_keys |= keys
+                continue
+            nonrelay_keys |= keys
+            for start, end, kind in phrase_matches(clause, spans):
+                if (satire or third_party) and kind != "TOPIC":
+                    continue
+                targets = phrase_targets(start, end, clause, spans)
+                if not targets and kind in {"EXIT", "TRIM"}:
+                    targets = anaphoric_targets(end, clause, spans, previous)
+                for key in targets:
+                    if kind == "TOPIC":
+                        thesis.add(key)
+                    else:
+                        stance[key] = {"EXIT": "BEARISH", "TRIM": "TRIM", "BULL": "BULLISH"}[kind]
+            if spans and not third_party:
+                previous = (clause, spans)
+    relay_post = bool(any_relay and not any_first_person)
+    if relay_post:
+        relay_keys = set(found)
+    else:
+        relay_keys -= nonrelay_keys
+    return {"found": found, "stance": stance, "thesis": thesis, "relay_post": relay_post, "relay_keys": relay_keys}
+def status_id(url: Any) -> str | None:
+    match = STATUS_ID.search(str(url or ""))
+    return match.group(1) if match else None
+def post_key(post: dict[str, Any]) -> str:
+    for name in ("originalSourceUrl", "originalUrl", "canonicalUrl"):
+        identity = status_id(post.get(name))
+        if identity:
+            return identity
+    for name in ("originalPostId", "originalTweetId"):
+        identity = post.get(name)
+        if isinstance(identity, (str, int)) and not isinstance(identity, bool) and str(identity):
+            return str(identity)
+    identity = status_id(post.get("sourceUrl")) or post.get("id")
+    if isinstance(identity, (str, int)) and not isinstance(identity, bool) and str(identity):
+        return str(identity)
+    # An unidentified mirror does not acquire a fresh identity on each archive load.
+    body = json.dumps([post.get("createdAtISO"), str(post.get("text") or "")],
+                      ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    return "content:" + hashlib.sha256(body).hexdigest()
+def source_kind(post: dict[str, Any]) -> str:
+    if post.get("isRetweet") or post.get("isRepost") or post.get("retweeted_status") or post.get("retweetedStatus"):
+        return "REPOST"
+    if (post.get("isReply") or post.get("inReplyToStatusId") or post.get("in_reply_to_status_id")
+            or str(post.get("text") or "").lstrip().startswith("@")):
+        return "REPLY"
+    return "QUOTE" if post.get("isQuote") or post.get("quoted_status_id") else "ORIGINAL"
+def _metric(post: dict[str, Any], name: str) -> float:
+    metrics = post.get("metrics")
+    value = metrics.get(name) if isinstance(metrics, dict) else None
+    if type(value) not in (int, float):
+        return 0.0
+    try:
+        return max(0.0, float(value)) if math.isfinite(value) else 0.0
+    except OverflowError:
+        return 0.0
+def source_input_sha256(document_or_signal: dict[str, Any] | None) -> str:
+    """Normalize current source evidence; bind older captured operands exactly as unverified.
+
+    Works on a full current signal document or one candidate row. Source references
+    are deduplicated and sorted, so archive/mirror order does not create input churn.
+    Legacy captured operands are bound in full as UNVERIFIED, not converted into source evidence.
+    """
+    if document_or_signal is None:
+        signals = []
+    elif not isinstance(document_or_signal, dict):
+        raise ValueError("SERENITY_SOURCE_PROVENANCE_REQUIRED")
+    else:
+        is_document = "signals" in document_or_signal
+        legacy = (document_or_signal.get("schema_version") != SCHEMA_VERSION if is_document else
+                  "source_posts" not in document_or_signal)
+        if legacy:
+            # This claims only an exact captured operand, not complete original-post coverage.
+            body = json.dumps({"provenance": "CAPTURED_OPERAND_UNVERIFIED", "captured_input": document_or_signal},
+                              ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            return hashlib.sha256(body).hexdigest()
+        signals = document_or_signal["signals"] if is_document else [document_or_signal]
+        if not isinstance(signals, list):
+            raise ValueError("SERENITY_SOURCE_PROVENANCE_REQUIRED")
+    canonical_rows = set()
+    for signal in signals:
+        if not isinstance(signal, dict) or not isinstance(signal.get("symbol"), str):
+            raise ValueError("SERENITY_SOURCE_PROVENANCE_REQUIRED")
+        refs = signal.get("source_posts")
+        if not isinstance(refs, list) or not refs:
+            raise ValueError("SERENITY_SOURCE_PROVENANCE_REQUIRED")
+        sources = set()
+        for ref in refs:
+            if (not isinstance(ref, dict) or not isinstance(ref.get("post_id"), str)
+                    or not ref["post_id"] or parse_time(ref.get("created_at")) is None
+                    or ref.get("source_kind") not in {"ORIGINAL", "REPLY", "QUOTE"}
+                    or not isinstance(ref.get("content_sha256"), str)
+                    or re.fullmatch(r"[0-9a-f]{64}", ref["content_sha256"]) is None):
+                raise ValueError("SERENITY_SOURCE_PROVENANCE_REQUIRED")
+            item = {key: ref[key] for key in ("post_id", "created_at", "source_kind", "content_sha256")}
+            item.update({key: _metric({"metrics": ref}, key) for key in ("likes", "retweets")})
+            sources.add(json.dumps(item, ensure_ascii=True, sort_keys=True, separators=(",", ":")))
+        stable = {"symbol": signal["symbol"], "source_posts": sorted(sources)}
+        canonical_rows.add(json.dumps(stable, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False))
+    body = json.dumps({"evidence_family": "SERENITY_AUTHOR", "source_records": sorted(canonical_rows)},
+                      ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(body).hexdigest()
+def _prepared_posts(archive: dict[str, Any], now: datetime, excluded: set[str]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """One source-bound post for scoring AND chronology; conflicting copies fail closed."""
+    stats = {"duplicate_posts_skipped": 0, "reposts_skipped": 0, "invalid_dates_skipped": 0,
+             "future_dates_skipped": 0, "conflicting_source_posts_skipped": 0}
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for post in archive.get("posts", []):
+        if not isinstance(post, dict):
+            continue
+        if source_kind(post) == "REPOST":
+            stats["reposts_skipped"] += 1
+            continue
+        created = parse_time(post.get("createdAtISO"))
+        if created is None:
+            stats["invalid_dates_skipped"] += 1
+            continue
+        if created > now:
+            stats["future_dates_skipped"] += 1
+            continue
+        identity = post_key(post)
+        if identity in excluded:
+            continue
+        grouped.setdefault(identity, []).append(post)
+    selected = []
+    seen_content: set[str] = set()
+    for identity in sorted(grouped):
+        copies = grouped[identity]
+        signatures = {(SS_iso(parse_time(post["createdAtISO"])), str(post.get("text") or "").strip(), source_kind(post))
+                      for post in copies}
+        if len(signatures) != 1:
+            stats["conflicting_source_posts_skipped"] += len(copies)
+            continue
+        created, text, kind = next(iter(signatures))
+        content_hash = hashlib.sha256(json.dumps([created, text], ensure_ascii=True,
+                                                 separators=(",", ":")).encode("utf-8")).hexdigest()
+        stats["duplicate_posts_skipped"] += len(copies) - 1
+        if content_hash in seen_content:
+            stats["duplicate_posts_skipped"] += 1
+            continue
+        seen_content.add(content_hash)
+        post = max(copies, key=lambda row: (_metric(row, "likes"), _metric(row, "retweets")))
+        selected.append({**post, "createdAtISO": created, "_source_key": identity,
+                         "_source_kind": kind, "_content_sha256": content_hash})
+    selected.sort(key=lambda post: (post["createdAtISO"], post["_source_key"]))
+    return selected, stats
+def mirror_state(now: datetime, latest_post: datetime | None) -> tuple[float | None, str]:
+    if latest_post is None or latest_post.tzinfo is None or latest_post > now:
+        return None, "UNKNOWN"
+    hours = (now - latest_post).total_seconds() / 3600
+    return round(hours, 1), ("FRESH" if hours <= SS_MIRROR_FRESH_HOURS else "STALE" if hours <= MIRROR_STALE_HOURS else "DEAD")
+def build_signals(archive: dict[str, Any], mapping: dict[str, Any], us: set[str], now: datetime, *,
+                  exclude_ids: Iterable[str] = ()) -> dict[str, Any]:
+    start = now - timedelta(days=WINDOW_DAYS)
+    excluded = {str(item) for item in exclude_ids}
+    signals: dict[str, dict[str, Any]] = {}
+    newest: dict[str, tuple[datetime, str]] = {}
+    relay_pending: dict[str, int] = {}
+    relay_posts = 0
+    latest_post: datetime | None = None
+    posts, provenance = _prepared_posts(archive, now, excluded)
+    for post in posts:
+        created = parse_time(post["createdAtISO"])
+        latest_post = max(latest_post or created, created)
+        if created < start:
+            continue
+        text = str(post.get("text") or "")
+        reading = analyze_post(text, mapping, us)
+        found = reading["found"]
+        if not found:
+            continue
+        if reading["relay_post"]:
+            relay_posts += 1
+        for key in reading["relay_keys"]:
+            relay_pending[key] = relay_pending.get(key, 0) + 1
+        counted = {key: listing for key, listing in found.items() if key not in reading["relay_keys"]}
+        if not counted:
+            continue
+        origin = post["_source_kind"]
+        is_reply = origin == "REPLY"
+        engagement = math.log1p(_metric(post, "likes") + 2 * _metric(post, "retweets"))
+        decay = 0.5 ** ((now - created).total_seconds() / 86400 / HALF_LIFE_DAYS)
+        financing = bool(FINANCING.search(text))
+        url = (f"https://x.com/aleabitoreddit/status/{post['_source_key']}" if post["_source_key"].isdigit()
+               else str(post.get("sourceUrl") or ""))
+        for key, listing in counted.items():
+            row = signals.setdefault(key, {"symbol": listing["symbol"], "name": listing.get("name"), "exchange": listing.get("exchange"),
+                                           "currency": listing.get("currency"), "mentions": 0, "bullish": 0, "bearish": 0,
+                                           "financing_concerns": 0, "intensity": 0.0, "latest_at": None, "latest_url": None,
+                                           "top_post": None, "thesis_mentions": 0, "reply_mentions": 0, "relay_mentions": 0,
+                                           "bullish_decayed": 0.0, "bearish_decayed": 0.0,
+                                           "post_kinds": {"ORIGINAL": 0, "REPLY": 0, "QUOTE": 0, "REPOST": 0},
+                                           "latest_source_kind": None, "source_verification": "ARCHIVE_ONLY",
+                                           "evidence_family": "SERENITY_AUTHOR", "independent_source_count": 1,
+                                           "mirror_status": "MIRROR_ONLY", "latest_content_sha256": None,
+                                           "source_posts": []})
+            row["mentions"] += 1
+            row["source_posts"].append({"post_id": post["_source_key"], "created_at": SS_iso(created),
+                                        "source_kind": origin, "content_sha256": post["_content_sha256"],
+                                        "likes": _metric(post, "likes"), "retweets": _metric(post, "retweets")})
+            row["post_kinds"][origin] += 1
+            row["reply_mentions"] += int(is_reply)
+            row["financing_concerns"] += int(financing)
+            row["thesis_mentions"] += int(key in reading["thesis"])
+            kind = reading["stance"].get(key)
+            if kind == "BULLISH":
+                row["bullish"] += 1
+                row["bullish_decayed"] += decay
+            elif kind in {"BEARISH", "TRIM"}:
+                row["bearish"] += 1
+                row["bearish_decayed"] += decay * (1.0 if kind == "BEARISH" else TRIM_WEIGHT)
+            if kind and (key not in newest or created > newest[key][0]):
+                newest[key] = (created, kind)
+            row["intensity"] += decay * (1.0 + engagement / 6.0) * (0.5 if len(found) > 4 else 1.0)
+            if row["latest_at"] is None or created > parse_time(row["latest_at"]):
+                row["latest_at"], row["latest_url"], row["latest_source_kind"] = SS_iso(created), url, origin
+                row["latest_content_sha256"] = post["_content_sha256"]
+            likes = int(_metric(post, "likes"))
+            if row["top_post"] is None or likes > row["top_post"]["likes"]:
+                row["top_post"] = {"url": url, "created_at": SS_iso(created), "likes": likes, "excerpt": text[:160],
+                                   "source_kind": origin, "content_sha256": post["_content_sha256"]}
+    for key, row in signals.items():
+        row["intensity"] = round(row["intensity"], 3)
+        row["bullish_decayed"] = round(row["bullish_decayed"], 4)
+        row["bearish_decayed"] = round(row["bearish_decayed"], 4)
+        row["relay_mentions"] = relay_pending.get(key, 0)
+        last = newest.get(key)
+        row["last_stance"] = last[1] if last else None
+        row["last_stance_at"] = SS_iso(last[0]) if last else None
+        # Posts often mix names ("trimmed X, started Y"); stance is read per clause. A recent exit that is not outweighed
+        # by the decayed bullish weight turns the symbol BEARISH; a lone trim never does.
+        row["stance"] = ("BEARISH" if row["last_stance"] == "BEARISH" and row["bearish_decayed"] >= BEARISH_SHARE * row["bullish_decayed"]
+                         else "BULLISH" if row["bullish_decayed"] > 0 else "MENTIONED")
+    ranked = sorted(signals.values(), key=lambda item: (-item["intensity"], item["symbol"]))
+    lag_hours, lag_status = mirror_state(now, latest_post)
+    # Separate chronology pass: never change the legacy loop, row ordering, stance or weighting.
+    types = post_type_timeline(archive, mapping, us, now, exclude_ids=excluded)
+    first_thesis: dict[str, str] = {}
+    latest_type: dict[str, str] = {}
+    lap_counts: dict[str, int] = {}
+    lap_cutoff = SS_iso(now - timedelta(days=60))
+    for event in types:
+        key = event["symbol"]
+        latest_type[key] = event["post_type"]
+        if event["post_type"] == "NEW_THESIS":
+            first_thesis.setdefault(key, event["created_at"])
+        if event["post_type"] == "VICTORY_LAP" and event["created_at"] >= lap_cutoff:
+            lap_counts[key] = lap_counts.get(key, 0) + 1
+    for row in ranked:
+        key = row["symbol"]
+        row["first_thesis_at"] = first_thesis.get(key)
+        row["latest_post_type"] = latest_type.get(key)
+        row["victory_laps_60d"] = lap_counts.get(key, 0)
+        row["source_age_hours"], row["source_freshness"] = mirror_state(now, parse_time(row["latest_at"]))
+    retrieved = parse_time(archive.get("retrieved_at"))
+    retrieval_hours, retrieval_status = mirror_state(now, retrieved)
+    if retrieval_status == "UNKNOWN":
+        lag_status = "UNKNOWN"
+    return {"schema_version": SCHEMA_VERSION, "generated_at": SS_iso(now), "window_days": WINDOW_DAYS, "half_life_days": HALF_LIFE_DAYS,
+            "source": {"url": archive["source_url"], "repository": archive["repository"], "retrieved_at": archive["retrieved_at"],
+                       "sha256": archive["sha256"], "latest_post_at": SS_iso(latest_post) if latest_post else None,
+                       "mirror_lag_hours": lag_hours, "mirror_status": lag_status,
+                       "source_freshness": mirror_state(now, latest_post)[1],
+                       "retrieval_age_hours": retrieval_hours, "retrieval_status": retrieval_status,
+                       "evidence_family": "SERENITY_AUTHOR", "independent_source_count": 1 if posts else 0,
+                       "oembed": {"enabled": False, "checked": 0, "ok": 0, "not_found": 0, "unavailable": 0},
+                       "authority": "LEAD_ONLY_NOT_COMPANY_FACT"},
+            "relay": {"posts": relay_posts, "mentions": sum(relay_pending.values())},
+            "provenance": {"post_types": ["ORIGINAL", "REPLY", "QUOTE", "REPOST"],
+                           "unique_posts_seen": len(posts), **provenance,
+                           "source_verification": "ARCHIVE_ONLY", "direct_content_verified": False},
+            "signals": ranked, "post_types": types}
+POST_TYPES = frozenset({"NEW_THESIS", "REAFFIRMATION", "WATCHLIST_MAP", "VICTORY_LAP", "OTHER"})
+def post_type_timeline(archive: dict[str, Any], mapping: dict[str, Any], us: set[str], now: datetime, *,
+                       exclude_ids: Iterable[str] = ()) -> list[dict[str, str]]:
+    """Classify each counted (post, listing) chronologically, independently of the legacy scoring loop.
+
+    A single multi-ticker original has one row per counted symbol because its thesis history may differ per symbol.
+    First apply EXACTLY the existing retweet, 120-day, excluded-oEmbed, relay and stance/negation/satire/header guards.
+    For each counted symbol: satire and third-party-header-only mentions -> OTHER; an impersonal >=3-listing
+    supplier/watchlist map -> WATCHLIST_MAP; with a prior first bullish mention, a gain/"called it" claim on that
+    held name (and no bearish/trim stance) -> VICTORY_LAP; the first remaining bullish stance in the window ->
+    NEW_THESIS; any later bullish stance -> REAFFIRMATION; otherwise OTHER. A claim alone cannot start a thesis.
+    The rules are derived metadata, NOT evidence, investible picks, phase signals or scoring inputs.
+    """
+    start = now - timedelta(days=WINDOW_DAYS)
+    excluded = {str(item) for item in exclude_ids}
+    candidates: list[tuple[datetime, str, str, str, dict[str, Any], set[str], bool, bool, str, str, str]] = []
+    posts, _ = _prepared_posts(archive, now, excluded)
+    for post in posts:
+        created = parse_time(post["createdAtISO"])
+        if created < start:
+            continue
+        body = str(post.get("text") or "")
+        reading = analyze_post(body, mapping, us)
+        counted = set(reading["found"]) - reading["relay_keys"]
+        if not counted:
+            continue
+        third_party_keys = set()
+        personal_keys = set()
+        for line, third_party in post_lines(body):
+            line_keys = set(listings_in(line, mapping, us))
+            if third_party:
+                third_party_keys.update(line_keys)
+            else:
+                personal_keys.update(line_keys)
+        impersonal_map = (len(counted) >= 3 and not reading["stance"] and not third_party_keys)
+        satire = bool(SATIRE.search(body))
+        url = (f"https://x.com/aleabitoreddit/status/{post['_source_key']}" if post["_source_key"].isdigit()
+               else str(post.get("sourceUrl") or ""))
+        for key in counted:
+            candidates.append((created, post["_source_key"], key, url, reading,
+                               third_party_keys - personal_keys, impersonal_map, satire, body,
+                               post["_source_kind"], post["_content_sha256"]))
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+    first_bullish: set[str] = set()
+    result: list[dict[str, str]] = []
+    for created, post_id, key, url, reading, third_party_only, map_post, satire, body, origin, content_hash in candidates:
+        stance = reading["stance"].get(key)
+        if satire or key in third_party_only:
+            kind = "OTHER"
+        elif map_post:
+            kind = "WATCHLIST_MAP"
+        elif (key in first_bullish and VICTORY_CLAIM.search(body) and stance not in {"BEARISH", "TRIM"}
+              and not re.search(r"\b(?:didn't|didnt|never|not)\s+(?:really\s+)?(?:call|tell)\b", body, re.I)):
+            kind = "VICTORY_LAP"
+        elif stance == "BULLISH":
+            kind = "REAFFIRMATION" if key in first_bullish else "NEW_THESIS"
+            first_bullish.add(key)
+        else:
+            kind = "OTHER"
+        assert kind in POST_TYPES
+        result.append({"symbol": key, "post_id": post_id, "created_at": SS_iso(created),
+                       "source_url": url, "post_type": kind, "source_kind": origin,
+                       "content_sha256": content_hash, "evidence_family": "SERENITY_AUTHOR",
+                       "mirror_status": "MIRROR_ONLY", "source_freshness": mirror_state(now, created)[1]})
+    return result

@@ -1,46 +1,75 @@
 #!/usr/bin/env python3
 from __future__ import annotations; import functools, json, math, re, sys; from datetime import date, datetime, timedelta, timezone; from pathlib import Path; from typing import Any
 from core_primitives import finite_float, parse_utc_iso, pos_float, sha256_hex as sha
-import build_price_shards as yts, core_primitives as cp, publish_sealed_snapshot as pub, v342_cadence as cadence, v345_collect as offslot; vm_builder, _req = pub, cp.req; SCRATCH = Path(__file__).resolve().parents[1]; OUT = SCRATCH / "data/v342-sec-core/output"; OPTIONS_FILE, OPTIONS_FILTERED = SCRATCH / "data/v342-options/market_quotes_options.json", OUT / "v342-options-filtered.json"; PRICE_CACHE_FILE, PRICE_BLOB_MAX_BYTES, OPTION_BLOB_MAX_BYTES, MACRO_BODY_MAX_BYTES = SCRATCH / "data/cache/prices/latest.json", 100_000, 100_000, 100_000; OPTION_KEYS, OPTION_SHARD_KEYS = ("v213:options:v2", "v213:options-coverage:v1"), ("v213:options:v2", "v213:options:v2:s1", "v213:options:v2:s2"); jd, _rj, _try = cp.compact_json, cp.rjson, cp.try_do; _safe, _ev_day = (lambda default=None: (lambda fn: functools.wraps(fn)(lambda *a, **kw: _try(lambda: fn(*a, **kw), default)))), (lambda report: date.fromisoformat(str(report["generated_at"])[:10]) if report.get("generated_at") else date.today())
-def _priority_nonus(report):
-    seen, out = set(), []; _add = lambda sym: (seen.add(s), out.append(s)) if (s := str(sym or "").strip().upper()) and "." in s and s not in seen else None; [_add(r.get("ticker")) for r in report.get("universe") or ()]; _try(lambda: [_add((it or {}).get("symbol")) for sec in ("cashtags", "names") for it in (_rj(SCRATCH / "config/serenity-ticker-map-v1.json").get(sec) or {}).values()], exc=(OSError, ValueError, TypeError, AttributeError))
-    def _ap():
-        import active_pool; [_add(s) for s in (*sorted(active_pool.evicted(SCRATCH, _ev_day(report))), *active_pool.global_symbols(SCRATCH))]
-    _try(_ap); return out
+import build_price_shards as yts, core_primitives as cp, publish_sealed_snapshot as pub, v342_cadence as cadence, v345_collect as offslot; vm_builder, _req = pub, cp.req; SCRATCH = Path(__file__).resolve().parents[1]; OUT = SCRATCH / "data/v342-sec-core/output"; OPTIONS_FILE, OPTIONS_FILTERED = SCRATCH / "data/v342-options/market_quotes_options.json", OUT / "v342-options-filtered.json"
+PRICE_CACHE_FILE, PRICE_SHARDS_FILE, PRICE_BLOB_MAX_BYTES, MACRO_BODY_MAX_BYTES = SCRATCH / "data/cache/prices/latest.json", SCRATCH / "data/cache/price_shards_latest.json", 250_000, 100_000
+# Two 300 KB option shards (Cloudflare Free 10 ms CPU budget) + coverage + one TAIFEX EOD blob fit cadence.OPTION_BLOBS = 4.
+OPTION_BLOB_MAX_BYTES, OPTION_COVERAGE_MAX_BYTES, OPTION_SHARD_KEYS = 300_000, 100_000, ("v213:options:v2", "v213:options:v2:s1")
+TAIFEX_KEY, TAIFEX_MAX_AGE_DAYS, TAIFEX_BLOB_MAX_BYTES, TAIFEX_EXPIRIES, TAIFEX_STRIKES = "v213:taifex-eod:v1", 7, 60_000, 2, 3
+jd, _rj, _try = cp.compact_json, cp.rjson, cp.try_do; _safe, _ev_day = (lambda default=None: (lambda fn: functools.wraps(fn)(lambda *a, **kw: _try(lambda: fn(*a, **kw), default)))), (lambda report: date.fromisoformat(str(report["generated_at"])[:10]) if report.get("generated_at") else date.today())
 def _interleave_by_suffix(symbols): buckets, suf_map = {}, {".TWO": ".TW", ".KQ": ".KS", ".DE": ".EU", ".PA": ".EU", ".AS": ".EU", ".MI": ".EU", ".BR": ".EU"}; [buckets.setdefault(suf_map.get("." + s.rsplit(".", 1)[1], "." + s.rsplit(".", 1)[1]), []).append(s) for raw in symbols if "." in (s := str(raw or "").strip().upper())]; return [b[i] for i in range(max((len(v) for v in buckets.values()), default=0)) for b in buckets.values() if i < len(b)]
-def option_scope(report):
-    keep = {r["ticker"].upper() for r in report["universe"]} | _try(lambda: {str(r["adr"]).upper() for r in _rj(SCRATCH / "config/option-adr-map-v1.json")["listings"].values()}, set, (OSError, ValueError, KeyError, TypeError))
-    def _ap():
-        import active_pool; return {s for s in sorted(active_pool.evicted(SCRATCH, _ev_day(report))) if "." not in s}
-    return keep | _try(_ap, set)
-option_priority = lambda report, keys: (lambda order, cohort, p_nonus: sorted(keys, key=lambda k: ((0, order[u]) if (u := str(k).upper()) in order else (1, 0) if "." not in u else (2, 0) if u in cohort else (3, p_nonus[u]) if u in p_nonus else (4, 0), str(k))))({r["ticker"].upper(): i for i, r in enumerate(report["ranks"])}, {r["ticker"].upper() for r in report["universe"]}, {s: i for i, s in enumerate(_priority_nonus(report))})
+radar_symbols = lambda: _try(lambda: [str(r["symbol"]).upper() for r in (cp.load(SCRATCH) or {}).get("discovery_radar") or () if isinstance(r, dict) and r.get("symbol")], list, (OSError, ValueError, KeyError, TypeError, AttributeError))  # active_pool.json discovery radar, rank order
+def option_priority(report, keys):
+    """Shard fill order: Top20 rank, then option ADRs, reviewed Serenity symbols and the discovery radar, Stockholm (.ST), the cohort, the rest by name (an alphabetical US-first fill once dropped every name after F)."""
+    order, cohort = {r["ticker"].upper(): i for i, r in enumerate(report["ranks"])}, {r["ticker"].upper() for r in report["universe"]}
+    named = _try(lambda: {str(r["adr"]).upper() for r in _rj(SCRATCH / "config/option-adr-map-v1.json")["listings"].values()}, set, (OSError, ValueError, KeyError, TypeError, AttributeError)) | _try(lambda: {str((it or {}).get("symbol") or "").upper() for sec in ("cashtags", "names") for it in (_rj(SCRATCH / "config/serenity-ticker-map-v1.json").get(sec) or {}).values()}, set, (OSError, ValueError, TypeError, AttributeError)) | set(radar_symbols())
+    tier = lambda u: (0, order[u]) if u in order else (1, 0) if u in named else (2, 0) if u.endswith(".ST") else (3, 0) if u in cohort else (4, 0)
+    return sorted(keys, key=lambda k: (tier(str(k).upper()), str(k)))
 @_safe(dict)
 def option_lazy(report, now):
-    doc, keep = _rj(OPTIONS_FILE), option_scope(report); all_opts = {k: v for k, v in doc["options"].items() if str(k).upper() in keep or str(k).upper().endswith(".ST")}; rem, lazy = option_priority(report, all_opts), {}; OUT.mkdir(parents=True, exist_ok=True); _fit = lambda ks: None if not ks else (doc.__setitem__("options", {x: all_opts[x] for x in ks}), OPTIONS_FILTERED.write_text(jd(doc), encoding="utf-8"), b if (b := pub.lazy_market_bodies(OPTIONS_FILTERED, now).get("v213:options:v2")) and len(b.encode("utf-8")) <= OPTION_BLOB_MAX_BYTES else None)[2]
-    for idx, sk in enumerate(OPTION_SHARD_KEYS):
-        if not rem: break
-        body = _fit(rem)
-        if body is None and len(rem) > 1 and (doc.__setitem__("options", {x: all_opts[x] for x in rem}), OPTIONS_FILTERED.write_text(jd(doc), encoding="utf-8"), pub.lazy_market_bodies(OPTIONS_FILTERED, now).get("v213:options:v2"))[2]:
-            lo, hi, body = 1, len(rem) - 1, None
-            while lo <= hi:
-                if (got := _fit(rem[:(mid := (lo + hi) // 2)])) is not None: body, lo = got, mid + 1
-                else: hi = mid - 1
-        if not body:
-            if idx == 0: return {}
-            break
-        lazy[sk] = body; kept = set(json.loads(body)["options"]); rem = [k for k in rem if k not in kept]
-    lazy.update(pub.lazy_options_coverage_body(lazy["v213:options:v2"], now, tuple(lazy[k] for k in OPTION_SHARD_KEYS[1:] if k in lazy))); cov = lazy.get("v213:options-coverage:v1"); return {} if (cov is None or len(cov.encode("utf-8")) > OPTION_BLOB_MAX_BYTES or any(len(b.encode("utf-8")) > OPTION_BLOB_MAX_BYTES for b in lazy.values())) else lazy
+    doc = _rj(OPTIONS_FILE); all_opts = dict(doc["options"]); order, frags, lazy = option_priority(report, all_opts), {}, {}; OUT.mkdir(parents=True, exist_ok=True)
+    def body_for(ks):  # publish_sealed_snapshot's validated v213:options:v2 body for exactly ks
+        doc["options"] = {x: all_opts[x] for x in ks}; OPTIONS_FILTERED.write_text(jd(doc), encoding="utf-8"); return pub.lazy_market_bodies(OPTIONS_FILTERED, now).get("v213:options:v2")
+    for i in range(0, len(order), 100):  # tickers validate independently: one chunked pass (under the 1.9 MB body cap) yields each "ticker":{...} member
+        if not (part := body_for(order[i:i + 100])): return {}
+        frags.update({k: jd({k: v})[1:-1] for k, v in json.loads(part)["options"].items()})
+    if not frags: return {}
+    head, sep, tail = body_for([]).partition('"options":{}'); _req(sep and '"options":{}' not in tail, "OPTIONS_ENVELOPE_CHANGED", RuntimeError); rem = [k for k in order if k in frags]
+    for sk in OPTION_SHARD_KEYS:  # largest priority prefix per shard, assembled exactly as publish_sealed_snapshot serializes it
+        take, total = 0, len((head + sep + tail).encode("utf-8")) - 1
+        while take < len(rem) and total + len(frags[rem[take]].encode("utf-8")) + 1 <= OPTION_BLOB_MAX_BYTES: total += len(frags[rem[take]].encode("utf-8")) + 1; take += 1
+        if not take: break
+        lazy[sk], rem = head + '"options":{' + ",".join(frags[k] for k in rem[:take]) + "}" + tail, rem[take:]
+    if "v213:options:v2" not in lazy: return {}
+    lazy.update(pub.lazy_options_coverage_body(lazy["v213:options:v2"], now, tuple(lazy[k] for k in OPTION_SHARD_KEYS[1:] if k in lazy))); cov = lazy.get("v213:options-coverage:v1"); return {} if (cov is None or len(cov.encode("utf-8")) > OPTION_COVERAGE_MAX_BYTES or any(len(b.encode("utf-8")) > OPTION_BLOB_MAX_BYTES for b in lazy.values())) else lazy
 @_safe(dict)
 def hv_blocks(report, prices, bars_cache=None, tickers=None):
     import publish_sealed_snapshot as v358_u4; return v358_u4.hv_blocks(SCRATCH, prices, list(dict.fromkeys([*(str(r["ticker"]) for r in report["universe"]), *(str(t).upper() for t in (tickers or ()))])), bars_cache=bars_cache)
 @_safe()
 def price_doc(now, path=None):
-    import build_price_shards as t05, public_prices_provider_gate as pgate; tgt = Path(path) if path is not None else PRICE_CACHE_FILE; return _rj(tgt) if pgate.price_provider_admitted(t05.PROVIDER_ID, SCRATCH, today=now.astimezone(timezone.utc).date()) and tgt.is_file() else None
+    import build_price_shards as t05, public_options_provider_gate as pgate; tgt = Path(path) if path is not None else PRICE_CACHE_FILE; return _rj(tgt) if pgate.price_provider_admitted(t05.PROVIDER_ID, SCRATCH, today=now.astimezone(timezone.utc).date()) and tgt.is_file() else None
 @_safe(dict)
-def price_lazy(now, path=None, doc=None):
+def global_price_lazy(now, path=None):
+    """Fresh per-market exchange shards from data/cache/price_shards_latest.json, each sealed as v213:prices:v1:<MARKET> when it fits one blob."""
+    doc = _rj(path or PRICE_SHARDS_FILE); gen = parse_utc_iso(str(doc.get("generated_at") or ""))
+    if doc.get("schema") != yts.SHARD_SCHEMA or gen is None or not timedelta(minutes=-5) <= now - gen <= pub.PRICE_SHARD_MAX_AGE: return {}
+    return {f"v213:prices:v1:{m}": body for m, s in sorted((doc.get("shards") or {}).items()) if m in yts.COMPATIBLE_PRICE_MARKETS and isinstance(s, dict) and s.get("schema") == yts.SHARD_SCHEMA and s.get("market") == m and isinstance(s.get("rows"), dict) and len((body := jd(s)).encode("utf-8")) <= PRICE_BLOB_MAX_BYTES}
+@_safe(dict)
+def price_lazy(now, path=None, doc=None, shards_path=None):
     import build_price_shards as t05
-    if (doc := doc if doc is not None else price_doc(now, path)) is None: return {}
-    shards, _ = t05.build_sealed_price_shards(doc, now, max_bytes=PRICE_BLOB_MAX_BYTES); return {} if any(len(b.encode("utf-8")) > PRICE_BLOB_MAX_BYTES for b in shards.values()) else shards
+    shards = global_price_lazy(now, shards_path)
+    if (doc := doc if doc is not None else price_doc(now, path)) is not None: top, _ = t05.build_sealed_price_shards(doc, now, max_bytes=PRICE_BLOB_MAX_BYTES); [shards.setdefault(k, v) for k, v in top.items()]  # a broad exchange shard wins over the Top20-only shard of its market
+    return {} if any(len(b.encode("utf-8")) > PRICE_BLOB_MAX_BYTES for b in shards.values()) else shards
+def worker_lazy_key_ok(key, root=SCRATCH):
+    """The deployed Worker refuses a whole snapshot whose seal names a lazy key outside its SNAPSHOT_LAZY_KEY_RE, so a new key is sealed only once that regex admits it."""
+    m = _try(lambda: re.search(r"SNAPSHOT_LAZY_KEY_RE = /(.+?)/;", (Path(root) / "cloud/src/v213/snapshot-seal.ts").read_text(encoding="utf-8")), None, (OSError, UnicodeError))
+    return bool(m and _try(lambda: re.fullmatch(m.group(1), key), None, re.error))
+_month_week = lambda mw: (str(mw)[:6], int(str(mw)[7:] or 0) if "W" in str(mw) else 3)  # monthly TAIFEX series settle in week 3
+@_safe(dict)
+def taifex_eod_lazy(root, now):
+    """TAIFEX dataset 11320 daily EOD (Open Government Data License v1) for TAIEX (TXO) and the listed stock options: nearest expiries, top call/put strikes by open interest; {} when disabled, absent, stale or not admitted by the Worker."""
+    if not cadence.v346_flag("V600_SEAL_TAIFEX_EOD"): return {}
+    root = Path(root); src = next((p for p in (root.parent / "local-observations/taifex/taifex-options-eod-latest.json", root / "data/cache/taifex-options-eod-latest.json") if p.is_file()), None)
+    if src is None or not worker_lazy_key_ok(TAIFEX_KEY, root): return {}
+    items = [r for r in _rj(src).get("items") or () if isinstance(r, dict) and r.get("trading_session") == "REGULAR" and r.get("option_type") in ("call", "put") and finite_float(r.get("strike")) is not None]
+    if not (day := max((str(r.get("trade_date") or "") for r in items), default="")) or not 0 <= (now.date() - date.fromisoformat(day)).days <= TAIFEX_MAX_AGE_DAYS: return {}
+    under = {"TXO": "TAIEX", **{str(c): f"{k}.TW" for k, c in (_rj(root / "config/taifex-stock-option-underlyings-v1.json").get("single_stock_options") or {}).items()}}; by = {}
+    for r in items:
+        if r.get("trade_date") == day and (sym := under.get(r.get("contract_code"))): by.setdefault(sym, {}).setdefault(str(r.get("contract_month_week")), []).append(r)
+    row = lambda r: [r["strike"], r.get("settlement_price"), int(r.get("open_interest_contracts") or 0), int(r.get("volume_contracts") or 0)]
+    top = lambda rows, side: [row(r) for r in sorted((r for r in rows if r["option_type"] == side), key=lambda r: (-(r.get("open_interest_contracts") or 0), -(r.get("volume_contracts") or 0), r["strike"]))[:TAIFEX_STRIKES]]
+    att = next((r["attribution"] for r in items if isinstance(r.get("attribution"), dict)), {}); body = jd({"schema": "v213-taifex-eod-v1", "trade_date": day, "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "feed_type": "END_OF_DAY", "session": "REGULAR", "executable_quote": False, "attribution": {k: att.get(k) for k in ("provider", "dataset", "dataset_url", "license", "license_url", "notice")}, "symbols": {sym: {"contract": next(c for c, s in under.items() if s == sym), "expiries": [{"e": mw, "c": top(exp[mw], "call"), "p": top(exp[mw], "put")} for mw in sorted(exp, key=_month_week)[:TAIFEX_EXPIRIES]]} for sym, exp in sorted(by.items())}})
+    return {TAIFEX_KEY: body} if by and len(body.encode("utf-8")) <= TAIFEX_BLOB_MAX_BYTES else {}
 macro_file = lambda: SCRATCH / "data/v342-macro/industry_rotation_latest.json"
 @_safe()
 def macro_body(now_stamp):
@@ -55,7 +84,7 @@ fundamentals_cache = lambda now: _nonsec_payload(now)[0]
 @_safe(dict)
 def ladder_blocks(report, now, prices=None, fund=None, index=None, tw=None, load=None, bars_cache=None):
     if not cadence.v346_flag("V346_SEAL_LADDERS"): return {}
-    import company_deep_report as estimate_scorecard, revenue_consensus_quarterly as ladders; return estimate_scorecard.attach(ladders.build_all(ladders.build_inputs(report, SCRATCH, now, prices, fund if fund is not None else fundamentals_cache(now), index=index, tw=tw, load=load, bars_cache=bars_cache), now.date())["blocks"], SCRATCH, now)
+    import revenue_consensus_quarterly as estimate_scorecard, revenue_consensus_quarterly as ladders; return estimate_scorecard.attach(ladders.build_all(ladders.build_inputs(report, SCRATCH, now, prices, fund if fund is not None else fundamentals_cache(now), index=index, tw=tw, load=load, bars_cache=bars_cache), now.date())["blocks"], SCRATCH, now)
 @_safe()
 def u4_blocks(report, now, metrics, prices=None, index=None, fund=None, tw=None, load=None):
     import publish_sealed_snapshot as v358_u4, revenue_consensus_quarterly as ladder_inputs
@@ -69,18 +98,19 @@ def metric_blocks(report, now, prices, index=None, fund=None, load=None):
 def nonus_lookup(report):
     ident = _try(lambda: _rj(SCRATCH / "data/cache/identity_shards_latest.json"), exc=(OSError, ValueError))
     def _ap():
-        import active_pool
-        if (pool := active_pool.load(SCRATCH)) is None: return [], False
-        m_n = [str(m["symbol"]).upper() for m in pool.get("members") or () if isinstance(m, dict) and "." in str(m.get("symbol") or "")]; ev_n = [s for s in sorted(active_pool.evicted(SCRATCH, _ev_day(report))) if "." in s]; sn = set(m_n) | set(ev_n); return [*m_n, *ev_n, *_interleave_by_suffix(s for s in active_pool.global_symbols(SCRATCH) if s not in sn)], True
+        import core_primitives as active_pool
+        pool = active_pool.load(SCRATCH); first = [*(s for r in (pool or {}).get("global_top20") or () if isinstance(r, dict) and "." in (s := str(r.get("symbol") or "").upper())), *(s for s in radar_symbols() if "." in s), *_try(lambda: [str(k).upper() for k in _rj(SCRATCH / "config/option-adr-map-v1.json")["listings"]], list, (OSError, ValueError, KeyError, TypeError, AttributeError))]
+        if pool is None: return first, False
+        m_n = [str(m["symbol"]).upper() for m in pool.get("members") or () if isinstance(m, dict) and "." in str(m.get("symbol") or "")]; ev_n = [s for s in sorted(active_pool.evicted(SCRATCH, _ev_day(report))) if "." in s]; sn = set(first) | set(m_n) | set(ev_n); return [*first, *m_n, *ev_n, *_interleave_by_suffix(s for s in active_pool.global_symbols(SCRATCH) if s not in sn)], True
     extra, use_num = _try(_ap, ([], False)); return build([str(r["ticker"]) for r in report["universe"]], ident, _rj(SCRATCH / "config/serenity-ticker-map-v1.json"), extra_symbols=extra or None, numeric_aliases=use_num)
 @_safe(dict)
 def evicted_rows(report):
-    import active_pool; live = {str(x["ticker"]).upper() for x in report["universe"]}; return {s: {"ev": r["evicted_on"], "rk": r.get("last_rank"), "v": r.get("last_score"), "n": str(r.get("name") or "")[:40], **({"rsn": ("PHASE_GATE_EXITED" if gr == "PHASE_BROKEN" else str(gr))[:40]} if (gr := (r.get("gate_reason") or r.get("reason"))) else {}), **({dk: str(v)[:lim] for dk, sk, lim in (("ec", "equity_capture", 32), ("ar", "archetype", 40), ("fl", "falsifier", 80)) if (v := r.get(sk))}), **({dk: round(fv, 4) for dk, sk in (("yoy", "yoy"), ("sy", "shares_yoy"), ("gm", "gross_margin")) if (fv := cp.finite_float(r.get(sk))) is not None and -100 < fv < 10_000})} for s, r in active_pool.evicted(SCRATCH, date.fromisoformat(str(report["generated_at"])[:10])).items() if s not in live}
+    import core_primitives as active_pool; live = {str(x["ticker"]).upper() for x in report["universe"]}; return {s: {"ev": r["evicted_on"], "rk": r.get("last_rank"), "v": r.get("last_score"), "n": str(r.get("name") or "")[:40], **({"rsn": ("PHASE_GATE_EXITED" if gr == "PHASE_BROKEN" else str(gr))[:40]} if (gr := (r.get("gate_reason") or r.get("reason"))) else {}), **({dk: str(v)[:lim] for dk, sk, lim in (("ec", "equity_capture", 32), ("ar", "archetype", 40), ("fl", "falsifier", 80)) if (v := r.get(sk))}), **({dk: round(fv, 4) for dk, sk in (("yoy", "yoy"), ("sy", "shares_yoy"), ("gm", "gross_margin")) if (fv := cp.finite_float(r.get(sk))) is not None and -100 < fv < 10_000})} for s, r in active_pool.evicted(SCRATCH, date.fromisoformat(str(report["generated_at"])[:10])).items() if s not in live}
 _SR_SIG_ZH = {"OPERATING_LEVERAGE_CONFIRMED": "營業槓桿擴張", "FCF_POSITIVE_CONFIRMED": "自由現金流為正", "PREPAYMENT_RPO_CONFIRMED": "預收款與 RPO 支撐", "GROSS_MARGIN_EXPANDING": "毛利率擴張", "REVENUE_STEP_CHANGE": "單季營收跳躍變化", "GROSS_MARGIN_CONTRACTING": "毛利率收斂須觀察", "INVENTORY_OUTPACING_REVENUE": "庫存增速高於營收", "RECEIVABLES_OUTPACING_REVENUE": "應收增速高於營收", "CASH_CONVERSION_WEAK": "現金轉換待驗證", "EQUITY_CAPTURE_OVERHANG": "股權稀釋潛在壓抑", "ATM_CAPACITY_UNKNOWN": "ATM 額度未載明", "ATM_SALES_OVERHANG": "ATM 實際銷售壓抑", "AUDITOR_CHANGE_8K_401": "近期更換簽證會計師", "IMPAIRMENT_8K_206": "近期揭露重大減損", "ACQUISITION_UNQUANTIFIED": "近期重大併購待量化", "ACQUISITION_UNKNOWN": "併購揭露尚待釐清", "REVENUE_UNIT_NON_USD": "非美元營收基準", "LEAD_BULLWHIP_BLOCKED": "下游庫存偏高領先阻斷", "CURRENCY_SCALE_QUARANTINE": "報價幣別尺度待人工核對", "MA_INORGANIC_DISCOUNT": "高比重併購成長已折價", "MILESTONE_MIRAGE_CLAMP": "單季里程碑跳升已平滑", "GBX_TO_GBP_NORMALIZED": "倫敦便士報價已正規化"}; _SR_FQ_ZH = {**{k: _SR_SIG_ZH[k] for k in ("GROSS_MARGIN_CONTRACTING", "INVENTORY_OUTPACING_REVENUE", "RECEIVABLES_OUTPACING_REVENUE", "CASH_CONVERSION_WEAK", "AUDITOR_CHANGE_8K_401", "IMPAIRMENT_8K_206", "LEAD_BULLWHIP_BLOCKED", "CURRENCY_SCALE_QUARANTINE", "MA_INORGANIC_DISCOUNT", "MILESTONE_MIRAGE_CLAMP")}, "SLOAN_ACCRUAL_HIGH": "應計比例偏高須檢視", "AR_DIVERGENCE": "應收增速背離", "INVENTORY_DIVERGENCE": "庫存增速背離", "MARGIN_ANOMALY": "毛利與應收須檢視", "INCREMENTAL_MARGIN_INFLECTION": "增量利益率改善"}
 _SR_DENY_PAT, _SR_TIER3_RE, _SR_T3_TAGS = r"成長分|機會分|評分|分數|爆發力|(?<!非)目標價|EPS\s*情境|[Mm]onopoly|2Y CAGR|(?<![A-Za-z_])[Ss]core(?![A-Za-z_])|target price|price target", re.compile(r"tier[-\s_]?3|public_social_web|reddit|substack|hn_algolia|hacker\s*news|google_news|serenity_archive", re.I), frozenset(("3", "tier3", "tier_3", "public_social_web")); _sr_is_t3 = lambda obj, txt="": (isinstance(obj, dict) and (str(obj.get("tier") or "").lower() in _SR_T3_TAGS or str(obj.get("source_tier") or "").lower() in _SR_T3_TAGS)) or bool(txt and _SR_TIER3_RE.search(txt))
 @_safe()
 def serenity_blocks(report):
-    import active_pool
+    import core_primitives as active_pool
     if not (pool := active_pool.load(SCRATCH)): return None
     code_re, deny_re, out = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b"), re.compile(_SR_DENY_PAT), {}; clean = lambda raw: (lambda s: None if (not s or code_re.search(s) or deny_re.search(s)) else (s[:64].rstrip(" 、；;｜|：:,") or None))(re.sub(r"\s{2,}", " ", code_re.sub("", re.sub(r"[\r\n\t]+", " ", raw))).strip(" 、；;｜|：:,")) if isinstance(raw, str) else None; rway = lambda rw: ("現金流為正｜歷史實績" if rw >= 90 else f"現金跑道 {rw:.1f}季｜歷史實績") if rw is not None and rw >= 0 else None
     for m in (pool.get("members") or ())[:30]:
@@ -113,18 +143,18 @@ def write_run(report, source_bytes, now_dt, lazy, salt=""):
 def main():
     source = OUT / "v342-sec-growth-report.json"; report = _rj(source); _req(report["schema"] == "V342_SEC_GROWTH_TOP20_V2" and report.get("published") is True and len(report["ranks"]) == 20 and report.get("records") == report["ranks"], "SEC_REPORT_INVALID"); utc, data = datetime.now(timezone.utc).replace(microsecond=0), source.read_bytes(); opt_lazy, prices = option_lazy(report, utc), price_doc(utc); ext_on, px_on = cadence.v346_flag("V347_SEAL_EXTRAS"), cadence.v346_flag("V346_SEAL_PRICES"); l13f, l13f_reason = blocks347.l13f(SCRATCH, utc) if ext_on else (None, "FLAG_OFF"); rot, rot_reason = blocks347.rotation(SCRATCH, utc) if ext_on else (None, "FLAG_OFF")
     try:
-        import company_deep_report as estimate_scorecard; sc, sc_reason = estimate_scorecard.summary(SCRATCH, utc), "OK"
+        import revenue_consensus_quarterly as estimate_scorecard; sc, sc_reason = estimate_scorecard.summary(SCRATCH, utc), "OK"
     except Exception as error: sc, sc_reason = None, "SC_" + type(error).__name__
     r5 = display(SCRATCH) if ext_on else None; gt20, gt20_reason = blocks347.global_top20(SCRATCH, utc) if ext_on else (None, "FLAG_OFF"); extras = {k: v for k, v in (("l13f", l13f), ("rot", rot), ("sc", sc), ("r5", r5), ("gt20", gt20)) if v is not None}; quotes, lookup, facts_mem, bars_cache = (vm_builder.quote_map(prices, [str(r["ticker"]) for r in report["universe"]], utc) if px_on else None), (nonus_lookup(report) if ext_on else None), {}, {}; load_facts = lambda p: facts_mem.setdefault(str(p), _rj(p))
     import revenue_consensus_quarterly as _li; facts_idx = _li.facts_index(SCRATCH, utc); fund_map, tw_map = _nonsec_payload(utc)
     try:
         import publish_sealed_snapshot as v358_u4; quotes = v358_u4.add_yahoo_caps(quotes, prices, fund_map)
     except Exception: pass
-    caps = {t: v["q"]["mc"] for t, v in (quotes or {}).items() if "mc" in v.get("q", {})}; ev_map, lk_rows = evicted_rows(report), [r for r in (lookup or {}).get("rows", []) if str(r.get("s", "")).upper().endswith(yts.NON_SEC_SUFFIXES)]; nonus_core = [s for s in sorted(ev_map or {}) if "." in s] + [str(r["s"]).upper() for r in lk_rows if r.get("src") in ("REVIEWED", "REVIEWED+ID_SHARD", "UNIVERSE", "ID_SHARD")]; nonus_30 = list(dict.fromkeys([*nonus_core, *_interleave_by_suffix(str(r["s"]).upper() for r in lk_rows)]))[:30]; deep_tickers = list(dict.fromkeys([str(r["ticker"]).upper() for r in report["universe"]] + nonus_30)); deep = blocks349.deep_cards(SCRATCH, utc, deep_tickers, caps, opt_lazy, hv_blocks(report, prices, bars_cache=bars_cache, tickers=deep_tickers)) if ext_on else None; badges, metrics, split = {t: b for t, dc in (deep or {}).items() if (b := blocks349.badges(dc))}, metric_blocks(report, utc, prices, index=facts_idx, fund=fund_map, load=load_facts), cadence.v346_flag("V351_SPLIT_COMPANY"); vm_lazy = view_model_lazy(report, opt_lazy, ladder_blocks(report, utc, prices, fund=fund_map, index=facts_idx, tw=tw_map, load=load_facts, bars_cache=bars_cache), extras, quotes, lookup, deep, badges, metrics, split, u4_blocks(report, utc, metrics, prices, index=facts_idx, fund=fund_map, tw=tw_map, load=load_facts), serenity=serenity_blocks(report) if ext_on else None, deep_extra=set(deep_tickers)); lazy = {**opt_lazy, **vm_lazy, **(price_lazy(utc, doc=prices) if px_on else {})}; primary, count = write_run(report, data, utc, lazy); latest = {"local_seal_relative": str(primary.relative_to(SCRATCH)), "local_object_count": count, "real_puts": 0}; (latest.__setitem__("fallback_seal_relative", str(write_run(report, data, utc, {}, salt="V343-NO-OPTIONS")[0].relative_to(SCRATCH))) if lazy else None); OUT.mkdir(parents=True, exist_ok=True); (OUT / "v342-seal-latest.json").write_text(jd(latest) + "\n", encoding="utf-8"); print(json.dumps({"status": "SEALED_OFFLINE_HOLD", "eager": len(pub.OBJECT_KEYS) + 1, "local_objects": count, "option_keys": len(opt_lazy), "view_model_keys": len(vm_lazy), "l13f": l13f_reason, "rot": rot_reason, "sc": sc_reason, "r5": r5 is not None, "metrics": 0 if metrics is None else len(metrics), "split": split, "real_puts": 0}))
+    caps = {t: v["q"]["mc"] for t, v in (quotes or {}).items() if "mc" in v.get("q", {})}; ev_map, lk_rows = evicted_rows(report), [r for r in (lookup or {}).get("rows", []) if str(r.get("s", "")).upper().endswith(yts.NON_SEC_SUFFIXES)]; nonus_core = [s for s in radar_symbols() if "." in s] + [s for s in sorted(ev_map or {}) if "." in s] + [str(r["s"]).upper() for r in lk_rows if r.get("src") in ("REVIEWED", "REVIEWED+ID_SHARD", "UNIVERSE", "ID_SHARD")]; nonus_30 = list(dict.fromkeys([*nonus_core, *_interleave_by_suffix(str(r["s"]).upper() for r in lk_rows)]))[:30]; deep_tickers = list(dict.fromkeys([str(r["ticker"]).upper() for r in report["universe"]] + nonus_30)); deep = blocks349.deep_cards(SCRATCH, utc, deep_tickers, caps, opt_lazy, hv_blocks(report, prices, bars_cache=bars_cache, tickers=deep_tickers)) if ext_on else None; badges, metrics, split = {t: b for t, dc in (deep or {}).items() if (b := blocks349.badges(dc))}, metric_blocks(report, utc, prices, index=facts_idx, fund=fund_map, load=load_facts), cadence.v346_flag("V351_SPLIT_COMPANY"); vm_lazy = view_model_lazy(report, opt_lazy, ladder_blocks(report, utc, prices, fund=fund_map, index=facts_idx, tw=tw_map, load=load_facts, bars_cache=bars_cache), extras, quotes, lookup, deep, badges, metrics, split, u4_blocks(report, utc, metrics, prices, index=facts_idx, fund=fund_map, tw=tw_map, load=load_facts), serenity=serenity_blocks(report) if ext_on else None, deep_extra=set(deep_tickers)); lazy = {**opt_lazy, **vm_lazy, **(price_lazy(utc, doc=prices) if px_on else {}), **taifex_eod_lazy(SCRATCH, utc)}; primary, count = write_run(report, data, utc, lazy); latest = {"local_seal_relative": str(primary.relative_to(SCRATCH)), "local_object_count": count, "real_puts": 0}; (latest.__setitem__("fallback_seal_relative", str(write_run(report, data, utc, {}, salt="V343-NO-OPTIONS")[0].relative_to(SCRATCH))) if lazy else None); OUT.mkdir(parents=True, exist_ok=True); (OUT / "v342-seal-latest.json").write_text(jd(latest) + "\n", encoding="utf-8"); print(json.dumps({"status": "SEALED_OFFLINE_HOLD", "eager": len(pub.OBJECT_KEYS) + 1, "local_objects": count, "option_keys": len(opt_lazy), "view_model_keys": len(vm_lazy), "l13f": l13f_reason, "rot": rot_reason, "sc": sc_reason, "r5": r5 is not None, "metrics": 0 if metrics is None else len(metrics), "split": split, "real_puts": 0}))
 MOVES_SHOWN, ROTATION_MAX_AGE = 8, timedelta(days=21)
 def l13f(root: Path, now: datetime, path: Path | None = None) -> tuple[dict[str, Any] | None, str]:
     try:
-        import leopold_positions as lp
+        import v345_collect as lp
         if not (src := path or root / "data/cache/leopold_13f_t10_latest.json").is_file(): return None, "CACHE_MISSING"
         doc = _rj(src)
         if doc.get("refresh_status") != "COMPLETE" or "history" not in doc: return None, "CACHE_NOT_COMPLETE"
@@ -138,7 +168,7 @@ def rotation(root: Path, now: datetime, path: Path | None = None) -> tuple[dict[
         if not timedelta(minutes=-5) <= now - datetime.strptime(doc["collected_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) <= ROTATION_MAX_AGE: return None, "STALE_UNIVERSE_CACHE"
         rot = doc["payload"].get("rotation"); companies = (rot or {}).get("companies") or {}
         if not companies.get("rows"): return None, "NO_COMPLETE_ROTATION"
-        import sec_universe_t11a as t11; label, line = t11.gate({}, (doc["payload"].get("receipt") or {}).get("anchor_audit") or {})["label"], lambda r: [r["rank"], r["move"], r["reason_zh"]]; return {"v": 1, "q": companies["quarter"], "label": label, "co": [[str(r["label"]).upper(), *line(r)] for r in companies["rows"][:20]], "ind": [[r["id"], str(r["label"])[:40], *line(r)] for r in ((rot.get("industries") or {}).get("rows") or [])[:10]]}, "OK"
+        import global_universe as t11; label, line = t11.gate({}, (doc["payload"].get("receipt") or {}).get("anchor_audit") or {})["label"], lambda r: [r["rank"], r["move"], r["reason_zh"]]; return {"v": 1, "q": companies["quarter"], "label": label, "co": [[str(r["label"]).upper(), *line(r)] for r in companies["rows"][:20]], "ind": [[r["id"], str(r["label"])[:40], *line(r)] for r in ((rot.get("industries") or {}).get("rows") or [])[:10]]}, "OK"
     except Exception as err: return None, f"CACHE_INVALID:{type(err).__name__}"
 def global_top20(root: Path, now: datetime, path: Path | None = None) -> tuple[dict[str, Any] | None, str]:
     try:
@@ -154,9 +184,9 @@ def global_top20(root: Path, now: datetime, path: Path | None = None) -> tuple[d
     except Exception as err: return None, f"POOL_INVALID:{type(err).__name__}"
 l13f_block, extras = (lambda root, now, path=None: l13f(root, now, path)[0]), (lambda root, now: {"l13f": block} if (block := l13f_block(root, now)) is not None else {}); EVENTS_MAX_AGE, EVENTS_PER_NAME, RECORD_MAX_AGE_DAYS, HEAT_MAX_AGE = timedelta(days=7), 2, 4, timedelta(days=7); _EDGAR, NO_ROW_REASON = re.compile(r"^https://www\.sec\.gov/Archives/edgar/data/0*(\d{1,10})/(\d{18})/([A-Za-z0-9_.-]+)$"), "本輪封存資料未收錄此股期權"; SUFFIX_JURISDICTION = {"T": "JP", "KS": "KR", "KQ": "KR", "TW": "TW", "TWO": "TW", "ST": "SE", "PA": "EU", "DE": "DE", "TO": "CA", "L": "UK", "HK": "HK", "AS": "EU", "BR": "EU", "MI": "EU", "LS": "EU", "IR": "EU", "AX": "AU", "SW": "CH", "NS": "IN", "SI": "SG", "HE": "FI", "CO": "DK", "OL": "NO", "IC": "IS"}; edgar_path, _load = (lambda url: f"{m[1]}/{m[2]}/{m[3]}" if isinstance(url, str) and (m := _EDGAR.match(url)) else None), _rj
 def layers(root: Path, now: datetime | None = None) -> dict[str, list[str]]:
-    import active_pool; return {str(c["symbol"]).upper(): [str(lay["id"]), str(lay["name_zh"])[:24]] for lay in active_pool.layers_doc(root)["layers"] for c in lay["capturers"]}
+    import core_primitives as active_pool; return {str(c["symbol"]).upper(): [str(lay["id"]), str(lay["name_zh"])[:24]] for lay in active_pool.layers_doc(root)["layers"] for c in lay["capturers"]}
 def f13(root: Path, now: datetime, path: Path | None = None) -> dict[str, list[Any]]:
-    import leopold_positions as lp; doc, out = _rj(path or root / "data/cache/leopold_13f_t10_latest.json"), {}
+    import v345_collect as lp; doc, out = _rj(path or root / "data/cache/leopold_13f_t10_latest.json"), {}
     if doc.get("refresh_status") != "COMPLETE" or lp.stale_quarter(doc["filing"]["period"], now)["status"] == "STALE_QUARTER": return {}
     for row in [p["qoq"] for p in doc["positions"] if p.get("qoq")] + list(doc["exits"]):
         try:
@@ -179,7 +209,7 @@ def options(root: Path, option_bodies: dict[str, str] | None, tickers: list[str]
     return out
 filing_records = lambda root, now: {str(sym).upper(): r for sym, r in ((((offslot.load_fresh_cache(root, "sec_filings", now) or {}).get("payload")) or {}).get("records") or {}).items() if isinstance(r, dict) and r.get("u") and 0 <= (now.date() - date.fromisoformat(r["u"])).days <= RECORD_MAX_AGE_DAYS}
 def atm_reason(atm: dict[str, Any], market_cap: float | None) -> list[Any] | None:
-    import sec_universe_t11a as t09a
+    import global_universe as t09a
     if not (((p := atm.get("p")) and p[2]) or atm.get("q")): return None
     got = t09a.dilution_flags([{"atm": True, "capacity_usd": p[3] if p and p[2] else None}], market_cap, None); return [flag, got["atm_pct_of_market_cap"]] if (flag := next((f for f in got["flags"] if f.startswith("ATM")), None)) else None
 _from_records = lambda key: (lambda root, now: {sym: r[key] for sym, r in filing_records(root, now).items() if r.get(key)})
@@ -220,4 +250,34 @@ def oos_from_receipt(receipt: dict[str, Any]) -> list[Any] | None:
     if receipt.get("schema") != SCHEMA or not isinstance(receipt.get("kept"), list) or not receipt["kept"]: return None
     rules = (receipt.get("backtest") or {}).get("rules") or {}; pairs = [(float(test["mean_spread"]), test.get("quarters_with_spread")) for rid in receipt["kept"] if isinstance(b := rules.get(rid), dict) and b.get("verdict") == "KEPT" and b.get("expect") == "higher" for test in (((((b.get("outcomes") or {}).get(OUTCOME) or {}).get("PRIMARY") or {}).get("test")) or {},) if test.get("enough") is True and _r5_num(test.get("mean_spread")) and isinstance(test.get("quarters_with_spread"), int) and not isinstance(test.get("quarters_with_spread"), bool) and test.get("quarters_with_spread") >= 1]; return None if not pairs else ([round(pct, 1), min(q for _, q in pairs)] if abs(pct := sum(s for s, _ in pairs) / len(pairs) * 100) < 10_000 else None)
 display = lambda root, receipt=None: _try(lambda: {"oos": oos} if isinstance(doc := receipt if receipt is not None else _rj(Path(root) / RECEIPT), dict) and (oos := oos_from_receipt(doc)) else None); blocks347 = blocks349 = sys.modules[__name__]
-if __name__ == "__main__": main()
+# --- merged from v342_sec_universe.py
+S = Path(__file__).resolve().parents[1]
+C, RUN, U_OUT = S, S / "data/v342-sec-core/run-data", S / "data/v342-sec-core/output"
+def read(path):
+    if (p := path.resolve()) != S and S not in p.parents: raise RuntimeError("INPUT_OUTSIDE_INSTALLED_RUNTIME")
+    return json.loads(p.read_text(encoding="utf-8"))
+U_sha, canon = lambda p: cp.sha256_hex(p.read_bytes()), lambda v: cp.canon_bytes(v, ensure_ascii=False, allow_nan=False).decode("utf-8")
+def U_main():
+    sys.path.insert(0, str(S / "scripts")); import core_primitives as active_pool
+    layers = active_pool.layers_doc(S)["layers"]; originals = sorted({x["symbol"] for l in layers for x in l["capturers"]}); N = len(originals); identity, eligible, ranked = read(RUN / "identity.json"), read(RUN / "eligible.json"), read(RUN / "top20-sec-core.json"); matching, annual = {x["ticker"]: x for x in identity["selected"]}, {x["ticker"]: x for x in eligible["items"]}; assert 20 <= N <= 65 and 20 <= len(matching) <= N and 20 <= len(annual) <= len(matching) and set(annual) <= set(matching) <= set(originals) and len(ranked["ranks"]) == 20; states = []
+    for t in originals:
+        st = "SEC_10K_TWO_YEAR_BOUND" if t in annual else "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS" if t in matching else "SEC_US_LISTING_IDENTITY_UNVERIFIED"; row = {"ticker": t, "state": st, "research_layer_only": True, "quote_state": "NO_QUOTE", "price": None, "sec_us_listing_identity_established": t in matching}
+        if t in matching: row["exchange"] = matching[t]["exchange"]
+        if t in annual: a = annual[t]; assert a["both_revenue_operands_sec_bound"] is True and a["accession_crosschecked"] is True; row.update({k: a[k] for k in ("revenue_yoy", "net_income_margin", "source_sha256", "source_acquired_at", "filed", "period_end")}, accession_crosschecked=True, both_revenue_operands_sec_bound=True)
+        states.append(row)
+    rank_rows = []
+    for i, r in enumerate(ranked["ranks"], 1): assert r["rank"] == i and r["ticker"] in annual and r["price_state"] == "NO_QUOTE" and r["last_price"] is None and r["quote_date"] is None; assert r["no_quote_branch_v1"] is True and r["original_score_parts"]["renorm_denominator"] == 75 and r["both_revenue_operands_sec_bound"] is True and r["accession_crosschecked"] is True; rank_rows.append({"rank": i, "ticker": r["ticker"], "score": r["score"], "original_layer": r["original_layer"], "revenue_yoy": r["revenue_yoy"], "net_income_margin": r["net_income_margin"], "annual_revenue_usd": r["revenue_usd"], "prior_annual_revenue_usd": r["prior_revenue_usd"], "filed": r["filed"], "period_end": r["period_end"], "source_sha256": r["source_sha256"], "source_acquired_at": r["source_acquired_at"], "both_revenue_operands_sec_bound": True, "no_quote_branch_v1": True, "no_quote_method": "B34_SEC_ONLY_EXPLICIT_NO_QUOTE_V1", "price_state": "NO_QUOTE", "last_price": None, "quote_date": None, "market_cap": None, "long_term_return": None})
+    counts = {st: sum(x["state"] == st for x in states) for st in ("SEC_10K_TWO_YEAR_BOUND", "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS", "SEC_US_LISTING_IDENTITY_UNVERIFIED")}; assert sum(counts.values()) == N and counts["SEC_10K_TWO_YEAR_BOUND"] == len(annual) and len({x["ticker"] for x in rank_rows}) == 20; latest_filed, last_period = max(x["filed"] for x in annual.values()), max(x["period_end"] for x in annual.values()); retrieved, annual_retrieved, REPORT_MAX_BYTES = identity["retrieved_at"], eligible["retrieved_at"], 100_000; trend_bases, q_cov = {t: row["revenue_trend_basis"] for t, row in sorted(annual.items()) if isinstance(row.get("revenue_trend_basis"), dict)}, eligible.get("quarterly_coverage")
+    if (RUN / "fundamentals.json").is_file():
+        try:
+            fdoc = read(RUN / "fundamentals.json")
+            if q_cov is None and isinstance(fdoc.get("quarterly_coverage"), dict): q_cov = fdoc["quarterly_coverage"]
+            for t, qb in sorted((fdoc.get("sec_only_quarterly") or {}).items()):
+                if t not in trend_bases and isinstance(qb, dict) and qb.get("status") == "OK" and isinstance(qb.get("revenue_trend_basis"), dict): trend_bases[t] = qb["revenue_trend_basis"]
+        except (OSError, ValueError, KeyError, TypeError): pass
+    report = {"schema": "V342_SEC_GROWTH_TOP20_V2", "method": "B34_SEC_ONLY_EXPLICIT_NO_QUOTE_V1", "source": "V342_INSTALLED_SEC_REFRESH", "qualification": "SEC_ACC_BOUND_SOURCE_QUALIFIED", "publication_status": "QUALIFIED", "published": True, "generated_at": ranked["computed_at"], "source_report_sha256": U_sha(RUN / "top20-sec-core.json"), "price_state": "NO_QUOTE", "swedish_market_state": "PAUSED", "guidance_state": "GUIDANCE_NOT_VERIFIED", "owner_watchlist_inherited": False, "model_calls": 0, "options_scope": "OUT_OF_V342_FROZEN_B8_2",              "coverage": {"scope": "US_SEC_ORIGINAL_13_LAYER_SCREENED_COHORT", "frozen_industry_layer_count": len(layers), "screened_symbol_count": N, "sec_listing_identity_count": len(matching), "annual_two_period_sec_bound_count": len(annual), "sec_identity_without_bound_annual_count": len(matching) - len(annual), "unverified_sec_listing_identity_count": N - len(matching), "typed_status_count": N, "ranked_count": 20, "source_basis": "FROZEN_B8_2_13_LAYER_CAPTURERS_AND_SEC_EDGAR", "sec_identity_retrieved_at": retrieved, "sec_annual_retrieved_at": annual_retrieved, "latest_annual_filed_at": latest_filed, "latest_annual_period_end": last_period, "freshness_semantics": "SEC_ANNUAL_FILING_DATE_NOT_MARKET_QUOTE", "swedish_status": "PAUSED_WITH_NO_APPROVED_PRICE"},              "universe": states, "ranks": rank_rows, "records": rank_rows}
+    if isinstance(q_cov, dict): report["quarterly_coverage"] = q_cov
+    for cand_bases in ([trend_bases, {r["ticker"]: trend_bases[r["ticker"]] for r in rank_rows if r["ticker"] in trend_bases}] if trend_bases else ()):
+        if len((cand := {**report, "revenue_trend_basis": cand_bases}) and canon(cand).encode("utf-8")) <= REPORT_MAX_BYTES: report = cand; break
+    U_OUT.mkdir(parents=True, exist_ok=True); path = U_OUT / "v342-sec-growth-report.json"; path.write_text(canon(report) + "\n", encoding="utf-8"); (U_OUT / "b36-sec-universe.json").write_text(canon({"schema": "B36_R1_SEC_SCREENED_UNIVERSE_V1", "scope": "TOP20_SERENITY_LEOPOLD_BOTTLENECK_AND_SEC_COMPANY_CARDS", "options_cards": "OUT_OF_SCOPE_B8_2_BYTE_IDENTICAL", "original_layers": len(layers), "screened_total": N, "sec_matched": len(matching), "sec_annual_bound": len(annual), "not_annual_bound": len(matching) - len(annual), "not_verified_sec_identity": N - len(matching), "ranked": 20, "SEC_identity_retrieved_at": retrieved, "SEC_annual_retrieved_at": annual_retrieved, "latest_filed": latest_filed, "latest_period_end": last_period, "source_input_digest": U_sha(RUN / "top20-sec-core.json"), "output_sha256": U_sha(path)}) + "\n", encoding="utf-8"); print(json.dumps({"schema": "R1_SEC_COHORT", "screened": N, "sec_listing": len(matching), "annual_bound": len(annual), "ranked": len(rank_rows), "options": "UNCHANGED_OUT_OF_SCOPE"}))
+if __name__ == "__main__": U_main(); main()  # the SEC growth report (former v342_sec_universe.py) is built first, then sealed

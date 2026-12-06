@@ -4,9 +4,9 @@ import argparse, contextlib, io, json, os, re, shutil, subprocess, sys, time, to
 from datetime import datetime, timezone
 from pathlib import Path
 import core_primitives as core, ranking_write_policy as write_policy, sync_sealed_snapshot_kv as sync
-import top20_carry_forward as carry, v342_cadence as cadence, v342_put_ledger as put_ledger, v345_collect as offslot
+import ranking_write_policy as carry, v342_cadence as cadence, v342_put_ledger as put_ledger, v345_collect as offslot
 products = sec_lock = write_policy; clock = put_ledger.clock  # sealed_product_policy, v345_sec_lock and v342_clock were merged
-ROOT, RUN_ID = Path(__file__).resolve().parents[1], re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{12}$"); OPTION_BLOBS_MAX, CYCLE_BLOBS_MAX, MARKET_PUTS_MAX = cadence.OPTION_BLOBS, cadence.CYCLE_BLOBS_MAX, cadence.MARKET_PUTS_PER_CYCLE; OPTIONS_STEP_SECONDS, SLOT_BUDGET_SECONDS, TAIL_RESERVE_SECONDS, OPTIONS_MIN_SECONDS, OPTIONS_PUBLISH_DEADLINE_SECONDS = 1320, 3000, 1000, 120, 2300; MACRO_STEP_SECONDS, MACRO_MIN_SECONDS, MACRO_REFRESH_HOURS, OUTCOMES_KEPT = 600, 120, 20, 10
+ROOT, RUN_ID = Path(__file__).resolve().parents[1], re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{12}$"); OPTION_BLOBS_MAX, CYCLE_BLOBS_MAX, MARKET_PUTS_MAX = cadence.OPTION_BLOBS, cadence.CYCLE_BLOBS_MAX, cadence.MARKET_PUTS_PER_CYCLE; POOL_STEP_SECONDS, OPTIONS_STEP_SECONDS, SLOT_BUDGET_SECONDS, TAIL_RESERVE_SECONDS, OPTIONS_MIN_SECONDS, OPTIONS_PUBLISH_DEADLINE_SECONDS = 300, 1320, 3000, 1000, 120, 2300; MACRO_STEP_SECONDS, MACRO_MIN_SECONDS, MACRO_REFRESH_HOURS, OUTCOMES_KEPT = 600, 120, 20, 10
 class CycleDenied(RuntimeError): pass
 _req = lambda cond, msg="", cls=CycleDenied: None if cond else (_ for _ in ()).throw(cls(msg))
 def _deny(fn, exc, msg: str):
@@ -25,10 +25,8 @@ def verify_worker_binding(root: Path) -> None:
     except (OSError, ValueError, KeyError, TypeError): raise CycleDenied("V342_DEPLOYED_WORKER_CONFIG_INVALID") from None
 invoke_step = lambda cmd, cwd, *, seconds, env=None: _req(subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace", timeout=seconds, **({} if env is None else {"env": env})).returncode == 0, "V342_CHILD_STEP_FAILED")
 def real_pool(root: Path, now: datetime) -> None:
-    try:
-        import dynamic_pool
-        dynamic_pool.seal_job(root, now)
-    except Exception: pass
+    try: invoke_step([sys.executable, "-B", str(root / "scripts/dynamic_pool.py"), "seal", "--root", str(root)], root, seconds=POOL_STEP_SECONDS)
+    except (CycleDenied, subprocess.TimeoutExpired, OSError, ValueError): pass
 def real_refresh(root: Path) -> None:
     try:
         with sec_lock.sec_fair_access(root): invoke_step(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(root / "scripts/run_v342_sec_refresh.ps1")], root, seconds=600)
@@ -70,7 +68,7 @@ def upload_option_blobs(root: Path, run: Path) -> bool:
         sync.save_ledger(ledger); return True
     except (OSError, ValueError, KeyError, TypeError, sync.WriteBudgetUnavailable): return False
     finally: sync.ACTIVE_PUT_GATE = sync.ACTIVE_WRITE_RESERVATION = sync.ACTIVE_WRITE_BUDGET = None; shutil.rmtree(staged, ignore_errors=True)
-def real_assemble(root: Path) -> Path: [invoke_step([sys.executable, "-B", str(root / sc)], root, seconds=45) for sc in ("scripts/v342_sec_universe.py", "scripts/v342_sec_seal.py")]; return _deny(lambda: (_req(isinstance(rel := _j(root / "data/v342-sec-core/output/v342-seal-latest.json")["local_seal_relative"], str) and not rel.startswith(("/", chr(92))) and ".." not in Path(rel).parts, "", ValueError), _req(root in (run := (root / rel).resolve()).parents and RUN_ID.fullmatch(run.name), "", ValueError), run)[2], (OSError, KeyError, ValueError, TypeError), "V342_SEAL_NOT_CREATED")
+def real_assemble(root: Path) -> Path: [invoke_step([sys.executable, "-B", str(root / sc)], root, seconds=45) for sc in ("scripts/v342_sec_seal.py",)]; return _deny(lambda: (_req(isinstance(rel := _j(root / "data/v342-sec-core/output/v342-seal-latest.json")["local_seal_relative"], str) and not rel.startswith(("/", chr(92))) and ".." not in Path(rel).parts, "", ValueError), _req(root in (run := (root / rel).resolve()).parents and RUN_ID.fullmatch(run.name), "", ValueError), run)[2], (OSError, KeyError, ValueError, TypeError), "V342_SEAL_NOT_CREATED")
 def valid_plan(run: Path) -> tuple[dict, str, int]:
     def _chk(): objects, ptr = _j(run / "objects.json"), (run / "pointer.raw.json").read_text(encoding="utf-8"); pointer = json.loads(ptr); _req(RUN_ID.fullmatch(str(pointer.get("run_id", ""))) and 15 <= len(objects) <= 15 + CYCLE_BLOBS_MAX, "", ValueError); parts, rank = products.parts(objects, pointer), carry.ranking_from_objects(objects, pointer); _req(set(objects) == set(parts["physical"]) | {f"snapshot:{pointer['run_id']}:{products.SEAL_KEY}"} and rank is not None and len(rank.get("records", [])) == 20, "", ValueError); rep = json.loads(parts["core"]["v213:top20-report:latest"]); _req(rep.get("schema") == "V342_SEC_GROWTH_TOP20_V2" and rep.get("published") is True and rep.get("publication_status") == "QUALIFIED" and rep.get("records") == rep.get("ranks"), "", ValueError); meta, now_utc = rep["coverage"], datetime.now(timezone.utc); _req(all(0 <= (now_utc - core.parse_utc_iso(meta[k])).total_seconds() <= 90 * 60 for k in ("sec_identity_retrieved_at", "sec_annual_retrieved_at")), "", ValueError); plan = products.write_plan(objects, pointer, {}, now_utc, attempts=3); ranking, market = plan["counts"]["ranking"], plan["counts"]["market"]; _req(0 < ranking <= cadence.RANKING_PUTS_PER_CYCLE and market <= MARKET_PUTS_MAX and (market == 0 if len(objects) == 15 else market == (len(objects) - 15) * cadence.RETRY_ATTEMPTS), "", ValueError); return objects, ptr, ranking
     return _deny(_chk, (ValueError, KeyError, TypeError, OSError, OverflowError), "V342_SNAPSHOT_PLAN_INVALID")

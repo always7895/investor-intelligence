@@ -18,13 +18,11 @@ Use the hash-locked 64-bit CPython 3.12.10 resolver (venv scoped to the authoriz
 & .\scripts\resolve_python.ps1 -VenvPath .venv-local-gates -InstallLockedDependencies
 $env:PYTHONUTF8 = '1'
 & $env:PROJECT_PYTHON scripts/security_check.py
-& $env:PROJECT_PYTHON scripts/documentation_boundary_gate.py
 & $env:PROJECT_PYTHON scripts/documentation_structure_gate.py
-& $env:PROJECT_PYTHON scripts/workflow_supply_chain_gate.py
-& $env:PROJECT_PYTHON scripts/run_offline_tests.py --repository
+& $env:PROJECT_PYTHON -m pytest -q -p no:cacheprovider
 ```
 
-From `cloud/`: `npm ci --ignore-scripts --no-audit --no-fund`, `npm run typecheck`, `npm test`. Focused Python: `python -B -m unittest tests.test_<module>`. Go-live harness: `tests/golive` (L1 sandbox, L2b real clock, L3 Worker). Stop at first nonzero; the full H5 gate is mandatory for acceptance (dependencies are hash-locked: `requirements-ci.txt`, `cloud/package-lock.json`). A healthy endpoint is not a completed answer; focused tests are not Production proof.
+From `cloud/`: `npm ci --ignore-scripts --no-audit --no-fund`, `npx tsc -p tsconfig.json --noEmit`, `npx vitest run`. Focused Python: `python -B -m pytest -q tests/test_<module>.py`. Go-live harness: `tests/golive` (L1 sandbox, L2b real clock, L3 Worker). Stop at first nonzero; the full security/doc gates + pytest + Cloud vitest are mandatory for acceptance (dependencies are hash-locked: `requirements-ci.txt`, `cloud/package-lock.json`). A healthy endpoint is not a completed answer; focused tests are not Production proof.
 
 ## Change discipline
 

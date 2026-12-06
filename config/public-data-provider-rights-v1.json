@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "purpose": "Non-options public market, consensus, filing, identity and macro data sources for the shared LINE Bot (T02 / v3.4.5). Catalog membership never grants a licence or activates a source without passing scripts/public_data_provider_gate.py.",
+  "purpose": "Non-options public market, consensus, filing, identity and macro data sources for the shared LINE Bot (T02 / v3.4.5). Catalog membership never grants a licence or activates a source without passing scripts/public_options_provider_gate.py.",
   "automatic_activation": false,
   "owner_watchlist_inheritance": false,
   "ibkr_or_broker_account_fallback": false,
@@ -17,7 +17,7 @@
       "rights_status": "operator_accepted_unlicensed",
       "automated_access_allowed": null,
       "rights_reviewed_at": "2026-11-26",
-      "review_notes": "NOT a rights review and NOT a licence: Yahoo grants no redistribution right for daily equity quotes or historical adjusted close data. The operator decided on 2026-11-26 (OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126, D1: 恢復，所有好友, recorded in docs/PUBLIC_OPTIONS_PROVIDER_RIGHTS_REVIEW.md) to restore daily prices, returns and price-growth scenarios for all friends, accepting that exposure. Pinned in scripts/public_data_provider_gate.py; LINE answers must disclose unofficial/delayed status and no target price claim.",
+      "review_notes": "NOT a rights review and NOT a licence: Yahoo grants no redistribution right for daily equity quotes or historical adjusted close data. The operator decided on 2026-11-26 (OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126, D1: 恢復，所有好友, recorded in docs/PUBLIC_OPTIONS_PROVIDER_RIGHTS_REVIEW.md) to restore daily prices, returns and price-growth scenarios for all friends, accepting that exposure. Pinned in scripts/public_options_provider_gate.py; LINE answers must disclose unofficial/delayed status and no target price claim.",
       "adapter_status": "candidate_implemented",
       "runtime_enabled": true,
       "line_display_eligible": true,
@@ -50,7 +50,7 @@
       "rights_status": "operator_accepted_unlicensed",
       "automated_access_allowed": null,
       "rights_reviewed_at": "2026-11-26",
-      "review_notes": "NOT a rights review and NOT a licence: Yahoo grants no redistribution right for earningsTrend analyst consensus estimates. The operator decided on 2026-11-26 (OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126, D2: 共識與財測, all friends, recorded in docs/PUBLIC_OPTIONS_PROVIDER_RIGHTS_REVIEW.md) to include analyst consensus (MIN_ANALYSTS=3) in the revenue estimate ladder, accepting that exposure. Pinned in scripts/public_data_provider_gate.py; never labelled as observed revenue.",
+      "review_notes": "NOT a rights review and NOT a licence: Yahoo grants no redistribution right for earningsTrend analyst consensus estimates. The operator decided on 2026-11-26 (OPERATOR-DECISION-V35-RESTORE-SCOPE-20261126, D2: 共識與財測, all friends, recorded in docs/PUBLIC_OPTIONS_PROVIDER_RIGHTS_REVIEW.md) to include analyst consensus (MIN_ANALYSTS=3) in the revenue estimate ladder, accepting that exposure. Pinned in scripts/public_options_provider_gate.py; never labelled as observed revenue.",
       "adapter_status": "candidate_implemented",
       "runtime_enabled": true,
       "line_display_eligible": true,
@@ -67,16 +67,16 @@
     },
     {
       "id": "twse_openapi_public",
-      "name": "TWSE OpenAPI listed companies, monthly revenue and MOPS notices (D6)",
+      "name": "TWSE OpenAPI listed companies, monthly revenue, market stats and MOPS notices (D6/D7)",
       "authority": "Taiwan Stock Exchange Corporation",
       "jurisdictions": ["TW"],
-      "data_roles": ["listing_directory", "monthly_revenue", "material_notices"],
+      "data_roles": ["listing_directory", "monthly_revenue", "material_notices", "exchange_market_statistics"],
       "official_url": "https://openapi.twse.com.tw/",
       "rights_evidence_url": "https://data.gov.tw/license",
       "rights_status": "reviewed_public_access",
       "automated_access_allowed": true,
       "rights_reviewed_at": "2026-11-26",
-      "review_notes": "TWSE OpenAPI public open-data endpoints (t187ap03_L listing directory, t187ap05_L monthly revenue, t187ap04_L material notices, t187ap06_L_ci/t187ap07_L_ci/t187ap14_L quarterly financial statements) published under Taiwan Open Government Data License v1 (OGDLv1) allowing free automated access and public display with source attribution. Approved under operator D6 (2026-11-26).",
+      "review_notes": "TWSE OpenAPI & RWD public open-data endpoints (t187ap03_L listing directory, t187ap05_L monthly revenue, t187ap04_L material notices, t187ap06_L_ci/t187ap07_L_ci/t187ap14_L/t187ap17_L statements, BWIBBU_ALL, STOCK_DAY_ALL, MI_MARGN, rwd/T86) published under Taiwan Open Government Data License v1 (OGDLv1) allowing free automated access and public display with source attribution. Approved under operator D6 (2026-11-26) and D7 (2026-12-06).",
       "adapter_status": "adapter_reviewed",
       "runtime_enabled": true,
       "line_display_eligible": true,
@@ -85,21 +85,22 @@
         {"jurisdiction": "TW", "venue": "TWSE_OPENAPI", "data_kind": "listing_directory", "publication_scope": "public_line_display"},
         {"jurisdiction": "TW", "venue": "TWSE_OPENAPI", "data_kind": "issuer_monthly_revenue", "publication_scope": "public_line_display"},
         {"jurisdiction": "TW", "venue": "TWSE_OPENAPI", "data_kind": "exchange_notice_metadata", "publication_scope": "public_line_display"},
-        {"jurisdiction": "TW", "venue": "TWSE_OPENAPI", "data_kind": "statutory_financial_filings", "publication_scope": "public_line_display"}
+        {"jurisdiction": "TW", "venue": "TWSE_OPENAPI", "data_kind": "statutory_financial_filings", "publication_scope": "public_line_display"},
+        {"jurisdiction": "TW", "venue": "TWSE_OPENAPI", "data_kind": "exchange_market_statistics", "publication_scope": "public_line_display"}
       ]
     },
     {
       "id": "tpex_openapi_public",
-      "name": "TPEx OpenAPI OTC listed companies, monthly revenue and MOPS notices (D6)",
+      "name": "TPEx OpenAPI OTC listed companies, monthly revenue, market stats and MOPS notices (D6/D7)",
       "authority": "Taipei Exchange (TPEx)",
       "jurisdictions": ["TW"],
-      "data_roles": ["listing_directory", "monthly_revenue", "material_notices"],
+      "data_roles": ["listing_directory", "monthly_revenue", "material_notices", "exchange_market_statistics"],
       "official_url": "https://www.tpex.org.tw/openapi/",
       "rights_evidence_url": "https://data.gov.tw/license",
       "rights_status": "reviewed_public_access",
       "automated_access_allowed": true,
       "rights_reviewed_at": "2026-11-26",
-      "review_notes": "TPEx OpenAPI public open-data endpoints (mopsfin_t187ap03_O listing directory, mopsfin_t187ap05_O monthly revenue, mopsfin_t187ap04_O material notices, mopsfin_t187ap06_O_ci/mopsfin_t187ap07_O_ci quarterly financial statements) published under Taiwan Open Government Data License v1 (OGDLv1) allowing free automated access and public display with attribution. Approved under operator D6 (2026-11-26).",
+      "review_notes": "TPEx OpenAPI public open-data endpoints (mopsfin_t187ap03_O listing directory, mopsfin_t187ap05_O monthly revenue, mopsfin_t187ap04_O material notices, mopsfin_t187ap06_O_ci/mopsfin_t187ap07_O_ci statements, tpex_mainboard_peratio_analysis, tpex_mainboard_daily_close_quotes) published under Taiwan Open Government Data License v1 (OGDLv1) allowing free automated access and public display with attribution. Approved under operator D6 (2026-11-26) and D7 (2026-12-06).",
       "adapter_status": "adapter_reviewed",
       "runtime_enabled": true,
       "line_display_eligible": true,
@@ -108,7 +109,8 @@
         {"jurisdiction": "TW", "venue": "TPEX_OPENAPI", "data_kind": "listing_directory", "publication_scope": "public_line_display"},
         {"jurisdiction": "TW", "venue": "TPEX_OPENAPI", "data_kind": "issuer_monthly_revenue", "publication_scope": "public_line_display"},
         {"jurisdiction": "TW", "venue": "TPEX_OPENAPI", "data_kind": "exchange_notice_metadata", "publication_scope": "public_line_display"},
-        {"jurisdiction": "TW", "venue": "TPEX_OPENAPI", "data_kind": "statutory_financial_filings", "publication_scope": "public_line_display"}
+        {"jurisdiction": "TW", "venue": "TPEX_OPENAPI", "data_kind": "statutory_financial_filings", "publication_scope": "public_line_display"},
+        {"jurisdiction": "TW", "venue": "TPEX_OPENAPI", "data_kind": "exchange_market_statistics", "publication_scope": "public_line_display"}
       ]
     },
     {
@@ -163,7 +165,7 @@
       "rights_status": "reviewed_public_access",
       "automated_access_allowed": true,
       "rights_reviewed_at": "2026-11-26",
-      "review_notes": "Wikidata structured data is CC0 1.0 Public Domain Dedication; Chinese Wikipedia displaytitle API is CC BY-SA 4.0 with attribution and descriptive User-Agent. Approved under operator D6 (2026-11-26) for Traditional Chinese company names (scripts/build_zh_names.py, weekly off-slot refresh).",
+      "review_notes": "Wikidata structured data is CC0 1.0 Public Domain Dedication; Chinese Wikipedia displaytitle API is CC BY-SA 4.0 with attribution and descriptive User-Agent. Approved under operator D6 (2026-11-26) for Traditional Chinese company names (scripts/build_identity_shards.py --zh-names, weekly off-slot refresh).",
       "adapter_status": "adapter_reviewed",
       "runtime_enabled": true,
       "line_display_eligible": true,
@@ -203,7 +205,7 @@
       "rights_status": "operator_accepted_unlicensed",
       "automated_access_allowed": null,
       "rights_reviewed_at": "2026-12-01",
-      "review_notes": "NOT a rights review and NOT a licence: Yahoo grants no redistribution right for fundamentals-timeseries issuer financials (quarterly and annual revenue, margins, cash flow, debt, equity of the non-SEC pool names, local currency). The endpoint is public and needs no key. Decision D3 (PLAN-V42-FINAL, Master under the owner's 2026-11-30 delegation, 2026-12-01): list it as operator_accepted_unlicensed and route scripts/v345_collect.py collect_nonsec_fundamentals through the rights gate like the other sources. Pinned in scripts/public_data_provider_gate.py; LINE answers keep the unofficial/delayed disclosure and never label the figures as audited.",
+      "review_notes": "NOT a rights review and NOT a licence: Yahoo grants no redistribution right for fundamentals-timeseries issuer financials (quarterly and annual revenue, margins, cash flow, debt, equity of the non-SEC pool names, local currency). The endpoint is public and needs no key. Decision D3 (PLAN-V42-FINAL, Master under the owner's 2026-11-30 delegation, 2026-12-01): list it as operator_accepted_unlicensed and route scripts/v345_collect.py collect_nonsec_fundamentals through the rights gate like the other sources. Pinned in scripts/public_options_provider_gate.py; LINE answers keep the unofficial/delayed disclosure and never label the figures as audited.",
       "adapter_status": "candidate_implemented",
       "runtime_enabled": true,
       "line_display_eligible": true,
@@ -215,6 +217,72 @@
         "decision_id": "OPERATOR-DECISION-V42-D3-20261201",
         "decision_item": "D3",
         "decided_at": "2026-12-01",
+        "record": "CHANGELOG.md"
+      }
+    },
+    {
+      "id": "frankfurter_ecb_fx",
+      "name": "Frankfurter ECB daily reference exchange rates (D7)",
+      "authority": "European Central Bank / Frankfurter API",
+      "jurisdictions": ["GLOBAL"],
+      "data_roles": ["fx_reference_rates"],
+      "official_url": "https://api.frankfurter.dev/",
+      "rights_evidence_url": "https://www.ecb.europa.eu/home/html/disclaimer.en.html",
+      "rights_status": "reviewed_public_access",
+      "automated_access_allowed": true,
+      "rights_reviewed_at": "2026-12-06",
+      "review_notes": "ECB euro foreign exchange reference rates redistributed via open Frankfurter MIT-licensed public endpoint (keyless, attribution).",
+      "adapter_status": "adapter_reviewed",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "review_valid_through": "2027-12-06",
+      "admitted_scopes": [
+        {"jurisdiction": "GLOBAL", "venue": "FRANKFURTER_ECB", "data_kind": "fx_reference_rates", "publication_scope": "public_line_display"}
+      ]
+    },
+    {
+      "id": "taifex_openapi_eod",
+      "name": "TAIFEX OpenAPI Dataset 11320 Daily Options EOD Statistics (OGDLv1, D7)",
+      "authority": "Taiwan Futures Exchange (TAIFEX)",
+      "jurisdictions": ["TW"],
+      "data_roles": ["exchange_eod_statistics"],
+      "official_url": "https://openapi.taifex.com.tw/",
+      "rights_evidence_url": "https://data.gov.tw/license",
+      "rights_status": "reviewed_public_access",
+      "automated_access_allowed": true,
+      "rights_reviewed_at": "2026-12-06",
+      "review_notes": "TAIFEX OpenAPI Dataset 11320 EOD options summary published under Taiwan Open Government Data License v1 (OGDLv1); non-executable EOD settlement statistics with required attribution.",
+      "adapter_status": "adapter_reviewed",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "review_valid_through": "2027-12-06",
+      "admitted_scopes": [
+        {"jurisdiction": "TW", "venue": "TAIFEX_OPENAPI", "data_kind": "exchange_eod_statistics", "publication_scope": "public_line_display"}
+      ]
+    },
+    {
+      "id": "asx_markitdigital_options",
+      "name": "ASX Delayed Options API via Markit Digital (no redistribution grant; operator-accepted display, D7)",
+      "authority": "ASX / Markit Digital",
+      "jurisdictions": ["AU"],
+      "data_roles": ["exchange_delayed_options"],
+      "official_url": "https://asx.api.markitdigital.com/",
+      "rights_evidence_url": "https://www.asx.com.au/about/terms-of-use",
+      "rights_status": "operator_accepted_unlicensed",
+      "automated_access_allowed": null,
+      "rights_reviewed_at": "2026-12-06",
+      "review_notes": "NOT a redistribution licence: Markit Digital public ASX options summary endpoint carries no redistribution grant. Operator accepted indicative delayed public display under Decision D7 (2026-12-06) with explicit non-official delayed non-executable disclosure.",
+      "adapter_status": "candidate_implemented",
+      "runtime_enabled": true,
+      "line_display_eligible": true,
+      "review_valid_through": "2027-12-06",
+      "admitted_scopes": [
+        {"jurisdiction": "AU", "venue": "ASX_MARKITDIGITAL", "data_kind": "exchange_delayed_options", "publication_scope": "public_line_display"}
+      ],
+      "operator_decision": {
+        "decision_id": "OPERATOR-DECISION-V600-GLOBAL-LIVE-20261206",
+        "decision_item": "D7",
+        "decided_at": "2026-12-06",
         "record": "CHANGELOG.md"
       }
     }

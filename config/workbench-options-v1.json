@@ -2,7 +2,7 @@
   "schema": "workbench-options-v1",
   "track": "WORKBENCH_LOCAL_ONLY",
   "public_kv": false,
-  "note": "v4.0 Workbench option routing and 4-way gates (scripts/workbench_options_4way.py). Local research only: never sealed into public KV, never places orders. Public chains are delayed/indicative, TAIFEX rows are end-of-day, theoretical bands are model references and never quotes.",
+  "note": "v4.0 Workbench option routing and 4-way gates (scripts/global_universe.py). Local research only: never sealed into public KV, never places orders. Public chains are delayed/indicative, TAIFEX rows are end-of-day, theoretical bands are model references and never quotes.",
   "sources": {
     "US": {"route": "US_PUBLIC_CHAIN", "providers": ["nasdaq_public_option_chain", "yahoo_finance_option_chain"], "quote_basis": "DELAYED_PUBLIC", "flags": ["INDICATIVE"], "executable": true},
     "SE": {"route": "NORDIC_PUBLIC_CHAIN", "providers": ["nasdaq_nordic_option_chain"], "quote_basis": "DELAYED_PUBLIC", "flags": ["INDICATIVE"], "executable": true},

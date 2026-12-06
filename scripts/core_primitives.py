@@ -1,4 +1,24 @@
 """Shared zero-dependency primitives for Investor Intelligence scripts."""; from __future__ import annotations; import calendar, email.utils, gzip, hashlib, json, math, os, re, ssl, stat, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, xml.etree.ElementTree as ET, zlib; from contextlib import suppress; from datetime import date, datetime, timedelta, timezone; from pathlib import Path; from typing import Any, Callable, Iterable, Mapping; from urllib.parse import urlsplit; _UTC_Z_RE, _DAY_RE, _DTD_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"), re.compile(r"^\d{4}-\d{2}-\d{2}$"), re.compile(r"<!\s*(?:DOCTYPE|ENTITY)", re.I); _MISSING, _DAY_CACHE, _ORD_CACHE, _MAX_DAY_CACHE, NASDAQ_MAX_BYTES = object(), {}, {}, 16384, 16 * 1024 * 1024; req = _req = lambda cond, msg="INVALID", exc_cls=ValueError: None if cond else (_ for _ in ()).throw(exc_cls(msg))
+# --- merged from sec_contact_headers.py
+CONTACT_RE, CONTROL_CHARS_RE, _PRINTABLE_ASCII_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$"), re.compile(r"[\x00-\x1f\x7f-\x9f]"), re.compile(r"^[\x20-\x7e]+$")
+DEFAULT_PRODUCT = "Investor Intelligence/2.1"
+_MISSING_CONTACT_MESSAGE, _OVERRIDE_MESSAGE = "SEC_CONTACT_EMAIL must be configured locally as a valid contact address", "SEC_USER_AGENT must include SEC_CONTACT_EMAIL"
+_CONTROL_MESSAGE, _PRODUCT_MESSAGE, _UNADMITTED_MESSAGE = "SEC contact or User-Agent must not contain control characters", "product label must be a non-empty visible label", "SEC_IDENTITY_HEADERS_UNADMITTED"
+class SecContactError(RuntimeError): pass
+_contains_control = lambda value: CONTROL_CHARS_RE.search(value) is not None
+_transport_admitted = lambda value: 1 <= len(value) <= 512 and _PRINTABLE_ASCII_RE.fullmatch(value) is not None
+def sec_identity_headers(product: str = DEFAULT_PRODUCT) -> dict[str, str]:
+    raw_contact = os.getenv("SEC_CONTACT_EMAIL", "")
+    if _contains_control(raw_contact): raise SecContactError(_CONTROL_MESSAGE)
+    if not CONTACT_RE.fullmatch(contact := raw_contact.strip()): raise SecContactError(_MISSING_CONTACT_MESSAGE)
+    if _contains_control(product) or not (label := product.strip()): raise SecContactError(_PRODUCT_MESSAGE)
+    raw_override = os.getenv("SEC_USER_AGENT", None)
+    if raw_override is not None and _contains_control(raw_override): raise SecContactError(_CONTROL_MESSAGE)
+    value = f"{label} {contact}" if raw_override is None else raw_override.strip()
+    if _contains_control(value): raise SecContactError(_CONTROL_MESSAGE)
+    if contact not in value: raise SecContactError(_OVERRIDE_MESSAGE)
+    if not _transport_admitted(contact) or not _transport_admitted(value): raise SecContactError(_UNADMITTED_MESSAGE)
+    return {"User-Agent": value, "From": contact}
 def try_call(fn: Callable[[], Any], default: Any = None, exc: Any = Exception) -> Any:
     try: return fn()
     except exc: return default
@@ -144,7 +164,7 @@ derive_q2_q3_candidates = lambda series, six_month, nine_month, conflicted_ends,
 ttm_sum = lambda series, upto=None, max_lag_days=None: sum(float(series[k]["val"]) for k in keys) if len(keys := sorted(e for e in series if upto is None or e <= upto)[-4:]) == 4 and (max_lag_days is None or upto is None or _day_ord(upto) - _day_ord(keys[-1]) <= max_lag_days) and all(65 <= _day_ord(b) - _day_ord(a) <= 125 for a, b in zip(keys, keys[1:])) else None
 yoy_ratio = lambda cur, prior: (c / p - 1.0) if (c := finite_float(cur)) is not None and (p := finite_float(prior)) is not None and p > 0 else None
 gross_margin_from = lambda rev, gross, cost=None: (gp / r) if (r := finite_float(rev)) is not None and r > 0 and (gp := g if (g := finite_float(gross)) is not None else ((r - c) if (c := finite_float(cost)) is not None else None)) is not None else None
-REVENUE_TAGS, GROSS_TAGS, COST_TAGS, RPO_TAGS, SHARES_TAGS, DILUTED_SHARES_TAG = [("us-gaap", "Revenues"), ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"), ("us-gaap", "RevenueFromContractWithCustomerIncludingAssessedTax"), ("us-gaap", "SalesRevenueNet"), ("ifrs-full", "Revenue")], [("us-gaap", "GrossProfit"), ("ifrs-full", "GrossProfit")], [("us-gaap", "CostOfRevenue"), ("us-gaap", "CostOfGoodsAndServicesSold"), ("ifrs-full", "CostOfSales")], [("us-gaap", "RevenueRemainingPerformanceObligation")], [("dei", "EntityCommonStockSharesOutstanding")], ("us-gaap", "WeightedAverageNumberOfDilutedSharesOutstanding")
+REVENUE_TAGS, GROSS_TAGS, COST_TAGS, RPO_TAGS, SHARES_TAGS, DILUTED_SHARES_TAG = [("us-gaap", "Revenues"), ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"), ("us-gaap", "RevenueFromContractWithCustomerIncludingAssessedTax"), ("us-gaap", "SalesRevenueNet"), ("ifrs-full", "Revenue"), ("ifrs-full", "RevenueFromContractsWithCustomers")], [("us-gaap", "GrossProfit"), ("ifrs-full", "GrossProfit")], [("us-gaap", "CostOfRevenue"), ("us-gaap", "CostOfGoodsAndServicesSold"), ("ifrs-full", "CostOfSales")], [("us-gaap", "RevenueRemainingPerformanceObligation")], [("dei", "EntityCommonStockSharesOutstanding")], ("us-gaap", "WeightedAverageNumberOfDilutedSharesOutstanding")
 ACQUIREE_TAG, ACQ_SPEND_TAGS = ("us-gaap", "BusinessCombinationRevenueOfAcquireeSinceAcquisitionDateActual"), (("us-gaap", "PaymentsToAcquireBusinessesNetOfCashAcquired"), ("us-gaap", "BusinessCombinationConsiderationTransferred1"))
 NI_TAGS, OI_TAGS, CFO_TAGS, CAPEX_TAGS = [("us-gaap", "NetIncomeLoss"), ("ifrs-full", "ProfitLoss")], [("us-gaap", "OperatingIncomeLoss"), ("ifrs-full", "ProfitLossFromOperatingActivities")], [("us-gaap", "NetCashProvidedByUsedInOperatingActivities"), ("ifrs-full", "CashFlowsFromUsedInOperatingActivities")], [("us-gaap", "PaymentsToAcquirePropertyPlantAndEquipment"), ("ifrs-full", "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities")]
 CASH_TAGS, AR_TAGS, INV_TAGS = [("us-gaap", "CashAndCashEquivalentsAtCarryingValue"), ("us-gaap", "CashCashEquivalentsAndShortTermInvestments"), ("ifrs-full", "CashAndCashEquivalents")], [("us-gaap", "AccountsReceivableNetCurrent"), ("ifrs-full", "TradeAndOtherCurrentReceivables")], [("us-gaap", "InventoryNet"), ("ifrs-full", "Inventories")]
@@ -202,3 +222,31 @@ def build(fund: Mapping[str, Any] | None, report_day: date, basis: Mapping[str, 
     revs = [q["revenue"] for q in quarters]; fwd = [r * (1 + growth) if tier == "A" else revs[3] for r in revs]; base, a6, a12 = sum(revs), fwd[0] + fwd[1], sum(fwd); ttm6 = revs[2] + revs[3] + a6
     if not all(math.isfinite(v) and v > 0 for v in (*fwd, base, a6, a12, ttm6)): return None
     start = anchor + timedelta(days=1); return {"schema": SCHEMA, "method": METHOD, "currency": currency, "anchor": anchor_text, "tier": tier, "quarters": quarters, "rates": rates, "growth_raw": growth_raw, "growth": growth, "capped": capped, "tier_b_reason": tier_b_reason, "baseline": base, "m6": {"start": start.isoformat(), "end": window_end(anchor, 6).isoformat(), "amount": a6, "change": ttm6 / base - 1}, "m12": {"start": start.isoformat(), "end": window_end(anchor, 12).isoformat(), "amount": a12, "change": a12 / base - 1}, "source": source, "source_url": source_url}
+# --- merged from active_pool.py
+POOL_REL, LAYERS_REL = Path("data") / "cache" / "active_pool.json", Path("config") / "bottleneck-layers-v3.json"
+def _rj(path: Path, default: Any = None) -> Any:
+    try: return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError): return default
+load = lambda root: doc if isinstance(doc := _rj(Path(root) / POOL_REL), dict) and isinstance(doc.get("members"), list) and doc["members"] else None
+_static = lambda root, layers_path=None: _rj(layers_path or Path(root) / LAYERS_REL, {"layers": []})
+symbols = lambda root, layers_path=None: list(dict.fromkeys(str(c["symbol"]).strip().upper() for lay in _static(root, layers_path).get("layers", []) for c in lay.get("capturers", []))) if (pool := load(root)) is None else [str(m["symbol"]).upper() for m in sorted(pool["members"], key=lambda m: m["rank"])]
+layers_doc = lambda root, layers_path=None: apply_pool(root, _static(root, layers_path))
+def apply_pool(root: Path, static: dict[str, Any]) -> dict[str, Any]:
+    if (pool := load(root)) is None: return static
+    where, layers, ordered_rows = {str(c["symbol"]).upper(): (lay, c) for lay in static.get("layers", []) for c in lay.get("capturers", [])}, {}, sorted(pool["members"], key=lambda m: m["rank"]); seen_syms = {str(m["symbol"]).upper() for m in ordered_rows}
+    for res in pool.get("sec_core_reserve") or ():
+        if (sym_r := str(res.get("symbol") or "").upper()) and sym_r not in seen_syms and len(ordered_rows) < 60: ordered_rows.append(res); seen_syms.add(sym_r)
+    for member in ordered_rows:
+        sym = str(member["symbol"]).upper()
+        if sym in where: lay, cap = where[sym]; layers.setdefault(lay["id"], {**{k: v for k, v in lay.items() if k != "capturers"}, "capturers": []})["capturers"].append(cap)
+        else: lid = f"sic-{member.get('sic') or 'other'}"; layers.setdefault(lid, {"id": lid, "name_zh": member.get("industry") or "其他產業", "chain": "pool", "chain_rank": 7, "leopold_constraint": "", "leopold_constraint_zh": "", "filing_terms": [], "capturers": []})["capturers"].append({"symbol": sym, "role": "dynamic pool member", "role_zh": "動態觀察池成員", "source_url": None, "source_date": None})
+    return {**{k: v for k, v in static.items() if k != "layers"}, "layers": list(layers.values())}
+def evicted(root: Path, today: date) -> dict[str, dict[str, Any]]:
+    pool = load(root); keep, out = int((pool or {}).get("evicted_keep_days") or 14), {}
+    for row in (pool or {}).get("evicted", []):
+        try:
+            if today - date.fromisoformat(row["evicted_on"]) <= timedelta(days=keep): out[str(row["symbol"]).upper()] = row
+        except (KeyError, ValueError, TypeError): continue
+    return out
+tw_symbols = lambda root: [] if (pool := load(root)) is None else list(dict.fromkeys(s for s in [str(m["symbol"]).upper() for m in pool["members"]] + [str(s).upper() for s in pool.get("waiting_tw", [])] if s.endswith((".TW", ".TWO"))))
+global_symbols = lambda root: [s for s in symbols(root) if "." in s] if (pool := load(root)) is None else list(dict.fromkeys(s for s in [str(m["symbol"]).upper() for m in sorted(pool["members"], key=lambda m: m["rank"])] + [str(r.get("symbol")).upper() for r in pool.get("discovery_radar") or () if isinstance(r, dict)] + [str(s).upper() for s in pool.get("waiting_global", [])] + [str(s).upper() for s in pool.get("waiting_tw", [])] if "." in s))

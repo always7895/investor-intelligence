@@ -1,11 +1,11 @@
 from __future__ import annotations; import argparse, hashlib, json, math, os, re, statistics, sys; from datetime import date, datetime, timedelta, timezone; from pathlib import Path; from typing import Any; ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT / "scripts"))
-import build_zh_names, core_primitives as cp  # noqa: E402
+import build_identity_shards as build_zh_names, core_primitives as cp  # noqa: E402
 from v342_cadence import PRICE_MARKETS  # noqa: E402
 MACRO_KEY, CONTRACT_ID, GENERATED_AT, CLAIMED_AT, PUBLISHED_DATA_AS_OF, PROMOTED_AT = "v213:macro-industry:latest", "v213-stored-snapshot-v1", "2026-09-15T12:00:00Z", "2026-09-15T12:00:00Z", "2026-09-15T12:00:00Z", "2026-09-15T13:00:00Z"
 SNAPSHOT_ROOT = ROOT / (os.environ.get("II_SNAPSHOT_ROOT", "").strip() or "state/v213-snapshots")
-SEAL_KEY, LAZY_BLOB_PREFIX, COVERAGE_KEY, STAGE1F_HISTORY_MARKER = "v213:snapshot-seal:v1", "blob:v1:", "v213:options-coverage:v1", "@"
-IDENTITY_SHARDS_PATH, IDENTITY_MAX_AGE, BOTTLENECK_V3_PATH, BOTTLENECK_V3_KEY, BOTTLENECK_V3_MAX_AGE = ROOT / "data/cache/identity_shards_latest.json", timedelta(days=8), ROOT / "data/cache/bottleneck_top20_v3.json", "v213:bottleneck-top20:v3", timedelta(hours=13)
-MARKET_OBSERVATIONS_PATH, MARKET_OBSERVATIONS_MAX_AGE, PRICE_SHARDS_PATH, PRICE_SHARD_MAX_AGE, LAZY_BODY_MAX_BYTES = ROOT / "data/cache/market_quotes_options.json", timedelta(hours=5), ROOT / "data/cache/price_shards_latest.json", timedelta(days=3), 1_900_000
+SEAL_KEY, COVERAGE_KEY, STAGE1F_HISTORY_MARKER = "v213:snapshot-seal:v1", "v213:options-coverage:v1", "@"
+IDENTITY_MAX_AGE = timedelta(days=8)
+MARKET_OBSERVATIONS_MAX_AGE, PRICE_SHARD_MAX_AGE, LAZY_BODY_MAX_BYTES = timedelta(hours=5), timedelta(days=3), 1_900_000
 OBJECT_KEYS = ["v21:top20:latest", "scores:latest", "source_views:latest", "source_plan:latest", "reports:latest", "reports:morning:latest", "reports:evening:latest", "last_successful_pipeline_timestamp", "v212:top20-report:latest", "v213:top20-report:latest", "v213:source-federation:latest", "v213:source-independence:latest", "v213:activation-claim"]
 PAYLOAD_NAMES = ["top20_json", "source_plan_json", "report_text", "v212_top20_report_json", "v213_top20_report_json", "source_federation_json", "source_independence_json"]
 PAYLOAD_OBJECT = dict(zip(PAYLOAD_NAMES, ["v21:top20:latest", "source_plan:latest", "reports:latest", "v212:top20-report:latest", "v213:top20-report:latest", "v213:source-federation:latest", "v213:source-independence:latest"]))
@@ -133,7 +133,7 @@ def load_rotation_candidates(path: Path | None = None) -> tuple[list[dict], dict
     return cands, deep, doc
 def potential_ranking(rotation: dict | None) -> dict | None:
     if not rotation or not rotation.get("company_ranking"): return None
-    import company_deep_report; fields = ("rank", "ticker", "name", "industry_name", "phase", "strength", "revenue_yoy_pct", "rpo_yoy_pct", "gross_margin_change_pp", "operating_margin_change_pp", "dilution_yoy_pct", "next_review_at"); records = [{k: row.get(k) for k in fields} for row in rotation["company_ranking"]]; reports = company_deep_report.load_reports(tickers=[r["ticker"] for r in records]); [rec.__setitem__("orders", orders) for rec in records if (orders := (reports.get(rec["ticker"]) or {}).get("orders"))]; return {"as_of": rotation.get("as_of"), "quarter": rotation.get("quarter"), "records": records, "method": "members of admitted industries; phase gate, confirmed tier first, published strength, at most five per industry", "reports": reports}
+    import revenue_consensus_quarterly as company_deep_report; fields = ("rank", "ticker", "name", "industry_name", "phase", "strength", "revenue_yoy_pct", "rpo_yoy_pct", "gross_margin_change_pp", "operating_margin_change_pp", "dilution_yoy_pct", "next_review_at"); records = [{k: row.get(k) for k in fields} for row in rotation["company_ranking"]]; reports = company_deep_report.load_reports(tickers=[r["ticker"] for r in records]); [rec.__setitem__("orders", orders) for rec in records if (orders := (reports.get(rec["ticker"]) or {}).get("orders"))]; return {"as_of": rotation.get("as_of"), "quarter": rotation.get("quarter"), "records": records, "method": "members of admitted industries; phase gate, confirmed tier first, published strength, at most five per industry", "reports": reports}
 def validated_phase_knowledge_withheld(rotation):
     if not isinstance(rotation, dict) or "phase_knowledge_withheld" not in rotation: return None
     v = rotation["phase_knowledge_withheld"]; _req(isinstance(v, dict) and set(v) == {"affected_industries", "signals"}, "INVALID_PHASE_KNOWLEDGE_WITHHELD"); a, s = v["affected_industries"], v["signals"]; _req(not any(type(n) is not int or not 0 <= n <= 9007199254740991 for n in (a, s)) and (a == 0) == (s == 0) and a <= s, "INVALID_PHASE_KNOWLEDGE_WITHHELD"); return {"affected_industries": a, "signals": s}
@@ -224,13 +224,20 @@ def build_view_model_lazy(report: dict[str, Any], *, report_body: str, option_la
         if split and (deep_body := build_company_deep(report, deep, extra_tickers=deep_extra)): cblobs[VM_COMPANY_DEEP_KEY] = deep_body
         bdg = None if deep and (not split or not cblobs.get(VM_COMPANY_DEEP_KEY)) and not any('"dc":' in b for b in cblobs.values()) else badges; return next(({VM_TOP20_KEY: top, **cblobs} for rl, rex, rq, rb, rmx in ((ladders, extras, quotes, bdg, metrics), (ladders, None, quotes, bdg, metrics), (ladders, None, quotes, None, metrics), (None, None, quotes, None, metrics), (None, None, quotes, None, None), (None, None, None, None, None)) if len((top := _jd({**build_top20_view_model(report, report_sha256=rsha, option_index=opt_idx, zh_names=zh_names, ladders=rl, quotes=rq, badges=rb, metrics=rmx), **(rex or {})})).encode("utf-8")) <= VM_BLOB_MAX_BYTES), {})
     except Exception: return {}
-HV_DAYS, HV_WEEKS, WEEKLY_HORIZON, MONTHLY_HORIZON, STALE_MAX_DAYS = 21, 26, 7, 30, 900; RECEIVABLE_TAGS = (("us-gaap", ("AccountsReceivableNetCurrent", "ReceivablesNetCurrent", "AccountsReceivableNet")), ("ifrs-full", ("CurrentTradeReceivables", "TradeAndOtherCurrentReceivables"))); EXTRA_COST_TAG, EXTRA_INTEREST = "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization", ("InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt", "InterestExpenseOperating"); hv_from_closes = lambda closes, per_year, n: None if len(xs := [_u4_num(c) for c in closes[-(n + 1):]]) < n + 1 or any(x is None for x in xs) else round(statistics.stdev([math.log(b / a) for a, b in zip(xs, xs[1:])]) * math.sqrt(per_year) * 100, 1)
+HV_DAYS, HV_WEEKS, WEEKLY_HORIZON, MONTHLY_HORIZON, STALE_MAX_DAYS = 21, 26, 7, 30, 900; RECEIVABLE_TAGS = (("us-gaap", ("AccountsReceivableNetCurrent", "ReceivablesNetCurrent", "AccountsReceivableNet")), ("ifrs-full", ("CurrentTradeReceivables", "TradeAndOtherCurrentReceivables"))); EXTRA_COST_TAG = "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization"; hv_from_closes = lambda closes, per_year, n: None if len(xs := [_u4_num(c) for c in closes[-(n + 1):]]) < n + 1 or any(x is None for x in xs) else round(statistics.stdev([math.log(b / a) for a, b in zip(xs, xs[1:])]) * math.sqrt(per_year) * 100, 1)
 def daily_closes(root: Path, symbol: str, *, cache: dict[str, list[Any]] | None = None) -> list[float]:
     up = symbol.upper(); rows = cache[up] if cache is not None and up in cache else _u4_try(lambda: json.loads((Path(root) / "data/cache/universe_prices/bars" / f"{up}.json").read_text(encoding="utf-8")), ())
     if cache is not None and up not in cache and isinstance(rows, list): cache[up] = rows
     return [r[1] for r in rows if isinstance(r, list) and len(r) >= 2] if isinstance(rows, list) else []
+def quote_currency(symbol: str, row_ccy: Any = None, shards: dict[str, Any] | None = None) -> tuple[str, float] | None:
+    """Native quote currency of a listing and the factor to its major unit: quote row, then the global price shard row, then the listing suffix (Yahoo quotes London in pence). A non-US listing never falls back to USD."""
+    import build_price_shards as yts
+    up = symbol.upper(); sfx = "." + up.rsplit(".", 1)[1] if "." in up else ""; mkt, ccy = yts.SUFFIX_MARKET_CURRENCY.get(sfx, (None, None)) if sfx else ("US", "USD"); code, rows = up.rsplit(".", 1)[0], (((shards or {}).get(mkt) or {}).get("rows") or {}) if sfx else {}
+    shard = next((r[3] for k in (code, code.replace("-", " ")) if isinstance(r := rows.get(k), list) and len(r) > 3 and r[3]), None) or next((r[3] for k, r in rows.items() if mkt == "EUROPE" and k.endswith("|" + code) and isinstance(r, list) and len(r) > 3 and r[3]), None)
+    raw = str(row_ccy or shard or ("GBX" if sfx == ".L" else ccy) or "").strip()
+    return ("GBP", 0.01) if raw in ("GBp", "GBX", "GBx") else (raw.upper(), 1.0) if len(raw) == 3 and raw.isalpha() else None
 def hv_blocks(root: Path, prices: dict[str, Any] | None, tickers: list[str], *, bars_cache: dict[str, list[Any]] | None = None) -> dict[str, dict[str, Any]]:
-    out, syms = {}, (prices or {}).get("symbols") or {}
+    out, syms, shards = {}, (prices or {}).get("symbols") or {}, _u4_try(lambda: json.loads((Path(root) / "data/cache/price_shards_latest.json").read_text(encoding="utf-8"))["shards"], {})
     for t in (x.upper() for x in tickers):
         try:
             row, daily = (syms.get(t) if isinstance(syms.get(t), dict) else {}), daily_closes(root, t, cache=bars_cache); hv, basis, spot = hv_from_closes(daily, 252, HV_DAYS), "D", _u4_num(daily[-1]) if daily else None
@@ -239,7 +246,7 @@ def hv_blocks(root: Path, prices: dict[str, Any] | None, tickers: list[str], *, 
             if hv is None: continue
             if row.get("price_state") == "QUOTED" and _u4_num(row.get("price")): spot = _u4_num(row["price"])
             elif spot is None and row.get("closes_w"): spot = _u4_num(row["closes_w"][-1][1])
-            if spot is not None and len(ccy := str(row.get("currency") or "USD").upper()) == 3: out[t] = {"hv": hv, "b": basis, "p": float(f"{spot:.6g}"), "c": ccy}
+            if spot is not None and (qc := quote_currency(t, row.get("currency"), shards)): out[t] = {"hv": hv, "b": basis, "p": float(f"{spot * qc[1]:.6g}"), "c": qc[0]}
         except Exception: continue
     return out
 hv_cycle = lambda block, days: None if not block else ["hv", days, block["hv"], block["p"], block["c"], float(f"{block['p'] * math.exp(-(m := block['hv'] / 100 * math.sqrt(days / 365))):.5g}"), float(f"{block['p'] * math.exp(m):.5g}"), block["b"]]

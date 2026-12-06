@@ -16,7 +16,7 @@ LINE and Worker use public-only research data; IBKR is local read-only with no l
 
 ## Normative boundary markers
 
-Checked by `scripts/documentation_boundary_gate.py`; removing one fails the gate.
+Checked by `scripts/security_check.py` (consolidated documentation boundary gate); removing one fails the gate.
 
 ```text
 LINE_DATA_SCOPE=PUBLIC_ONLY
@@ -41,7 +41,7 @@ LINE_PUSH=DISABLED
 GITHUB_HOSTED_RUNNERS=FORBIDDEN
 ```
 
-Secrets live only in protected machine environment variables or Cloudflare Worker Secrets, never in source, JSON/TOML, logs, issues, screenshots or release archives. Tenant ids are HMAC-derived; the public, tenant-private and ephemeral-security state use three independent KV bindings. Group and room events are rejected, first-person financial disclosures are rejected before any tool or memory use, and the Worker never reads a portfolio.
+Secrets live only in protected machine environment variables or Cloudflare Worker Secrets, never in source, JSON/TOML, logs, issues, screenshots or release archives. Tenant ids are HMAC-derived; the public, tenant-private and ephemeral-security state use three independent KV bindings. Group and room events are rejected, first-person financial disclosures are rejected before any tool or memory use, and the Worker never reads a portfolio. Optional global delayed live lookup (`V342_GLOBAL_LIVE_ENABLED`) defaults to `"false"` (fail-closed) and reads only allowlisted public HTTPS hosts with zero KV writes when enabled.
 
 ## Public-options-only LINE architecture
 
