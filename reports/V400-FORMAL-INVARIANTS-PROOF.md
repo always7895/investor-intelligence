@@ -194,9 +194,9 @@ K=1,641 的 10 倍目標只在 tuple 列與暖查詢達成；JSON list 列冷啟
 
 Wave 4.1 實證收斂校準（`ST-7 v3`）：`pit_store.read` 採 `min_version=1` 向後相容既有 `v=1` 庫存並於本機原始 `CIK*.json` 存在時零網路升級至 `v=2`；`sloan_missing` 調整為 `0.98`（仍嚴格 `< 1.0`）；`HARDWARE_SUPPLY_BOTTLENECK` 權重調整為 `[0.38, 0.30, 0.27, 0.05]`；僅補全營運效率比率 `roic`/`cfo_to_ni`（不以未經監理口徑調整之帳面 `Equity/Assets` 充當 `FINANCIAL_EXCHANGE_INFRA` 資本適足率）；回測價格索引列上限 `_MAX_IDX_ROWS` 設為 `5_000_000` 消除 `K=1,641` FIFO 抖動。
 
-## 13. v5.4 Phase 1／Phase 4／v5.4.1 Wave 1–2：反例 CE-103 至 CE-114（攤銷與併購、再融資脆弱度、宏觀匯率與權重、股利後回購、52/53 週財年、PIT 防護、Wave 1 審查修正）
+## 13. v5.4 Phase 1／Phase 4／v5.4.1 Wave 1–3：反例 CE-103 至 CE-114（攤銷與併購、再融資脆弱度、宏觀匯率與權重、股利後回購、52/53 週財年、PIT 防護、Wave 1–3 審查修正）
 
-結論：十二個反例在 [test_v400_properties_and_invariants.py](../tests/test_v400_properties_and_invariants.py) 以 `test_prop_ce103_*` 至 `test_prop_ce114_*` 鎖定，該檔 `139 passed`。本節關閉 Phase 4 Gemini Carbon 審查 `N-04`（C-N04）的文件缺口（CE-103 至 CE-108 原本只存在於測試），並以 CE-109 至 CE-114 收斂 v5.4.1 Wave 1 修正（Carbon `B-01..B-03`、`M-01..M-08`、`N-01..N-04`，Hydrogen 第 2 至 5 項）。CE-69 與 CE-109 至 CE-114 涵蓋的修正都經突變檢驗：把 23 處修正逐一改回 v5.4.0 寫法，相應測試全部轉為失敗。
+結論：十二個反例在 [test_v400_properties_and_invariants.py](../tests/test_v400_properties_and_invariants.py) 以 `test_prop_ce103_*` 至 `test_prop_ce114_*` 鎖定，該檔 `139 passed`。本節關閉 Phase 4 Gemini Carbon 審查 `N-04`（C-N04）的文件缺口（CE-103 至 CE-108 原本只存在於測試），並以 CE-109 至 CE-114 收斂 v5.4.1 Wave 1 修正（Carbon `B-01..B-03`、`M-01..M-08`、`N-01..N-04`，Hydrogen 第 2 至 5 項）。CE-69 與 CE-109 至 CE-114 涵蓋的修正都經突變檢驗：把 23 處修正逐一改回 v5.4.0 寫法，相應測試全部轉為失敗。Wave 3B／3C（Gemini Neon／Carbon 複審與稽核）的修正併入同一批測試函式，不新增函式；CE-104 原樣保留並維持通過。
 
 | 反例 | 對象模組 | 形式化不變量與修正保證 | 驗證方法 |
 |---|---|---|---|
@@ -219,4 +219,18 @@ C-N04 的另一半（軟讀取設定檔）：`bottleneck-layers-v3.json`、`sere
 
 v5.4.0 延後項目於 v5.4.1 Wave 1–2 關閉：`ttm_sum` 期末錨點距離守門（Carbon `B-03`；`_fresh_ttm` 125 天，CE-110）、`invested_capital` 與 `intangibles_ex_gw_delta` 生產端（Hydrogen 第 4 項、Carbon `M-03`；`_v5_extra_metrics` 回傳兩欄，SBC 與利息改用完整 `pq.SBC_TAGS`、`pq.IE_TAGS`）、`CE-106` 正式管線欄位（Carbon `B-02`、Hydrogen 第 2 項，CE-112）、缺負債資料時的淨現金判定（Hydrogen 第 3 項：`net_cash_ok` 需至少一個負債欄位）。
 
-仍延後：現金標籤為 `CashCashEquivalentsAndShortTermInvestments`（已含短期投資）時再加 `ShortTermInvestments` 會重複計入流動性。`2026-12-04` 全庫 4,933 家只有 2 家以合併標籤為現金序列，其中 1 家（CIK `0000708781`）另報短期投資（現金 `255.87M`、短投 `233.08M`）。精確修正需要 `_ser` 保留解析出的現金標籤（目前只留序列），兩行內做不到，且會在熱路徑多一次 XBRL 掃描，故本版不處理。另 CapEx 改換標籤且新標籤不足 5 季時，`_quarter_series` 仍回退舊標籤；`_fresh_ttm` 讓它回傳 `None`（不再用多年前資料），但還不會改讀新標籤。
+Wave 3B／3C 補強（v5.4.1，皆在上表同一測試函式內）：
+
+- **CE-69**（Neon-2 `MAJOR #6`）：`from . import x`（`ImportFrom.module` 為 `None`）改沿 `names` 追蹤；`__import__`／`import_module` 的模組名不是字串常數或帶關鍵字參數即判失敗，旗標鏈 37 個模組中為零。在 `4738af69` 快照的鏈內模組植入 `from . import rogue_mod`（讀未登錄旗標 `ROGUE_FLAG`）或 `importlib.import_module(x)`，測試各自轉為失敗。
+- **CE-109**：`replay` 沒有 `--day`、`--days`，也找不到真實交易日時回傳 `1`，不呼叫 `run_days`，不再封存牆鐘日期。`run_days` 批次重播與逐日封存結果相同：S3 在 D1 出池後 D2 不回補，S2 留任；回補較早日期時，起始成員取該日之前最近的帳本日，不取最新一天。`Inputs.bars` 讓 `bars_dir` 的 5 根日 K 蓋過 overlay 25 根的同日資料，合併為 25 根，流動性 `price_ok` 不再是 `None`。`evaluate_global` 每天以當天 PIT 資料挑選非美標的（`2026-10-15` 取 `A.T`、`2026-11-15` 取 `B.T`），較晚的申報不影響較早日期。
+- **CE-110**：由 6M 減 Q1 推導 Q2 時，Q1 期末距 6M 期末 80 天（推導季只有 79 天）拒絕，81 天（推導季 80 天）接受，與 `validate_basis` 及 Q4 推導用同一界線；CE-107 維持通過。
+- **CE-111**（Neon-1 `MAJOR #2`／`#3`、Carbon-1 `MAJOR #6`）：只由「商譽增量／前期營收」觸發的併購折減改為連續斜坡 `max(下限, 1 - (r - 0.15) / 0.15 × (1 - 下限))`，`r = 0.15` 得 `1.0`，`0.30` 以上得下限 `0.65`；資產倍增、交易規模、負營運現金流與 S-4／8-K 2.01 等嚴重條件仍直接取下限。下限就是設定檔 `organic_haircut_mult`，`precision_score_v5` 不再把斜坡值改寫成 `0.65`。`MA_INORGANIC_DISCOUNT` 仍在比率 `>= 0.15` 觸發（`test_v53_fixa` 不變），25 組隨機 `(q, g)` 下乘數等於斜坡值；商譽增量為 0 時，無形資產增量 40 不觸發。槓桿條件：有負債欄位時沿用「淨負債大於 1.5 倍現金盈餘」；完全沒有負債欄位時，改以「流動性低於利息 2 倍」判定。`ebit_ttm = 50`、利息 `100` 時，現金 `50` 或 `199` 觸發 `INTEREST_COVERAGE_DISTRESS`（脆弱度 `exp(-0.15)`），現金 `200` 或 `2457` 維持 `1.0`。只有 `ebit_ttm`、沒有單季 EBIT 時同樣進入覆蓋檢查；淨負債為現金盈餘 `3.5` 倍以上的上限不再要求有利息費用：`8.33` 倍得 `0.80`，[test_serenity_workbench.py](../tests/test_serenity_workbench.py) 該例由 `1.0` 更正為 `0.80`，其餘 7 例維持 `1.0`。`pool_quality.check`：落後一季的利息仍經 `_fresh_ttm` 計入；CapEx 標籤過期時以折舊攤提代替資本支出，不再失效開放；兩例皆判 `INTEREST_COVERAGE_DISTRESSED`。過期 SBC 不給 `FCF_POSITIVE_CONFIRMED`。
+- **CIK `0000708781` 現金重複計入關閉**（原延後項目）：`pool_quality.check` 與 `dynamic_pool._v5_extra_metrics` 只在一般現金標籤 `CashAndCashEquivalentsAtCarryingValue` 於期末附近有值時才加上短期投資；判斷直接讀 PIT 原始列（`_tag_rows`），不多呼叫 `_instant_series`。一般現金過期、合併標籤 `CashCashEquivalentsAndShortTermInvestments`（已含短期投資）與 `ShortTermInvestments` 並存時判 `INTEREST_COVERAGE_DISTRESSED`，`_v5_extra_metrics` 的 `short_term_investments` 為 `None`，`cash` 取合併值。
+- **CE-112**：美股成員列（`member_rows`）與 Spotlight 即時評估都把 FCF 50 億、SBC 20 億、回購 30 億、股利 35 億送進 CE-106，有效稀釋 `5.0%`、SBC 調整後 FCF 30 億；美股 USD 標的缺 `fin_fx` 時以 `1.0` 換算；以負號申報的回購取絕對值；非美 `EQUITY_RAISE` 已反映在淨股數變動 `10%` 時不再相加（得 `10.0%`，不是 `20.0%`）。`_nonus_fin` 缺季度 FCF 時以 `CFO - |CapEx|` 推導，季度 FCF 合計為 `0.0` 時照實保留，超過年報落後上限的舊年度 FCF 不採用。
+- **CE-113**：`screen` 遇到非映射候選、非序列訊號、非映射訊號與非字串 `kind`，分別以 `THESIS_CANDIDATES_INVALID`、`THESIS_SIGNAL_INVALID`、`THESIS_SIGNAL_KIND_INVALID`（`ThesisPhaseError`）拒絕，CLI 對四種壞輸入都回傳 `1`。新興群聚以 `cik_sym`（整數或字串 CIK 皆可）對多業務巨頭用 0.5 權重計算營收增量、毛利擴張廣度與縮尾年增：同一組 8 家，前一大占比 `44%`（未加權為 `61%`，會被拒）、毛利廣度 `7/7.5`、縮尾年增 `50.33%`。`_sweep_visible` 遇到重複調倉日、同申報日同分（以標準化 JSON 決勝）與 `aapl`／`AAPL` 大小寫變體時，仍與 `pit_visible` 完全相同。`_index` 重新索引被改動的序列時，先移除自身舊項再淘汰，`_MAX_IDX_ROWS = 8` 下相鄰序列保留；外部 `clear()` 之後列數計數器自動歸零。
+- **CE-114**：期交所 EOD 固定寬度欄位先去除空白（`"TXO "`、`"202612  "`）；`20260230` 判 `TAIFEX_EOD_INVALID_DATE`，不再外洩 Python 例外字串；整列為 `-` 的無成交列接受，只缺部分 OHLC 的列判 `TAIFEX_EOD_INCONSISTENT_OHLC`。封裝 `tracked_members` 讀到的 blob 長度必須等於 `cat-file` 標頭，否則 `BLOB_UNREADABLE`；`git cat-file` 結束碼非零判 `GIT_FAILED:cat-file`（3B3-2）。
+- **3B3-1／3B3-3**：[v342.ps1](../tools/golive/v342.ps1) 偵測執行中程序時，先把命令列的 `/` 換成 `\` 再比對執行階段路徑，以正斜線啟動的程序也會被擋下。[OPTIONS_SOURCE_REVIEW.md](../docs/OPTIONS_SOURCE_REVIEW.md) 的事後檢查改列實際的 stdout 欄位（`status`、`source_id`、`record_count`、`trade_date`、`transport`）與檔案欄位 `sources[0].record_count`。
+
+上列新增斷言在不含 Wave 3B／3C 修正的 `4738af69` 程式上執行，CE-109 至 CE-114 六個測試全部失敗。
+
+仍延後：CapEx 改換標籤且新標籤不足 5 季時，`_quarter_series` 仍回退舊標籤；`_fresh_ttm` 讓它回傳 `None`，`check` 改以折舊攤提代替資本支出，不再失效開放，但還不會改讀新標籤。

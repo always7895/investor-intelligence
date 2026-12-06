@@ -21,8 +21,8 @@ def _index(series: Any) -> tuple[list[date], list[float]]:
         ds = sorted(first); cs = [first[d] for d in ds]
     if view is not None and len(ds) <= _MAX_IDX_ROWS:  # an oversized series is indexed on the fly and never cached
         with _IDX_LOCK:  # writers only; the dict.get hit check above is atomic
-            while len(_IDX) >= 16384 or (_IDX and _IDX_ROWS[0] + len(ds) > _MAX_IDX_ROWS): _IDX_ROWS[0] -= len(_IDX.pop(next(iter(_IDX)))[1])  # evict oldest only
-            _IDX_ROWS[0] = (_IDX_ROWS[0] if _IDX else 0) + len(ds) - len((_IDX.pop(id(series), None) or (0, ()))[1]); _IDX[id(series)] = (view if isinstance(series, dict) else type(series)([r[:] if type(r) is list else r if type(r) is tuple else copy.copy(r) for r in series]), ds, cs)
+            _IDX_ROWS[0] = (_IDX_ROWS[0] - len((_IDX.pop(id(series), None) or (0, ()))[1])) if _IDX else 0; _IDX[id(series)] = (view if isinstance(series, dict) else type(series)([r[:] if type(r) is list else r if type(r) is tuple else copy.copy(r) for r in series]), ds, cs); _IDX_ROWS[0] += len(ds)  # this series' stale entry leaves before eviction, so re-indexing never evicts a neighbor
+            while _IDX and (len(_IDX) > 16384 or _IDX_ROWS[0] > _MAX_IDX_ROWS): _IDX_ROWS[0] -= len(_IDX.pop(next(iter(_IDX)))[1])  # evict oldest only; the fresh entry is newest and fits alone
     return ds, cs
 _latest_close = lambda series, hi, lo=None: (lambda ds, cs: (lambda i: (ds[i], cs[i]) if i >= 0 and (lo is None or ds[i] > lo) else None)(bisect.bisect_right(ds, hi) - 1))(*_index(series)); price_at = lambda series, day, slack=PRICE_SLACK_DAYS: b[1] if (b := _latest_close(series, day)) and (day - b[0]).days <= slack else None  # noqa: E731
 _last_close_in = lambda series, start, end: b[1] if (b := _latest_close(series, end, start)) else None  # noqa: E731

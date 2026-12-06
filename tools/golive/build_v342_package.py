@@ -23,9 +23,9 @@ def tracked_members(repo: Path, rev: str) -> dict[str, bytes]:
         wanted.append(path)
     proc, out = subprocess.Popen(["git", "-C", str(repo), "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE), {}
     try:
-        for path in wanted: proc.stdin.write((rev + ":" + path + "\n").encode("utf-8")); proc.stdin.flush(); header = proc.stdout.readline().split(); out[path] = proc.stdout.read(int(header[2])) if len(header) == 3 and header[1] == b"blob" else (_ for _ in ()).throw(BuildError("BLOB_UNREADABLE:" + path)); proc.stdout.read(1)
+        for path in wanted: proc.stdin.write((rev + ":" + path + "\n").encode("utf-8")); proc.stdin.flush(); header = proc.stdout.readline().split(); out[path] = blob if len(header) == 3 and header[1] == b"blob" and len(blob := proc.stdout.read(int(header[2]))) == int(header[2]) else (_ for _ in ()).throw(BuildError("BLOB_UNREADABLE:" + path)); proc.stdout.read(1)
     finally: proc.stdin.close(); proc.wait()
-    return out
+    return out if proc.returncode == 0 else (_ for _ in ()).throw(BuildError("GIT_FAILED:cat-file"))  # a short read or a failed exit never packages truncated bytes
 def write_zip(dest: Path, ordered: list[dict], members: dict[str, bytes], vendor: ZipFile) -> None:
     with ZipFile(dest, "w", compression=ZIP_DEFLATED, compresslevel=6, allowZip64=True) as archive:
         for row in ordered:
