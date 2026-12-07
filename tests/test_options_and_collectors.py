@@ -439,7 +439,8 @@ def test_bar_cache_name_escapes_windows_reserved_stems(tmp_path):
     bps.write_cache_atomic(target, [[20261204, 10.0, 10.0, 1000]])
     assert not (tmp_path / "CON.json").exists()
     assert list(bps.load_bars(tmp_path, "CON")) == [[20261204, 10.0, 10.0, 1000]]
-
+
+
 def test_prop_ce120_sell_limit_conservative_on_wide_spreads_and_junk_legs_permanently_rejected():
     import random; import build_market_quotes_options as mq; rng = random.Random(20261207)
     for _ in range(400):
@@ -447,6 +448,12 @@ def test_prop_ce120_sell_limit_conservative_on_wide_spreads_and_junk_legs_perman
         assert rel <= 0.20 or (bid <= lim <= (bid + ask) / 2 and (rel <= 0.40 or lim == bid))
     junk, ok = [{"bid": 1.0, "ask": round(1.0 + s, 2), "oi": 500} for s in (0.9, 1.5, 3.0)], {"bid": 1.0, "ask": 1.6, "oi": 500}; assert mq._filter_liquid(junk, "USD") == [] and mq._filter_liquid([*junk, ok], "USD") == [ok] and mq._filter_liquid(junk, "SEK") == []
 
+
+def test_ce123_balanced_must_beat_high_strike_limit_and_sell_limit_is_decimal_exact():
+    import build_market_quotes_options as mq; leg = lambda k, b, a, d: {"strike": k, "bid": b, "ask": a, "delta": d, "delta_exact": d, "delta_basis": "QUOTE_IMPLIED", "oi": 500}; high, dominated, better = leg(115.0, 1.00, 1.20, 0.15), leg(112.0, 1.01, 1.35, 0.30), leg(110.0, 1.50, 1.60, 0.35)
+    assert mq._sell_limit(0.26, 0.38) == 0.29 and mq._sell_limit(1.00, 1.20) == 1.10 and mq._sell_limit(1.01, 1.35) == 1.09  # higher bid, lower executable limit
+    assert [s["role"] for s in mq.covered_call_tiers([], 100.0, 30, prepared=[high, dominated])[0]] == ["HIGH_STRIKE"]
+    tiers = mq.covered_call_tiers([], 100.0, 30, prepared=[high, dominated, better])[0]; assert [(s["role"], s["strike"]) for s in tiers] == [("HIGH_STRIKE", 115.0), ("BALANCED", 110.0)] and tiers[1]["limit_price"] > tiers[0]["limit_price"] and tiers[1]["annualized_yield"] > tiers[0]["annualized_yield"]
 
 def test_prop_ce122_kr_opendart_ytd_decumulation_conservative_filed_and_jp_edinet_metadata_only():
     import os, urllib.parse; from datetime import date; from unittest import mock; import global_universe as gu; ytd, rcept = {"11013": 100.0, "11012": 250.0, "11014": 450.0, "11011": 700.0}, {"11013": "20250515", "11012": "", "11014": "20251114", "11011": "20260310"}

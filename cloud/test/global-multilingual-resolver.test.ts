@@ -116,5 +116,7 @@ describe("Wave 1 C2: 5-digit and leveraged Taiwan ETF codes, uppercase AI", () =
   it("unresolved 5-digit / lettered codes offer Taiwan listings, not Hong Kong", async () => {
     const view = await pinPublicSnapshot({ PUBLIC_CACHE: asKv(kvOf({})) } as never), off = { V342_GLOBAL_LIVE_ENABLED: "false" } as never;
     expect(await G.resolveGlobalSymbol(off, view, "00919")).toEqual({ choices: ["00919.TW", "00919.TWO"], typed: "00919" }); expect(await G.resolveGlobalSymbol(off, view, "00631l")).toEqual({ choices: ["00631L.TW", "00631L.TWO"], typed: "00631L" });
+    for (const hk of ["09988", "03690", "01299", "02318"]) expect(await G.resolveGlobalSymbol(off, view, hk)).toEqual({ choices: [`${hk}.HK`], typed: hk });
+    expect(await G.resolveGlobalSymbol(off, view, "005930")).toEqual({ sym: "005930.KS", via: "numeric" }); expect(await G.resolveGlobalSymbol(off, view, "099990")).toEqual({ choices: ["099990.KS", "099990.KQ"], typed: "099990" });
   });
 });
