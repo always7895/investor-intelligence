@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 import argparse, contextlib, io, json, os, re, shutil, subprocess, sys, time, tomllib, uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import core_primitives as core, ranking_write_policy as write_policy, sync_sealed_snapshot_kv as sync
 import ranking_write_policy as carry, v342_cadence as cadence, v342_put_ledger as put_ledger, v345_collect as offslot
@@ -57,7 +57,7 @@ def real_options(root: Path, *, seconds: int = OPTIONS_STEP_SECONDS) -> bool:
     return _opt(_do, False, (CycleDenied, subprocess.TimeoutExpired, OSError, ValueError))
 run_object_count = lambda run: _opt(lambda: len(_j(run / "objects.json")), 0)
 def fallback_run(root: Path, run: Path) -> Path | None: return _opt(lambda: other if (rel := _j(root / "data/v342-sec-core/output/v342-seal-latest.json").get("fallback_seal_relative")) is not None and (other := (root / rel).resolve()) and root in other.parents and RUN_ID.fullmatch(other.name) and other != run and other.is_dir() else None, None, (OSError, ValueError, TypeError, KeyError))
-def would_retain_no_change(run: Path) -> bool: return _opt(lambda: (detail := products.parts(objects := _j(run / "objects.json"), pointer := _j(run / "pointer.raw.json")))["core_run_id"] == pointer["run_id"] and (cand := carry.ranking_from_objects(objects, pointer)) is not None and (prev := carry.confirmed_snapshot(run.parent)) is not None and write_policy.publication_due(prev["ranking"], cand, datetime.now(timezone.utc)) == "NO_CHANGE" and not products.options_restored(detail, prev), False, Exception)
+def would_retain_no_change(run: Path) -> bool: return _opt(lambda: (detail := products.parts(objects := _j(run / "objects.json"), pointer := _j(run / "pointer.raw.json")))["core_run_id"] == pointer["run_id"] and (cand := carry.ranking_from_objects(objects, pointer)) is not None and (prev := carry.confirmed_snapshot(run.parent)) is not None and write_policy.publication_due(prev["ranking"], cand, datetime.now(timezone.utc) + timedelta(seconds=SLOT_BUDGET_SECONDS)) == "NO_CHANGE" and not products.options_restored(detail, prev), False, Exception)
 def upload_option_blobs(root: Path, run: Path) -> bool:
     if not (blobs := [(k, v) for k, v in _j(run / "objects.json").items() if k.startswith(sync.BLOB_PREFIX)]): return True
     budget = write_policy.PublicationWriteBudget(sync.LEDGER.with_name("ranking-kv-write-budget.json")); res, staged = write_policy.PublicationWriteReservation(budget, {"market": MARKET_PUTS_MAX}), run / ".kv-stage-blobs"; sync.ACTIVE_PUT_GATE, sync.ACTIVE_WRITE_BUDGET, sync.ACTIVE_WRITE_RESERVATION = put_ledger.PutGate(root), budget, res

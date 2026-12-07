@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { assertLineMessages, flexToText } from "../src/line-messages";
 import { buildCompanyDataReportFlex, buildMacroDeepAnalysisFlex, buildMacroIndustryCardFlex, buildMacroTop5OverviewFlex, buildOrderRealizationFlex, buildPotentialRankingFlex, validateCompanyDataReport, validateMacroTop5Overview, validatePotentialRanking } from "../src/v213/macro-products";
 import { parseQuery } from "../src/v213/shared-kit";
-import { EVICT_REASON_ZH, parseV342SecGrowth, v342SecLineAnswer } from "../src/v213/v342-sec-growth";
+import { EVICT_REASON_ZH, parseV342SecGrowth, v342BareTickerToken, v342SecLineAnswer } from "../src/v213/v342-sec-growth";
 import { withNote } from "../src/v213/v348-lookup";
 import { buildCompanyCardFromViewModel, buildTop20UxBubbles, buildTop20UxMessages, customerLabel, factYoyText, hvText, ppText, reasonZh, top20Title } from "../src/v213/v352-ux";
 import { NOW, REPORT, asKv, kvOf, optionsDoc, sealedStore, textOf, viewModels } from "./test-harness";
@@ -90,6 +90,8 @@ describe("Wave 1 C2: LINE mobile UX", () => {
     for (const t of ["SIVE.ST", "ZZUS"]) shard.cards[t] = { ...base, ticker: t, state: "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS", rank: null, has_option_card: false, option_shard: null };
     const nonUs = textOf(buildCompanyCardFromViewModel(shard, "SIVE.ST")), us = textOf(buildCompanyCardFromViewModel(shard, "ZZUS"));
     for (const s of ["全球觀察池", "非美股標的：以當地與公開財報呈現，缺項標明原因，不代表零成長。"]) expect(nonUs).toContain(s); for (const s of ["未入 Top20", "缺兩期年度財報（SEC）"]) { expect(nonUs).not.toContain(s); expect(us).toContain(s); }
+    shard.cards["BRK.B"] = { ...shard.cards.ZZUS, ticker: "BRK.B" }; const cls = textOf(buildCompanyCardFromViewModel(shard, "BRK.B")); // a US share class is not a foreign listing
+    expect(cls).toContain("未入 Top20"); for (const s of ["全球觀察池", "非美股：當地財報缺項"]) expect(cls).not.toContain(s); expect(v342BareTickerToken("AI")).toBe("AI"); expect(v342BareTickerToken("ai")).toBeNull();
   });
   it("withNote keeps a bubble under 28 KB: an oversized card gets the note as its own text message", () => {
     const flex = (n: number) => ({ type: "flex", altText: "x", contents: { type: "carousel", contents: [{ type: "bubble", body: { type: "box", layout: "vertical", contents: [{ type: "text", text: "a".repeat(n) }] } }] } }) as any;

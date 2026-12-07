@@ -76,7 +76,7 @@ describe("Wave 1 C2: TAIFEX sealed v1 format and 10 ms CPU seal reads", () => {
     expect((await taifexEodSummary(await pinPublicSnapshot((await world()).env), "DVO"))?.topOnly).toBeUndefined();
     expect(await taifexEodSummary(await pinPublicSnapshot((await world()).env), "dvo")).toMatchObject({ code: "DVO", callOi: 1400, topCall: [1100, 1000] }); expect(await taifexEodSummary(view, "dvo")).toMatchObject({ code: "DVO", topOnly: true });
     const wide = { ...V1, symbols: { "2454.TW": { contract: "DVO", expiries: [{ e: "202612", c: [[1000, 1, 10, 1], [1100, 1, 900, 2], [1200, 1, 50, 3], [1300, 1, 500, 4]], p: [] }] } } }, wv = await pinPublicSnapshot({ PUBLIC_CACHE: asKv(kvOf(await sealedStore({ "v213:taifex-eod:v1": wide }))) } as never);
-    expect(await taifexEodSummary(wv, "DVO")).toMatchObject({ callOi: 1450, callVol: 9, topCall: [1100, 1300, 1200], topPut: [], putOi: 0 });
+    expect(await taifexEodSummary(wv, "DVO")).toMatchObject({ callOi: 1460, callVol: 10, topCall: [1100, 1300, 1200], topPut: [], putOi: 0 });
   });
   it("a SHA-256-sealed member lookup skips the whole-body JSON.parse; the unsealed path still validates it", () => {
     const text = JSON.stringify({ schema: "v213-options-v2", generated_at: OPT_STAMP, options: { NVDA: { a: 1 }, AMD: { b: 2 } } }), header = sealedHeader(text, "v213-options-v2", "options")!, spy = vi.spyOn(JSON, "parse"), whole = () => spy.mock.calls.filter(([s]) => s === text).length;

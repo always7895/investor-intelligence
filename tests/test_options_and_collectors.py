@@ -463,3 +463,17 @@ def test_prop_ce122_kr_opendart_ytd_decumulation_conservative_filed_and_jp_edine
     meta, seen = {"results": [{"docTypeCode": "140", "secCode": "72030", "submitDateTime": "2026-02-10 15:00", "periodEnd": "2025-12-31", "withdrawalStatus": "0", "docID": "S100AAAA"}, {"docTypeCode": "120", "secCode": "67580", "submitDateTime": "2026-02-12 09:00", "periodEnd": "2025-12-31", "withdrawalStatus": "0", "docID": "S100BBBB", "revenue": 1.2e13}, {"docTypeCode": "140", "secCode": "99840", "submitDateTime": "2026-02-12 09:00", "periodEnd": "2025-12-31", "withdrawalStatus": "1"}]}, []
     with mock.patch.dict(os.environ, {"EDINET_API_KEY": "SYNTHETIC_NOT_REAL"}): jp = gu.collect_jp_edinet(None, fetch_fn=lambda url, h: (seen.append((url, h)), json.dumps(meta).encode("utf-8"))[1], today=date(2026, 2, 12), sleep_fn=lambda s: None)
     assert jp["metadata_only"] == [{"symbol": "7203.T", "doc_id": "S100AAAA", "doc_type": "140", "filed": "2026-02-10", "period_end": "2025-12-31", "basis": "EDINET_METADATA_ONLY_XBRL_PENDING"}] and [(r["symbol"], r["metric"], r["value"]) for r in jp["pit_rows"]] == [("6758.T", "annualTotalRevenue", 1.2e13)] and "7203.T" not in jp["symbols"] and seen[0][1] == {"Subscription-Key": "SYNTHETIC_NOT_REAL"} and "SYNTHETIC" not in seen[0][0]
+
+
+def test_ce124_calculate_side_isolates_leg_state_and_failure_paths_still_report(tmp_path, capsys):
+    import public_options_provider_gate as pg, build_market_quotes_options as mq, revenue_consensus_quarterly as rq; spot, dte, years, legs, real = 100.0, 30, 30 / 365, [], pg.implied_vol
+    for k in (105.0, 110.0): px = pg.bs_call_price(spot, k, years, 0.4); bid, ask = round(px * 0.98, 2), round(px * 1.02, 2); legs.append({"strike": k, "bid": bid, "ask": ask, "iv": round((real(bid, spot, k, years) + real(ask, spot, k, years)) / 2, 4)})
+    legs[1]["iv"] = 3.94; mid = (legs[1]["bid"] + legs[1]["ask"]) / 2  # leg 2: source IV outside its bid/ask bracket AND mid-IV inversion fails
+    with mock.patch.object(pg, "implied_vol", lambda p, s, k, y: None if k == 110.0 and abs(p - mid) < 1e-12 else real(p, s, k, y)): res = pg.calculate_side(legs, spot, dte, None, put=False)
+    assert [(c["strike"], c["_entry"]["mode"]) for c in res["computed"]] == [(105.0, "SOURCE_IV")] and {"strike": 110.0, "reason": "無可核驗的逐腿 Delta，僅剔除此合約"} in res["skipped"]
+    def boom(now): mq._CARRY[0].dirty = True; raise RuntimeError("x")
+    with mock.patch.object(mq, "build", boom), mock.patch.object(mq.CarryForward, "save", side_effect=OSError("disk")): code = mq.main(["--output", str(tmp_path / "o.json"), "--carry-state", str(tmp_path / "s.json")])
+    assert code == 1 and json.loads(capsys.readouterr().out.strip().splitlines()[-1]) == {"status": "FAILED", "error": "RuntimeError"}
+    claim = lambda pe, doc, amt: {"metric": "REVENUE", "assertion_kind": "COMPANY_GUIDANCE", "scope": "COMPANY", "unit_multiplier": 1, "period_kind": "QUARTER", "period_end": pe, "document_id": doc, "amount": amt}
+    (tmp_path / "config").mkdir(); (tmp_path / "config/revenue-guidance-v1.json").write_text(json.dumps({"schema": "revenue-guidance-v1", "issuers": [{"symbol": "zz", "status": "GUIDANCE", "documents": [{"id": "d1", "published_date": "2026-10-01"}, {"id": "d2", "published_date": "2026-11-01"}], "claims": [claim(None, "d2", 999.0), claim("2026-12-31", "d1", 100.0), claim("2026-12-31", "d2", 200.0)]}]}), encoding="utf-8")
+    assert rq.load_guidance(tmp_path)["ZZ"] == {"period": "Q", "amount": 200.0, "gaap": False, "currency": None, "start": None, "end": "2026-12-31", "published": "2026-11-01"}
