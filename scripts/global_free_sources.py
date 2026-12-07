@@ -19,7 +19,7 @@ for _m in SRC.values():  # TAIFEX single-stock option codes (2330.TW -> CDO) fro
         _m["ids"].update({k + _m["ids_file_suffix"]: v for k, v in json.loads((ROOT / _m["ids_file"]).read_text("utf-8"))["single_stock_options"].items()})
 ROUTES = {sfx: src for src, m in SRC.items() for sfx in m.get("suffixes", [])}
 DEFAULT_CACHE = ROOT / CFG["default_cache_dir"]
-_HEADERS = {"User-Agent": "InvestorIntelligence/6.0.0 (+public-research)", "Accept": "application/json,*/*"}
+_HEADERS = {"User-Agent": "InvestorIntelligence/6.0.1 (+public-research)", "Accept": "application/json,*/*"}
 _YAHOO_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 _OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), NoRedirectHandler())
 

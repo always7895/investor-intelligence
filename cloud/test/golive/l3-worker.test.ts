@@ -18,9 +18,9 @@ describe("L3 Worker layer", () => {
     for (const q of ["challenge=xyz", `challenge=${CHALLENGE}&extra=1`, `challenge=${CHALLENGE}&expected_version=${VERSION.replace("0123abcd", "99999999")}`]) expect((await worker.fetch(new Request(`https://worker.test/v213/readiness?${q}`), w.env as never, CTX)).status).toBe(409);
     expect(w.writes()).toBe(0);
   });
-  it("/health declares v6.0.0, push off and fail-closed global live opt-in; sweden reads coverage first without full-parsing option shards", async () => {
+  it("/health declares v6.0.1, push off and fail-closed global live opt-in; sweden reads coverage first without full-parsing option shards", async () => {
     const w = await lineWorld(), { V342_GLOBAL_LIVE_ENABLED: _ignored, ...unsetEnv } = w.env as Record<string, unknown>;
-    expect(await json("/health", unsetEnv)).toMatchObject({ ok: true, product_version: "6.0.0", scheduled_push_enabled: false, broadcast_enabled: false, global_live_enabled: false, global_live_lookup: "DISABLED", lazy_key_taifex_eod: true, free_form_qa_enabled: false, ai_required: false, line_access_mode: "all_friends", friend_queue_configured: true, sweden: "PAUSED" });
+    expect(await json("/health", unsetEnv)).toMatchObject({ ok: true, product_version: "6.0.1", scheduled_push_enabled: false, broadcast_enabled: false, global_live_enabled: false, global_live_lookup: "DISABLED", lazy_key_taifex_eod: true, free_form_qa_enabled: false, ai_required: false, line_access_mode: "all_friends", friend_queue_configured: true, sweden: "PAUSED" });
     expect(await json("/health", { ...w.env, V342_GLOBAL_LIVE_ENABLED: "true" })).toMatchObject({ global_live_enabled: true, global_live_lookup: "EDGE_CACHED_PUBLIC_DELAYED", lazy_key_taifex_eod: true });
     const covDoc = { schema: "v213-options-coverage-v2", generated_at: new Date(NOW).toISOString(), observed: [{ provider_id: "nasdaq_nordic_option_chain", jurisdiction: "SE", venue: "NASDAQ_STOCKHOLM_OPTIONS", instrument_kind: "equity_option", quote_basis: "delayed", publication_scope: "public_line_quote", cycle_count: 1, ticker_key_count: 1, quote_as_of_max: new Date(NOW).toISOString() }] };
     const wCov = await lineWorld({ "v213:options-coverage:v1": covDoc }), pubSpy = vi.spyOn(wCov.pub, "get");

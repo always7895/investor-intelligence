@@ -94,7 +94,7 @@
       ],
       "ppi": [
         "PCU334210334210",
-        "PCU335921335921"
+        "PCU335929335929"
       ],
       "tickers": [
         "LITE",
@@ -132,8 +132,8 @@
         "3625"
       ],
       "ppi": [
-        "PCU333249333249",
-        "PCU335314335314"
+        "PCU335314335314",
+        "PCU334513334513"
       ],
       "tickers": [
         "SYM",
@@ -168,7 +168,8 @@
         "3674"
       ],
       "ppi": [
-        "PCU334413334413"
+        "PCU334413334413",
+        "PCU334419334419"
       ],
       "tickers": [
         "MU",
@@ -238,7 +239,8 @@
         "3674"
       ],
       "ppi": [
-        "PCU334413334413"
+        "PCU334413334413",
+        "PCU334419334419"
       ],
       "tickers": [
         "NVDA",
@@ -308,7 +310,8 @@
         "3679"
       ],
       "ppi": [
-        "PCU334413334413"
+        "PCU334413334413",
+        "PCU334419334419"
       ],
       "tickers": [
         "TSEM",
@@ -691,34 +694,188 @@
       ]
     },
     {
-      "industry_id": "financial_exchange_clearing_infra",
-      "name_zh": "全球金融交易所與清算基礎設施",
-      "name_en": "Global Financial Exchanges & Clearing Infrastructure",
-      "archetype": "FINANCIAL_EXCHANGE_INFRA",
+      "industry_id": "quantum_computing_cryo_sensing",
+      "name_zh": "量子運算、低溫控制與量子感測",
+      "name_en": "Quantum Computing, Cryogenic Control & Quantum Sensing",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
       "sic": [
-        "6200"
+        "3825",
+        "3826",
+        "3829"
       ],
       "ppi": [
-        "PCU523210523210"
+        "PCU334515334515",
+        "PCU334516334516",
+        "PCU334519334519"
       ],
       "tickers": [
-        "ICE",
-        "CME",
-        "NDAQ",
-        "CBOE",
-        "MKTX"
+        "IONQ",
+        "RGTI",
+        "QBTS",
+        "QUBT",
+        "ARQQ",
+        "FORM",
+        "KEYS"
       ],
       "tw_tickers": [
-        "6024",
-        "2855",
-        "6005"
+        "6223",
+        "6515",
+        "6533"
       ],
       "global_peers": [
-        "LSEG.L",
-        "DB1.DE",
-        "0388.HK",
-        "8697.T",
-        "ENX.PA"
+        "6857.T",
+        "7735.T"
+      ],
+      "tw_industry": [
+        "半導體業"
+      ]
+    },
+    {
+      "industry_id": "commercial_space_launch_leo",
+      "name_zh": "商業航天發射與低軌衛星通訊",
+      "name_en": "Commercial Space Launch & LEO Satellite Networks",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
+      "sic": [
+        "3760",
+        "4899"
+      ],
+      "ppi": [
+        "PCU336413336413",
+        "PCU334220334220"
+      ],
+      "tickers": [
+        "RKLB",
+        "ASTS",
+        "PL",
+        "LUNR",
+        "IRDM",
+        "GSAT",
+        "VSAT",
+        "BKSY"
+      ],
+      "tw_tickers": [
+        "3491",
+        "2314",
+        "6285",
+        "3062"
+      ],
+      "global_peers": [
+        "2313.TW",
+        "9412.T"
+      ],
+      "tw_industry": [
+        "通信網路業"
+      ]
+    },
+    {
+      "industry_id": "ai_pcb_ccl_abf_substrates",
+      "name_zh": "AI 高階載板、銅箔基板與高速 PCB",
+      "name_en": "AI High-Layer PCB, Low-Loss CCL & ABF Substrates",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
+      "sic": [
+        "3672"
+      ],
+      "ppi": [
+        "PCU334412334412"
+      ],
+      "tickers": [
+        "TTMI",
+        "SANM",
+        "CLS",
+        "JBL",
+        "FLEX",
+        "PLXS",
+        "BHE"
+      ],
+      "tw_tickers": [
+        "2383",
+        "6274",
+        "6213",
+        "3037",
+        "3189",
+        "8046",
+        "2368",
+        "4958"
+      ],
+      "global_peers": [
+        "4062.T",
+        "6967.T",
+        "009150.KS"
+      ],
+      "tw_industry": [
+        "電子零組件業"
+      ]
+    },
+    {
+      "industry_id": "grid_bess_solid_state_storage",
+      "name_zh": "電網儲能系統與高密度固態電池",
+      "name_en": "Grid-Scale BESS & Next-Gen Solid-State Energy Storage",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
+      "sic": [
+        "3690"
+      ],
+      "ppi": [
+        "PCU335910335910"
+      ],
+      "tickers": [
+        "FLNC",
+        "EOSE",
+        "QS",
+        "ENVX",
+        "MVST",
+        "SLDP",
+        "AMPX",
+        "ENS"
+      ],
+      "tw_tickers": [
+        "6121",
+        "6781",
+        "2308",
+        "2301"
+      ],
+      "global_peers": [
+        "300750.SZ",
+        "373220.KS",
+        "006400.KS"
+      ],
+      "tw_industry": [
+        "電子零組件業"
+      ]
+    },
+    {
+      "industry_id": "autonomous_lidar_edge_ai",
+      "name_zh": "自駕光達感測、車用視覺與邊緣 AI 晶片",
+      "name_en": "Autonomous LiDAR Sensing, Automotive Vision & Edge AI",
+      "archetype": "HARDWARE_SUPPLY_BOTTLENECK",
+      "sic": [
+        "3714"
+      ],
+      "ppi": [
+        "PCU334511334511",
+        "PCU334419334419"
+      ],
+      "tickers": [
+        "OUST",
+        "HSAI",
+        "MBLY",
+        "INVZ",
+        "AEVA",
+        "AMBA",
+        "SYNA",
+        "AUR"
+      ],
+      "tw_tickers": [
+        "3019",
+        "3406",
+        "6789",
+        "2454"
+      ],
+      "global_peers": [
+        "2498.HK",
+        "6902.T"
+      ],
+      "tw_industry": [
+        "光電業"
       ]
     }
   ],
@@ -760,6 +917,21 @@
     "kappa_0": 10,
     "min_z": 2.2,
     "max_clusters": 5,
+    "excluded_broad_sic_ranges": [
+      [100, 999],
+      [1200, 1799],
+      [2000, 2799],
+      [2900, 2999],
+      [3100, 3299],
+      [3310, 3329],
+      [4000, 4799],
+      [4900, 5999],
+      [6000, 7299],
+      [7500, 7999],
+      [8100, 8699],
+      [8800, 9999]
+    ],
+    "excluded_broad_sics": ["3531", "3570", "3571", "3575", "3577", "3711"],
     "sic_names_zh": {
       "3827": "光學儀器與精密鏡頭",
       "3823": "工業製程量測與控制儀器",
@@ -772,9 +944,7 @@
       "3714": "車用電子與動力系統零組件",
       "3728": "航太次系統與機體零組件",
       "3826": "實驗室分析儀器",
-      "3851": "眼科與光學醫材",
-      "4911": "電力公用事業",
-      "4922": "天然氣管線運輸"
+      "3851": "眼科與光學醫材"
     }
   }
 }

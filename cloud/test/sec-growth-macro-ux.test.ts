@@ -3,7 +3,7 @@ import { assertLineMessages, flexToText } from "../src/line-messages";
 import { buildCompanyDataReportFlex, buildMacroIndustryCardFlex, buildMacroTop5OverviewFlex, buildOrderRealizationFlex, buildPotentialRankingFlex, validateCompanyDataReport, validateMacroTop5Overview, validatePotentialRanking } from "../src/v213/macro-products";
 import { parseQuery } from "../src/v213/shared-kit";
 import { parseV342SecGrowth, v342SecLineAnswer } from "../src/v213/v342-sec-growth";
-import { customerLabel, factYoyText, hvText, ppText, reasonZh, top20Title } from "../src/v213/v352-ux";
+import { buildTop20UxBubbles, buildTop20UxMessages, customerLabel, factYoyText, hvText, ppText, reasonZh, top20Title } from "../src/v213/v352-ux";
 import { NOW, REPORT, asKv, kvOf, optionsDoc, sealedStore, textOf, viewModels } from "./test-harness";
 
 const BANNED = ["成長分", "機會分", "評分", "目標價", "EPS 情境"], banned = (m: unknown) => BANNED.filter(w => textOf(m).replaceAll("非目標價", "").includes(w));
@@ -66,5 +66,12 @@ describe("v352-ux formatting", () => {
     expect(factYoyText([35.24, "Q", "OK"] as never)).toContain("+35.2%"); expect(factYoyText([-120, "Q", "STALE"] as never)).toContain("-120%");
     expect(ppText(42, 52)).toContain("近 52 週 42% 分位"); expect(reasonZh("__NOPE__")).toBe("原因未列"); expect(top20Title(61)).toBe("SEC 財報成長 Top20（觀察池 61 檔）");
     expect(customerLabel("Received orders from Acme Corp.", "Acme")).toBe("客戶"); expect(customerLabel("Signed with Acme", "Acme")).toBe("相對方");
+  });
+  it("gt20 inserts globalTop20Bubble cleanly with zero banned words, zero raw codes, and LINE Flex compliance", async () => {
+    const vms = await viewModels(), raw = vms["v213:vm:top20:v1"], vm = typeof raw === "string" ? JSON.parse(raw) : structuredClone(raw) as any;
+    vm.gt20 = { v: 1, asof: "2026-11-22", cov: [12000, 5000, 7000, 120, 45], mkts: { US: 16, TW: 2, HK: 1, KR: 1 }, rows: Array.from({ length: 20 }, (_, i) => [i + 1, i === 1 ? "2330.TW" : i === 2 ? "0700.HK" : i === 3 ? "000660.KS" : `CO${i + 1}`, i === 1 ? "TW" : i === 2 ? "HK" : i === 3 ? "KR" : "US", 0.45 - i * 0.01, "BOTTLENECK_THESIS", "NONE", "COMMERCIAL_VALIDATION", i === 1 ? "AI 高階載板與晶片" : "CPO 與高速光通訊"]) };
+    const bubbles = buildTop20UxBubbles(vm, {}), msgs = buildTop20UxMessages(vm, {}), checkTextSizes = (n: any) => { if (!n || typeof n !== "object") return; if (n.type === "text") expect(n.width ?? n.height).toBeUndefined(); Object.values(n).forEach(checkTextSizes); };
+    expect(bubbles).toHaveLength(8); assertLineMessages(msgs as never); expect(banned(msgs)).toEqual([]); checkTextSizes(bubbles);
+    const t = textOf(bubbles[1]); expect(t).toContain("全球動態 Top20"); expect(t).toContain("2330.TW"); expect(t).toContain("0700.HK"); expect(t).toContain("供給瓶頸主軸"); expect(t).not.toMatch(/\b[A-Z][A-Z0-9]+_[A-Z0-9]+\b/);
   });
 });

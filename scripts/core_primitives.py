@@ -241,8 +241,8 @@ def apply_pool(root: Path, static: dict[str, Any]) -> dict[str, Any]:
         if (sym_r := str(res.get("symbol") or "").upper()) and sym_r not in seen_syms and len(ordered_rows) < 60: ordered_rows.append(res); seen_syms.add(sym_r)
     for member in ordered_rows:
         sym = str(member["symbol"]).upper()
-        if sym in where: lay, cap = where[sym]; layers.setdefault(lay["id"], {**{k: v for k, v in lay.items() if k != "capturers"}, "capturers": []})["capturers"].append(cap)
-        else: lid = f"sic-{member.get('sic') or 'other'}"; layers.setdefault(lid, {"id": lid, "name_zh": member.get("industry") or "其他產業", "chain": "pool", "chain_rank": 7, "leopold_constraint": "", "leopold_constraint_zh": "", "filing_terms": [], "capturers": []})["capturers"].append({"symbol": sym, "role": "dynamic pool member", "role_zh": "動態觀察池成員", "source_url": None, "source_date": None})
+        if sym in where: lay, cap = where[sym]; lid = lay["id"]; layers.setdefault(lid, {**{k: v for k, v in lay.items() if k != "capturers"}, "name_zh": member.get("industry") or lay.get("name_zh") or "其他細分產業", "chain_rank": 1, "capturers": []})["capturers"].append(cap)
+        else: lid = f"sic-{member.get('sic') or 'other'}"; layers.setdefault(lid, {"id": lid, "name_zh": member.get("industry") or "其他細分產業", "chain": "pool", "chain_rank": 1, "leopold_constraint": "", "leopold_constraint_zh": "", "filing_terms": [], "capturers": []})["capturers"].append({"symbol": sym, "role": "dynamic pool member", "role_zh": "動態觀察池成員", "source_url": None, "source_date": None})
     return {**{k: v for k, v in static.items() if k != "layers"}, "layers": list(layers.values())}
 def evicted(root: Path, today: date) -> dict[str, dict[str, Any]]:
     pool = load(root); keep, out = int((pool or {}).get("evicted_keep_days") or 14), {}

@@ -22,7 +22,11 @@
     "surgical_robotics_medtech",
     "biologics_glp1_precision_pharma",
     "strategic_metals_copper_rare_earth",
-    "financial_exchange_clearing_infra"
+    "quantum_computing_cryo_sensing",
+    "commercial_space_launch_leo",
+    "ai_pcb_ccl_abf_substrates",
+    "grid_bess_solid_state_storage",
+    "autonomous_lidar_edge_ai"
   ],
   "admission_rules": {
     "require_sourced_growth_rate": true,

@@ -345,3 +345,42 @@ def test_formal_proof_theorem22_adr_parity_circuit_breaker_and_eod_isolation():
 def test_formal_proof_theorem28_honest_trial_deflation_and_zero_lookahead_ablation():
     z, n = sp.Symbol("z", real=True), sp.Symbol("n", positive=True); assert sp.diff(sp.erf(z / sp.sqrt(2)), z).is_positive and sp.diff(1 - 1 / n, n).is_positive
     for k, sr, ne in ((RNG.randint(1, 8), RNG.uniform(0.02, 0.6), RNG.uniform(3.0, 80.0)) for _ in range(3)): late, sig = (tbi.D0 + timedelta(days=RNG.randint(40, 200))).isoformat(), lambda *sc: [{"symbol": s, "filed_date": "2025-01-05", "score": v} for s, v in zip(("AAA", "BBB"), sc)]; out = bt.run_ablation_study({"baseline": sig(2, 1), **{f"v{i}": sig(RNG.random(), RNG.random()) for i in range(k)}, "late": [{"symbol": "AAA", "filed_date": late, "score": 1}], "leak": sig(2, 1) + [{"symbol": "BBB", "filed_date": "2026-06-01", "score": 99}]}, tbi.PRICES, rebalance_dates=[(tbi.D0 + timedelta(days=30 * m)).isoformat() for m in range(1, 13)], top_n=1, horizon=30); v = out["variants"]; assert (out["n_trials"], {x["n"] for x in v.values()}, v["leak"].pop("future_signals_withheld"), v["baseline"].pop("future_signals_withheld")) == (max(6, k + 3), {len(out["rebalances"])}, len(out["rebalances"]), 0) and out["rebalances"][0] >= late and v["leak"] == v["baseline"] and all(bt.deflated_sharpe_ratio(sr, ne, 0.0, 3.0, n_trials=i) >= bt.deflated_sharpe_ratio(sr, ne, 0.0, 3.0, n_trials=i + 1) for i in range(1, 40))
+
+
+def test_prop_ce99_zero_static_layer_bias_in_rank_audit_pool_and_gates(tmp_path):
+    cfg = dp.load_config(); a = {"symbol": "B_STAT", "score": 80.0, "phase": "COMMERCIAL_VALIDATION", "equity_capture": "NONE", "basis": "FULL", "layer_evidence": "SUBINDUSTRY_MAPPED", "flags": ["OPERATING_LEVERAGE_CONFIRMED"], "yoy": 0.4}; b = {**a, "symbol": "A_DYN", "layer_evidence": "FUNDAMENTAL_SCREENED"}
+    assert dp.rank_key(b, cfg) < dp.rank_key(a, cfg) and dp.rank_key({**b, "score": 81.0}, cfg) < dp.rank_key(a, cfg)
+    au_s = gu.build_serenity_audit({"phase": "EARLY_VALIDATION", "equity_capture": "NONE", "basis": "FULL", "eligible": True, "layer_evidence": "SUBINDUSTRY_MAPPED"}, {"gross_margin": 0.50, "gross_margin_change": 0.03}, ["OPERATING_LEVERAGE_CONFIRMED"], cfg)
+    au_d = gu.build_serenity_audit({"phase": "EARLY_VALIDATION", "equity_capture": "NONE", "basis": "FULL", "eligible": True, "layer_evidence": "FUNDAMENTAL_SCREENED"}, {"gross_margin": 0.50, "gross_margin_change": 0.03}, ["OPERATING_LEVERAGE_CONFIRMED"], cfg)
+    assert au_s["thesis_type"] == au_d["thesis_type"] == "BOTTLENECK_THESIS"
+    (tmp_path / "data/cache").mkdir(parents=True); (tmp_path / "config").mkdir(parents=True)
+    static_doc = {"layers": [{"id": "l1", "name_zh": "L1", "chain": "c", "chain_rank": 3, "leopold_constraint": "", "leopold_constraint_zh": "", "filing_terms": [], "capturers": [{"symbol": "STAT", "role": "r", "role_zh": "r", "source_url": None, "source_date": None}]}]}
+    (tmp_path / "data/cache/active_pool.json").write_text(json.dumps({"asof": "2026-12-07", "members": [{"symbol": "STAT", "rank": 1, "industry": "CPO 與高速光通訊", "sic": "3661"}, {"symbol": "NEWX", "rank": 2, "industry": "量子運算、低溫控制與量子感測", "sic": "3825"}]}), encoding="utf-8")
+    merged = cp.apply_pool(tmp_path, static_doc); assert len(merged["layers"]) == 2 and {lay["chain_rank"] for lay in merged["layers"]} == {1}
+    assert dp.check({}, {"stale": False}, [], AS_OF, cfg, sic="6770", has_verified_layer=True)[0] == "SHELL_OR_SPAC_SIC" and dp.check({}, {"stale": False}, [], AS_OF, cfg, sic="6211", has_verified_layer=True)[0] == "NON_OPERATING_FINANCIAL_SIC"
+    recs = {"0000000001": {"c": 1, "t": "TOP", "sb": "FULL", "stale": False, "l": None, "sc": 90.0}, "0000000002": {"c": 2, "t": "STAT", "sb": "FULL", "stale": False, "l": "l1", "sc": 10.0}}
+    inp = type("I", (), {"cfg": {**cfg, "candidates": {**cfg["candidates"], "us_prefilter_top": 1}}, "records": recs, "leads": set(), "static_layers": {"STAT": ("l1", "L1")}, "news_radar_ciks": set(), "companyfacts_collected": {}})()
+    assert dp.candidate_ids(inp, []) == ["0000000001"]
+
+
+def test_prop_ce100_pit_dir_discovery_and_hk_ca_sg_identity_admission(tmp_path):
+    import build_identity_shards as bis; cfg = dp.load_config(); pit = tmp_path / "sec_pit"; pit.mkdir(); gzip.open(pit / "CIK0000000777.json.gz", "wb").write(b"{}")
+    recs = {"0000000777": {"c": 777, "t": "PITX", "sb": "NO_REVENUE_BASIS", "stale": False, "l": None, "sc": 0.0}}
+    inp = type("I", (), {"cfg": {**cfg, "candidates": {**cfg["candidates"], "us_prefilter_top": 0}}, "records": recs, "leads": set(), "static_layers": {}, "news_radar_ciks": set(), "companyfacts_collected": {}, "pit_dir": pit, "facts_dir": tmp_path / "missing"})()
+    assert dp.candidate_ids(inp, []) == ["0000000777"] and bis._eq_cls("Acme Photonics Ltd.") == "COMMON_STOCK" and bis._eq_cls("Acme Warrants") == "WARRANT"
+    ca_raw = json.dumps({"results": [{"symbol": "KNR", "name": "Kontrol Technologies Corp."}, {"symbol": "KNR.WT", "name": "Kontrol Warrants"}]}).encode()
+    sg_raw = json.dumps({"data": {"prices": [{"nc": "D05", "n": "DBS Group Holdings Ltd", "type": "stocks", "cur": "SGD"}]}}).encode()
+    assert [r[6] for r in bis.parse_feed("tmx-tsx", ca_raw)] == ["COMMON_STOCK", "WARRANT"] and bis.parse_feed("sgx-listed", sg_raw)[0][6] == "COMMON_STOCK"
+    roster, counts = gu.load_global_identity_roster({"symbol_shards": {"0": {"rows": [["0700", "HKEX", "HK", "Hong Kong", "Tencent", None, "REVIEW_REQUIRED", "HKD"], ["KNR", "TSX", "CANADA", "Canada", "Kontrol", None, "COMMON_STOCK", "CAD"], ["D05", "SGX", "SINGAPORE", "Singapore", "DBS", None, "REVIEW_REQUIRED", "SGD"], ["WT", "HKEX", "HK", "Hong Kong", "Call Warrant", None, "WARRANT", "HKD"], ["UNK", "OTHER", "XX", "Other", "Other Co", None, "REVIEW_REQUIRED", "USD"]]}}})
+    assert {"0700.HK", "KNR.TO", "D05.SI"} == set(roster) and counts == {"HK": 1, "CA": 1, "SG": 1}
+
+
+def test_prop_ce101_frontier_macro_industries_and_config_sha_invalidation(tmp_path):
+    cfg = json.loads((ROOT / "config/industry-rotation-v1.json").read_text("utf-8")); pol = json.loads((ROOT / "config/v213-macro-industry-policy-v1.json").read_text("utf-8")); ids = [x["industry_id"] for x in cfg["industries"]]
+    assert len(ids) == 22 and ids == pol["candidate_hypotheses_universe"] and {"cpo_optical_interconnect", "quantum_computing_cryo_sensing", "robotics_precision_motion", "commercial_space_launch_leo", "ai_pcb_ccl_abf_substrates", "grid_bess_solid_state_storage", "autonomous_lidar_edge_ai"} <= set(ids)
+    all_ppi = {p for x in cfg["industries"] for p in x["ppi"]}
+    assert not ({"PCU335921335921", "PCU333249333249", "PCU523210523210"} & all_ppi) and not ({"4911", "4922"} & set(cfg["emerging_discovery"]["sic_names_zh"])) and ir._is_broad_sic("1520", cfg["emerging_discovery"]) and ir._is_broad_sic("3531", cfg["emerging_discovery"]) and ir._is_broad_sic("4911", cfg["emerging_discovery"]) and not ir._is_broad_sic("3827", cfg["emerging_discovery"])
+    (tmp_path / "config").mkdir(); (tmp_path / "config/industry-rotation-v1.json").write_text(json.dumps(cfg), encoding="utf-8"); vc.write_stamped_cache(tmp_path, "macro_industry", {"config_sha256": "stale", "industries": []}, now=NOW, max_age_hours=48)
+    ran = []; fake_run = lambda cmd, cwd, timeout, env: (ran.append(cmd), Path(cmd[cmd.index("--output") + 1]).write_text(json.dumps({"config_sha256": ir.config_sha256(cfg), "industries": []}), encoding="utf-8"), 0)[2]
+    res = vc.collect_macro_industry(tmp_path, NOW, runner=fake_run); assert res["status"] == "OK" and len(ran) == 1 and "0" in ran[0]
+
