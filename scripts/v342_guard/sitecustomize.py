@@ -1,5 +1,4 @@
-import ipaddress, os, socket
-ALLOWED = frozenset(("data.sec.gov", "www.sec.gov", "www.nasdaqtrader.com"))
+import ipaddress, os, socket; ALLOWED = frozenset(("data.sec.gov", "www.sec.gov", "www.nasdaqtrader.com"))
 if os.environ.get("B37_OFFLINE_NO_NETWORK") == "1":
     def _offline_refuse(*args, **kwargs): raise OSError("B37_OFFLINE_NETWORK_BLOCKED")
     socket.getaddrinfo = socket.socket.connect = socket.socket.connect_ex = _offline_refuse
@@ -13,11 +12,8 @@ def _gai(host, port, *a, **k):
     if str(host or "").lower().rstrip(".") not in ALLOWED or port not in (443, "https"): raise OSError("B34_UNAPPROVED_DNS_REFUSED")
     out = []
     for row in _lookup(host, port, *a, **k):
-        try:
-            if (ip := ipaddress.ip_address(str(row[4][0]).split("%")[0])).is_global: _permitted.add((str(ip), 443)); out.append(row)
+        try: (_permitted.add((str(ip), 443)), out.append(row)) if (ip := ipaddress.ip_address(str(row[4][0]).split("%")[0])).is_global else None
         except (ValueError, TypeError, IndexError): pass
     if not out: raise OSError("B34_PUBLIC_DNS_EMPTY")
     return out
-def _connect_guard(sock, address): _check(address); return _connect(sock, address)
-def _connect_ex_guard(sock, address): _check(address); return _connect_ex(sock, address)
-socket.getaddrinfo, socket.socket.connect, socket.socket.connect_ex = _gai, _connect_guard, _connect_ex_guard; os.environ["B33_NETWORK_GUARD_ACTIVE"] = os.environ["B34_NETWORK_GUARD_ACTIVE"] = "1"
+_connect_guard = lambda sock, address: (_check(address), _connect(sock, address))[-1]; _connect_ex_guard = lambda sock, address: (_check(address), _connect_ex(sock, address))[-1]; socket.getaddrinfo, socket.socket.connect, socket.socket.connect_ex = _gai, _connect_guard, _connect_ex_guard; os.environ["B33_NETWORK_GUARD_ACTIVE"] = os.environ["B34_NETWORK_GUARD_ACTIVE"] = "1"

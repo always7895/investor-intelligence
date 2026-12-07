@@ -74,11 +74,11 @@ node node_modules\wrangler\bin\wrangler.js kv namespace list
 ```
 Check: three namespaces are listed; copy each id from the create output. Pass `--remote` to any `kv key get`/`put` you run by hand against production.
 
-Id wiring (the publisher is pinned to one public namespace id in code). Replace the existing id constant with `<PUBLIC_CACHE_ID>` in `scripts/sync_sealed_snapshot_kv.py` (`NS`), `tools/golive/kv_snapshot.py` (`DEFAULT_NS`), `tools/golive/v342.ps1` (`$NS_ID`), `scripts/fetch_live_public_snapshot.py`, `scripts/rollback_sealed_snapshot.py` and `scripts/deploy_production_gate.ps1`; commit that change on your release branch, then build the package (A2) from it.
+Id wiring (the publisher is pinned to one public namespace id in code). Replace the existing id constant with `<PUBLIC_CACHE_ID>` in `scripts/sync_sealed_snapshot_kv.py` (`NS`), `tools/golive/kv_snapshot.py` (`DEFAULT_NS`) and `tools/golive/v342.ps1` (`$NS_ID`); commit that change on your release branch, then build the package (A2) from it.
 ```powershell
 (Get-ChildItem scripts,tools -Recurse -File -Include *.py,*.ps1 | Select-String -SimpleMatch '<PUBLIC_CACHE_ID>' -List).Count
 ```
-Check: `6`. The three ids must differ from each other.
+Check: `3`. The three ids must differ from each other.
 
 Worker rendering input. The renderer takes the worker name and the three KV ids from a private "live" config. On a first install write a minimal one outside the repo and `$Base`:
 ```toml

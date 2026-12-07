@@ -1,66 +1,33 @@
 #!/usr/bin/env python3
-"""Render the private v3.4.2 Worker deploy config from the package template and live config."""
-from __future__ import annotations
-import argparse, hashlib, json, os, re, sys, tempfile, tomllib
-from pathlib import Path
-BINDINGS, CRONS, LIVE_WINS = ("PUBLIC_CACHE", "TENANT_PRIVATE_CACHE", "EPHEMERAL_SECURITY_CACHE"), ["0 2 * * *", "0 10 * * *", "0 18 * * *", "40 * * * *"], ("V213_LINE_ACCESS_MODE", "V21_SCHEDULED_PUSH_ENABLED"); CARRY = ("V21_OWNER_PAIRING_ENABLED", "MAX_WEBHOOK_AGE_SECONDS", "MAX_REQUESTS_PER_MINUTE", "V213_FRIEND_QA_GLOBAL_INFLIGHT", "V213_FRIEND_QA_QUEUE_MAX", "V213_FRIEND_QA_ACQUIRE_WAIT_MS", "V213_FRIEND_JOB_WRITES_PER_DAY", "PUBLIC_DATA_MAX_AGE_SECONDS", "OPTION_DATA_MAX_AGE_SECONDS", "V352_UX", "V342_GLOBAL_LIVE_ENABLED")
+"""Render the private v3.4.2 Worker deploy config from the package template and live config."""; from __future__ import annotations; import argparse, hashlib, json, os, re, sys, tempfile, tomllib; from pathlib import Path; BINDINGS, CRONS, LIVE_WINS = ("PUBLIC_CACHE", "TENANT_PRIVATE_CACHE", "EPHEMERAL_SECURITY_CACHE"), ["0 2 * * *", "0 10 * * *", "0 18 * * *", "40 * * * *"], ("V213_LINE_ACCESS_MODE", "V21_SCHEDULED_PUSH_ENABLED"); CARRY = ("V21_OWNER_PAIRING_ENABLED", "MAX_WEBHOOK_AGE_SECONDS", "MAX_REQUESTS_PER_MINUTE", "V213_FRIEND_QA_GLOBAL_INFLIGHT", "V213_FRIEND_QA_QUEUE_MAX", "V213_FRIEND_QA_ACQUIRE_WAIT_MS", "V213_FRIEND_JOB_WRITES_PER_DAY", "PUBLIC_DATA_MAX_AGE_SECONDS", "OPTION_DATA_MAX_AGE_SECONDS", "V352_UX", "V342_GLOBAL_LIVE_ENABLED")
+def within(cm, fn):
+    with cm as v: return fn(v) if fn.__code__.co_argcount else fn()
+def _try(fn, *hs):
+    try: return fn()
+    except tuple(y for x, _ in hs for y in (x if isinstance(x, tuple) else (x,))) as e: h = next(h for x, h in hs if isinstance(e, x)); return h(e) if h.__code__.co_argcount else h()
+def _raise(e, *c): raise (setattr(e, '__cause__', c[0]), e)[1] if c else e
 class Refuse(Exception): pass
-def load(path: Path) -> dict:
-    try:
-        with open(path, "rb") as f: return tomllib.load(f)
-    except (OSError, tomllib.TOMLDecodeError): raise Refuse("RENDER_INPUT_UNREADABLE") from None
-toml_value = lambda v: ("true" if v else "false") if isinstance(v, bool) else repr(v) if isinstance(v, (int, float)) else json.dumps(v, ensure_ascii=False) if isinstance(v, str) else (_ for _ in ()).throw(Refuse("RENDER_VAR_TYPE_UNSUPPORTED"))
+load = lambda path: _try(lambda: within(open(path, "rb"), lambda f: tomllib.load(f)), ((OSError, tomllib.TOMLDecodeError), lambda: (_raise(Refuse("RENDER_INPUT_UNREADABLE"), None), None)[-1])); toml_value = lambda v: ("true" if v else "false") if isinstance(v, bool) else repr(v) if isinstance(v, (int, float)) else json.dumps(v, ensure_ascii=False) if isinstance(v, str) else (_ for _ in ()).throw(Refuse("RENDER_VAR_TYPE_UNSUPPORTED"))
 def exported_classes(entry: Path) -> set:
     try: text = entry.read_text(encoding="utf-8")
     except OSError: raise Refuse("RENDER_ENTRY_UNREADABLE") from None
     return {p.strip().split(" as ")[-1].strip() for m in re.finditer(r"(?:^|;\s*)export\s*\{([^}]*)\}", text, re.M) for p in m.group(1).split(",") if p.strip()} | set(re.findall(r"(?:^|;\s*)export\s+(?:abstract\s+)?class\s+([A-Za-z0-9_]+)", text, re.M))
 inside_install_root, var_lines = (lambda out: any(p.name in ("V213Runtime", "V342State") or (p / "V213Runtime").exists() or (p / "V342State").exists() for p in (out.parent, *out.parent.parents))), (lambda final: [f"{k} = {toml_value(v)}" for k, v in final.items()] + [""])
 def render(template: Path, live: Path, entry: Path) -> tuple[str, list, list]:
-    t, lv, ids = load(template), load(live), {}
-    if t.get("triggers", {}).get("crons") != CRONS: raise Refuse("RENDER_TEMPLATE_CRONS_NOT_THE_FOUR")
-    if not isinstance(live_name := lv.get("name"), str) or not live_name: raise Refuse("RENDER_LIVE_NAME_MISSING")
-    for b in BINDINGS:
-        rows = [x for x in lv.get("kv_namespaces", []) if isinstance(x, dict) and x.get("binding") == b]
-        if len(rows) != 1 or not isinstance(rows[0].get("id"), str) or not rows[0]["id"]: raise Refuse("RENDER_LIVE_KV_BINDING_NOT_EXACTLY_ONCE:" + b)
-        ids[b] = rows[0]["id"]
-    tvars, lvars, mig_tags, live_mig = dict(t.get("vars", {})), dict(lv.get("vars", {})), [m.get("tag") for m in t.get("migrations", [])], [m.get("tag") for m in lv.get("migrations", [])]
-    if live_mig and live_mig[-1] not in mig_tags: raise Refuse("RENDER_LIVE_LAST_MIGRATION_NOT_IN_TEMPLATE")
-    exported = exported_classes(entry)
-    for d in lv.get("durable_objects", {}).get("bindings", []):
-        if d.get("class_name") not in exported: raise Refuse("RENDER_LIVE_DO_CLASS_NOT_EXPORTED:" + str(d.get("name")))
-    if lvars.get("V213_LINE_ACCESS_MODE") == "all_friends" and "V213_FRIEND_QA_GATE" not in [d.get("name") for d in t.get("durable_objects", {}).get("bindings", [])]: raise Refuse("RENDER_ALL_FRIENDS_WITHOUT_FRIEND_GATE")
-    final, dropped = {**{k: v for k, v in tvars.items() if k not in LIVE_WINS}, **{k: lvars[k] for k in (*LIVE_WINS, *CARRY) if k in lvars}}, sorted(k for k in lvars if k not in tvars and k not in CARRY and k not in LIVE_WINS); out, section, cur_binding, vars_done = [], "", None, False
+    t, lv, ids = load(template), load(live), {}; _raise(Refuse("RENDER_TEMPLATE_CRONS_NOT_THE_FOUR")) if (t.get("triggers", {}).get("crons") != CRONS) else None; _raise(Refuse("RENDER_LIVE_NAME_MISSING")) if (not isinstance(live_name := lv.get("name"), str) or not live_name) else None; [(((rows := [x for x in lv.get("kv_namespaces", []) if isinstance(x, dict) and x.get("binding") == b])), (_raise(Refuse("RENDER_LIVE_KV_BINDING_NOT_EXACTLY_ONCE:" + b)) if (len(rows) != 1 or not isinstance(rows[0].get("id"), str) or not rows[0]["id"]) else None), ids.__setitem__(b, rows[0]["id"])) for b in BINDINGS]; tvars, lvars, mig_tags, live_mig = dict(t.get("vars", {})), dict(lv.get("vars", {})), [m.get("tag") for m in t.get("migrations", [])], [m.get("tag") for m in lv.get("migrations", [])]; _raise(Refuse("RENDER_LIVE_LAST_MIGRATION_NOT_IN_TEMPLATE")) if (live_mig and live_mig[-1] not in mig_tags) else None; exported = exported_classes(entry); [_raise(Refuse("RENDER_LIVE_DO_CLASS_NOT_EXPORTED:" + str(d.get("name")))) if (d.get("class_name") not in exported) else None for d in lv.get("durable_objects", {}).get("bindings", [])]; _raise(Refuse("RENDER_ALL_FRIENDS_WITHOUT_FRIEND_GATE")) if (lvars.get("V213_LINE_ACCESS_MODE") == "all_friends" and "V213_FRIEND_QA_GATE" not in [d.get("name") for d in t.get("durable_objects", {}).get("bindings", [])]) else None; final, dropped = {**{k: v for k, v in tvars.items() if k not in LIVE_WINS}, **{k: lvars[k] for k in (*LIVE_WINS, *CARRY) if k in lvars}}, sorted(k for k in lvars if k not in tvars and k not in CARRY and k not in LIVE_WINS); out, section, cur_binding, vars_done = [], "", None, False
     for raw in template.read_text(encoding="utf-8").splitlines(keepends=True):
         line = raw.rstrip("\r\n")
-        if m := re.match(r"^\s*\[(\[?)([^\]]+)\]\]?\s*(#.*)?$", line):
-            if section == "vars" and not vars_done: out.extend(var_lines(final)); vars_done = True
-            section, cur_binding = m.group(2).strip(), None; out.append(line); continue
+        if m := re.match(r"^\s*\[(\[?)([^\]]+)\]\]?\s*(#.*)?$", line): (out.extend(var_lines(final)), ((vars_done := True))) if (section == "vars" and not vars_done) else None; section, cur_binding = m.group(2).strip(), None; out.append(line); continue
         if section == "" and re.match(r"^name\s*=", line): out.append("name = " + toml_value(live_name)); continue
         if section == "kv_namespaces":
-            if mb := re.match(r'^binding\s*=\s*"([^"]+)"', line): cur_binding = mb.group(1)
+            ((cur_binding := mb.group(1))) if (mb := re.match(r'^binding\s*=\s*"([^"]+)"', line)) else None
             if re.match(r"^id\s*=", line): out.append("id = " + toml_value(ids[cur_binding] if cur_binding in ids else (_ for _ in ()).throw(Refuse("RENDER_TEMPLATE_UNKNOWN_BINDING")))); continue
         elif section == "vars": continue
         out.append(line)
-    if section == "vars" and not vars_done: out.extend(var_lines(final))
-    text = "\n".join(out).rstrip("\n") + "\n"; check = tomllib.loads(text)
-    if check.get("name") != live_name or check.get("vars") != final: raise Refuse("RENDER_SELF_CHECK_FAILED")
-    return text, dropped, sorted(final)
+    out.extend(var_lines(final)) if (section == "vars" and not vars_done) else None; text = "\n".join(out).rstrip("\n") + "\n"; check = tomllib.loads(text); _raise(Refuse("RENDER_SELF_CHECK_FAILED")) if (check.get("name") != live_name or check.get("vars") != final) else None; return text, dropped, sorted(final)
 def write_atomic(out: Path, data: bytes) -> None:
     out.parent.mkdir(parents=True, exist_ok=True); fd, tmp = tempfile.mkstemp(dir=str(out.parent), prefix=out.name + ".", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as f: f.write(data); f.flush(); os.fsync(f.fileno())
-        os.replace(tmp, out)
-    except BaseException:
-        try: os.unlink(tmp)
-        except OSError: pass
-        raise
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(); ap.add_argument("--template", type=Path, required=True); ap.add_argument("--live", type=Path, required=True); ap.add_argument("--out", type=Path, required=True); ap.add_argument("--entry", type=Path); a = ap.parse_args(argv)
-    try:
-        if inside_install_root(out := a.out.resolve()): raise Refuse("RENDER_OUT_INSIDE_INSTALL_ROOT")
-        text, dropped, kept = render(a.template, a.live, a.entry or (a.template.resolve().parent / "src/v213/v342-production-worker.ts")); data = text.encode("utf-8")
-        if out.exists() and out.read_bytes() != data: raise Refuse("RENDER_OUT_EXISTS_DIFFERENT")
-        if not out.exists(): write_atomic(out, data)
-        print("RENDER_OK sha256=" + hashlib.sha256(data).hexdigest() + "\nRENDER_VARS_KEPT " + ",".join(kept) + "\nRENDER_VARS_DROPPED " + (",".join(dropped) if dropped else "-") + "\nRENDER_BINDINGS " + ",".join(BINDINGS)); return 0
-    except Refuse as e: print("RENDER_REFUSED " + str(e), file=sys.stderr); return 1
+    try: within(os.fdopen(fd, "wb"), lambda f: (f.write(data), f.flush(), os.fsync(f.fileno()))); os.replace(tmp, out)
+    except BaseException: _try(lambda: os.unlink(tmp), (OSError, lambda: None)); raise
+def main(argv=None) -> int: ap = argparse.ArgumentParser(); ap.add_argument("--template", type=Path, required=True); ap.add_argument("--live", type=Path, required=True); ap.add_argument("--out", type=Path, required=True); ap.add_argument("--entry", type=Path); a = ap.parse_args(argv); return _try(lambda: ((_raise(Refuse("RENDER_OUT_INSIDE_INSTALL_ROOT")) if inside_install_root(out := a.out.resolve()) else None), [((text := _u0), (dropped := _u1), (kept := _u2)) for (_u0, _u1, _u2) in [render(a.template, a.live, a.entry or (a.template.resolve().parent / "src/v213/v342-production-worker.ts"))]], ((data := text.encode("utf-8"))), (_raise(Refuse("RENDER_OUT_EXISTS_DIFFERENT")) if (out.exists() and out.read_bytes() != data) else None), (write_atomic(out, data) if (not out.exists()) else None), print("RENDER_OK sha256=" + hashlib.sha256(data).hexdigest() + "\nRENDER_VARS_KEPT " + ",".join(kept) + "\nRENDER_VARS_DROPPED " + (",".join(dropped) if dropped else "-") + "\nRENDER_BINDINGS " + ",".join(BINDINGS)), 0)[-1], (Refuse, lambda e: (print("RENDER_REFUSED " + str(e), file=sys.stderr), 1)[-1]))
 if __name__ == "__main__": sys.exit(main())

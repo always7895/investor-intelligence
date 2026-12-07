@@ -1,18 +1,5 @@
 #!/usr/bin/env python3
-"""Compare two Worker wrangler TOML files; prints only differing key/binding names (never values)."""
-from __future__ import annotations
-import argparse, re, sys, tomllib
-from pathlib import Path
-SENSITIVE, NAME_KEYS = re.compile(r"(^|_)(id|token|secret|key|password|credential)s?$|_id$", re.I), ("binding", "name", "tag")
-sensitive = lambda name: bool(SENSITIVE.search(name.rsplit(".", 1)[-1].rsplit("]", 1)[-1].lstrip(".")))
-def flatten(node, path: str, out: dict) -> None:
-    if isinstance(node, dict):
-        for k, v in node.items(): flatten(v, f"{path}.{k}" if path else str(k), out)
-    elif isinstance(node, list) and node and all(isinstance(x, dict) for x in node):
-        for i, item in enumerate(node): flatten(item, f"{path}[{next((str(item[n]) for n in NAME_KEYS if n in item), str(i))}]", out)
-    elif isinstance(node, list): out[path] = tuple(map(repr, node))
-    else: out[path] = node
-load = lambda p: (lambda out: (flatten(tomllib.loads(Path(p).read_text(encoding="utf-8")), "", out), out)[1])({})
+"""Compare two Worker wrangler TOML files; prints only differing key/binding names (never values)."""; from __future__ import annotations; import argparse, re, sys, tomllib; from pathlib import Path; SENSITIVE, NAME_KEYS = re.compile(r"(^|_)(id|token|secret|key|password|credential)s?$|_id$", re.I), ("binding", "name", "tag"); sensitive = lambda name: bool(SENSITIVE.search(name.rsplit(".", 1)[-1].rsplit("]", 1)[-1].lstrip("."))); flatten = lambda node, path, out: (([flatten(v, f"{path}.{k}" if path else str(k), out) for k, v in node.items()] if isinstance(node, dict) else ([flatten(item, f"{path}[{next((str(item[n]) for n in NAME_KEYS if n in item), str(i))}]", out) for i, item in enumerate(node)] if (isinstance(node, list) and node and all(isinstance(x, dict) for x in node)) else (out.__setitem__(path, tuple(map(repr, node))) if isinstance(node, list) else out.__setitem__(path, node)))), None)[-1]; load = lambda p: (lambda out: (flatten(tomllib.loads(Path(p).read_text(encoding="utf-8")), "", out), out)[1])({})
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(); ap.add_argument("--a", required=True); ap.add_argument("--b", required=True); args = ap.parse_args(argv)
     try: a, b = load(args.a), load(args.b)

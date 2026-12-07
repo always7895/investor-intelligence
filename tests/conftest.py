@@ -1,5 +1,4 @@
-"""Session-wide test hygiene: sockets reach loopback only (tests never touch the internet), the SEC limiter skips its real wait (it still counts and paces on its own clock), and class prefetch runs once per real session (never under --collect-only or an xdist worker) and is joined at session end."""
-import ipaddress, os, socket, sys; from concurrent.futures import ThreadPoolExecutor; from pathlib import Path; import pytest; sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts")); POOL: list = []
+"""Session-wide test hygiene: sockets reach loopback only (tests never touch the internet), the SEC limiter skips its real wait (it still counts and paces on its own clock), and class prefetch runs once per real session (never under --collect-only or an xdist worker) and is joined at session end."""; import ipaddress, os, socket, sys; from concurrent.futures import ThreadPoolExecutor; from pathlib import Path; import pytest; sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts")); POOL: list = []
 def local(host) -> bool:
     h = str(host.decode() if isinstance(host, bytes) else host).strip("[]").split("%")[0].lower()
     try: return host is None or h in ("localhost", "0.0.0.0") or (lambda ip: (getattr(ip, "ipv4_mapped", None) or ip).is_loopback)(ipaddress.ip_address(h))

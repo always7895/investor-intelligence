@@ -5,9 +5,7 @@ def sweep(runtime_root: Path, now: float | None = None) -> tuple[int, int]:
     if root not in cache.parents or cache.name != "cache" or (root / "data" / "cache").is_symlink(): raise ValueError("CACHE_OUTSIDE_RUNTIME_ROOT")
     if not cache.is_dir(): return 0, 0
     now, deleted, kept = (time.time() if now is None else now), 0, 0
-    for path in cache.iterdir():
-        if not PATTERN.fullmatch(path.name) or path.is_symlink() or not path.is_file(): continue
-        if now - path.stat().st_mtime <= MAX_AGE_SECONDS: kept += 1; continue
+    for path in (path for path in cache.iterdir() if (not (not PATTERN.fullmatch(path.name) or path.is_symlink() or not path.is_file())) if (not ((now - path.stat().st_mtime <= MAX_AGE_SECONDS) and ((kept := (kept + 1)), True)[-1]))):
         try: path.unlink(); deleted += 1
         except OSError: kept += 1
     return deleted, kept
@@ -16,4 +14,4 @@ def main() -> int:
     try: deleted, kept = sweep(ap.parse_args().runtime_root)
     except ValueError as e: print("SWEEP_REFUSED " + str(e), file=sys.stderr); return 2
     print("SWEEP_CACHE_TMP deleted=%d kept=%d" % (deleted, kept)); return 0
-if __name__ == "__main__": sys.exit(main())
+sys.exit(main()) if (__name__ == "__main__") else None
