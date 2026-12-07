@@ -27,32 +27,32 @@
  "archetypes": {
   "HARDWARE_SUPPLY_BOTTLENECK": {
    "zh": "硬體供應瓶頸",
-   "keywords": ["semiconductor", "memory", "dram", "nand", "hbm", "optical", "photonic", "transceiver", "laser", "substrate", "gpu", "accelerator", "data center", "power", "grid", "transformer", "switchgear", "turbine", "defense", "aerospace", "robot", "automation", "半導體", "記憶體", "光通訊", "電網", "電機", "國防", "航太", "機器人", "電子"],
+   "keywords": ["semiconductor", "memory", "dram", "nand", "hbm", "optical", "photonic", "transceiver", "laser", "substrate", "gpu", "accelerator", "data center", "power", "grid", "transformer", "switchgear", "turbine", "defense", "aerospace", "robot", "automation", "半導體", "記憶體", "光通訊", "電網", "電機", "國防", "航太", "機器人", "電子", "semiconductors", "electric appliances", "precision instruments", "machinery", "transportation equipment", "technology hardware", "반도체", "전자부품"],
    "thresholds": {"gm_expand_min": 0.02, "rpo_yoy_min": 0.20, "working_capital_gap_max": 0.25, "capex_to_revenue_min": 0.03}
   },
   "SOFTWARE_CLOUD_NETWORK": {
    "zh": "軟體雲端網路",
-   "keywords": ["software", "saas", "cloud", "cybersecurity", "security platform", "database", "observability", "fintech", "payments", "network infrastructure", "cdn", "軟體", "雲端", "資安", "支付"],
+   "keywords": ["software", "saas", "cloud", "cybersecurity", "security platform", "database", "observability", "fintech", "payments", "network infrastructure", "cdn", "軟體", "雲端", "資安", "支付", "information & communication", "소프트웨어"],
    "thresholds": {"rule_of_40_min": 0.40, "gross_margin_min": 0.65, "rpo_yoy_min": 0.20, "sbc_to_revenue_max": 0.25, "sbc_prior": 0.15}
   },
   "BIOTECH_PHARMA_MEDTECH": {
    "zh": "生技製藥醫材",
-   "keywords": ["biotech", "pharma", "therapeutic", "oncology", "biologic", "vaccine", "medical device", "diagnostic", "medtech", "clinical", "生技", "製藥", "醫材", "醫療"],
+   "keywords": ["biotech", "pharma", "therapeutic", "oncology", "biologic", "vaccine", "medical device", "diagnostic", "medtech", "clinical", "生技", "製藥", "醫材", "醫療", "pharmaceutical", "pharmaceuticals", "health care", "의약", "의료"],
    "thresholds": {"min_runway_quarters": 8.0, "commercial_step_change_min": 0.40, "toxic_dilution_yoy_max": 0.20}
   },
   "ENERGY_COMMODITY_CYCLICAL": {
    "zh": "能源原物料循環",
-   "keywords": ["oil", "natural gas", "lng", "uranium", "nuclear", "copper", "lithium", "nickel", "steel", "aluminum", "coal", "mining", "shipping", "tanker", "refining", "chemical", "石油", "天然氣", "鈾", "核能", "鋼鐵", "航運", "礦", "化工", "塑膠"],
+   "keywords": ["oil", "natural gas", "lng", "uranium", "nuclear", "copper", "lithium", "nickel", "steel", "aluminum", "coal", "mining", "shipping", "tanker", "refining", "chemical", "石油", "天然氣", "鈾", "核能", "鋼鐵", "航運", "礦", "化工", "塑膠", "energy", "materials", "chemicals", "nonferrous metals", "화학", "석유", "철강"],
    "thresholds": {"peak_gm_percentile": 0.80, "trough_gm_percentile": 0.35, "capex_growth_max": 0.25, "min_gm_history": 3}
   },
   "FINANCIAL_EXCHANGE_INFRA": {
    "zh": "金融交易所基建",
-   "keywords": ["exchange", "clearing", "bank", "insurance", "reinsurance", "asset management", "broker", "custody", "交易所", "銀行", "保險", "證券", "金融"],
+   "keywords": ["exchange", "clearing", "bank", "insurance", "reinsurance", "asset management", "broker", "custody", "交易所", "銀行", "保險", "證券", "金融", "banks", "securities", "은행", "보험", "증권", "금융"],
    "thresholds": {"roe_min": 0.15, "net_revenue_yoy_min": 0.10, "operating_leverage_min": 0.0, "capital_ratio_min": 0.10}
   },
   "CONSUMER_BRAND_PLATFORM": {
    "zh": "消費品牌平台",
-   "keywords": ["brand", "retail", "apparel", "footwear", "restaurant", "beverage", "luxury", "cosmetics", "marketplace", "e-commerce", "travel", "gaming", "streaming", "品牌", "零售", "餐飲", "電商", "觀光", "食品"],
+   "keywords": ["brand", "retail", "apparel", "footwear", "restaurant", "beverage", "luxury", "cosmetics", "marketplace", "e-commerce", "travel", "gaming", "streaming", "品牌", "零售", "餐飲", "電商", "觀光", "食品", "foods", "consumer", "음식료", "소매"],
    "thresholds": {"gm_pricing_min": 0.40, "inventory_turns_min": 4.0, "cfo_to_ni_min": 0.90, "roic_min": 0.15, "net_buyback_yield_min": 0.0}
   }
  },

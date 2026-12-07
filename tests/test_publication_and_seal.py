@@ -438,7 +438,7 @@ class SealedRefreshMutexTests(unittest.TestCase):
             self.assertEqual((busy.returncode, busy.stdout.strip(), marker.exists()), (75, BUSY_LINE, False)); free = run(); self.assertEqual((free.returncode, free.stdout.strip(), marker.read_text()), (0, '{"status":"STUB_CYCLE_OK"}', "x"), free.stdout + free.stderr)
 class CadenceV6PreflightTests(unittest.TestCase):
     def test_cadence_6_0_0_matches_constants_and_preflight_is_read_only(self):
-        cfg = json.loads((ROOT / "config/v342-publication-cadence.json").read_text(encoding="utf-8")); self.assertEqual((cfg["version"], cfg["schema"], cfg["publication_utc_hours"], cfg["retry_inclusive_puts_per_cycle"], cycle.config(ROOT)["version"]), ("6.0.1", "V342_PUBLICATION_CADENCE_V1", list(cadence.UTC_SLOTS), cadence.PUTS_PER_CYCLE, "6.0.1")); self.assertIn("v6.0.1", (ROOT / "cloud/wrangler.v342.production.template.toml").read_text(encoding="utf-8").splitlines()[0])
+        cfg = json.loads((ROOT / "config/v342-publication-cadence.json").read_text(encoding="utf-8")); self.assertEqual((cfg["version"], cfg["schema"], cfg["publication_utc_hours"], cfg["retry_inclusive_puts_per_cycle"], cycle.config(ROOT)["version"]), ("6.1.0", "V342_PUBLICATION_CADENCE_V1", list(cadence.UTC_SLOTS), cadence.PUTS_PER_CYCLE, "6.1.0")); self.assertIn("v6.1.0", (ROOT / "cloud/wrangler.v342.production.template.toml").read_text(encoding="utf-8").splitlines()[0])
         out = io.StringIO()
         with redirect_stdout(out): rc = cycle.main(["--preflight-only"])
         self.assertEqual((rc, json.loads(out.getvalue())), (0, {"executed": False, "kv_puts": 0, "status": "V342_INSTALLED_PREFLIGHT_OK"}))

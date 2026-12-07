@@ -34,7 +34,7 @@ async function swedenHealthFlag(env: V342Env): Promise<string> {
 export default {
   async fetch(request: Request, env: V342Env, ctx: ExecutionContext): Promise<Response> {
     const { pathname } = new URL(request.url);
-    if (pathname === "/health" && request.method === "GET") return jsonResponse({ ok: true, service: "investor-intelligence-v342-sec-only", product_version: "6.0.1", owner_only: lineAccessMode(env) === "owner_only", line_access_mode: lineAccessMode(env),
+    if (pathname === "/health" && request.method === "GET") return jsonResponse({ ok: true, service: "investor-intelligence-v342-sec-only", product_version: "6.1.0", owner_only: lineAccessMode(env) === "owner_only", line_access_mode: lineAccessMode(env),
       friend_queue_configured: friendGateConfigured(env), ai_required: false, free_form_qa_enabled: false, source_method: "SEC_10K_ACC_BOUND_NO_QUOTE", sec_screened_universe: "GLOBAL_DYNAMIC_SERENITY_UNIVERSE", options_card_code: "FROZEN_B8_2_UNCHANGED", options_source_staleness: "CHECKED_ON_EACH_QUERY",
       global_live_lookup: liveEnabled(env) ? "EDGE_CACHED_PUBLIC_DELAYED" : "DISABLED", sweden: await swedenHealthFlag(env), broadcast_enabled: envBool(env.V21_SCHEDULED_PUSH_ENABLED, false), scheduled_push_enabled: envBool(env.V21_SCHEDULED_PUSH_ENABLED, false), global_live_enabled: liveEnabled(env), lazy_key_taifex_eod: true,
       runtime_publication_supported: true,

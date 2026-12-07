@@ -2,6 +2,14 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v6.1.0 (2026-12-07: Paired TTM Forensics, Per-Leg Option IV, Retained Seal Recovery & Theorems 29-32 / CE-115..127)
+- **Track A 量化基本面與回測**：Sloan 應計改為 TTM 除以 `total_assets_avg`，NI 與 CFO 成對取 TTM 或成對退回 1Q（Theorem 29、`CE-125`）；`BASE_EFFECT_2Y_STACK` 只比對 TTM 口徑，突破 `Rev_t > 1.25 * Rev_{t-8}` 零誤殺、谷底反彈夾制為 `sqrt(r1/r2) - 1`（Theorem 30）；4 因子週期核心與 Top-20 `ENERGY_COMMODITY_CYCLICAL` `<= 3` 上限（`max_cyclical_top20`）；重疊視窗 HAC 以 `sqrt(365/step)` 年化、DSR 單次折價、`calibrate_kelly_v5` 單調與部分損失 Kelly 精確導數（Theorem 31），Strict Next-Day PIT 回測只在 `strict_next_day` 標 `NEXT_TRADING_DAY`；OpenDART 損益表獨立季報不再差分、EDINET 無 XBRL 文件只列 `metadata_only`（`CE-122`、`CE-126`）；非美交易所保留 `sectors` 並據以分類原型（`CE-127`）。
+- **Track B 期權與價格**：逐腿 IV 隔離與 `[iv_bid, iv_ask]` 區間校驗，單腿失敗只剔除該腿（Theorem 32、`CE-124`）；兩層流動性過濾與 `Decimal` 保守限價（`CE-120`、`CE-123`）；`CarryForward` 5 項修復（失敗路徑仍輸出 `FAILED` JSON）；46 天 LSE 過期分片阻斷與 Yahoo `.L` 備援（`CE-115`）；分數 ADR 比例（`PKX` `0.25`、`KEP` `0.5`，`CE-116`）。
+- **Track C1 封存與同步**：`v345_collect` 去重約 320 行減債並加 XXE 防護；`.ST` 期權深度卡保留不被轄區權利覆寫（`CE-117`）；`RETAINED_LAST_GOOD` 回執接受與期權 `0 -> 3` 恢復強制同步（`CE-118`）；降級封存只丟期權 blob（`CE-119`）。
+- **Track C2 Worker 與 LINE**：Worker 以 `Promise.all` 併發讀取 14 個 KV 鍵並跳過 300KB 期權全文解析（10ms CPU）；TAIFEX EOD 雙格式；`V21_HEARTBEAT_ALERT_ENABLED` 預設關閉；串流讀取上限；`00919`／`00631L`／`AI` 查詢路由與 5 碼港股後備。
+- **保守預設政策**：`early_erosion_score_tolerance = 0.0`（保 `CE-90`）；每日推送配額 2 則，第 3 時段靜默同步；`V21_HEARTBEAT_ALERT_ENABLED = false`。
+- **版本與形式化**：`product_version`、`/health`、User-Agent、發布節奏設定與 LINE 歡迎文案升為 `6.1.0`；[V400-FORMAL-INVARIANTS-PROOF.md](reports/V400-FORMAL-INVARIANTS-PROOF.md) 新增第 14 節 Theorem 29–32 與 `CE-115..CE-127`。全套驗證：`pytest` `637 passed, 82 subtests passed`、`cloud vitest` `89 passed`、`tsc` `0` 錯誤、`security_check` 與 `documentation_structure_gate` PASS。
+
 ## v6.0.1 (2026-12-07: Zero Static Bias, Global Universe Unlock, 22 Frontier Macro Sub-Industries & LINE Global Top20)
 - **全面移除靜態名單與排名偏誤**：`dynamic_pool.py` 移除 `static_layers` 入選注入、`rank_key` 中的 `VERIFIED_BOTTLENECK_LAYER` 加分及殼股／金融 SIC 豁免；`global_universe.py` 的 `build_serenity_audit` 與 `nonsec_priority_anchors` 改依基本面信號與動態細分產業表客觀判定；`core_primitives.py` `apply_pool` 統一設 `chain_rank: 1` 消除非靜態成員權重折減。
 - **補齊全球選股覆蓋與 LINE 全球 Top20**：`v345_collect.py` 於 `collect_sec_universe` 缺檔時回退讀取本地 `sec_pit`；`build_identity_shards.py` 與 `global_universe.py` 解鎖 HKEX／TSX／TSXV／SGX 普通股（總名單 `22,372 -> 27,741` 檔）；`v352-ux.ts` 新增 `globalTop20Bubble` 于 LINE 完整呈現全球 `#1–#20`，`/health` `sec_screened_universe` 更新為 `GLOBAL_DYNAMIC_SERENITY_UNIVERSE`。

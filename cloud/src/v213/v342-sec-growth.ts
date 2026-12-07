@@ -107,7 +107,7 @@ async function symbolAnswer(env: Env, raw: string, bare: boolean): Promise<LineO
 }
 async function v342SystemStatusAnswer(env: Env, isText: boolean): Promise<LineOutboundMessage[]> {
   const [sec, macro, view] = await Promise.all([readFreshV342Report(env), loadV342MacroSnapshot(env), pinPublicSnapshot(env)]), opt = await optionsStatusLight(view);
-  return buildV342SystemStatusMessages({ version: "6.0.1", secStatus: sec ? "已封存有效" : "未取得有效封存或已逾時", secGeneratedAt: sec?.generated_at ?? null, macroStatus: macro.doc ? "已封存有效" : "本輪資料未收錄", macroAsOf: macro.basisAsOf ?? macro.asOf, optionsStatus: opt.fresh ? "已封存有效" : opt.reason === "STALE" ? "已逾時" : "本輪未收錄", optionsAsOf: opt.as_of, liveStatus: liveEnabled(env) ? "啟用（Yahoo 延遲公開報價，邊緣快取 15 分鐘，不寫入 KV）" : "停用" }, isText);
+  return buildV342SystemStatusMessages({ version: "6.1.0", secStatus: sec ? "已封存有效" : "未取得有效封存或已逾時", secGeneratedAt: sec?.generated_at ?? null, macroStatus: macro.doc ? "已封存有效" : "本輪資料未收錄", macroAsOf: macro.basisAsOf ?? macro.asOf, optionsStatus: opt.fresh ? "已封存有效" : opt.reason === "STALE" ? "已逾時" : "本輪未收錄", optionsAsOf: opt.as_of, liveStatus: liveEnabled(env) ? "啟用（Yahoo 延遲公開報價，邊緣快取 15 分鐘，不寫入 KV）" : "停用" }, isText);
 }
 export const v342SecLineAnswer = async (env: Env, query: ParsedQuery): Promise<LineOutboundMessage[] | string | null> => {
   const macro = await v342MacroLineAnswer(env, query, () => readFreshV342Report(env)); if (macro !== null) return macro;
