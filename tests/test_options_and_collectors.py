@@ -423,3 +423,19 @@ def test_build_price_shards_number_and_parse_feed_strings():
     us_raw = json.dumps({"data": {"asOf": "Last Price as of Dec 4, 2026", "rows": [{"symbol": "NVDA", "lastsale": "$215.40", "pctchange": "2.5%"}]}}).encode("utf-8")
     assert bps.parse_feed("twse-day-all", twse_raw, "2026-12-06T12:00:00Z")["2330"][:3] == [1085.0, 1.402, "2026-12-04"]
     assert bps.parse_feed("nasdaq-us-screener", us_raw, "2026-12-06T12:00:00Z")["NVDA"] == [215.4, 2.5, "2026-12-04", "USD"]
+
+
+def test_bar_cache_name_escapes_windows_reserved_stems(tmp_path):
+    import build_price_shards as bps, core_primitives as cp
+    assert cp.bar_cache_name("CON") == "_CON.json"
+    assert cp.bar_cache_name("CON.DE") == "_CON.DE.json"
+    assert cp.bar_cache_name("AUX") == "_AUX.json"
+    assert cp.bar_cache_name("NVDA") == "NVDA.json"
+    assert cp.bar_cache_sym("_CON.json") == "CON"
+    assert cp.bar_cache_sym("_CON.DE.json") == "CON.DE"
+    assert cp.bar_cache_sym("NVDA.json") == "NVDA"
+    target = bps.bars_file(tmp_path, "CON")
+    assert target.name == "_CON.json"
+    bps.write_cache_atomic(target, [[20261204, 10.0, 10.0, 1000]])
+    assert not (tmp_path / "CON.json").exists()
+    assert list(bps.load_bars(tmp_path, "CON")) == [[20261204, 10.0, 10.0, 1000]]

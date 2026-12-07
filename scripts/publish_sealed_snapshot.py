@@ -226,7 +226,7 @@ def build_view_model_lazy(report: dict[str, Any], *, report_body: str, option_la
     except Exception: return {}
 HV_DAYS, HV_WEEKS, WEEKLY_HORIZON, MONTHLY_HORIZON, STALE_MAX_DAYS = 21, 26, 7, 30, 900; RECEIVABLE_TAGS = (("us-gaap", ("AccountsReceivableNetCurrent", "ReceivablesNetCurrent", "AccountsReceivableNet")), ("ifrs-full", ("CurrentTradeReceivables", "TradeAndOtherCurrentReceivables"))); EXTRA_COST_TAG = "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization"; hv_from_closes = lambda closes, per_year, n: None if len(xs := [_u4_num(c) for c in closes[-(n + 1):]]) < n + 1 or any(x is None for x in xs) else round(statistics.stdev([math.log(b / a) for a, b in zip(xs, xs[1:])]) * math.sqrt(per_year) * 100, 1)
 def daily_closes(root: Path, symbol: str, *, cache: dict[str, list[Any]] | None = None) -> list[float]:
-    up = symbol.upper(); rows = cache[up] if cache is not None and up in cache else _u4_try(lambda: json.loads((Path(root) / "data/cache/universe_prices/bars" / f"{up}.json").read_text(encoding="utf-8")), ())
+    up = symbol.upper(); rows = cache[up] if cache is not None and up in cache else _u4_try(lambda: json.loads((Path(root) / "data/cache/universe_prices/bars" / cp.bar_cache_name(up)).read_text(encoding="utf-8")), ())
     if cache is not None and up not in cache and isinstance(rows, list): cache[up] = rows
     return [r[1] for r in rows if isinstance(r, list) and len(r) >= 2] if isinstance(rows, list) else []
 def quote_currency(symbol: str, row_ccy: Any = None, shards: dict[str, Any] | None = None) -> tuple[str, float] | None:

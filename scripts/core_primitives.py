@@ -47,6 +47,9 @@ def finite_float(val: Any, *, allow_str: bool = False) -> float | None:
     try: x = float(val); return x if math.isfinite(x) else None
     except (TypeError, ValueError, OverflowError): return None
 pos_float, canon_bytes, sha256_hex = (lambda val, *, allow_str=False: (val if val > 0.0 and math.isfinite(val) else None) if type(val) is float else (float(val) if val > 0 else None) if type(val) is int else (x if (x := finite_float(val, allow_str=allow_str)) is not None and x > 0 else None)), (lambda val, *, ensure_ascii=False, indent=None, newline=False, allow_nan=False: (json.dumps(val, ensure_ascii=ensure_ascii, sort_keys=True, separators=None if indent is not None else (",", ":"), indent=indent, allow_nan=allow_nan) + ("\n" if newline else "")).encode("utf-8")), (lambda raw: hashlib.sha256(raw if isinstance(raw, (bytes, bytearray)) else str(raw).encode("utf-8")).hexdigest())
+_WIN_RESERVED_STEMS = frozenset(("CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))))
+bar_cache_name = lambda sym: f"_{sym}.json" if str(sym).upper().split(".", 1)[0] in _WIN_RESERVED_STEMS else f"{sym}.json"
+bar_cache_sym = lambda name: (stem[1:] if stem.startswith("_") and stem[1:].upper().split(".", 1)[0] in _WIN_RESERVED_STEMS else stem) if (stem := name[:-5] if name.endswith(".json") else "") else ""
 def assert_no_reparse(path: Path, *, check_file: bool = True, err: str = "UNSAFE_PATH") -> None:
     reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
     for item in reversed((path.absolute(), *path.absolute().parents)):
