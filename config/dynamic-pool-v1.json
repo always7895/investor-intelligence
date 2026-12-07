@@ -39,6 +39,10 @@
    "IMPAIRMENT_8K_206"
   ],
   "early_erosion_min_flags": 2,
+  "early_erosion_score_tolerance": 0.0,
+  "_early_erosion_score_tolerance": "a clean challenger replaces an eroding incumbent once its score reaches incumbent - tolerance (code default 5.0); pinned at 0.0 while test CE-90 encodes the strict higher-score contract",
+  "max_cyclical_top20": 3,
+  "_max_cyclical_top20": "hard cap on ENERGY_COMMODITY_CYCLICAL names in the Top-20 seats (core and global_top20), applied without the score gap while an eligible non-cyclical name remains",
   "_early_erosion": "asymmetric exit: an incumbent carrying at least early_erosion_min_flags of these forensic flags is replaced the same day (exit FORENSIC_EROSION_FAST_EXIT, no confirm_days wait, no min_delta) by a higher-scored ready challenger carrying none of them; healthy incumbents keep min_delta + confirm_days; the daily and weekly change budgets still apply; MARGIN_ANOMALY stays a flag but is not listed: it fires only together with an inventory / receivables outpacing flag, so counting it would turn one upcycle signal into two (ST-7 G8, SNDK)"
  },
  "gates": {

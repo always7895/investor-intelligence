@@ -110,7 +110,7 @@ def sync_run(run_dir: Path, record: dict, *, require_approved_allowance: bool = 
     if detail is not None and detail["core_run_id"] != pointer["run_id"]:
         if previous is None: return _retain(record, None, "CANDIDATE_UNAVAILABLE")
         _validate_reuse(detail, previous, candidate, instant, products, write_policy)
-    elif candidate is not None and write_policy.publication_due(previous["ranking"] if previous else None, candidate, instant) == "NO_CHANGE": return _retain(record, previous, "NO_CHANGE")
+    elif candidate is not None and write_policy.publication_due(previous["ranking"] if previous else None, candidate, instant) == "NO_CHANGE" and not write_policy.options_restored(detail, previous): return _retain(record, previous, "NO_CHANGE")
     ledger, now = load_ledger(), time.time(); plan = products.write_plan(objects, pointer, ledger, instant, ATTEMPTS, BLOB_REUSE_SECONDS); reused, counts = plan["reused"], plan["counts"]
     if allowance is not None:
         counts = {"ranking": 0, "market": 0}; [counts.__setitem__(plan["assignment"][k], counts[plan["assignment"][k]] + 1) for k in [*(k for k in objects if k not in reused), "snapshot:current"]]; counts = {part: total + (2 if total else 0) for part, total in counts.items()}

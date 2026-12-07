@@ -107,3 +107,14 @@ describe("resilience failover and resolved-alias fallback", () => {
     expect(Array.isArray(ans) && ans[0]?.type === "text" ? ans[0].text : "").toContain("台積電（2330.TW）");
   });
 });
+
+describe("Wave 1 C2: 5-digit and leveraged Taiwan ETF codes, uppercase AI", () => {
+  it("00919 / 00631L route as bare symbols in any case; uppercase AI is a ticker, lowercase ai is chatter; years stay excluded", () => {
+    for (const [raw, sym] of [["00919", "00919"], ["00631L", "00631L"], ["00631l", "00631L"], ["00919.tw", "00919.TW"], ["AI", "AI"]]) expect(v342BareTickerToken(raw!)).toBe(sym);
+    for (const t of ["ai", "Ai", "2024", "1999"]) expect(v342BareTickerToken(t)).toBeNull(); for (const t of ["00919", "00631L", "AI"]) expect(v342QueryKind({ normalized: t })).toMatchObject({ kind: "bare" });
+  });
+  it("unresolved 5-digit / lettered codes offer Taiwan listings, not Hong Kong", async () => {
+    const view = await pinPublicSnapshot({ PUBLIC_CACHE: asKv(kvOf({})) } as never), off = { V342_GLOBAL_LIVE_ENABLED: "false" } as never;
+    expect(await G.resolveGlobalSymbol(off, view, "00919")).toEqual({ choices: ["00919.TW", "00919.TWO"], typed: "00919" }); expect(await G.resolveGlobalSymbol(off, view, "00631l")).toEqual({ choices: ["00631L.TW", "00631L.TWO"], typed: "00631L" });
+  });
+});

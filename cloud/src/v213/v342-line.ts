@@ -130,11 +130,16 @@ export const reservePush = async (namespace: DurableObjectNamespace, policy: Fre
 };
 export interface V21LinePushEnv { LINE_CHANNEL_ACCESS_TOKEN: string; LINE_FREE_PUSH_POLICY?: string; V213_BROADCAST_DEDUPE?: DurableObjectNamespace; FREE_ONLY_MODE?: string; PAID_FALLBACK_ENABLED?: string }
 const LINE_API = "https://api.line.me/v2/bot";
+/** Reads a body chunk by chunk and cancels it once it passes maxBytes (null), so chunked bodies without Content-Length cannot exhaust memory. */
+const readCapped = async (body: ReadableStream<Uint8Array>, maxBytes: number): Promise<Uint8Array | null> => {
+  const reader = body.getReader(), chunks: Uint8Array[] = []; let size = 0; try { for (;;) { const next = await reader.read(); if (next.done) break; size += next.value.byteLength; if (size > maxBytes) { void reader.cancel().catch(() => {}); return null; } chunks.push(next.value); } } finally { reader.releaseLock(); }
+  const bytes = new Uint8Array(size); let off = 0; for (const c of chunks) { bytes.set(c, off); off += c.byteLength; } return bytes;
+};
+export const boundedText = async (request: Request, maxBytes: number): Promise<string | null> => { if (!request.body) return ""; const bytes = await readCapped(request.body, maxBytes); return bytes && new TextDecoder().decode(bytes); };
 /** Streams at most 4 KiB from LINE preflight endpoints before parsing. */
 const boundedJson = async (response: Response): Promise<Record<string, unknown>> => {
   if (response.status !== 200 || !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "") || !response.body) { void response.body?.cancel().catch(() => {}); fail("LINE_PUSH_PREFLIGHT_UNAVAILABLE"); }
-  const reader = response.body!.getReader(), chunks: Uint8Array[] = []; let size = 0; try { for (;;) { const next = await reader.read(); if (next.done) break; size += next.value.byteLength; if (size > 4096) { void reader.cancel().catch(() => {}); fail("LINE_PUSH_PREFLIGHT_INVALID"); } chunks.push(next.value); } } finally { reader.releaseLock(); }
-  const bytes = new Uint8Array(size); let off = 0; for (const c of chunks) { bytes.set(c, off); off += c.byteLength; } try { return parseFlatPushObject(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { return fail("LINE_PUSH_PREFLIGHT_INVALID"); }
+  const bytes = await readCapped(response.body!, 4096); if (!bytes) fail("LINE_PUSH_PREFLIGHT_INVALID"); try { return parseFlatPushObject(new TextDecoder("utf-8", { fatal: true }).decode(bytes!)); } catch { return fail("LINE_PUSH_PREFLIGHT_INVALID"); }
 };
 export const pushMessages = async (env: V21LinePushEnv, lineUserId: string, messages: readonly LineOutboundMessage[], slot?: PushSlot): Promise<void> => {
   if (typeof lineUserId !== "string" || !LINE_USER_ID_RE.test(lineUserId)) fail("V21_LINE_PUSH_TARGET_INVALID"); const localized = localizeLineMessages(messages); assertLineMessages(localized); const policy = parseFreePushPolicy(env.LINE_FREE_PUSH_POLICY);
@@ -172,26 +177,26 @@ export const runV213BroadcastOnce = async <T>(namespace: DurableObjectNamespace,
   if (claim.token !== token || claim.status !== "pending") throw new Error("V213_BROADCAST_DEDUPE_RESPONSE_INVALID");
   try { const value = await send(), done = await callDedupe(namespace, key, "complete", token); if (done.completed !== true || done.status !== "sent") throw new Error("V213_BROADCAST_DEDUPE_RESPONSE_INVALID"); return { status: "sent", value }; } catch (error) { try { await callDedupe(namespace, key, "uncertain", token); } catch { /* keep the fence */ } throw error; }
 };
-type BroadcastEnv = StorageEnv & V21LinePushEnv & { V21_SCHEDULED_PUSH_ENABLED?: string };
+type BroadcastEnv = StorageEnv & V21LinePushEnv & { V21_SCHEDULED_PUSH_ENABLED?: string; V21_HEARTBEAT_ALERT_ENABLED?: string };
 export type V213BroadcastSlot = "morning" | "evening" | "test";
 const SLOT_FAILURES = new Set(["sealed_source_unavailable", "qualified_sec_report_unavailable", "stale", "dedupe_unavailable", "delivery_unknown"]);
 export const HEARTBEAT_CRON = "40 * * * *";
 export const broadcastV342Sec = async (env: BroadcastEnv, slot: V213BroadcastSlot, now = Date.now()): Promise<Record<string, unknown>> => {
   if (!["morning", "evening", "test"].includes(slot)) return { status: "unsupported_slot" }; if (slot !== "test" && !envBool(env.V21_SCHEDULED_PUSH_ENABLED)) return { status: "disabled", sent: 0 };
-  const view = await pinPublicSnapshot(env); if (view.integrity !== "sealed" || !view.runId) return { status: "sealed_source_unavailable", sent: 0 }; const report = await readV342Sealed(env); if (!report) return { status: "qualified_sec_report_unavailable", sent: 0 };
+  const scoped = scopePublicSnapshot(env), view = await pinPublicSnapshot(scoped); if (view.integrity !== "sealed" || !view.runId) return { status: "sealed_source_unavailable", sent: 0 }; const report = await readV342Sealed(scoped); if (!report) return { status: "qualified_sec_report_unavailable", sent: 0 };
   const generated = Date.parse(report.generated_at); if (generated > now + 120_000 || generated < now - 4 * 3_600_000) return { status: "stale", sent: 0 }; const owner = await getOwnerPushTarget(env); if (!owner) return { status: "owner_not_paired", sent: 0 }; if (!env.V213_BROADCAST_DEDUPE) return { status: "dedupe_unavailable", sent: 0 };
   const messages = buildV342Top20Messages(report), res = await runV213BroadcastOnce(env.V213_BROADCAST_DEDUPE, `v342:sec-growth:${view.runId}`, () => pushMessages(env, owner.lineUserId, messages, slot === "test" ? undefined : { date: localDate(now), slot })); return { status: res.status, slot, run_id: view.runId, format: "v342_sec_growth_no_quote", sent: res.status === "sent" ? messages.length : 0, model_calls: 0 };
 };
 const pushOwnerOnce = async (env: BroadcastEnv, key: string, text: string): Promise<string> => { try { const owner = await getOwnerPushTarget(env); if (!owner || !env.V213_BROADCAST_DEDUPE) return "alert_skipped"; const r = await runV213BroadcastOnce(env.V213_BROADCAST_DEDUPE, key, () => pushMessages(env, owner.lineUserId, [{ type: "text", text }])); return r.status === "sent" ? "alert_sent" : `alert_${r.status}`; } catch { return "alert_error"; } };
 const heartbeatV342 = async (env: BroadcastEnv, now: number): Promise<Record<string, unknown>> => {
-  if (!envBool(env.V21_SCHEDULED_PUSH_ENABLED, false)) return { status: "disabled", sent: 0 }; let pointer: Record<string, unknown> | null = null, readFailed = false; try { const t = await env.PUBLIC_CACHE.get("snapshot:current", "text"), raw = typeof t === "string" && t.length <= 2048 ? parseJson(t) : null; pointer = isRecord(raw) ? raw : null; } catch { readFailed = true; }
+  let pointer: Record<string, unknown> | null = null, readFailed = false; try { const t = await env.PUBLIC_CACHE.get("snapshot:current", "text"), raw = typeof t === "string" && t.length <= 2048 ? parseJson(t) : null; pointer = isRecord(raw) ? raw : null; } catch { readFailed = true; }
   const stamp = Date.parse(String(pointer?.promoted_at ?? pointer?.public_data_as_of ?? "")), run = typeof pointer?.run_id === "string" && /^[A-Za-z0-9._:-]{1,64}$/.test(pointer.run_id) ? pointer.run_id : null; if (run && Number.isFinite(stamp) && now - stamp <= SEAL_STALE_AFTER_MS) return { status: "fresh", age_hours: Math.max(0, Math.floor((now - stamp) / 36e5)), sent: 0 };
   const readable = run !== null && Number.isFinite(stamp), hours = readable ? Math.floor((now - stamp) / 36e5) : null, text = `【排程中斷】已封存資料${readable ? `自 ${new Date(stamp).toISOString().slice(0, 16)}Z 起已 ${hours} 小時未更新` : "無法讀取封存指標"}，本機排程可能已停止。請查看 state/STATUS.md。`, key = readable ? `v349:heartbeat:${run}:${new Date(stamp + SEAL_STALE_AFTER_MS).toISOString().slice(0, 13)}` : `v349:heartbeat:none:${new Date(now).toISOString().slice(0, 10)}`;
   return { status: readable ? "stale_pointer" : readFailed ? "kv_read_failed" : "pointer_unreadable", age_hours: hours, sent: 0, alert: await pushOwnerOnce(env, key, text) };
 };
 export const scheduledV342Sec = async (env: BroadcastEnv, cron: string, now: number): Promise<Record<string, unknown>> => {
-  if (!envBool(env.V21_SCHEDULED_PUSH_ENABLED, false)) return { status: "disabled", sent: 0 }; // push off: no LINE push, no KV read/write
-  if (cron === HEARTBEAT_CRON) return heartbeatV342(env, now); const slot: V213BroadcastSlot | undefined = cron === "0 2 * * *" ? "morning" : cron === "0 10 * * *" || cron === "0 18 * * *" ? "evening" : undefined; if (!slot) return { status: "unsupported_cron", sent: 0 };
+  const pushOn = envBool(env.V21_SCHEDULED_PUSH_ENABLED, false); // push off: no LINE push, no KV read/write unless the heartbeat alert is opted in
+  if (cron === HEARTBEAT_CRON && (pushOn || envBool(env.V21_HEARTBEAT_ALERT_ENABLED, false))) return heartbeatV342(env, now); if (!pushOn) return { status: "disabled", sent: 0 }; const slot: V213BroadcastSlot | undefined = cron === "0 2 * * *" ? "morning" : cron === "0 10 * * *" || cron === "0 18 * * *" ? "evening" : undefined; if (!slot) return { status: "unsupported_cron", sent: 0 };
   let result: Record<string, unknown>; try { result = await broadcastV342Sec(env, slot, now); } catch (e) { result = { status: "slot_error", sent: 0, reason: e instanceof Error ? e.message.slice(0, 60) : "UNKNOWN" }; }
   const st = String(result.status), hour = new Date(now).toISOString().slice(0, 13); if (st === "slot_error" || SLOT_FAILURES.has(st)) result.alert = await pushOwnerOnce(env, `v346:slot-fail:${hour}:${slot}`, `【排程失敗】${slot}（${hour.slice(11)}Z）時段未送出：${String(result.reason ?? st)}。請查看 state/STATUS.md。`); return result;
 };
@@ -208,7 +213,7 @@ export const edgeReadiness = async (request: Request, env: VersionEnv): Promise<
 };
 
 // ================= LINE webhook → access decision → answer =================
-export interface V211Env extends LineEnv, StorageEnv, V21AdminEnv, V21LinePushEnv, FriendQaGateEnv { V352_UX?: string; V213_LINE_ACCESS_MODE?: string; V342_OFFLINE_PREVIEW_ONLY?: string; V342_GLOBAL_LIVE_ENABLED?: string; V342_GLOBAL_LIVE_DISABLED?: string; GLOBAL_LIVE_FETCH?: typeof fetch; V21_OWNER_PAIRING_ENABLED?: string; V21_OWNER_PAIRING_CODE_HASH?: string; V21_MAX_WEBHOOK_BODY_BYTES?: string; V21_SCHEDULED_PUSH_ENABLED?: string }
+export interface V211Env extends LineEnv, StorageEnv, V21AdminEnv, V21LinePushEnv, FriendQaGateEnv { V352_UX?: string; V213_LINE_ACCESS_MODE?: string; V342_OFFLINE_PREVIEW_ONLY?: string; V342_GLOBAL_LIVE_ENABLED?: string; V342_GLOBAL_LIVE_DISABLED?: string; GLOBAL_LIVE_FETCH?: typeof fetch; V21_OWNER_PAIRING_ENABLED?: string; V21_OWNER_PAIRING_CODE_HASH?: string; V21_MAX_WEBHOOK_BODY_BYTES?: string; V21_SCHEDULED_PUSH_ENABLED?: string; V21_HEARTBEAT_ALERT_ENABLED?: string }
 const followText = (friend: boolean) => ["歡迎使用 Investor Intelligence v6.0.1 全球公開研究（Serenity 嚴格標準）。", V342_HELP_TEXT, friend ? EDUCATION : "通知：輸入「通知狀態」查詢配對；配對不代表推送已上線。排程啟用、當輪資料／發布驗收、免費額度及送達狀態須分別確認。"].join("\n\n");
 const eventText = (e: LineEvent): string | null => e.type === "message" && e.message?.type === "text" ? String((e.message as LineTextMessage).text ?? "") : e.type === "postback" ? (e.postback?.data ?? null) : null, sendReply = (env: V211Env, token: string, res: LineOutboundMessage[] | string) => typeof res === "string" ? replyText(env, token, res) : replyMessages(env, token, res);
 const admitFailure = async (env: V211Env, token: string, reason: "duplicate" | "rate" | "rate_kv" | "unavailable") => { if (reason !== "duplicate") await replyText(env, token, reason === "rate" ? RATE_REPLY : reason === "rate_kv" ? KV_LIMIT_REPLY : BUSY_REPLY); };
@@ -217,7 +222,7 @@ const processPairing = async (env: V211Env, event: LineEvent, source: LineSource
   if (await ownerPairingStatus(env)) { if (await isOwnerTenant(env, tenantId)) await replyText(env, replyTok, "通知擁有者已完成配對。若要更換，先輸入「取消配對」。"); return true; }
   if (!(await rateLimit(env, tenantId, "v21_owner_pairing"))) return true; if (await env.EPHEMERAL_SECURITY_CACHE.get("v21:owner-pairing-code-used")) { await replyText(env, replyTok, "一次性配對碼已使用。請在本機重新產生配對碼。"); return true; }
   const expected = (env.V21_OWNER_PAIRING_CODE_HASH ?? "").trim().toLowerCase(); if (!(envBool(env.V21_OWNER_PAIRING_ENABLED) && HEX64_RE.test(expected) && timingSafeEqual(await sha256Hex(m[1] ?? ""), expected))) { await replyText(env, replyTok, "配對碼無效或已停用。"); return true; }
-  await storeOwnerPairing(env, tenantId, source.userId); await env.EPHEMERAL_SECURITY_CACHE.put("v21:owner-pairing-code-used", "used"); await replyText(env, replyTok, "通知已安全配對。公開 Top 20 會在每天 08:00 與 21:00（Asia/Taipei）通過 freshness gate 後推送。"); return true;
+  await storeOwnerPairing(env, tenantId, source.userId); await env.EPHEMERAL_SECURITY_CACHE.put("v21:owner-pairing-code-used", "used"); await replyText(env, replyTok, "通知已安全配對。排程啟用後，公開 Top 20 於每天 02:00、10:00、18:00（Asia/Taipei）時段通過 freshness gate 才推送，每日最多 2 則。"); return true;
 };
 export const processAuthorizedLineEvent = async (env: V211Env, _ctx: ExecutionContext, event: LineEvent, tenantId: string, access?: LineAccessContext): Promise<void> => {
   const friend = access !== undefined && access.ownerState !== "owner", replyTok = event.replyToken;
@@ -241,7 +246,7 @@ const processLineEvent = async (env: V211Env, ctx: ExecutionContext, event: Line
 };
 const handleWebhook = async (request: Request, env: V211Env, ctx: ExecutionContext): Promise<Response> => {
   const maxBytes = numClamp(env.V21_MAX_WEBHOOK_BODY_BYTES, 262144, 4096, 1_048_576, true), length = Number(request.headers.get("content-length") ?? "0"); if (Number.isFinite(length) && length > maxBytes) return new Response("payload too large", { status: 413 });
-  const rawBody = await request.text(); if (utf8Bytes(rawBody) > maxBytes) return new Response("payload too large", { status: 413 }); if (!(await verifyLineSignature(rawBody, request.headers.get("x-line-signature"), env.LINE_CHANNEL_SECRET))) return new Response("invalid signature", { status: 401 });
+  const rawBody = await boundedText(request, maxBytes); if (rawBody === null) return new Response("payload too large", { status: 413 }); if (!(await verifyLineSignature(rawBody, request.headers.get("x-line-signature"), env.LINE_CHANNEL_SECRET))) return new Response("invalid signature", { status: 401 });
   const payload = parseJson(rawBody) as { events?: LineEvent[] } | null; if (!payload) return new Response("invalid JSON", { status: 400 }); const events = Array.isArray(payload.events) ? payload.events : []; if (events.length > 20) return new Response("too many events", { status: 413 });
   for (const event of events) ctx.waitUntil(processLineEvent(env, ctx, event).catch(e => console.error("V212_LINE_EVENT_FAILED", e instanceof Error ? (/^LINE_[A-Z0-9_]{1,40}/.exec(e.message)?.[0] ?? e.name) : "UNKNOWN"))); return new Response("OK");
 };

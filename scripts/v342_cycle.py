@@ -29,7 +29,7 @@ def real_pool(root: Path, now: datetime) -> None:
     except (CycleDenied, subprocess.TimeoutExpired, OSError, ValueError): pass
 def real_refresh(root: Path) -> None:
     try:
-        with sec_lock.sec_fair_access(root): invoke_step(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(root / "scripts/run_v342_sec_refresh.ps1")], root, seconds=600)
+        with sec_lock.sec_fair_access(root): invoke_step(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(root / "scripts/run_v342_sec_refresh.ps1")], root, seconds=600, env=write_policy.ps_env())
     except sec_lock.SecLockBusy: raise CycleDenied("V342_SEC_LOCK_BUSY") from None
 def macro_env() -> dict:
     env = {**os.environ, "PYTHONUTF8": "1"}
@@ -50,11 +50,14 @@ def real_macro(root: Path, *, seconds: int = MACRO_STEP_SECONDS) -> bool:
     except (CycleDenied, subprocess.TimeoutExpired, OSError, ValueError): return False
 def real_options(root: Path, *, seconds: int = OPTIONS_STEP_SECONDS) -> bool:
     if os.environ.get("V343_OPTIONS_DISABLED") == "1": return False
-    def _do(): (target := root / "data/v342-options/market_quotes_options.json").parent.mkdir(parents=True, exist_ok=True); target.unlink(missing_ok=True); invoke_step([sys.executable, "-B", str(root / "scripts/build_market_quotes_options.py"), "--output", str(target), "--if-older-than-hours", "0"], root, seconds=max(1, min(OPTIONS_STEP_SECONDS, int(seconds)))); return target.is_file()
+    def _do():  # build into a sibling .tmp and replace only on success: a failed rebuild keeps the last-good file
+        (target := root / "data/v342-options/market_quotes_options.json").parent.mkdir(parents=True, exist_ok=True); tmp = target.with_name(target.name + ".tmp"); tmp.unlink(missing_ok=True)
+        try: invoke_step([sys.executable, "-B", str(root / "scripts/build_market_quotes_options.py"), "--output", str(tmp), "--if-older-than-hours", "0"], root, seconds=max(1, min(OPTIONS_STEP_SECONDS, int(seconds)))); _req(tmp.is_file(), "V342_CHILD_STEP_FAILED"); os.replace(tmp, target); return True
+        finally: tmp.unlink(missing_ok=True)
     return _opt(_do, False, (CycleDenied, subprocess.TimeoutExpired, OSError, ValueError))
 run_object_count = lambda run: _opt(lambda: len(_j(run / "objects.json")), 0)
 def fallback_run(root: Path, run: Path) -> Path | None: return _opt(lambda: other if (rel := _j(root / "data/v342-sec-core/output/v342-seal-latest.json").get("fallback_seal_relative")) is not None and (other := (root / rel).resolve()) and root in other.parents and RUN_ID.fullmatch(other.name) and other != run and other.is_dir() else None, None, (OSError, ValueError, TypeError, KeyError))
-def would_retain_no_change(run: Path) -> bool: return _opt(lambda: products.parts(objects := _j(run / "objects.json"), pointer := _j(run / "pointer.raw.json"))["core_run_id"] == pointer["run_id"] and (cand := carry.ranking_from_objects(objects, pointer)) is not None and (prev := carry.confirmed_snapshot(run.parent)) is not None and write_policy.publication_due(prev["ranking"], cand, datetime.now(timezone.utc)) == "NO_CHANGE", False, Exception)
+def would_retain_no_change(run: Path) -> bool: return _opt(lambda: (detail := products.parts(objects := _j(run / "objects.json"), pointer := _j(run / "pointer.raw.json")))["core_run_id"] == pointer["run_id"] and (cand := carry.ranking_from_objects(objects, pointer)) is not None and (prev := carry.confirmed_snapshot(run.parent)) is not None and write_policy.publication_due(prev["ranking"], cand, datetime.now(timezone.utc)) == "NO_CHANGE" and not products.options_restored(detail, prev), False, Exception)
 def upload_option_blobs(root: Path, run: Path) -> bool:
     if not (blobs := [(k, v) for k, v in _j(run / "objects.json").items() if k.startswith(sync.BLOB_PREFIX)]): return True
     budget = write_policy.PublicationWriteBudget(sync.LEDGER.with_name("ranking-kv-write-budget.json")); res, staged = write_policy.PublicationWriteReservation(budget, {"market": MARKET_PUTS_MAX}), run / ".kv-stage-blobs"; sync.ACTIVE_PUT_GATE, sync.ACTIVE_WRITE_BUDGET, sync.ACTIVE_WRITE_RESERVATION = put_ledger.PutGate(root), budget, res
@@ -80,7 +83,9 @@ def actual_sync(root: Path, run: Path) -> dict:
         args=["sync_sealed_snapshot_kv.py", "--run-dir", str(run), "--outcome-path", str(outcome)]; sys.argv = args
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err): code = sync.main()
     finally: sys.argv = orig; sync.ACTIVE_PUT_GATE = None
-    receipt = _deny(lambda: json.loads(outcome.read_text(encoding="utf-8")), (OSError, ValueError, TypeError), "V342_SYNC_OUTCOME_UNAVAILABLE"); _req(code == 0 and receipt.get("status") == "SUCCEEDED" and receipt.get("phase") == "COMPLETE" and receipt.get("pointer_state") == "READBACK_CONFIRMED", "V342_SYNC_READBACK_NOT_CONFIRMED"); return {"status": "PUBLISHED_READBACK_CONFIRMED", "objects_verified": receipt.get("objects_verified", 0), "pointer_state": "READBACK_CONFIRMED", "real_sync": True}
+    receipt = _deny(lambda: json.loads(outcome.read_text(encoding="utf-8")), (OSError, ValueError, TypeError), "V342_SYNC_OUTCOME_UNAVAILABLE")
+    if code == 0 and receipt.get("status") == "RETAINED_LAST_GOOD" and receipt.get("phase") == "COMPLETE" and receipt.get("retention_reason") == "NO_CHANGE": return {"status": "RETAINED_LAST_GOOD", "retention_reason": "NO_CHANGE", "objects_verified": 0, "pointer_state": "READBACK_CONFIRMED", "real_sync": False}
+    _req(code == 0 and receipt.get("status") == "SUCCEEDED" and receipt.get("phase") == "COMPLETE" and receipt.get("pointer_state") == "READBACK_CONFIRMED", "V342_SYNC_READBACK_NOT_CONFIRMED"); return {"status": "PUBLISHED_READBACK_CONFIRMED", "objects_verified": receipt.get("objects_verified", 0), "pointer_state": "READBACK_CONFIRMED", "real_sync": True}
 def cycle(root: Path | None = None, *, mode: str = "scheduled", now: datetime | None = None) -> dict:
     root = runtime_root(root); config(root); now = cadence.utc(now or clock.now()); _req(mode != "recovery", "V342_RECOVERY_DISABLED"); _req(mode == "scheduled", "V342_MODE_INVALID"); ledger = root / "data/v342-publication/cadence-state.json"; preliminary, _ = _deny(lambda: cadence.evaluate(cadence.read_state(ledger, now), now, "scheduled"), (cadence.CadenceDenied, OSError, ValueError), "V342_CADENCE_PREFLIGHT_REJECTED")
     if preliminary != "ADMITTED_RESERVED": return {"status": preliminary, "publication_attempted": False, "kv_puts": 0}
@@ -88,16 +93,17 @@ def cycle(root: Path | None = None, *, mode: str = "scheduled", now: datetime | 
     if offslot.load_fresh_cache(root, "macro_industry", now) is None and (left := SLOT_BUDGET_SECONDS - TAIL_RESERVE_SECONDS - (time.monotonic() - started)) >= MACRO_MIN_SECONDS: _opt(lambda: real_macro(root, seconds=min(MACRO_STEP_SECONDS, int(left))), False, Exception)
     if (left := SLOT_BUDGET_SECONDS - TAIL_RESERVE_SECONDS - (time.monotonic() - started)) >= OPTIONS_MIN_SECONDS: real_options(root, seconds=int(left))
     run = real_assemble(root); _req(run.is_dir() and root in run.resolve().parents, "V342_STAGED_RUN_OUT_OF_ROOT")
+    fell_back = False
     try: attempts = checked_plan(run)
     except CycleDenied:
         if (other := fallback_run(root, run) if run_object_count(run) > 15 else None) is None: raise
-        run = other; attempts = checked_plan(run)
+        run = other; attempts = checked_plan(run); fell_back = True
     _req(cadence.utc(clock.now()).date() == now.date(), "V342_SLOT_DAY_CHANGED"); options_published = False
-    if run_object_count(run) > 15:
+    if run_object_count(run) > 15 and not fell_back:  # the fallback keeps only non-option blobs; the sync step puts those itself
         if would_retain_no_change(run): pass
         elif time.monotonic() - started <= OPTIONS_PUBLISH_DEADLINE_SECONDS and upload_option_blobs(root,run): options_published = True
         else: _req((other := fallback_run(root, run)) is not None, "V342_OPTION_FALLBACK_UNAVAILABLE"); run = other; attempts = checked_plan(run)
-    resp = actual_sync(root, run); _req(resp.get("status") == "PUBLISHED_READBACK_CONFIRMED" and resp.get("pointer_state") == "READBACK_CONFIRMED", "V342_POINTER_UNCONFIRMED"); return {"status": "PUBLISHED_READBACK_CONFIRMED", "publication_attempted": True, "kv_plan_max": attempts, "pointer_state": "READBACK_CONFIRMED", "source": "SEC_ACC_BOUND", "options_published": options_published, "real_sync": bool(resp.get("real_sync", False))}
+    resp = actual_sync(root, run); _req(resp.get("status") in ("PUBLISHED_READBACK_CONFIRMED", "RETAINED_LAST_GOOD") and resp.get("pointer_state") == "READBACK_CONFIRMED", "V342_POINTER_UNCONFIRMED"); return {"status": resp["status"], "publication_attempted": True, "kv_plan_max": attempts, "pointer_state": "READBACK_CONFIRMED", "source": "SEC_ACC_BOUND", "options_published": options_published, "real_sync": bool(resp.get("real_sync", False))}
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(); [p.add_argument(*a, **kw) for a, kw in ((("--runtime-root",), {"type": Path, "default": ROOT}), (("--mode",), {"choices": ["scheduled", "recovery"], "default": "scheduled"}), (("--preflight-only",), {"action": "store_true"}))]; args = p.parse_args(argv)
     try: root = runtime_root(args.runtime_root); val = (config(root), {"status": "V342_INSTALLED_PREFLIGHT_OK", "executed": False, "kv_puts": 0})[1] if args.preflight_only else (verify_worker_binding(root), cycle(root, mode=args.mode))[1]; print(json.dumps(val, sort_keys=True, separators=(",", ":"))); return 0

@@ -338,10 +338,10 @@ class RotationBlock(unittest.TestCase):
     def write(self, root: Path, payload: dict, age=timedelta(hours=2)) -> Path: p = root / "data/cache/sec_universe/latest.json"; p.parent.mkdir(parents=True); p.write_text(json.dumps({"collected_at": (NOW_v348_rotation_block - age).strftime("%Y-%m-%dT%H:%M:%SZ"), "payload": payload}), encoding="utf-8"); return p
     def test_block_has_the_twenty_companies_the_industries_and_the_label_of_a_failed_audit(self):
         with tempfile.TemporaryDirectory() as tmp: self.write(Path(tmp), {"rotation": state(), "receipt": {"anchor_audit": {"anchors": 40, "same_layer": 12, "same_layer_pct": 30.0}}}); block, reason = blocks.rotation(Path(tmp), NOW_v348_rotation_block)
-        self.assertEqual((reason, block["v"], block["q"], block["label"], len(block["co"]), [r[0] for r in block["ind"]]), ("OK", 1, "2026Q4", "SEC 分數代理，未經人工層級驗證", 20, ["alpha", "beta"])); self.assertTrue([r for r in block["co"] if r[2] != "="] and all(r[3] for r in block["co"])); self.assertLess(len(json.dumps(block, ensure_ascii=False).encode()), 4000)
+        self.assertEqual((reason, block["v"], block["q"], block["label"], len(block["co"]), [r[0] for r in block["ind"]]), ("OK", 1, "2026Q4", "SEC 指標代理，未經人工層級驗證", 20, ["alpha", "beta"])); self.assertTrue([r for r in block["co"] if r[2] != "="] and all(r[3] for r in block["co"])); self.assertLess(len(json.dumps(block, ensure_ascii=False).encode()), 4000)
     def test_a_passing_audit_or_a_missing_one(self):
         with tempfile.TemporaryDirectory() as tmp: self.write(Path(tmp), {"rotation": state(), "receipt": {"anchor_audit": {"anchors": 40, "same_layer_pct": 75.0}}}); self.assertIsNone(blocks.rotation(Path(tmp), NOW_v348_rotation_block)[0]["label"])
-        with tempfile.TemporaryDirectory() as tmp: self.write(Path(tmp), {"rotation": state()}); self.assertEqual(blocks.rotation(Path(tmp), NOW_v348_rotation_block)[0]["label"], "SEC 分數代理，未經人工層級驗證")
+        with tempfile.TemporaryDirectory() as tmp: self.write(Path(tmp), {"rotation": state()}); self.assertEqual(blocks.rotation(Path(tmp), NOW_v348_rotation_block)[0]["label"], "SEC 指標代理，未經人工層級驗證")
     def test_named_reasons_and_never_raises(self): within(tempfile.TemporaryDirectory(), lambda tmp: ((root := Path(tmp)), self.assertEqual(blocks.rotation(root, NOW_v348_rotation_block), (None, "CACHE_MISSING")), (path := self.write(root, {"records": {}})), self.assertEqual(blocks.rotation(root, NOW_v348_rotation_block), (None, "NO_COMPLETE_ROTATION")), path.write_text(json.dumps({"collected_at": "2026-11-01T00:00:00Z", "payload": {"rotation": state()}}), encoding="utf-8"), self.assertEqual(blocks.rotation(root, NOW_v348_rotation_block), (None, "STALE_UNIVERSE_CACHE")), path.write_text("{not json", encoding="utf-8"), self.assertTrue(blocks.rotation(root, NOW_v348_rotation_block)[1].startswith("CACHE_INVALID:"))))
     def test_block_rides_in_the_top20_blob_and_drops_before_the_row_estimates(self):
         with tempfile.TemporaryDirectory() as tmp: self.write(Path(tmp), {"rotation": state()}); block = blocks.rotation(Path(tmp), NOW_v348_rotation_block)[0]
@@ -475,3 +475,30 @@ class OptionShardTaifexPriceTests(unittest.TestCase):
             with patch.object(seal, "SCRATCH", base), patch.object(seal, "OUT", base / "data/v342-sec-core/output"): directory, cnt = seal.write_run(rep, b"r4opt", now, lazy, salt="tfx4")
             objs, ptr = json.loads((directory / "objects.json").read_text("utf-8")), json.loads((directory / "pointer.raw.json").read_text("utf-8"))
             self.assertEqual((cnt, products.product(seal.TAIFEX_KEY), products.write_plan(objs, ptr, {}, now, attempts=3)["counts"], cycle.valid_plan(directory)[2]), (19, "market", {"ranking": cadence.RANKING_PUTS_PER_CYCLE, "market": 12}, 48))
+
+def test_prop_ce117_st_nasdaq_stockholm_chain_kept_in_deep_card_not_overwritten_by_jurisdiction_rights():
+    import v342_sec_seal as sb; ok = {"expiry": "2026-12-18", "dte": 15, "suggestions": [{"role": "BALANCED", "iv": 0.41, "delta": 0.3, "delta_basis": "QUOTE_IMPLIED"}]}
+    body = json.dumps({"options": {"SIVE.ST": {"weekly": ok, "monthly": {"unavailable": "本月無月選"}}, "ERIC-B.ST": {"weekly": {"unavailable": "本週無週選"}}, "6758.T": {"monthly": ok}}}); out = sb.options(ROOT, {"v213:options:v2": body}, ["SIVE.ST", "ERIC-B.ST", "6758.T"])
+    assert out["SIVE.ST"]["w"] == ["ok", "2026-12-18", 15, 0.41, 0.3, "QUOTE_IMPLIED"] and "r" not in out["SIVE.ST"] and out["ERIC-B.ST"]["r"][0] == "SE" and out["6758.T"]["r"][0] == "JP" and "w" not in out["6758.T"]
+
+
+def test_prop_ce118_options_recovery_forces_sync_and_retained_no_change_receipt_is_accepted(tmp_path):
+    from unittest import mock; import v342_cycle as cycle; run = tmp_path / "20261128T010500Z-aaaaaaaaaaaa"; run.mkdir(); (run / "objects.json").write_text("{}", encoding="utf-8"); (run / "pointer.raw.json").write_text(json.dumps({"run_id": "R1"}), encoding="utf-8"); three, vm_only = {k: "{}" for k in ("v213:options:v2", "v213:options:v2:s1", "v213:options-coverage:v1")}, {"v213:vm:top20:v1": "{}"}
+    def decide(cand, prev):
+        with mock.patch.object(cycle.products, "parts", side_effect=[{"core_run_id": "R1", "lazy": cand}, {"core_run_id": "R0", "lazy": prev}]), mock.patch.object(cycle.carry, "ranking_from_objects", return_value={"x": 1}), mock.patch.object(cycle.carry, "confirmed_snapshot", return_value={"ranking": {"y": 1}, "objects": {}, "pointer": {}}), mock.patch.object(cycle.write_policy, "publication_due", return_value="NO_CHANGE"): return cycle.would_retain_no_change(run)
+    assert (decide(three, vm_only), decide(three, three), decide(vm_only, {})) == (False, True, True)  # 0 -> 3 option blobs must publish; a mock part without "lazy" keeps the NO_CHANGE skip
+    for rec, want in (({"status": "RETAINED_LAST_GOOD", "phase": "COMPLETE", "retention_reason": "NO_CHANGE"}, "RETAINED_LAST_GOOD"), ({"status": "SUCCEEDED", "phase": "COMPLETE", "pointer_state": "READBACK_CONFIRMED", "objects_verified": 3}, "PUBLISHED_READBACK_CONFIRMED"), ({"status": "RETAINED_LAST_GOOD", "phase": "COMPLETE", "retention_reason": "BUDGET"}, None)):
+        fake = lambda rec=rec: (Path(sys.argv[sys.argv.index("--outcome-path") + 1]).write_text(json.dumps(rec), encoding="utf-8"), 0)[1]
+        with mock.patch.object(cycle.sync, "main", fake):
+            try: got = cycle.actual_sync(tmp_path, run)["status"]
+            except cycle.CycleDenied: got = None
+        assert got == want
+    assert 'resp.get("status") in ("PUBLISHED_READBACK_CONFIRMED", "RETAINED_LAST_GOOD")' in (ROOT / "scripts/v342_cycle.py").read_text(encoding="utf-8")
+
+
+def test_prop_ce119_fallback_seal_drops_only_option_blobs_and_keeps_vm_prices_taifex():
+    lazy = {"v213:options:v2": OPT, "v213:options-coverage:v1": COV, "v213:prices:v1:US": "{}", seal.TAIFEX_KEY: json.dumps({"schema": "v213-taifex-eod-v1", "trade_date": "2026-12-03"}, separators=(",", ":"))}; kept = seal.without_options(lazy); assert sorted(kept) == sorted(["v213:prices:v1:US", seal.TAIFEX_KEY]) and "without_options(lazy) if opt_lazy" in (ROOT / "scripts/v342_sec_seal.py").read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as tmp:
+        base, now = Path(tmp), datetime.now(timezone.utc).replace(microsecond=0); kept.pop("v213:prices:v1:US")
+        with patch.object(seal, "SCRATCH", base), patch.object(seal, "OUT", base / "data/v342-sec-core/output"): directory, _ = seal.write_run(fresh_report(now), b"r4fb", now, kept, salt="fb")
+        man = next(json.loads(v) for k, v in json.loads((directory / "objects.json").read_text("utf-8")).items() if k.endswith(":v213:snapshot-seal:v1")); assert seal.TAIFEX_KEY in man["objects"] and not any(k.startswith("v213:options") for k in man["objects"])

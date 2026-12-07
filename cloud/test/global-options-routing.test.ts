@@ -3,7 +3,7 @@ import { assertLineMessages } from "../src/line-messages";
 import { liveOptionCycle, resolveGlobalOptionsLive, taifexEodSummary } from "../src/v213/global-live";
 import { bsPriceDelta, buildOptionsCoverageMessages, loadOptionCycle, parseOptionQuote } from "../src/v213/options-products";
 import { parseQuery } from "../src/v213/shared-kit";
-import { pinPublicSnapshot } from "../src/v213/snapshot-seal";
+import { parseObjectMember, pinPublicSnapshot, readSealedSnapshot, sealedHeader } from "../src/v213/snapshot-seal";
 import { v342SecLineAnswer } from "../src/v213/v342-sec-growth";
 import { NOW, OPT_STAMP, asKv, chart, fakeFetch, kvOf, optionsDoc, sealedStore, textOf, type Route } from "./test-harness";
 
@@ -35,6 +35,10 @@ describe("sealed options", () => {
     for (const s of ["已准入的公開資料", "yahoo_finance_option_chain｜US/US_LISTED_OPTIONS｜2 個週期", "目錄宣告的來源"]) expect(cov).toContain(s); expect(await ask(env, "全球期權來源與缺口")).toContain("已准入的公開資料");
     expect(textOf(await buildOptionsCoverageMessages(await pinPublicSnapshot({ PUBLIC_CACHE: asKv(kvOf({})) } as never), NOW))).toContain("來源與缺口資訊暫不可用");
   });
+  it("a fallback seal without v213:options* (vm, prices, taifex-eod kept) answers option queries as absent and never throws", async () => {
+    const env = { PUBLIC_CACHE: asKv(kvOf(await sealedStore({ "v213:taifex-eod:v1": TAIFEX, "v213:prices:v1:US": { schema: "v213-price-shard-v1" } }))), V342_GLOBAL_LIVE_ENABLED: "false" } as never, view = await pinPublicSnapshot(env);
+    expect(await loadOptionCycle(view, ["NVDA"], "monthly", NOW)).toEqual({ status: "DOCUMENT_ABSENT" }); expect(await ask(env, "NVDA 期權")).toContain("當輪已封存快照不含期權物件"); expect(await ask(env, "全球期權來源與缺口")).toContain("不含來源與缺口物件");
+  });
 });
 
 describe("live and fallback option routes", () => {
@@ -60,5 +64,24 @@ describe("live and fallback option routes", () => {
     const tw = await ask(env, "2454 期權"); for (const s of ["期交所個股選擇權 DVO（2454.TW）", "P/C OI 比 0.57", "非即時報價"]) expect(tw).toContain(s);
     expect(await ask(env, "元大台灣50 期權")).toContain("期交所未列有此股個股選擇權");
     const live = await world(true), jp = await ask(live.env, "7203.T 期權"); for (const s of ["歷史波動率推估（非掛牌期權報價）", "HV20", "HV60", "JPY"]) expect(jp).toContain(s);
+  });
+});
+
+describe("Wave 1 C2: TAIFEX sealed v1 format and 10 ms CPU seal reads", () => {
+  const V1 = { schema: "v213-taifex-eod-v1", trade_date: "2026-11-20", generated_at: OPT_STAMP, feed_type: "END_OF_DAY", session: "REGULAR", executable_quote: false, attribution: {}, symbols: { "2454.TW": { contract: "DVO", expiries: [{ e: "202612", c: [[1100, 12.5, 900, 70], [1000, 40, 500, 40]], p: [[900, 8, 700, 30], [950, null, 100, 5]] }, { e: "202701", c: [[1200, 5, 9999, 1]], p: [] }] } } };
+  it("taifexEodSummary reads the Python v213-taifex-eod-v1 seal (nearest expiry, [strike, settlement, oi, vol]) as well as legacy items", async () => {
+    const env = { PUBLIC_CACHE: asKv(kvOf(await sealedStore({ "v213:taifex-eod:v1": V1 }))), V342_GLOBAL_LIVE_ENABLED: "false" } as never, view = await pinPublicSnapshot(env);
+    expect(await taifexEodSummary(view, "DVO")).toEqual({ code: "DVO", date: "2026-11-20", month: "202612", callOi: 1400, putOi: 800, callVol: 110, putVol: 35, topCall: [1100, 1000], topPut: [900, 950], topOnly: true });
+    expect(await taifexEodSummary(view, "CDO")).toBeNull(); const tw = await ask(env, "2454 期權"); for (const s of ["期交所個股選擇權 DVO（2454.TW）", "交易日 2026-11-20", "前幾大未平倉履約價合計", "P/C OI 比 0.57"]) expect(tw).toContain(s);
+    expect((await taifexEodSummary(await pinPublicSnapshot((await world()).env), "DVO"))?.topOnly).toBeUndefined();
+  });
+  it("a SHA-256-sealed member lookup skips the whole-body JSON.parse; the unsealed path still validates it", () => {
+    const text = JSON.stringify({ schema: "v213-options-v2", generated_at: OPT_STAMP, options: { NVDA: { a: 1 }, AMD: { b: 2 } } }), header = sealedHeader(text, "v213-options-v2", "options")!, spy = vi.spyOn(JSON, "parse"), whole = () => spy.mock.calls.filter(([s]) => s === text).length;
+    try { expect(parseObjectMember(text, header, "AMD", "f".repeat(64))).toEqual({ b: 2 }); expect(whole()).toBe(0); expect(parseObjectMember(text, header, "AMD")).toEqual({ b: 2 }); expect(whole()).toBe(1); } finally { spy.mockRestore(); }
+  });
+  it("readSealedSnapshot fetches the eager objects in parallel and still verifies every digest", async () => {
+    const kv = kvOf(await sealedStore()); let inflight = 0, peak = 0; const get = async (k: string) => { inflight++; peak = Math.max(peak, inflight); await Promise.resolve(); try { return await kv.get(k); } finally { inflight--; } };
+    expect((await readSealedSnapshot((await kv.get("snapshot:current"))!, get)).objects.size).toBeGreaterThanOrEqual(13); expect(peak).toBeGreaterThan(1);
+    const key = [...kv.values.keys()].find(k => k.endsWith(":scores:latest"))!; kv.values.set(key, kv.values.get(key)! + " "); await expect(readSealedSnapshot((await kv.get("snapshot:current"))!, get)).rejects.toThrow("V213_SNAPSHOT_SEAL_INVALID");
   });
 });

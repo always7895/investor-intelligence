@@ -56,34 +56,44 @@ def _terms(spot: float, strike: float, years: float, vol: float, rate: float) ->
     if not all(_positive(v) for v in (spot, strike, years, vol)) or not _number(rate): return None
     try: total, disc = vol * math.sqrt(years), strike * math.exp(-rate * years); d1 = (math.log(spot) - math.log(strike) + rate * years) / total + total / 2 if _positive(total) and _number(disc) else float("nan"); d2 = d1 - total; return (d1, d2, disc) if not (math.isnan(d1) or math.isnan(d2)) else None
     except (ValueError, OverflowError, ZeroDivisionError): return None
-bs_call_delta = lambda spot, strike, years, vol, rate=_RATE, digits=3: None if (terms := _terms(spot, strike, years, vol, rate)) is None else (_cdf(terms[0]) if digits is None else round(_cdf(terms[0]), digits))
-def _price(spot: float, strike: float, years: float, vol: float, rate: float, put: bool) -> float | None:
-    if not all(_positive(v) for v in (spot, strike, years)) or not _number(vol) or vol < 0 or not _number(rate): return None
+CURRENCY_RATES = {"USD": 0.042, "SEK": 0.025, "TWD": 0.020}; rate_for_currency = lambda currency: CURRENCY_RATES.get(str(currency or "").upper(), _RATE)
+_fwd_spot = lambda spot, years, q: spot * math.exp(-q * years) if q and _number(q) and _positive(spot) and _positive(years) else spot  # S*e^(-qT) turns plain BSM into the continuous-dividend (Merton) model
+bs_call_delta = lambda spot, strike, years, vol, rate=_RATE, digits=3, q=0.0: None if (terms := _terms(_fwd_spot(spot, years, q), strike, years, vol, rate)) is None else (lambda d: d if digits is None else round(d, digits))(_cdf(terms[0]) * (math.exp(-q * years) if q else 1.0))
+def bs_greeks(spot: float, strike: float, years: float, vol: float, rate: float = _RATE, q: float = 0.0, *, put: bool = False) -> dict[str, float] | None:
+    """Per-year theta, vega/rho per 1.00 of vol/rate."""
+    if not _number(q) or (terms := _terms(fs := _fwd_spot(spot, years, q), strike, years, vol, rate)) is None: return None
+    d1, d2, disc = terms; pdf, root, dq = math.exp(-d1 * d1 / 2) / math.sqrt(2 * math.pi), math.sqrt(years), math.exp(-q * years); sign = -1 if put else 1
+    return {"delta": dq * (_cdf(d1) - (1 if put else 0)), "gamma": dq * pdf / (spot * vol * root), "vega": fs * pdf * root, "theta": -fs * pdf * vol / (2 * root) - sign * rate * disc * _cdf(sign * d2) + sign * q * fs * _cdf(sign * d1), "rho": sign * strike * years * math.exp(-rate * years) * _cdf(sign * d2)}
+def _price(spot: float, strike: float, years: float, vol: float, rate: float, put: bool, q: float = 0.0) -> float | None:
+    if not all(_positive(v) for v in (spot, strike, years)) or not _number(vol) or vol < 0 or not _number(rate) or not _number(q): return None
+    spot = _fwd_spot(spot, years, q)
     try:
         if vol == 0: disc = strike * math.exp(-rate * years); return max(disc - spot if put else spot - disc, 0.0) if _number(disc) else None
         if (terms := _terms(spot, strike, years, vol, rate)) is None: return None
         d1, d2, disc = terms; price = disc * _cdf(-d2) - spot * _cdf(-d1) if put else spot * _cdf(d1) - disc * _cdf(d2); return max(price, 0.0) if _number(price) else None
     except (ValueError, OverflowError): return None
-bs_call_price, bs_put_price = (lambda s, k, y, v, r=_RATE: _price(s, k, y, v, r, False)), (lambda s, k, y, v, r=_RATE: _price(s, k, y, v, r, True))
-def _invert(price: float, spot: float, strike: float, years: float, put: bool) -> float | None:
-    if not _number(price) or price < 0 or not all(_positive(v) for v in (spot, strike, years)): return None
-    lower, upper = _price(spot, strike, years, 0.0, _RATE, put), cp.try_call(lambda: strike * math.exp(-_RATE * years) if put else spot, None, (ValueError, OverflowError))
+bs_call_price, bs_put_price = (lambda s, k, y, v, r=_RATE, q=0.0: _price(s, k, y, v, r, False, q)), (lambda s, k, y, v, r=_RATE, q=0.0: _price(s, k, y, v, r, True, q))
+def _invert(price: float, spot: float, strike: float, years: float, put: bool, rate: float = _RATE, q: float = 0.0) -> float | None:
+    if not _number(price) or price < 0 or not all(_positive(v) for v in (spot, strike, years)) or not _number(rate) or not _number(q): return None
+    spot = _fwd_spot(spot, years, q); lower, upper = _price(spot, strike, years, 0.0, rate, put), cp.try_call(lambda: strike * math.exp(-rate * years) if put else spot, None, (ValueError, OverflowError))
     if lower is None or not _number(upper) or price < lower or price >= upper: return None
     if price == lower: return 0.0
     low, high = 0.0, 1.0
-    while (hp := _price(spot, strike, years, high, _RATE, put)) is not None and hp < price:
+    while (hp := _price(spot, strike, years, high, rate, put)) is not None and hp < price:
         low, high = high, high * 2
         if not math.isfinite(high): return None
     if hp is None: return None
     for _ in range(100):
         if (mid := low / 2 + high / 2) in (low, high): break
-        if (mp := _price(spot, strike, years, mid, _RATE, put)) is None: return None
+        if (mp := _price(spot, strike, years, mid, rate, put)) is None: return None
         low, high = (mid, high) if mp < price else (low, mid)
     return sigma if _positive(sigma := low / 2 + high / 2) else None
 implied_vol, implied_vol_put = (lambda p, s, k, y: _invert(p, s, k, y, False)), (lambda p, s, k, y: _invert(p, s, k, y, True))
 _history_sigmas = lambda history: (history["hv20"], history["hv60"]) if isinstance(history, dict) and _number(history.get("observations")) and history["observations"] == 61 and _number(history.get("hv20")) and _number(history.get("hv60")) and min(history["hv20"], history["hv60"]) >= 0 else None
 DELTA_UNCERTAINTY_TRIGGER, MODE_BASES = 0.10, {"SOURCE_IV": "QUOTED_IV", "SOURCE_DELTA": "QUOTED", "MID_IV": "QUOTE_IMPLIED", "HISTORICAL_VOL": "HISTORICAL_VOL"}
 REASON_MONOTONE, REASON_MISSING_HISTORY, REASON_INVALID_IV = "Delta 不確定性過高的履約價非單調；僅剔除此不確定合約", "Delta 不確定側缺少經核驗的 61 筆調整後收盤價 HV20/HV60，不提供該側策略", "該雙邊報價不能建立可核驗的逐腿 IV 區間；僅剔除此合約"
+REASON_WIDE_SKIPPED = "買賣價差過寬致 Delta 不確定性過高；僅剔除此寬價差合約，同側窄價差合約仍以報價隱含波動率計算"
+_iv_in = lambda iv, bracket: bracket is not None and bracket[0] - 1e-6 <= round(iv, 4) <= bracket[1] + 1e-6  # legs publish iv rounded to 4dp; producer and validator share this test
 _WIRE_RE = re.compile(r"E1\|[QH-],[0-9]{1,5},(?:-|[0-9]+(?:\.[0-9]+)?)\|[QH-],[0-9]{1,5},(?:-|[0-9]+(?:\.[0-9]+)?)")
 is_side_model, valid_side_model = (lambda value: isinstance(value, str) and value.startswith("E1|")), (lambda value, history: parsed_side_model(value) is not None)
 cycle_model_wire = lambda calls, puts, call_chosen, put_chosen: f"E1|{side_model_wire(calls, call_chosen)}|{side_model_wire(puts, put_chosen)}"
@@ -104,8 +114,10 @@ def calculate_side(rows: list[dict[str, Any]], spot: float, dte: int, history: d
     side_name, skipped, eligible = "puts" if put else "calls", [], []
     for row in rows: note = None if not cent_exact_only and (n := _eligible_note(row, spot, put)) is not None and "履約價不可精確顯示到分" in n else _eligible_note(row, spot, put); (skipped.append({"strike": row.get("strike") if positive(row.get("strike")) else None, "reason": note}) if note is not None else eligible.append(row) if quote_ok(row) and (row["strike"] < spot if put else row["strike"] > spot) and (not cent_exact_only or round(row["strike"], 2) == row["strike"]) else None)
     if not eligible: return {"side": side_name, "basis": None, "computed": [], "skipped": skipped, "reason": "本側沒有可核驗、價外、雙邊的完整合約"}
-    basis = "HISTORICAL_VOL" if any(is_uncertain(r, spot, dte, put=put) for r in eligible) else "QUOTE_IMPLIED"
+    diffs = [quote_delta_uncertainty(r, spot, dte, put=put) for r in eligible]; wide, tight = [d is not None and d > DELTA_UNCERTAINTY_TRIGGER for d in diffs], [d is not None and d <= DELTA_UNCERTAINTY_TRIGGER for d in diffs]
+    basis = "HISTORICAL_VOL" if any(wide) and not any(tight) else "QUOTE_IMPLIED"  # per-leg isolation: one wide far-OTM leg no longer forces the whole side onto HV
     if not positive(spot) or not finite(dte) or dte < 0: return {"side": side_name, "basis": basis, "computed": [], "skipped": skipped, "reason": "現價或到期天數不可核驗"}
+    if basis == "QUOTE_IMPLIED": skipped.extend({"strike": r["strike"], "reason": REASON_WIDE_SKIPPED} for r, w in zip(eligible, wide) if w); eligible = [r for r, w in zip(eligible, wide) if not w]
     if basis == "HISTORICAL_VOL" and (sigmas := _history_sigmas(history)) is None: return {"side": side_name, "basis": basis, "computed": [], "skipped": skipped, "reason": REASON_MISSING_HISTORY}
     years, inv, computed = max(dte, 1) / 365, (implied_vol_put if put else implied_vol), []
     for raw in eligible:
@@ -114,9 +126,10 @@ def calculate_side(rows: list[dict[str, Any]], spot: float, dte: int, history: d
             if (bracket := _iv_bracket(raw, spot, years, put)) is None or not positive(sigma := max((iv_bid := bracket[0]), min((iv_ask := bracket[1]), max(*sigmas)))): skipped.append({"strike": raw["strike"], "reason": REASON_INVALID_IV}); continue
             mode, exact = "HISTORICAL_VOL", _delta(spot, raw["strike"], years, sigma, put)
         else:
-            exact = None
-            if positive(raw.get("iv")) and (ex := _delta(spot, raw["strike"], years, raw["iv"], put)) is not None: sigma, mode, exact = raw["iv"], "SOURCE_IV", ex
-            elif (source := _source_delta(raw, put)) is not None: exact, mode = source, "SOURCE_DELTA"
+            if (bracket := _iv_bracket(raw, spot, years, put)) is None: skipped.append({"strike": raw["strike"], "reason": REASON_INVALID_IV}); continue
+            iv_bid, iv_ask = bracket
+            if (has_iv := positive(raw.get("iv"))) and _iv_in(raw["iv"], bracket) and (ex := _delta(spot, raw["strike"], years, raw["iv"], put)) is not None: sigma, mode, exact = raw["iv"], "SOURCE_IV", ex
+            elif not has_iv and (source := _source_delta(raw, put)) is not None: exact, mode = source, "SOURCE_DELTA"
             elif positive(sigma := inv((raw["bid"] + raw["ask"]) / 2, spot, raw["strike"], years)): exact, mode = _delta(spot, raw["strike"], years, sigma, put), "MID_IV"
         if exact is None or not finite(exact) or not 0 <= exact <= 1: skipped.append({"strike": raw["strike"], "reason": "無可核驗的逐腿 Delta，僅剔除此合約"}); continue
         if basis == "HISTORICAL_VOL" and model_based_limit(raw, spot, dte, sigma, put=put, buy=False) is None: skipped.append({"strike": raw["strike"], "reason": "歷史波動率腿無有效 0.01 價格格點，已拒絕此合約"}); continue
@@ -143,7 +156,11 @@ def model_leg_consistent(leg: Any, model: Any, history: Any, spot: float, dte: i
         if leg_basis == "QUOTED":
             if "iv" in leg and leg["iv"] is not None: return False
             exact = shown
-        elif leg_basis == "QUOTED_IV": ((sigma := leg["iv"]) if "iv" in leg and positive(leg["iv"]) else (exact := shown))
+        elif leg_basis == "QUOTED_IV":
+            if "iv" in leg and positive(leg["iv"]):
+                if not _iv_in(leg["iv"], _iv_bracket(leg, spot, years, put)): return False
+                sigma = leg["iv"]
+            else: exact = shown
         elif not positive(sigma := (implied_vol_put if put else implied_vol)((leg["bid"] + leg["ask"]) / 2, spot, leg["strike"], years)) or ("iv" in leg and (not finite(leg["iv"]) or abs(leg["iv"] - round(sigma, 4)) > .00005 + 1e-12)): return False
         exact = _delta(spot, leg["strike"], years, sigma, put) if sigma is not None else exact
     else: return False
@@ -244,7 +261,7 @@ def validate_options_coverage_document(doc: dict) -> None:
     pat = lambda v, rx: isinstance(v, str) and rx.fullmatch(v) is not None; plist = lambda v, rx, hi, code: v if _req(isinstance(v, list) and 1 <= len(v) <= hi and all(pat(i, rx) for i in v), code) is None else v; base = ("schema", "generated_at", "purpose", "options_link", "catalog_summary", "providers", "jurisdictions", "local_capabilities", "observed", "data_completeness", "notes"); ver = isinstance(doc, dict) and doc.get("schema") == "v213-options-coverage-v2"; _exact(doc, (*base, "catalog_version") if ver else base, "COVERAGE_SCHEMA_INVALID"); _req(doc["schema"] in (COVERAGE_SCHEMA, "v213-options-coverage-v2") and doc["purpose"] == COVERAGE_PURPOSE and doc["data_completeness"] == "NOT_REAUDITED" and coverage_instant(doc["generated_at"]), "COVERAGE_HEADER_INVALID"); _req(not ver or pat(doc["catalog_version"], re.compile(r"sha256:[0-9a-f]{64}")), "COVERAGE_CATALOG_VERSION_INVALID")
     if (link := doc["options_link"]) is not None: _exact(link, ("key", "sha256", "utf8_bytes"), "COVERAGE_LINK_INVALID"); _req(link["key"] == COVERAGE_OPTIONS_KEY and pat(link["sha256"], _COVERAGE_HEX) and type(link["utf8_bytes"]) is int and 1 <= link["utf8_bytes"] <= 1_900_000, "COVERAGE_LINK_INVALID")
     summary = _exact(doc["catalog_summary"], ("catalog_provider_count", "public_admitted_provider_count", "production_provider_selected"), "COVERAGE_SUMMARY_INVALID"); _req(all(type(summary[k]) is int and 0 <= summary[k] <= 32 for k in ("catalog_provider_count", "public_admitted_provider_count")) and type(summary["production_provider_selected"]) is bool, "COVERAGE_SUMMARY_INVALID"); _req(isinstance(notes := doc["notes"], list) and len(notes) <= 8 and len(set(notes)) == len(notes) and all(isinstance(n, str) and n in COVERAGE_NOTES for n in notes), "COVERAGE_NOTES_INVALID"); _req(all(isinstance(doc[k], list) and len(doc[k]) <= lim for k, lim in (("providers", 32), ("jurisdictions", 32), ("local_capabilities", 8), ("observed", 64))), "COVERAGE_BOUNDS_INVALID"); pids, expected = [], {}
-    [(_exact(r, ("provider_id", "name", "authority", "jurisdictions", "data_roles", "rights_status", "rights_reviewed_at", "adapter_status", "runtime_enabled", "line_quote_eligible", "public_admission", "declared"), "COVERAGE_PROVIDER_INVALID"), plist(r["jurisdictions"], _COVERAGE_CODE, 8, "COVERAGE_PROVIDER_INVALID"), plist(r["data_roles"], _COVERAGE_ID, 8, "COVERAGE_PROVIDER_INVALID"), _req(r["rights_reviewed_at"] is None or iso_date(r["rights_reviewed_at"]) is not None, "COVERAGE_PROVIDER_INVALID"), _req(pat(r["provider_id"], _COVERAGE_ID) and all(isinstance(r[k], str) and 1 <= len(r[k]) <= 120 and not any(ord(c) < 32 for c in r[k]) for k in ("name", "authority")) and r["rights_status"] in _COVERAGE_RIGHTS and r["adapter_status"] in _COVERAGE_ADAPTERS and type(r["runtime_enabled"]) is bool and type(r["line_quote_eligible"]) is bool and r["public_admission"] in ("ADMITTED", "NOT_ADMITTED") and r["declared"] == "CATALOG_DECLARED_UNVERIFIED", "COVERAGE_PROVIDER_INVALID"), pids.append(r["provider_id"]), [expected.setdefault(c, []).append(r["provider_id"]) for c in r["jurisdictions"] if r["provider_id"] not in expected.get(c, ())]) for r in doc["providers"]]; _req(len(set(pids)) == len(pids), "COVERAGE_PROVIDER_INVALID"); _req(summary["catalog_provider_count"] == len(doc["providers"]), "COVERAGE_SUMMARY_INVALID"); [(_exact(r, ("code", "provider_ids", "catalog_provider_count"), "COVERAGE_JURISDICTION_INVALID"), ids := plist(r["provider_ids"], _COVERAGE_ID, 32, "COVERAGE_JURISDICTION_INVALID"), _req(pat(r["code"], _COVERAGE_CODE) and r["catalog_provider_count"] == len(ids) and type(r["catalog_provider_count"]) is int, "COVERAGE_JURISDICTION_INVALID")) for r in doc["jurisdictions"]]; _req([(r["code"], r["provider_ids"]) for r in doc["jurisdictions"]] == sorted(expected.items()), "COVERAGE_JURISDICTION_INVALID"); [_exact(r, ("market", "capability", "status"), "COVERAGE_LOCAL_INVALID") and _req(pat(r["market"], re.compile(r"[A-Z]{2,12}")) and r["capability"] == "COVERED_CALL_DELAYED_LOCAL_CANDIDATE" and r["status"] == "LOCAL_UNADMITTED_NO_CATALOG_IDENTITY", "COVERAGE_LOCAL_INVALID") for r in doc["local_capabilities"]]; [_exact(r, ("provider_id", "jurisdiction", "venue", "instrument_kind", "quote_basis", "publication_scope", "cycle_count", "ticker_key_count", "quote_as_of_max"), "COVERAGE_OBSERVED_INVALID") and _req(pat(r["provider_id"], _COVERAGE_ID) and pat(r["jurisdiction"], _COVERAGE_CODE) and pat(r["venue"], _COVERAGE_VENUE) and r["instrument_kind"] == "equity_option" and r["quote_basis"] == "delayed" and r["publication_scope"] == "public_line_quote" and type(r["cycle_count"]) is int and 1 <= r["cycle_count"] <= 100000 and type(r["ticker_key_count"]) is int and 1 <= r["ticker_key_count"] <= 100000 and coverage_instant(r["quote_as_of_max"]), "COVERAGE_OBSERVED_INVALID") for r in doc["observed"]]
+    [(_exact(r, ("provider_id", "name", "authority", "jurisdictions", "data_roles", "rights_status", "rights_reviewed_at", "adapter_status", "runtime_enabled", "line_quote_eligible", "public_admission", "declared"), "COVERAGE_PROVIDER_INVALID"), plist(r["jurisdictions"], _COVERAGE_CODE, 8, "COVERAGE_PROVIDER_INVALID"), plist(r["data_roles"], _COVERAGE_ID, 8, "COVERAGE_PROVIDER_INVALID"), _req(r["rights_reviewed_at"] is None or iso_date(r["rights_reviewed_at"]) is not None, "COVERAGE_PROVIDER_INVALID"), _req(pat(r["provider_id"], _COVERAGE_ID) and all(isinstance(r[k], str) and 1 <= len(r[k]) <= 120 and not any(ord(c) < 32 for c in r[k]) for k in ("name", "authority")) and r["rights_status"] in _COVERAGE_RIGHTS and r["adapter_status"] in _COVERAGE_ADAPTERS and type(r["runtime_enabled"]) is bool and type(r["line_quote_eligible"]) is bool and r["public_admission"] in ("ADMITTED", "NOT_ADMITTED") and r["declared"] == "CATALOG_DECLARED_UNVERIFIED", "COVERAGE_PROVIDER_INVALID"), pids.append(r["provider_id"]), [expected.setdefault(c, []).append(r["provider_id"]) for c in r["jurisdictions"] if r["provider_id"] not in expected.get(c, ())]) for r in doc["providers"]]; _req(len(set(pids)) == len(pids), "COVERAGE_PROVIDER_INVALID"); _req(summary["catalog_provider_count"] == len(doc["providers"]), "COVERAGE_SUMMARY_INVALID"); [(_exact(r, ("code", "provider_ids", "catalog_provider_count"), "COVERAGE_JURISDICTION_INVALID"), ids := plist(r["provider_ids"], _COVERAGE_ID, 32, "COVERAGE_JURISDICTION_INVALID"), _req(pat(r["code"], _COVERAGE_CODE) and r["catalog_provider_count"] == len(ids) and type(r["catalog_provider_count"]) is int, "COVERAGE_JURISDICTION_INVALID")) for r in doc["jurisdictions"]]; _req([(r["code"], r["provider_ids"]) for r in doc["jurisdictions"]] == sorted(expected.items()), "COVERAGE_JURISDICTION_INVALID"); [_exact(r, ("market", "capability", "status"), "COVERAGE_LOCAL_INVALID") and _req(pat(r["market"], re.compile(r"[A-Z]{2,12}")) and r["capability"] == "COVERED_CALL_DELAYED_LOCAL_CANDIDATE" and r["status"] == "LOCAL_UNADMITTED_NO_CATALOG_IDENTITY", "COVERAGE_LOCAL_INVALID") for r in doc["local_capabilities"]]; [_exact(r, ("provider_id", "jurisdiction", "venue", "instrument_kind", "quote_basis", "publication_scope", "cycle_count", "ticker_key_count", "quote_as_of_max"), "COVERAGE_OBSERVED_INVALID") and _req(pat(r["provider_id"], _COVERAGE_ID) and pat(r["jurisdiction"], _COVERAGE_CODE) and pat(r["venue"], _COVERAGE_VENUE) and r["instrument_kind"] == "equity_option" and r["quote_basis"] in ("delayed", "previous_session_last") and r["publication_scope"] == "public_line_quote" and type(r["cycle_count"]) is int and 1 <= r["cycle_count"] <= 100000 and type(r["ticker_key_count"]) is int and 1 <= r["ticker_key_count"] <= 100000 and coverage_instant(r["quote_as_of_max"]), "COVERAGE_OBSERVED_INVALID") for r in doc["observed"]]
 def _object(path: Path) -> dict[str, Any]:
     try: value = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc: raise PublicOptionsProviderError(f"Invalid JSON in {path}: {exc}") from exc

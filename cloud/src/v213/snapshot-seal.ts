@@ -44,7 +44,9 @@ export async function readSealedSnapshot(rawPointer: string, get: (key: string) 
   requireSeal(lazy.size <= MAX_LAZY_KEYS && (defKeys.length === SNAPSHOT_OBJECT_KEYS.length || defKeys.length === allowed.length) && defKeys.every(k => allowed.includes(k)));
   const present = allowed.filter(k => k in defs), objects = new Map<string, string>(); let total = 0;
   for (const k of present) { total += validDigest(defs[k]).utf8_bytes; requireSeal(total <= MAX_TOTAL); }
-  for (const k of present) { const body = await get((manifest.core_run_id !== undefined && k === "last_successful_pipeline_timestamp" ? prefix : corePrefix) + k); requireSeal(body !== null && await bodyMatches(body, defs[k] as Digest)); objects.set(k, body); }
+  // ≤14 parallel KV subrequests (free plan allows 50); verification stays in manifest order.
+  const fetched = await Promise.all(present.map(async k => [k, await get((manifest.core_run_id !== undefined && k === "last_successful_pipeline_timestamp" ? prefix : corePrefix) + k)] as const));
+  for (const [k, body] of fetched) { requireSeal(body !== null && await bodyMatches(body, defs[k] as Digest)); objects.set(k, body); }
   claim(objects.get("v213:activation-claim")!, manifest as unknown as SealMeta);
   requireSeal(objects.get("last_successful_pipeline_timestamp") === (manifest.core_run_id === undefined ? pointer.public_data_as_of : manifest.generated_at));
   return { pointer, coreRunId, objects, lazy };
@@ -73,7 +75,8 @@ export const clearVerifiedLazyBodies = () => { VERIFIED_LAZY.clear(); INDEXES.cl
 const memberIndexFor = (text: string, header: SealedHeader, sha256?: string): MemberIndex | undefined => {
   const key = sha256 === undefined ? undefined : `${sha256}:${header.container}`, known = key === undefined ? undefined : INDEXES.get(key);
   if (known && (known.val === null ? known.size === text.length : known.val.length === text.length)) return known.val ?? undefined;
-  let built = scanMembers(text, header.bodyStart); if (built !== undefined) try { JSON.parse(text); } catch { built = undefined; }
+  // A SHA-256-verified sealed body skips the whole-body parse (10 ms CPU budget); each sliced member is still parsed on lookup.
+  let built = scanMembers(text, header.bodyStart); if (built !== undefined && sha256 === undefined) try { JSON.parse(text); } catch { built = undefined; }
   if (key !== undefined) lruPut(INDEXES, key, built ?? null, text.length); return built;
 };
 export const parseObjectMember = (text: string, header: SealedHeader, key: string, sha256?: string): unknown | null | undefined => { if (!MEMBER_KEY.test(key)) return undefined; const idx = memberIndexFor(text, header, sha256); if (!idx) return undefined; const span = idx.spans.get(key); if (span === undefined) return null; if (text.charCodeAt(span[0]) !== 123) return undefined; try { return JSON.parse(text.slice(span[0], span[1])); } catch { return undefined; } };

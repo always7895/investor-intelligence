@@ -384,3 +384,66 @@ def test_prop_ce101_frontier_macro_industries_and_config_sha_invalidation(tmp_pa
     ran = []; fake_run = lambda cmd, cwd, timeout, env: (ran.append(cmd), Path(cmd[cmd.index("--output") + 1]).write_text(json.dumps({"config_sha256": ir.config_sha256(cfg), "industries": []}), encoding="utf-8"), 0)[2]
     res = vc.collect_macro_industry(tmp_path, NOW, runner=fake_run); assert res["status"] == "OK" and len(ran) == 1 and "0" in ran[0]
 
+
+def test_formal_proof_theorem29_sloan_ttm_over_average_assets_monotone_and_4x_unit_consistent():
+    ni, cfo, a0, a1, qn, qc = sp.symbols("ni cfo a0 a1 qn qc", positive=True); avg = (a0 + a1) / 2; sloan = (ni - cfo) / avg; assert sp.diff(sloan, cfo).is_negative and sp.diff(sloan, ni).is_positive and sp.simplify(sloan.subs({ni: 4 * qn, cfo: 4 * qc}) - 4 * (qn - qc) / avg) == 0  # TTM = 4 quarterly flows over one average balance: no 4x unit drift
+    eng = sa.ForensicQualityEngine()
+    for _ in range(40):
+        a_0, a_1, q_n, q_c, d = RNG.uniform(5e8, 5e9), RNG.uniform(5e8, 5e9), RNG.uniform(-5e7, 2e8), RNG.uniform(-5e7, 2e8), RNG.uniform(1e6, 5e7); m = {"net_income": 4 * q_n, "cfo": 4 * q_c, "total_assets": a_1, "total_assets_avg": 0.5 * (a_0 + a_1)}; s = eng.evaluate(m)["sloan_accrual"]
+        assert s == pytest.approx(4 * (q_n - q_c) / (0.5 * (a_0 + a_1)), abs=1e-6) and eng.evaluate({**m, "cfo": m["cfo"] + d})["sloan_accrual"] < s < eng.evaluate({**m, "net_income": m["net_income"] + d})["sloan_accrual"] and eng.evaluate({k: v for k, v in m.items() if k != "total_assets_avg"})["sloan_accrual"] == pytest.approx(4 * (q_n - q_c) / a_1, abs=1e-6)
+
+
+def test_formal_proof_theorem30_two_year_trough_clamp_spares_supercycle_and_clamps_dead_cat_bounce():
+    r0, d, e = sp.symbols("r0 d e", positive=True); r1, r2 = r0 + d, r0 + e; assert sp.expand(r1 * r2 - r0 ** 2).is_positive and sp.diff(sp.sqrt(r1 / r2), d).is_positive  # r0^2 < r1*r2 <=> sqrt(r1/r2) < r1/r0: on any rebound off a trough the clamp binds and rises with r1
+    for _ in range(80):
+        r2v = RNG.uniform(1e8, 1e10); r0v = r2v * RNG.uniform(0.40, 0.849); sup = RNG.random() < 0.5; r1v = r2v * RNG.uniform(1.2501, 3.0) if sup else RNG.uniform(r0v * 1.001, 1.25 * r2v); yoy = r1v / r0v - 1.0
+        g, _, flags = sa.organic_growth_haircut({"revenue_yoy": yoy, "revenue_ttm": r1v, "revenue_ttm_prior": r0v, "revenue_ttm_2y_ago": r2v})
+        assert (g == yoy and "BASE_EFFECT_2Y_STACK" not in flags) if sup else (g == pytest.approx((r1v / r2v) ** 0.5 - 1.0) and g < yoy and "BASE_EFFECT_2Y_STACK" in flags)
+
+
+def test_formal_proof_theorem31_overlap_hac_annualization_single_dsr_discount_and_partial_loss_kelly():
+    m, g0, n, S, step, p, a, b, q, f = sp.symbols("m g0 n S step p a b q f", positive=True); K = p / a - (1 - p) / b; G = p * sp.log(1 + f * b) + (1 - p) * sp.log(1 - f * a)
+    assert sp.simplify((m / sp.sqrt(g0)) * sp.sqrt(n / (1 + 2 * S)) - m / sp.sqrt(g0 * (1 + 2 * S) / n)) == 0 and sp.simplify(sp.sqrt(365 / step) ** 2 * step) == 365  # sr*sqrt(n_eff) == mean/se_hac: the HAC inflation enters exactly once
+    assert sp.simplify(sp.diff(K, p) - (1 / a + 1 / b)) == 0 and sp.diff(K, a).is_negative and sp.diff(K, b).subs(p, 1 - q).is_positive and sp.simplify(sp.diff(G, f).subs(f, K)) == 0  # partial-loss Kelly maximizes log growth
+    checked = 0
+    for _ in range(25):
+        xs = [0.02]; [xs.append(0.6 * xs[-1] + RNG.gauss(0.01, 0.04)) for _t in range(29)]; ws = [{"rebalance": (date(2024, 1, 1) + timedelta(days=30 * i)).isoformat(), "port": x} for i, x in enumerate(xs)]; out = bt._hac_calibration_for(90, ws, [], {}, [], 0, None, None, None, n_trials=6); unit = bt.newey_west_sharpe(xs, lag=2, ann_factor=1.0); skew, kurt = bt._moments(xs); mean = sum(xs) / len(xs)
+        assert (out["step_days"], out["lag"]) == (30, 2) and out["sharpe_hac"] == pytest.approx(unit["sharpe_hac"] * math.sqrt(365 / 30), abs=1e-3) and out["dsr"] == round(bt.deflated_sharpe_ratio(mean / bt._sd(xs), out["n_eff"], skew, kurt, n_trials=6), 4)
+        devs = [x - mean for x in xs]; gam = [sum(devs[t] * devs[t - l] for t in range(l, len(xs))) / len(xs) for l in range(3)]
+        if min(gam) >= 0 and unit["se_hac"] > unit["se_iid"]: checked += 1; assert mean / unit["se_hac"] == pytest.approx(mean / math.sqrt(gam[0]) * math.sqrt(unit["n_eff"]), rel=2e-3)
+    assert checked >= 5
+    k = lambda ne, ds, rk=0.05: bt.calibrate_kelly_v5(rk, {"n_eff": ne, "dsr": ds}); assert k(8, 0.99) < k(20, 0.3) < k(20, 0.8) < k(20, 1.0) and all(k(ne, ds, rk) <= min(k(ne2, ds, rk), k(ne, ds2, rk)) for rk in (0.02, 0.3, 1.5, 4.0) for ne, ne2 in ((4, 11.9), (11.9, 12), (12, 40)) for ds, ds2 in ((0.0, 0.5), (0.5, 0.51), (0.51, 1.0)))
+
+
+def test_formal_proof_theorem32_per_leg_iv_isolation_and_strict_bracket_containment():
+    import public_options_provider_gate as pg; spot, dte = 100.0, 30; years = dte / 365
+    for _ in range(12):
+        tight = []
+        for k in sorted(RNG.sample(range(102, 116), 4)):
+            px = pg.bs_call_price(spot, float(k), years, RNG.uniform(0.25, 0.6)); w = RNG.uniform(0.01, 0.03); bid = round(px * (1 - w), 2); ask = max(round(px * (1 + w), 2), round(bid + 0.02, 2)); lo, hi = pg.implied_vol(bid, spot, float(k), years), pg.implied_vol(ask, spot, float(k), years); tight.append({"strike": float(k), "bid": bid, "ask": ask, "iv": round((lo + hi) / 2, 4)})
+        tight[1]["iv"] = 3.94; wide = {"strike": 135.0, "bid": 0.05, "ask": round(RNG.uniform(1.4, 2.5), 2)}; assert pg.quote_delta_uncertainty(wide, spot, dte, put=False) > pg.DELTA_UNCERTAINTY_TRIGGER
+        res = pg.calculate_side([*tight, wide], spot, dte, None, put=False); by = {c["strike"]: c for c in res["computed"]}
+        assert res["basis"] == "QUOTE_IMPLIED" and sorted(by) == [r["strike"] for r in tight] and [s["strike"] for s in res["skipped"]] == [135.0] and all(c["delta_basis"] in ("QUOTED_IV", "QUOTE_IMPLIED") for c in by.values())
+        assert all(c["_entry"]["iv_bid"] - 1e-6 <= c["_entry"]["sigma"] <= c["_entry"]["iv_ask"] + 1e-6 for c in by.values()) and [by[r["strike"]]["_entry"]["mode"] for r in tight] == ["SOURCE_IV", "MID_IV", "SOURCE_IV", "SOURCE_IV"] and by[tight[1]["strike"]]["_entry"]["mode"] == "MID_IV" and by[tight[1]["strike"]]["iv"] < 3.0
+    assert pg.calculate_side([wide], spot, dte, None, put=False)["basis"] == "HISTORICAL_VOL"  # only an all-wide side falls back to HV
+
+
+def test_prop_ce115_lse_46_day_stale_shard_never_inherited_or_sealed_and_yahoo_l_backfills(tmp_path):
+    now = datetime.now(timezone.utc).replace(microsecond=0); iso = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ"); shard = lambda m, t, src="lse": {"schema": t05.SCHEMA, "market": m, "generated_at": iso(t), "sources": [{"id": src}], "rows": {"VOD": [72.1, 0.5, t.date().isoformat(), "GBX", 0]}}; stale = now - timedelta(days=46); out = tmp_path / "price_shards_latest.json"
+    out.write_text(json.dumps({"schema": t05.SCHEMA, "generated_at": iso(stale), "failed": [], "skipped_optional_feeds": [], "shards": {"UK": shard("UK", stale), "US": shard("US", stale)}}), encoding="utf-8"); fresh = {"schema": t05.SCHEMA, "generated_at": iso(now), "failed": [], "skipped_optional_feeds": [], "shards": {"US": shard("US", now, "nasdaq")}}
+    for yahoo, want in ((None, None), (shard("UK", now, "yahoo-daily-close"), "yahoo-daily-close")):
+        with patch.object(t05, "build", lambda *a, **k: json.loads(json.dumps(fresh))), patch.object(t05, "yahoo_symbols", lambda *a, **k: {"UK": {"VOD.L": "VOD"}}), patch.object(t05, "yahoo_shard", lambda *a, **k: yahoo): t05.main(["--output", str(out)])
+        got = json.loads(out.read_text(encoding="utf-8")); assert ((got["shards"].get("UK") or {}).get("sources") or [{}])[0].get("id") == want and (want or "yahoo-uk:TOO_SMALL" in got["failed"]); out.write_text(json.dumps({**got, "generated_at": iso(stale), "shards": {"UK": shard("UK", stale)}}), encoding="utf-8")
+    sealed = tmp_path / "sealed.json"; sealed.write_text(json.dumps({"schema": t05.SCHEMA, "generated_at": iso(now), "shards": {"UK": shard("UK", stale), "US": shard("US", now)}}), encoding="utf-8"); assert sorted(sb.global_price_lazy(now, sealed)) == ["v213:prices:v1:US"]
+
+
+def test_prop_ce116_fractional_adr_market_cap_and_hsbc_all_listings_deterministic():
+    adr = t05.load_adr_map(); assert (adr["PKX"]["ratio"], adr["KEP"]["ratio"], adr["HSBC"]["listing"], adr["HSBC"]["all_listings"]) == (0.25, 0.5, "HSBA.L", ["0005.HK", "HSBA.L"])
+    for ratio in (0.25, 0.5, 2.0, 5.0):
+        sh, px = RNG.uniform(1e8, 5e9), RNG.uniform(5.0, 200.0); com, ads = t05.compute_market_cap(px, 1.0, {"shares": sh}, adr_ratio=ratio), t05.compute_market_cap(px, 1.0, {"shares": sh, "basis": "ads"}, adr_ratio=ratio)
+        assert com["effective_shares"] == pytest.approx(sh / ratio) and com["market_cap_usd"] == pytest.approx(px * sh / ratio, rel=1e-9) and ads["effective_shares"] == sh and t05.compute_market_cap(px, 1.0, {"shares": sh}, adr_ratio=1.0)["effective_shares"] == sh
+
+
+def test_prop_ce121_forensic_erosion_fast_exit_honours_custom_tolerance_while_default_keeps_ce90():
+    base = dp.load_config(); assert base["portfolio"]["early_erosion_score_tolerance"] == 0.0; c = lambda s, sc, fl=(): {"symbol": s, "score": sc, "eligible": True, "ready": True, "wait_reason": None, "flags": list(fl)}; pool = {f"M{i:02d}": c(f"M{i:02d}", 90.0 - i) for i in range(30)}; bad = base["portfolio"]["early_erosion_fast_exit_flags"][:2]; custom = {**base, "portfolio": {**base["portfolio"], "early_erosion_score_tolerance": 5.0}}
+    for gap, cfg, want in ((-4.0, custom, True), (-6.0, custom, False), (-4.0, base, False), (1.0, base, True)): cand = {**pool, "M27": c("M27", 63.0, bad), "NEWC": c("NEWC", 63.0 + gap)}; assert dp.advance(dp.advance(None, "2026-12-01", pool, 0, cfg), "2026-12-02", cand, 0, cfg)["exited"] == ({"M27": "FORENSIC_EROSION_FAST_EXIT"} if want else {})

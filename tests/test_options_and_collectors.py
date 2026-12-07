@@ -439,3 +439,20 @@ def test_bar_cache_name_escapes_windows_reserved_stems(tmp_path):
     bps.write_cache_atomic(target, [[20261204, 10.0, 10.0, 1000]])
     assert not (tmp_path / "CON.json").exists()
     assert list(bps.load_bars(tmp_path, "CON")) == [[20261204, 10.0, 10.0, 1000]]
+
+def test_prop_ce120_sell_limit_conservative_on_wide_spreads_and_junk_legs_permanently_rejected():
+    import random; import build_market_quotes_options as mq; rng = random.Random(20261207)
+    for _ in range(400):
+        bid = round(rng.uniform(0.05, 20.0), 2); ask = round(bid * rng.uniform(1.0, 3.0), 2); lim, rel = mq._sell_limit(bid, ask), mq._rel_spread(bid, ask)
+        assert rel <= 0.20 or (bid <= lim <= (bid + ask) / 2 and (rel <= 0.40 or lim == bid))
+    junk, ok = [{"bid": 1.0, "ask": round(1.0 + s, 2), "oi": 500} for s in (0.9, 1.5, 3.0)], {"bid": 1.0, "ask": 1.6, "oi": 500}; assert mq._filter_liquid(junk, "USD") == [] and mq._filter_liquid([*junk, ok], "USD") == [ok] and mq._filter_liquid(junk, "SEK") == []
+
+
+def test_prop_ce122_kr_opendart_ytd_decumulation_conservative_filed_and_jp_edinet_metadata_only():
+    import os, urllib.parse; from datetime import date; from unittest import mock; import global_universe as gu; ytd, rcept = {"11013": 100.0, "11012": 250.0, "11014": 450.0, "11011": 700.0}, {"11013": "20250515", "11012": "", "11014": "20251114", "11011": "20260310"}
+    def kr(url): rc = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["reprt_code"][0]; amt = {"thstrm_amount": str(ytd[rc])} if rc == "11011" else {"thstrm_amount": "1", "thstrm_add_amount": str(ytd[rc])}; return json.dumps({"status": "000", "list": [{"fs_div": "CFS", "account_nm": "매출액", "currency": "KRW", "rcept_dt": rcept[rc], **amt}]}).encode("utf-8")
+    with mock.patch.dict(os.environ, {"OPENDART_API_KEY": "SYNTHETIC_NOT_REAL"}): kro = gu.collect_kr_opendart([{"symbol": "005930.KS", "corp_code": "00126380", "bsns_year": 2025}], fetch_fn=kr, today=date(2026, 3, 31), sleep_fn=lambda s: None)
+    assert [(r["metric"], r["period_end"], r["filed_date"], r["value"]) for r in kro["pit_rows"]] == [("quarterlyTotalRevenue", "2025-03-31", "2025-05-15", 100.0), ("quarterlyTotalRevenue", "2025-06-30", "2025-08-14", 150.0), ("quarterlyTotalRevenue", "2025-09-30", "2025-11-14", 200.0), ("annualTotalRevenue", "2025-12-31", "2026-03-10", 700.0), ("quarterlyTotalRevenue", "2025-12-31", "2026-03-10", 250.0)] and kro["status"] == "OK"
+    meta, seen = {"results": [{"docTypeCode": "140", "secCode": "72030", "submitDateTime": "2026-02-10 15:00", "periodEnd": "2025-12-31", "withdrawalStatus": "0", "docID": "S100AAAA"}, {"docTypeCode": "120", "secCode": "67580", "submitDateTime": "2026-02-12 09:00", "periodEnd": "2025-12-31", "withdrawalStatus": "0", "docID": "S100BBBB", "revenue": 1.2e13}, {"docTypeCode": "140", "secCode": "99840", "submitDateTime": "2026-02-12 09:00", "periodEnd": "2025-12-31", "withdrawalStatus": "1"}]}, []
+    with mock.patch.dict(os.environ, {"EDINET_API_KEY": "SYNTHETIC_NOT_REAL"}): jp = gu.collect_jp_edinet(None, fetch_fn=lambda url, h: (seen.append((url, h)), json.dumps(meta).encode("utf-8"))[1], today=date(2026, 2, 12), sleep_fn=lambda s: None)
+    assert jp["metadata_only"] == [{"symbol": "7203.T", "doc_id": "S100AAAA", "doc_type": "140", "filed": "2026-02-10", "period_end": "2025-12-31", "basis": "EDINET_METADATA_ONLY_XBRL_PENDING"}] and [(r["symbol"], r["metric"], r["value"]) for r in jp["pit_rows"]] == [("6758.T", "annualTotalRevenue", 1.2e13)] and "7203.T" not in jp["symbols"] and seen[0][1] == {"Subscription-Key": "SYNTHETIC_NOT_REAL"} and "SYNTHETIC" not in seen[0][0]

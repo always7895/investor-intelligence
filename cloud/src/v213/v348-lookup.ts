@@ -1,5 +1,5 @@
 import type { LineOutboundMessage } from "../line-messages";
-import { HEX64_RE, dataTimeText, fnv1a32, isClockFresh, isRecord, isUtcIso, normalizeText, strRange } from "./shared-kit";
+import { HEX64_RE, dataTimeText, fnv1a32, isClockFresh, isRecord, isUtcIso, normalizeText, strRange, utf8Bytes } from "./shared-kit";
 import { hasSealedManifestObject, type PublicSnapshotView } from "./snapshot-seal";
 import { companyShardCount, companyShardOf, readCompanyShard, sealedReportSha, VM_COMPANY_KEY } from "./v352-ux";
 
@@ -7,16 +7,16 @@ import { companyShardCount, companyShardOf, readCompanyShard, sealedReportSha, V
 interface LookupRow { s: string; a: string[]; n: string; x: string; c: string; k: string; i: string | null; cv: 0 | 1; src: string } export interface LookupHit { row: LookupRow; generatedAt: string }
 const SYMBOL = /^[A-Z0-9][A-Z0-9.-]{0,14}$/, MARKETS = new Set(["UK", "SWEDEN", "EUROPE", "JAPAN", "KOREA", "TAIWAN", "CANADA", "HK", "AUSTRALIA", "SWITZERLAND", "INDIA", "SINGAPORE", "NORDIC"]);
 const SRC_TEXT: Record<string, string> = { REVIEWED: "人工審核名錄", ID_SHARD: "交易所名錄", "REVIEWED+ID_SHARD": "人工審核名錄＋交易所名錄", UNIVERSE: "本輪研究名單", POOL: "全球動態觀察池名錄", "POOL+ID_SHARD": "全球動態觀察池＋交易所名錄" };
-export const NUM_SYM = /^(?:\d{4}|\d{6})(?:\.(?:TW|TWO|T|KS|KQ|HK|SS|SZ|SI))?$/, isYearLike = (code: string) => /^\d{4}$/.test(code) && Number(code) >= 1900 && Number(code) <= 2100;
+export const NUM_SYM = /^\d{4,6}[A-Z]?(?:\.(?:TW|TWO|T|KS|KQ|HK|SS|SZ|SI))?$/, isYearLike = (code: string) => /^\d{4}$/.test(code) && Number(code) >= 1900 && Number(code) <= 2100;
 const validRow = (r: unknown): r is LookupRow => isRecord(r) && typeof r.s === "string" && SYMBOL.test(r.s) && Array.isArray(r.a) && r.a.length <= 8 && r.a.every(a => typeof a === "string" && SYMBOL.test(a)) && strRange(r.n, 40) && strRange(r.x, 24) && strRange(r.c, 4) && MARKETS.has(String(r.k)) && (r.i === null || /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(String(r.i))) && (r.cv === 0 || r.cv === 1) && strRange(r.src, 24);
 export const parseLookup = (raw: unknown): LookupRow[] | null => isRecord(raw) && raw.v === 1 && Array.isArray(raw.rows) && raw.rows.length <= 200 && raw.rows.every(validRow) ? raw.rows : null;
-export const resolveLookup = (rows: LookupRow[], token: string): LookupRow | null => { const up = token.toUpperCase(), exact = rows.find(r => r.s === up); if (exact) return exact; const hits = rows.filter(r => r.a.includes(up)); if (hits.length === 1) return hits[0]!; if (/^(?:\d{4}|\d{6})$/.test(up) && !isYearLike(up)) { const suff = rows.filter(r => r.s.startsWith(`${up}.`)); if (suff.length === 1) return suff[0]!; } return null; };
+export const resolveLookup = (rows: LookupRow[], token: string): LookupRow | null => { const up = token.toUpperCase(), exact = rows.find(r => r.s === up); if (exact) return exact; const hits = rows.filter(r => r.a.includes(up)); if (hits.length === 1) return hits[0]!; if (/^\d{4,6}[A-Z]?$/.test(up) && !isYearLike(up)) { const suff = rows.filter(r => r.s.startsWith(`${up}.`)); if (suff.length === 1) return suff[0]!; } return null; };
 // The full alias table lives on shard 0; the symbol's own shard is tried first for an exact hit.
 const lookupRows = async (view: PublicSnapshotView, token: string | null, nowMs: number) => { if (view.kind !== "snapshot" || !hasSealedManifestObject(view, "v213:top20-report:latest") || !hasSealedManifestObject(view, VM_COMPANY_KEY)) return null; const sha = await sealedReportSha(view);
   if (sha === null) return null; const first = token === null ? 0 : companyShardOf(token, Math.max(companyShardCount(view), 1)), primary = await readCompanyShard(view, first, sha, nowMs), rows = primary ? parseLookup(primary.lk) : null;
   if (first === 0 || rows?.some(r => r.s === token!.toUpperCase())) return primary && rows ? { shard: primary, rows } : null; const base = await readCompanyShard(view, 0, sha, nowMs), baseRows = base ? parseLookup(base.lk) : null; return base && baseRows ? { shard: base, rows: baseRows } : null; };
 export const loadSealedLookup = async (view: PublicSnapshotView, token: string, nowMs: number = Date.now()): Promise<LookupHit | null> => { const got = await lookupRows(view, token, nowMs), row = got ? resolveLookup(got.rows, token) : null; return got && row ? { row, generatedAt: got.shard.generated_at } : null; };
-export const lookupPrefixMatches = async (view: PublicSnapshotView, prefix: string, nowMs: number = Date.now()): Promise<LookupHit[]> => { if (!/^(?:\d{4}|\d{6})$/.test(prefix) || isYearLike(prefix)) return []; const got = await lookupRows(view, null, nowMs); return got ? got.rows.filter(r => r.s.startsWith(`${prefix}.`)).map(row => ({ row, generatedAt: got.shard.generated_at })) : []; };
+export const lookupPrefixMatches = async (view: PublicSnapshotView, prefix: string, nowMs: number = Date.now()): Promise<LookupHit[]> => { if (!/^\d{4,6}[A-Z]?$/.test(prefix) || isYearLike(prefix)) return []; const got = await lookupRows(view, null, nowMs); return got ? got.rows.filter(r => r.s.startsWith(`${prefix}.`)).map(row => ({ row, generatedAt: got.shard.generated_at })) : []; };
 export const lookupMessages = ({ row: r, generatedAt }: LookupHit): LineOutboundMessage[] => [{ type: "text", text: [`【非美股代碼查詢｜${r.s}】`, dataTimeText(generatedAt), `名稱：${r.n}`, `交易所：${r.x}｜幣別：${r.c}｜市場：${r.k}`, r.i ? `ISIN：${r.i}` : "ISIN：本輪來源未提供（不以猜測補上）", `來源：${SRC_TEXT[r.src] ?? r.src}`, r.cv ? `已納入本輪研究名單，公司卡可輸入「Top20 公司 ${r.s}」。` : "不在本輪研究名單的價格／財報封存範圍；即時公開資料暫不可用時僅提供名錄身分，不提供價格與預測。", "公開研究，非投資建議"].join("\n") }];
 export const unknownSymbolReason = (typed: string): string | null => /^[A-Z][A-Z0-9.-]{0,14}$/.test(typed) || (NUM_SYM.test(typed) && !isYearLike(typed)) ? `查無「${typed}」：不在本輪全球動態觀察池、已封存期權資料、非美股名錄與即時公開報價來源；不以猜測補代碼。` : null;
 export const NON_US_NOTE = "非美股：資料來源與期權涵蓋有限", SECONDARY_NOTE = "此代碼為優先股／票據，顯示發行公司";
@@ -25,8 +25,10 @@ export const secondaryKind = (symbol: string, title?: string, secClass?: string)
 export const withNote = (msgs: LineOutboundMessage[], line: string): LineOutboundMessage[] => {
   const [first, ...rest] = msgs; if (!first) return msgs; if (first.type === "text") return [{ ...first, text: `${line}\n${first.text}` }, ...rest];
   const c = first.contents as { type?: string; contents?: Array<{ body?: { contents?: unknown[] } }> }, bbl = c.contents?.[0]; if (!bbl?.body?.contents) return msgs;
-  const body = { ...bbl.body, contents: [{ type: "text", text: line, size: "xs", color: "#4A5058", wrap: true }, ...bbl.body.contents] };
-  return [{ ...first, contents: { ...c, contents: [{ ...bbl, body }, ...c.contents!.slice(1)] } } as LineOutboundMessage, ...rest];
+  const body = { ...bbl.body, contents: [{ type: "text", text: line, size: "xs", color: "#4A5058", wrap: true }, ...bbl.body.contents] }, bubble = { ...bbl, body }, carousel = { ...c, contents: [bubble, ...c.contents!.slice(1)] };
+  // LINE caps: bubble 28 KB, carousel 48 KB; over the cap the note rides as its own text message (or is dropped at 5 messages).
+  if (utf8Bytes(bubble) > 28_000 || utf8Bytes(carousel) > 48_000) return msgs.length < 5 ? [{ type: "text", text: line }, ...msgs] : msgs;
+  return [{ ...first, contents: carousel } as LineOutboundMessage, ...rest];
 };
 
 // ---- sealed global identity shards (v213:identity:v2:*) ----

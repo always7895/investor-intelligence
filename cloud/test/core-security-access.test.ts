@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HOSTS, assertAllowedEdgeUrl } from "../src/v213/global-live";
 import { decryptTenantJson, deriveTenantId, encryptTenantJson, hmacSha256Hex, sha256Hex, verifyLineSignature } from "../src/v213/shared-kit";
-import { FRIEND_PUBLIC_PER_MINUTE, V342_FRIEND_ADDITIONAL_UTC_WRITES_MAX, broadcastV342Sec, deleteTenantData, gateReserveV342FriendUtcWrites, getOwnerPushTarget, lineAccessMode, storeOwnerPairing, tenantWriteEpoch } from "../src/v213/v342-line";
+import { FRIEND_PUBLIC_PER_MINUTE, HEARTBEAT_CRON, V342_FRIEND_ADDITIONAL_UTC_WRITES_MAX, boundedText, broadcastV342Sec, deleteTenantData, gateReserveV342FriendUtcWrites, getOwnerPushTarget, lineAccessMode, scheduledV342Sec, storeOwnerPairing, tenantWriteEpoch } from "../src/v213/v342-line";
 import worker from "../src/v213/v342-production-worker";
 import { FRIEND, NOW, OWNER, SECRET, lineWorld, signLine } from "./test-harness";
 
@@ -112,5 +112,20 @@ describe("admin HMAC auth, group/room rejection and friend UTC write quota", () 
     expect(await gateReserveV342FriendUtcWrites(w.env as never, V342_FRIEND_ADDITIONAL_UTC_WRITES_MAX + 1)).toBe(false);
     expect(await gateReserveV342FriendUtcWrites(w.env as never, V342_FRIEND_ADDITIONAL_UTC_WRITES_MAX)).toBe(true);
     expect(await gateReserveV342FriendUtcWrites(w.env as never, 1)).toBe(false);
+  });
+});
+
+describe("Wave 1 C2: heartbeat alert opt-in and streamed webhook body cap", () => {
+  it("push disabled: the heartbeat cron reads KV only when V21_HEARTBEAT_ALERT_ENABLED opts in; slot crons stay disabled either way", async () => {
+    for (const flag of [undefined, "false"]) { const w = await lineWorld({}, flag === undefined ? {} : { V21_HEARTBEAT_ALERT_ENABLED: flag }), reads = vi.spyOn(w.pub, "get"); expect(await scheduledV342Sec(w.env as never, HEARTBEAT_CRON, NOW)).toEqual({ status: "disabled", sent: 0 }); expect(reads).not.toHaveBeenCalled(); expect(w.writes()).toBe(0); }
+    const w = await lineWorld({}, { V21_HEARTBEAT_ALERT_ENABLED: "true" }), reads = vi.spyOn(w.pub, "get"), writes = w.writes();
+    expect(await scheduledV342Sec(w.env as never, "0 2 * * *", NOW)).toEqual({ status: "disabled", sent: 0 }); expect(reads).not.toHaveBeenCalled();
+    const hb = await scheduledV342Sec(w.env as never, HEARTBEAT_CRON, NOW); expect(["fresh", "stale_pointer"]).toContain(hb.status); expect(hb.sent).toBe(0); expect(reads).toHaveBeenCalledWith("snapshot:current", "text"); expect(w.pub.writes).toBe(0); expect(w.writes()).toBe(writes); expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+  it("boundedText cancels a chunked body past the cap without buffering it; the webhook answers 413 with no Content-Length", async () => {
+    const endless = () => { const s = { pulls: 0, cancelled: false }; return Object.assign(s, { stream: new ReadableStream<Uint8Array>({ pull(c) { s.pulls++; c.enqueue(new Uint8Array(1024).fill(32)); }, cancel() { s.cancelled = true; } }) }); };
+    const req = (body: BodyInit) => new Request("https://worker.test/webhook", { method: "POST", body, duplex: "half" } as RequestInit), a = endless();
+    expect(await boundedText(req(a.stream), 4096)).toBeNull(); expect(a.cancelled).toBe(true); expect(a.pulls).toBeLessThan(10); expect(await boundedText(req("短文字"), 4096)).toBe("短文字"); expect(await boundedText(req("x".repeat(4097)), 4096)).toBeNull();
+    const w = await lineWorld(), b = endless(), res = await worker.fetch(req(b.stream), w.env as never, CTX); expect(res.status).toBe(413); expect(b.cancelled).toBe(true); expect(w.writes()).toBe(0);
   });
 });

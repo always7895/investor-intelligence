@@ -68,12 +68,13 @@ export async function resolveMultilingualSymbol(query: string, o: EdgeOpts = {})
 }
 /** L1 alias → explicit suffix → numeric code → bare ticker → L2 sealed identity → L3/L4 → market choices for unresolved numeric codes. */
 export async function resolveGlobalSymbol(env: GlobalLiveEnv, view: PublicSnapshotView, typed: string, fetchFn?: Fetch): Promise<GlobalResolution | null> {
-  const t = normalizeText(typed), up = t.toUpperCase(), f = fetcher(env, fetchFn), alias = aliasSymbol(t), numeric = /^\d{4,6}$/.test(up), known = numeric ? NUMERIC.get(up) : undefined; if (alias) return { sym: alias, via: "alias" };
+  const t = normalizeText(typed), up = t.toUpperCase(), f = fetcher(env, fetchFn), alias = aliasSymbol(t), numeric = /^\d{4,6}[A-Z]?$/.test(up), known = numeric ? NUMERIC.get(up) : undefined; if (alias) return { sym: alias, via: "alias" };
   if (suffixOf(up) && SYM_RE.test(up)) return { sym: up, via: "suffix" }; if (known) return { sym: known, via: "numeric" }; if (!numeric && /^[A-Z][A-Z0-9.\-]{0,9}$/.test(up)) return { sym: up, via: "ticker" };
   const id = await resolveIdentity(view, t).catch(() => null); if (id?.status === "RESOLVED") return { sym: observationSymbol(id.record), via: "identity", name: id.record.name_zh ?? id.record.security_name };
   if (id?.status === "NEEDS_MARKET_SELECTION") return { choices: [...new Set(id.candidates.map(observationSymbol))], typed: numeric ? up : t };
   const r = f && t.length <= 20 ? await resolveMultilingualSymbol(t, { fetchFn: f }).catch(() => null) : null; if (r) return { sym: r.symbol, via: r.layer === "L3" ? "official" : "search" };
-  return numeric ? { choices: up.length === 6 ? [`${up}.KS`, `${up}.KQ`] : up.startsWith("0") ? [`${up}.HK`] : [`${up}.TW`, `${up}.TWO`, `${up}.T`, `${up}.HK`], typed: up } : null;
+  // 5-digit and lettered codes (00919, 00631L) are Taiwan ETF / leveraged-inverse shapes.
+  return numeric ? { choices: /^\d{5}$|[A-Z]$/.test(up) ? [`${up}.TW`, `${up}.TWO`] : up.length === 6 ? [`${up}.KS`, `${up}.KQ`] : up.startsWith("0") ? [`${up}.HK`] : [`${up}.TW`, `${up}.TWO`, `${up}.T`, `${up}.HK`], typed: up } : null;
 }
 export const choicesMessage = (r: { choices: string[]; typed: string }): LineOutboundMessage[] => [{ type: "text", text: `「${r.typed}」對應多個市場掛牌：${r.choices.join("、")}；請輸入含市場後綴的完整代碼（例如 ${r.choices[0]}）。` }];
 
@@ -240,15 +241,23 @@ export async function liveOptionCycle(env: GlobalLiveEnv, sym: string, period: "
 
 // ================= TAIFEX EOD (sealed v213:taifex-eod:v1) + historical-volatility fallback =================
 const TAIFEX_KEY = "v213:taifex-eod:v1", TAIFEX_ATTRIBUTION = "資料來源：臺灣期貨交易所 選擇權每日交易行情（政府資料開放授權條款-第1版）；依原始開放資料再製，未獲資料提供機關背書。";
-interface TaifexSummary { code: string; date: string; month: string; callOi: number; putOi: number; callVol: number; putVol: number; topCall: number[]; topPut: number[] }
-/** Regular-session rows only: TAIFEX open interest is not additive across sessions. */
+interface TaifexSummary { code: string; date: string; month: string; callOi: number; putOi: number; callVol: number; putVol: number; topCall: number[]; topPut: number[]; topOnly?: true }
+/** Sealed v213-taifex-eod-v1 (scripts/v342_sec_seal.py taifex_eod_lazy): symbols[sym] = { contract, expiries: [{ e, c, p }] } nearest first, c/p = top-OI [strike, settlement, oi, vol]. */
+const taifexSealedSummary = (doc: Record<string, unknown>, code: string): TaifexSummary | null => {
+  const sym = Object.values(doc.symbols as Record<string, unknown>).find(s => isRecord(s) && String(s.contract).toUpperCase() === code) as Record<string, any> | undefined, exp = Array.isArray(sym?.expiries) ? sym.expiries[0] : undefined; if (!isRecord(exp)) return null;
+  const legs = (side: unknown) => (Array.isArray(side) ? side : []).filter((r): r is number[] => Array.isArray(r) && r.length === 4 && positiveNum(r[0])), c = legs(exp.c), p = legs(exp.p), sum = (rs: number[][], i: number) => rs.reduce((a, r) => a + (isFiniteNum(r[i]) ? r[i]! : 0), 0);
+  return c.length || p.length ? { code, date: String(doc.trade_date ?? ""), month: String(exp.e ?? ""), callOi: sum(c, 2), putOi: sum(p, 2), callVol: sum(c, 3), putVol: sum(p, 3), topCall: c.map(r => r[0]!), topPut: p.map(r => r[0]!), topOnly: true } : null;
+};
+/** Regular-session rows only: TAIFEX open interest is not additive across sessions. Accepts the sealed v1 schema and the legacy `items` row list. */
 export async function taifexEodSummary(view: PublicSnapshotView, code: string): Promise<TaifexSummary | null> {
-  if (view.integrity !== "sealed" || !view.hasSealedObject?.(TAIFEX_KEY)) return null; const doc = await view.json<unknown>([TAIFEX_KEY]).catch(() => null), items = isRecord(doc) && Array.isArray(doc.items) ? doc.items : Array.isArray(doc) ? doc : [];
+  if (view.integrity !== "sealed" || !view.hasSealedObject?.(TAIFEX_KEY)) return null; const doc = await view.json<unknown>([TAIFEX_KEY]).catch(() => null);
+  if (isRecord(doc) && doc.schema === "v213-taifex-eod-v1" && isRecord(doc.symbols)) return taifexSealedSummary(doc, code.toUpperCase());
+  const items = isRecord(doc) && Array.isArray(doc.items) ? doc.items : Array.isArray(doc) ? doc : [];
   const rows = items.filter((r: unknown): r is Record<string, any> => isRecord(r) && String(r.contract_code).toUpperCase() === code && (r.trading_session ?? "REGULAR") === "REGULAR" && /^\d{6}/.test(String(r.contract_month_week)) && positiveNum(Number(r.strike))); if (!rows.length) return null;
   const month = rows.map(r => String(r.contract_month_week)).sort()[0]!, cur = rows.filter(r => r.contract_month_week === month), side = (k: string) => cur.filter(r => String(r.option_type).toLowerCase().startsWith(k)), sum = (rs: Record<string, any>[], f: string) => rs.reduce((a, r) => a + (isFiniteNum(Number(r[f])) ? Number(r[f]) : 0), 0), top = (rs: Record<string, any>[]) => [...rs].sort((a, b) => Number(b.open_interest_contracts ?? 0) - Number(a.open_interest_contracts ?? 0)).slice(0, 3).map(r => Number(r.strike));
   const calls = side("c"), puts = side("p"); return { code, date: String(cur[0]!.trade_date ?? ""), month, callOi: sum(calls, "open_interest_contracts"), putOi: sum(puts, "open_interest_contracts"), callVol: sum(calls, "volume_contracts"), putVol: sum(puts, "volume_contracts"), topCall: top(calls), topPut: top(puts) };
 }
-const taifexLines = (t: TaifexSummary, sym: string) => [`期交所個股選擇權 ${t.code}（${sym}）｜交易日 ${t.date || "未提供"}｜最近月份 ${t.month}`, `買權 OI ${t.callOi.toLocaleString("en-US")}／成交 ${t.callVol.toLocaleString("en-US")} 口｜賣權 OI ${t.putOi.toLocaleString("en-US")}／成交 ${t.putVol.toLocaleString("en-US")} 口｜P/C OI 比 ${t.callOi ? (t.putOi / t.callOi).toFixed(2) : "未定"}`, `未平倉最多履約價：買權 ${t.topCall.join("、") || "無"}｜賣權 ${t.topPut.join("、") || "無"}`, "每日收盤統計（EOD），非即時報價、不可執行；一般盤，OI 不跨盤別加總。", TAIFEX_ATTRIBUTION];
+const taifexLines = (t: TaifexSummary, sym: string) => [`期交所個股選擇權 ${t.code}（${sym}）｜交易日 ${t.date || "未提供"}｜最近月份 ${t.month}`, `${t.topOnly ? "（前幾大未平倉履約價合計）" : ""}買權 OI ${t.callOi.toLocaleString("en-US")}／成交 ${t.callVol.toLocaleString("en-US")} 口｜賣權 OI ${t.putOi.toLocaleString("en-US")}／成交 ${t.putVol.toLocaleString("en-US")} 口｜P/C OI 比 ${t.callOi ? (t.putOi / t.callOi).toFixed(2) : "未定"}`, `未平倉最多履約價：買權 ${t.topCall.join("、") || "無"}｜賣權 ${t.topPut.join("、") || "無"}`, "每日收盤統計（EOD），非即時報價、不可執行；一般盤，OI 不跨盤別加總。", TAIFEX_ATTRIBUTION];
 interface HvSource { ccy: string; spot: number; hv20: number | null; hv60: number | null; date: string; sealed?: V349Hv }
 export const hvBandLines = (h: HvSource): string[] => { if (h.sealed) return [hvText(h.sealed, 7), hvText(h.sealed, 30)]; const band = (days: number, hv: number | null, tag: string) => { if (hv === null) return `${days} 日 ±1σ：${tag} 缺資料`; const m = hv * Math.sqrt(days / 365); return `${days} 日 ±1σ（${tag} ${(hv * 100).toFixed(1)}%）：${h.ccy} ${px(h.spot * Math.exp(-m))}～${px(h.spot * Math.exp(m))}（±${(m * 100).toFixed(1)}%）`; }; return [band(7, h.hv20, "HV20"), band(30, h.hv60, "HV60"), `現價 ${h.ccy} ${px(h.spot)}（${h.date} 收盤）`]; };
 async function hvSource(env: GlobalLiveEnv, view: PublicSnapshotView, sym: string, fetchFn?: Fetch): Promise<HvSource | null> {

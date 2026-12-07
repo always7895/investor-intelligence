@@ -1,4 +1,4 @@
-from __future__ import annotations; import ctypes, hashlib, json, os, re, subprocess, time; from contextlib import contextmanager; from dataclasses import dataclass; from datetime import datetime, timedelta, timezone; from pathlib import Path; from typing import Any, Callable
+from __future__ import annotations; import ctypes, hashlib, json, os, random, re, subprocess, time; from contextlib import contextmanager; from dataclasses import dataclass; from datetime import datetime, timedelta, timezone; from pathlib import Path; from typing import Any, Callable
 import core_primitives as cp; HEARTBEAT_SECONDS, _SYMBOL, _HEX64, _req = 21600, re.compile(r"[A-Z0-9][A-Z0-9.^=-]{0,15}\Z"), re.compile(r"[0-9a-f]{64}"), cp.req; _utc = lambda now: (_req(isinstance(now, datetime) and now.tzinfo is not None and now.utcoffset() is not None, "RANKING_CLOCK_INVALID"), now.astimezone(timezone.utc))[1]
 def _generated(doc: dict) -> datetime:
     _req(isinstance(val := doc.get("generated_at", doc.get("asof_utc")), str), "RANKING_CLOCK_INVALID")
@@ -9,14 +9,21 @@ def publication_due(previous: dict | None, candidate: dict, now: datetime) -> st
     now, cur_d, cur_t = _utc(now), ordered_rank_digest(candidate), _generated(candidate); _req(cur_t <= now, "RANKING_CLOCK_FUTURE")
     if previous is None: return "INITIAL"
     prev_d, prev_t = ordered_rank_digest(previous), _generated(previous); _req(prev_t <= now and cur_t >= prev_t, "RANKING_CLOCK_FUTURE"); return "CHANGED" if cur_d != prev_d else ("HEARTBEAT" if (now - prev_t).total_seconds() >= HEARTBEAT_SECONDS else "NO_CHANGE")
-_safe_path = lambda path: cp.assert_no_reparse(path, check_file=True, err="RANKING_BUDGET_UNSAFE_PATH")
+_safe_path, LOCK_RETRIES, LOCK_RETRY_MAX_SLEEP = (lambda path: cp.assert_no_reparse(path, check_file=True, err="RANKING_BUDGET_UNSAFE_PATH")), 6, 0.075
 def _flock_fd(fd: int, acquire: bool, blocking: bool) -> None:
     if os.name == "nt": import msvcrt; os.lseek(fd, 0, os.SEEK_SET); msvcrt.locking(fd, (msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK) if acquire else msvcrt.LK_UNLCK, 1)
     else: import fcntl; fcntl.flock(fd, (fcntl.LOCK_EX if blocking else (fcntl.LOCK_EX | fcntl.LOCK_NB)) if acquire else fcntl.LOCK_UN)
 @contextmanager
 def _locked(path: Path, *, create: bool = True):
     _safe_path(path); fd = os.open(str(path), (os.O_CREAT if create else 0) | os.O_RDWR | getattr(os, "O_BINARY", 0), 0o600); acquired = False
-    try: (os.write(fd, b"0") if os.name == "nt" and create and os.fstat(fd).st_size == 0 else None); _flock_fd(fd, True, False); acquired = True; yield
+    try:
+        (os.write(fd, b"0") if os.name == "nt" and create and os.fstat(fd).st_size == 0 else None)
+        for attempt in range(LOCK_RETRIES + 1):  # bounded jittered retry rides out a momentary holder; worst case 6 * 0.075 s = 0.45 s
+            try: _flock_fd(fd, True, False); break
+            except OSError:
+                if attempt == LOCK_RETRIES: raise
+                time.sleep(random.uniform(0.25, 1.0) * LOCK_RETRY_MAX_SLEEP)
+        acquired = True; yield
     finally:
         if acquired: _flock_fd(fd, False, False)
         os.close(fd)
@@ -95,7 +102,7 @@ def _parent_started_utc(pid: int) -> datetime:
 _parse_start_boundary = lambda text: datetime.fromisoformat(text[:19] + ("+00:00" if m.group(7) == "Z" else m.group(7))).astimezone(timezone.utc) if isinstance(text, str) and (m := _START_BOUNDARY.fullmatch(text)) else (_ for _ in ()).throw(ValueError("TRIGGER_BOUNDARY_INVALID"))
 def derive_nominal_trigger(query: dict, last_run: datetime) -> datetime: triggers = [t] if isinstance((t := query.get("triggers") if isinstance(query, dict) else None), dict) else t; _req(isinstance(triggers, list) and len(triggers) == 1 and isinstance(t := triggers[0], dict), "TRIGGER_COUNT_INVALID"); _req(t.get("type") == "MSFT_TaskTimeTrigger" and t.get("enabled") is True, "TRIGGER_KIND_INVALID"); _req(t.get("interval") == "PT1H", "TRIGGER_INTERVAL_INVALID"); _req(t.get("random_delay") in (None, ""), "TRIGGER_RANDOM_DELAY"); _req(last_run >= (start := _parse_start_boundary(t.get("start"))), "LASTRUN_BEFORE_START"); nominal = start + ((last_run - start) // NOMINAL_INTERVAL) * NOMINAL_INTERVAL; _req(0 <= (last_run - nominal).total_seconds() <= MAX_START_JITTER_SECONDS, "LASTRUN_JITTER_EXCEEDED"); return nominal
 def _task_scheduler_identity() -> tuple[datetime, datetime]:
-    script = "$ErrorActionPreference='Stop';$t=Get-ScheduledTask -TaskName 'InvestorIntelligenceSealedFreshness' -ErrorAction Stop;if($t.State -ne 'Running'){exit 3};$i=Get-ScheduledTaskInfo -TaskName 'InvestorIntelligenceSealedFreshness' -ErrorAction Stop;$tr=@($t.Triggers|ForEach-Object{[ordered]@{type=$_.CimClass.CimClassName;enabled=[bool]$_.Enabled;start=[string]$_.StartBoundary;interval=[string]$_.Repetition.Interval;random_delay=[string]$_.RandomDelay}});ConvertTo-Json -Compress -Depth 4 -InputObject([ordered]@{triggers=$tr;last_run=([DateTimeOffset]$i.LastRunTime).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')})"; res = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=12, encoding="utf-8", errors="replace"); _req(not res.returncode, "TASK_NOT_RUNNING")
+    script = "$ErrorActionPreference='Stop';$t=Get-ScheduledTask -TaskName 'InvestorIntelligenceSealedFreshness' -ErrorAction Stop;if($t.State -ne 'Running'){exit 3};$i=Get-ScheduledTaskInfo -TaskName 'InvestorIntelligenceSealedFreshness' -ErrorAction Stop;$tr=@($t.Triggers|ForEach-Object{[ordered]@{type=$_.CimClass.CimClassName;enabled=[bool]$_.Enabled;start=[string]$_.StartBoundary;interval=[string]$_.Repetition.Interval;random_delay=[string]$_.RandomDelay}});ConvertTo-Json -Compress -Depth 4 -InputObject([ordered]@{triggers=$tr;last_run=([DateTimeOffset]$i.LastRunTime).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')})"; res = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=12, encoding="utf-8", errors="replace", env=ps_env()); _req(not res.returncode, "TASK_NOT_RUNNING")
     try: q = json.loads(res.stdout.strip())
     except ValueError as exc: raise ValueError("TASK_QUERY_INVALID") from exc
     txt = q.get("last_run") if isinstance(q, dict) else None; _req(isinstance(txt, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", txt), "TASK_QUERY_INVALID"); lr = _parse_utc(txt); return derive_nominal_trigger(q, lr), lr
@@ -191,6 +198,13 @@ def parts(objects: dict[str, str], pointer: dict) -> dict:
     for logical, entry in man["objects"].items(): _req(isinstance(entry, dict), "PRODUCT_OBJECT_INVALID"); key = f"snapshot:{run if reused_core and logical == PIPELINE_KEY else core_run}:{logical}" if logical in ek else "blob:v1:" + entry["sha256"]; body = objects[key]; _req(digest(body) == entry.get("sha256") and len(body.encode("utf-8")) == entry.get("utf8_bytes"), "PRODUCT_OBJECT_DIGEST"); (eager if logical in ek else lazy)[logical] = body; phys[key] = logical
     if reused_core: _req(set(objects) == set(phys) | {f"snapshot:{run}:{SEAL_KEY}"} and set(eager) == set(ek), "PRODUCT_OBJECT_NAMESPACE"); _req(instant(eager[PIPELINE_KEY]) == gen, "PRODUCT_PIPELINE_CLOCK")
     return {"core": eager, "lazy": lazy, "manifest": man, "pointer": pointer, "core_run_id": core_run, "physical": phys}
+_has_options = lambda lazy: any(str(k).startswith("v213:options") for k in (lazy or ()))
+def options_restored(candidate: dict, previous: dict | None) -> bool:
+    """True when the candidate seals option blobs again after a confirmed snapshot that sealed none: a NO_CHANGE ranking must still publish."""
+    if not isinstance(candidate, dict) or not _has_options(candidate.get("lazy")) or not isinstance(previous, dict): return False
+    try: return not _has_options(parts(previous["objects"], previous["pointer"]).get("lazy"))
+    except (KeyError, TypeError, ValueError): return False  # previous lazy keys not determinable: keep the NO_CHANGE skip
+ps_env = lambda: {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}  # pwsh 7 module paths break Windows PowerShell 5.1
 def write_plan(objects: dict[str, str], pointer: dict, ledger: dict[str, float], now: datetime, attempts: int = 3, reuse_seconds: int = 20 * 86400) -> dict:
     ek, run = core_keys(), pointer["run_id"]; seal_key = f"snapshot:{run}:{SEAL_KEY}"; detail = parts(objects, pointer) if seal_key in objects else None; ctrl = "ranking" if not detail or instant(detail["manifest"].get("ranking_persisted_at", detail["manifest"]["generated_at"])) == instant(detail["manifest"]["generated_at"]) else "market"; reused, assign = set(), {}
     for k in objects:

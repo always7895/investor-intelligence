@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { assertLineMessages, flexToText } from "../src/line-messages";
-import { buildCompanyDataReportFlex, buildMacroIndustryCardFlex, buildMacroTop5OverviewFlex, buildOrderRealizationFlex, buildPotentialRankingFlex, validateCompanyDataReport, validateMacroTop5Overview, validatePotentialRanking } from "../src/v213/macro-products";
+import { buildCompanyDataReportFlex, buildMacroDeepAnalysisFlex, buildMacroIndustryCardFlex, buildMacroTop5OverviewFlex, buildOrderRealizationFlex, buildPotentialRankingFlex, validateCompanyDataReport, validateMacroTop5Overview, validatePotentialRanking } from "../src/v213/macro-products";
 import { parseQuery } from "../src/v213/shared-kit";
-import { parseV342SecGrowth, v342SecLineAnswer } from "../src/v213/v342-sec-growth";
-import { buildTop20UxBubbles, buildTop20UxMessages, customerLabel, factYoyText, hvText, ppText, reasonZh, top20Title } from "../src/v213/v352-ux";
+import { EVICT_REASON_ZH, parseV342SecGrowth, v342SecLineAnswer } from "../src/v213/v342-sec-growth";
+import { withNote } from "../src/v213/v348-lookup";
+import { buildCompanyCardFromViewModel, buildTop20UxBubbles, buildTop20UxMessages, customerLabel, factYoyText, hvText, ppText, reasonZh, top20Title } from "../src/v213/v352-ux";
 import { NOW, REPORT, asKv, kvOf, optionsDoc, sealedStore, textOf, viewModels } from "./test-harness";
 
 const BANNED = ["成長分", "機會分", "評分", "目標價", "EPS 情境"], banned = (m: unknown) => BANNED.filter(w => textOf(m).replaceAll("非目標價", "").includes(w));
@@ -73,5 +74,41 @@ describe("v352-ux formatting", () => {
     const bubbles = buildTop20UxBubbles(vm, {}), msgs = buildTop20UxMessages(vm, {}), checkTextSizes = (n: any) => { if (!n || typeof n !== "object") return; if (n.type === "text") expect(n.width ?? n.height).toBeUndefined(); Object.values(n).forEach(checkTextSizes); };
     expect(bubbles).toHaveLength(8); assertLineMessages(msgs as never); expect(banned(msgs)).toEqual([]); checkTextSizes(bubbles);
     const t = textOf(bubbles[1]); expect(t).toContain("全球動態 Top20"); expect(t).toContain("2330.TW"); expect(t).toContain("0700.HK"); expect(t).toContain("供給瓶頸主軸"); expect(t).not.toMatch(/\b[A-Z][A-Z0-9]+_[A-Z0-9]+\b/);
+  });
+});
+
+const nodes = (n: any, out: any[] = []): any[] => { if (n && typeof n === "object") { out.push(n); Object.values(n).forEach(v => nodes(v, out)); } return out; };
+describe("Wave 1 C2: LINE mobile UX", () => {
+  it("global Top20: all 20 rows open the company report; no text node carries width/height", async () => {
+    const vm = structuredClone((await viewModels())["v213:vm:top20:v1"]) as any; vm.gt20 = { v: 1, asof: "2026-11-22", cov: [12000, 5000, 7000, 120, 45], mkts: { US: 19, TW: 1 }, rows: Array.from({ length: 20 }, (_, i) => [i + 1, i ? `CO${i + 1}` : "00919.TW", i ? "US" : "TW", 0.3, "HYBRID", "NONE", "DISCOVERY", "細分產業"]) };
+    const b = buildTop20UxBubbles(vm, {})[1], acts = nodes(b).filter(n => n.type === "box" && n.action).map(n => n.action);
+    expect(acts).toHaveLength(20); expect(acts[0]).toEqual({ type: "message", label: "完整報告", text: "Top20 公司 00919.TW" }); expect(acts.every((a, i) => a.text === `Top20 公司 ${i ? `CO${i + 1}` : "00919.TW"}`)).toBe(true);
+    expect(textOf(b)).toContain("點任一列看該公司完整報告"); expect(nodes(b).filter(n => n.type === "text" && ("width" in n || "height" in n))).toEqual([]); assertLineMessages(buildTop20UxMessages(vm, {}) as never);
+  });
+  it("company card: a non-US name outside Top20 shows the global watch pool, not missing SEC filings; a US one keeps the SEC wording", async () => {
+    const shard = structuredClone((await viewModels())["v213:vm:company:v1"]) as any, base = Object.values(shard.cards).find((c: any) => c.rank === null) as any;
+    for (const t of ["SIVE.ST", "ZZUS"]) shard.cards[t] = { ...base, ticker: t, state: "SEC_IDENTITY_NO_BOUND_ANNUAL_FACTS", rank: null, has_option_card: false, option_shard: null };
+    const nonUs = textOf(buildCompanyCardFromViewModel(shard, "SIVE.ST")), us = textOf(buildCompanyCardFromViewModel(shard, "ZZUS"));
+    for (const s of ["全球觀察池", "非美股標的：以當地與公開財報呈現，缺項標明原因，不代表零成長。"]) expect(nonUs).toContain(s); for (const s of ["未入 Top20", "缺兩期年度財報（SEC）"]) { expect(nonUs).not.toContain(s); expect(us).toContain(s); }
+  });
+  it("withNote keeps a bubble under 28 KB: an oversized card gets the note as its own text message", () => {
+    const flex = (n: number) => ({ type: "flex", altText: "x", contents: { type: "carousel", contents: [{ type: "bubble", body: { type: "box", layout: "vertical", contents: [{ type: "text", text: "a".repeat(n) }] } }] } }) as any;
+    expect(withNote([flex(27_990)], "註記")).toEqual([{ type: "text", text: "註記" }, flex(27_990)]); const small = withNote([flex(10)], "註記") as any[]; expect(small).toHaveLength(1); expect(small[0].contents.contents[0].body.contents[0]).toMatchObject({ type: "text", text: "註記" });
+    expect(withNote(Array.from({ length: 5 }, () => flex(27_990)), "註記")).toHaveLength(5);
+  });
+  it("deepBubble over 28 KB drops extra events and rest lines, appends the trim note, stays LINE-valid with no width/height on text", async () => {
+    const shard = structuredClone((await viewModels())["v213:vm:company:v1"]) as any, [t, base] = Object.entries(shard.cards)[0] as [string, any]; shard.cards[t] = { ...base, dc: { ly: ["L1", "瓶頸層說明".repeat(2_400)] } };
+    const m = buildCompanyCardFromViewModel(shard, t) as any[], c = m[0].contents, b = c.type === "carousel" ? c.contents[0] : c; assertLineMessages(m as never);
+    expect(new TextEncoder().encode(JSON.stringify(b)).length).toBeLessThanOrEqual(28_000); expect(textOf(m)).toContain("（部分事件與附註因 LINE 訊息大小上限省略）"); expect(textOf(m)).not.toContain("瓶頸層說明瓶頸層說明"); expect(nodes(m).filter(n => n.type === "text" && ("width" in n || "height" in n))).toEqual([]);
+  });
+  it("EVICT_REASON_ZH: every code translates to CJK with no raw UPPER_SNAKE, including the v6 Serenity exits", () => {
+    for (const k of ["CYCLICAL_PEAK_TRAP", "CYCLICAL_PEAK_MARGIN_HIGH", "BASE_EFFECT_2Y_STACK", "CAPEX_BLOAT_LOW_IROIC", "INTEREST_COVERAGE_DISTRESS", "INTEREST_COVERAGE_DISTRESSED", "DILUTION_BLOCK", "UNAVAILABLE"]) expect(EVICT_REASON_ZH[k], k).toMatch(/[一-鿿]/);
+    for (const [k, v] of Object.entries(EVICT_REASON_ZH)) { expect(v, k).toMatch(/[一-鿿]/); expect(v, k).not.toMatch(/[A-Z0-9]+_[A-Z0-9]/); }
+  });
+  it("macro: overview rows open their industry card; https source proofs become uri links, others stay plain text", () => {
+    const overview = validateMacroTop5Overview({ title: "TOP5產業總覽", generated_at: "2026-11-22T19:00:00Z", horizon: "12-36M", industries: [1, 2, 3, 4, 5].map(card) }), acts = nodes(buildMacroTop5OverviewFlex(overview)[0]).filter(n => n.type === "box" && n.action?.text?.startsWith("宏觀產業 卡片 ")).map(n => n.action.text);
+    expect(acts).toEqual(expect.arrayContaining([1, 2, 3, 4, 5].map(r => `宏觀產業 卡片 ind_${r}`)));
+    const deep = buildMacroDeepAnalysisFlex({ industry_id: "ind_1", industry_name: "合成產業 1", demand: "d", supply: "s", bottleneck: "b", pricing: "p", capex: "c", competition: "c", beneficiaries: ["A"], catalysts: { m6: "a", y1: "b", y2: "c" }, risks: ["r"], killers: ["k"], source_references: [{ source: "SEC", url: "https://data.sec.gov/x.json" }, { source: "BLS", url: "not-a-url" }] } as never), links = nodes(deep).filter(n => n.type === "text" && n.action);
+    assertLineMessages(deep); expect(links.map(n => n.action)).toEqual([{ type: "uri", label: "開啟來源", uri: "https://data.sec.gov/x.json" }]); expect(textOf(deep)).toContain("not-a-url");
   });
 });

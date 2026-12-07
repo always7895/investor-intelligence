@@ -9,7 +9,7 @@ TIERS = {"sec_gaap": 0, "sec_ifrs": 0, "tw_bulk": 1, "yahoo_fund": 2}  # authori
 MONEY = ("revenue_ttm", "gross_profit", "cash", "debt", "ar", "inventory", "cfo", "net_income", "fcf", "capex", "rd")
 SHARE = dict(gross_margin="gross_profit", fcf_margin="fcf", capex_to_revenue="capex", rd_to_revenue="rd", inv_to_rev="inventory")
 PCT_ALIAS = {"rev_yoy": "revenue_yoy", "gm": "gross_margin"}
-SUFFIX = {"TW": "TW", "TWO": "TW", "T": "JP", "KS": "KR", "KQ": "KR", "ST": "SE", "AX": "AU", "L": "UK", "HK": "HK", "TO": "CA"}
+SUFFIX = {"TW": "TW", "TWO": "TW", "T": "JP", "KS": "KR", "KQ": "KR", "ST": "SE", "AX": "AU", "L": "UK", "HK": "HK", "TO": "CA", "V": "CA", "NS": "IN", "SI": "SG", "SW": "CH"}
 A = sa.ARCHETYPES
 MULTI_KW = dict(zip(A, (  # extra terms, substring-matched
     "半导体 晶圓 晶圆 設備 设备 光通讯 ccl 散熱 散热 伺服器 服务器 電源 电源", "软件 云端 资安", "制药 医材",
