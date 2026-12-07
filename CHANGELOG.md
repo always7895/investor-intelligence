@@ -2,6 +2,12 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v6.0.1 (2026-12-07: Zero Static Bias, Global Universe Unlock, 22 Frontier Macro Sub-Industries & LINE Global Top20)
+- **全面移除靜態名單與排名偏誤**：`dynamic_pool.py` 移除 `static_layers` 入選注入、`rank_key` 中的 `VERIFIED_BOTTLENECK_LAYER` 加分及殼股／金融 SIC 豁免；`global_universe.py` 的 `build_serenity_audit` 與 `nonsec_priority_anchors` 改依基本面信號與動態細分產業表客觀判定；`core_primitives.py` `apply_pool` 統一設 `chain_rank: 1` 消除非靜態成員權重折減。
+- **補齊全球選股覆蓋與 LINE 全球 Top20**：`v345_collect.py` 於 `collect_sec_universe` 缺檔時回退讀取本地 `sec_pit`；`build_identity_shards.py` 與 `global_universe.py` 解鎖 HKEX／TSX／TSXV／SGX 普通股（總名單 `22,372 -> 27,741` 檔）；`v352-ux.ts` 新增 `globalTop20Bubble` 于 LINE 完整呈現全球 `#1–#20`，`/health` `sec_screened_universe` 更新為 `GLOBAL_DYNAMIC_SERENITY_UNIVERSE`。
+- **升級 22 項細分前沿產業與設定雜湊失效**：[industry-rotation-v1.json](config/industry-rotation-v1.json) 與 [v213-macro-industry-policy-v1.json](config/v213-macro-industry-policy-v1.json) 替換無效 BLS 序列並新增量子運算／感測、商業航天與低軌衛星、AI 高階載板／PCB、電網儲能／固態電池與自駕光達／邊緣 AI；新增 `excluded_broad_sic_ranges`、`excluded_broad_sics` 與 `sic_specific_zh` 消除寬泛傳統標籤；`industry_rotation.py`、`v345_collect.py` 與 `v342_sec_seal.py` 實裝 `config_sha256` 快取失效檢查。
+- **驗證（`CE-99..CE-101`）**：`pytest` `620 passed, 82 subtests`、`cloud vitest` `75 passed`、`tsc` 0 錯誤、L3 `13/13 PASS`、L1 `43/43` 案例／`326/326` 檢查 PASS、`Verify 40/40 PASS`。
+
 ## v6.0.0 (2026-12-06: Borderless Global Serenity, Multi-Continent Live Search & Options, Wave 3 Hardening)
 - **無國界全球化與活水漏斗**：`global_universe.py`、`dynamic_pool.py` 與 `v342_cycle.py` 支援全市場無國界擴張、`nonsec_needs_repair` 72 小時退避與游標保底；修正 `_residual_1a` 與 `_five_q_annual_bridge` 並恢復 `_audited_residual_bridge` Theorem 20 年度橋接不變量。
 - **公開延遲即時查詢與權限護欄**：`global-live.ts` 新增明確 opt-in 開關 `V342_GLOBAL_LIVE_ENABLED`（範本預設 `"false"`、Worker 部署顯式啟用）；補充 `config/public-data-provider-rights-v1.json` 跨幣別／TAIFEX／ASX Markit Digital 授權登記與 `public_options_provider_gate.py` `ALLOWED_DATA_KINDS`。
