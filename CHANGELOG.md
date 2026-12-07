@@ -8,7 +8,8 @@ Changes here describe source history, not installed, downloadable or Production 
 - **Track C1 封存與同步**：`v345_collect` 去重約 320 行減債並加 XXE 防護；`.ST` 期權深度卡保留不被轄區權利覆寫（`CE-117`）；`RETAINED_LAST_GOOD` 回執接受與期權 `0 -> 3` 恢復強制同步（`CE-118`）；降級封存只丟期權 blob（`CE-119`）。
 - **Track C2 Worker 與 LINE**：Worker 以 `Promise.all` 併發讀取 14 個 KV 鍵並跳過 300KB 期權全文解析（10ms CPU）；TAIFEX EOD 雙格式；`V21_HEARTBEAT_ALERT_ENABLED` 預設關閉；串流讀取上限；`00919`／`00631L`／`AI` 查詢路由與 5 碼港股後備。
 - **保守預設政策**：`early_erosion_score_tolerance = 0.0`（保 `CE-90`）；每日推送配額 2 則，第 3 時段靜默同步；`V21_HEARTBEAT_ALERT_ENABLED = false`。
-- **版本與形式化**：`product_version`、`/health`、User-Agent、發布節奏設定與 LINE 歡迎文案升為 `6.1.0`；[V400-FORMAL-INVARIANTS-PROOF.md](reports/V400-FORMAL-INVARIANTS-PROOF.md) 新增第 14 節 Theorem 29–32 與 `CE-115..CE-127`。全套驗證：`pytest` `637 passed, 82 subtests passed`、`cloud vitest` `89 passed`、`tsc` `0` 錯誤、`security_check` 與 `documentation_structure_gate` PASS。
+- **版本與形式化**：`product_version`、`/health`、User-Agent、發布節奏設定與 LINE 歡迎文案升為 `6.1.0`；[V400-FORMAL-INVARIANTS-PROOF.md](reports/V400-FORMAL-INVARIANTS-PROOF.md) 新增第 14 節 Theorem 29–32 與 `CE-115..CE-127`；全程式碼完成等價精簡至 `73` 檔 `7,020` 行（`-50.68%`、`CE-70 <= 7,117`）。
+- **驗證與實機切換（`02f8bc99` / `20261207T195748Z-b8303140ee97`）**：`pytest` `637 passed, 82 subtests passed`、`cloud vitest` `89 passed`、`tsc` `0` 錯誤、`security_check` 與 `documentation_structure_gate` PASS；L3 `13/13 PASS`（`dry_run`/`render_dry_run`/`diff_tool` PASS）、L1 `43/43` 案例／`326/326` 檢查 PASS（`3` 項預期排程跳過）；正式線 Worker `02f8bc99`、`/health` `6.1.0`、`Verify 40/40 PASS`、`PutGate` 即時發布並 `livecheck` 回讀確認（`writes: 0`）。
 
 ## v6.0.1 (2026-12-07: Zero Static Bias, Global Universe Unlock, 22 Frontier Macro Sub-Industries & LINE Global Top20)
 - **全面移除靜態名單與排名偏誤**：`dynamic_pool.py` 移除 `static_layers` 入選注入、`rank_key` 中的 `VERIFIED_BOTTLENECK_LAYER` 加分及殼股／金融 SIC 豁免；`global_universe.py` 的 `build_serenity_audit` 與 `nonsec_priority_anchors` 改依基本面信號與動態細分產業表客觀判定；`core_primitives.py` `apply_pool` 統一設 `chain_rank: 1` 消除非靜態成員權重折減。
