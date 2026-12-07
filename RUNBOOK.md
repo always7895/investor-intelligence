@@ -208,7 +208,7 @@ python -B $Base\V213Runtime\scripts\v342_put_ledger.py status --runtime-root $Ba
 ```
 Check: `VERIFY PASS`; ledger `day` is today UTC and `used` stays at or below the daily limit 549 (ledger file cap 600; market/other partition limit 630 under owner decision D2; the account's free KV write ceiling is 1000/day). Per-cycle PUT budget is 102 retry-inclusive tries (48 ranking + 4 options + 3 view models (up to 5 across up to 3 company shards <= 60 KB each) + 9 price shards, each x3); a clean cycle is about 16 to 21 launches. Cohort: `data/cache/active_pool.json` dynamically maintains Top20 + 10 buffer (30 cards, <= 65 universe max; `bottleneck-layers-v3.json` serves as label source and cold-start fallback). Data age: the Worker serves a seal up to 14 h old; slots are 8 h apart.
 
-A manual rerun of the runner inside the 6 h heartbeat exits 1 with 0 PUTs (`RETAINED_LAST_GOOD`); that is not a failure. A busy operation lock is a FAILED run: `LastTaskResult` 1, nothing written, slot unspent; rerun once with `Start-ScheduledTask -TaskName InvestorIntelligenceSealedFreshness` only while the clock minute is below 8.
+A manual rerun of the runner inside the 6 h heartbeat exits 0 with 0 PUTs (`RETAINED_LAST_GOOD`); that is not a failure. A busy operation lock is a FAILED run: `LastTaskResult` 1, nothing written, slot unspent; rerun once with `Start-ScheduledTask -TaskName InvestorIntelligenceSealedFreshness` only while the clock minute is below 8.
 
 ### B2 Release loop (new version)
 
