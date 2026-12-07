@@ -1,6 +1,6 @@
 # Current status / 目前雙語狀態索引
 
-- **繁體中文現況帳本**：請參閱 [state/STATUS.md](../state/STATUS.md)（記載正式線現行部署版本 `v6.0.1` Worker `6553110d`、`Verify 40/40 PASS`、L3 `13/13` 與 L1 `43/43` 沙盒實測、`/health` `6.0.1` 與 `GLOBAL_DYNAMIC_SERENITY_UNIVERSE` 實機證據、快取重建與離線密封 `SEALED_OFFLINE_HOLD`、線上 KV 維持 `20261207T010449Z-50ca9e76d471` 待 `09:00Z` 發布）。
+- **繁體中文現況帳本**：請參閱 [state/STATUS.md](../state/STATUS.md)（記載正式線現行部署版本 `v6.0.1` Worker `6553110d`、`Verify 40/40 PASS`、L3 `13/13` 與 L1 `43/43` 沙盒實測、`/health` `6.0.1` 與 `GLOBAL_DYNAMIC_SERENITY_UNIVERSE` 實機證據，以及槽位外即時發布並回讀確認之線上 KV `20261207T080610Z-40c83cea5b3e`）。
 - **安裝、上線與回滾程序**：請參閱 [RUNBOOK.md](../RUNBOOK.md)。
 - **版本演進與更新紀錄**：請參閱 [CHANGELOG.md](../CHANGELOG.md)（含 `v6.0.1`、`v6.0.0`、`v5.4.1`、`v5.4.0`、`v5.2.0`、`v5.1.0` 與 `v5.0` 繁體中文說明）。
 - **數學不變量形式化證明與反例**：請參閱 [V400-FORMAL-INVARIANTS-PROOF.md](../reports/V400-FORMAL-INVARIANTS-PROOF.md)（SymPy 定理 `Theorem 1–28` 與 `CE-1..CE-114` 屬性測試）。
