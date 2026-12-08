@@ -44,4 +44,15 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW)
     store.set(CRUMB_KEY, new Response(JSON.stringify({ cookie: "A3=c", crumb: "NEWCRUMB22" })));
     const env = { PUBLIC_CACHE: asKv(kvOf({})), V342_GLOBAL_LIVE_ENABLED: "true", GLOBAL_LIVE_FETCH: f.fn } as never;
     const out = await ask(env, "AAOI"); expect(out).toContain("營收 YoY"); expect(out).toContain("+125%"); expect(out).toContain("每週期權"); expect(out).toContain("AAOI");
+  });
+  it("routes ASML.AS/AZN.L options to US ADRs, attaches ADR/ASX/TAIFEX options on bare company queries, and resolves bare non-US roots like IQE", async () => {
+    const rev = (a: number, b: number, ccy: string) => ({ timeseries: { result: [{ meta: { type: ["quarterlyOperatingRevenue"] }, quarterlyOperatingRevenue: [{ asOfDate: "2025-09-30", currencyCode: ccy, reportedValue: { raw: a } }, { asOfDate: "2026-09-30", currencyCode: ccy, reportedValue: { raw: b } }] }] } });
+    const f = fakeFetch([...YAHOO, [/v7\/finance\/options\/ASML/, chain(1300)], [/v7\/finance\/options\/AZN/, chain(190)], [/v8\/finance\/chart\/ASML\.AS/, daily(80, "EUR")], [/v8\/finance\/chart\/2330\.TW/, daily(80, "TWD")], [/v8\/finance\/chart\/CBA\.AX/, daily(80, "AUD")], [/v8\/finance\/chart\/IQE\.L/, daily(80, "GBp")],
+      [/timeseries\/ASML\.AS/, rev(100, 125, "EUR")], [/timeseries\/2330\.TW/, rev(100, 140, "TWD")], [/timeseries\/CBA\.AX/, rev(100, 110, "AUD")], [/timeseries\/IQE\.L/, rev(100, 85, "GBP")], [/v1\/finance\/search\?q=IQE&/, { quotes: [{ symbol: "IQE.L", exchange: "LSE", quoteType: "EQUITY" }] }]]);
+    store.set(CRUMB_KEY, new Response(JSON.stringify({ cookie: "A3=c", crumb: "NEWCRUMB22" })));
+    const env = { PUBLIC_CACHE: asKv(kvOf(await sealedStore({ "v213:options:v2": optionsDoc(), "v213:taifex-eod:v1": TAIFEX, "v213:options-coverage:v1": COVERAGE }))), V342_GLOBAL_LIVE_ENABLED: "true", GLOBAL_LIVE_FETCH: f.fn } as never;
+    expect(await ask(env, "ASML.AS 期權")).toContain("ASML 延遲公開報價"); expect(await ask(env, "AZN.L 期權")).toContain("AZN 延遲公開報價");
+    const asml = await ask(env, "ASML.AS"), tw = await ask(env, "台積電"), tx = await ask(env, "2454"), cba = await ask(env, "CBA.AX"), iqe = await ask(env, "IQE");
+    expect(asml).toContain("ADR ASML"); expect(tw).toContain("ADR TSM"); expect(tx).toContain("期交所個股選擇權 DVO"); expect(cba).toContain("ASX 官方掛牌個股期權");
+    expect(iqe).toContain("IQE.L"); expect(iqe).toContain("GBP"); expect(iqe).toContain("波動區間（±1σ");
   }); });
