@@ -5,7 +5,7 @@ Facts only. Procedures: [RUNBOOK](../RUNBOOK.md). History: [CHANGELOG](../CHANGE
 ## 繁體中文現況摘要
 
 - **正式線現行版本**：**v6.1.0**（Worker `b3d6e3e5` 生效、回滾基準 r2 `ca50c45c`／r1 `02f8bc99`），`/health` HTTP 200 回傳 `ok: true`、`product_version: "6.1.0"`、`sec_screened_universe: "GLOBAL_DYNAMIC_SERENITY_UNIVERSE"`、`sweden: "OPTIONS_SEALED_READY"`、`global_live_enabled: true`、`global_live_lookup: "EDGE_CACHED_PUBLIC_DELAYED"`、`scheduled_push_enabled: false`、`broadcast_enabled: false`、`all_friends`、`lazy_key_taifex_eod: true`。
-- **發行包與沙盒**：`investor-intelligence-6.1.0.zip`（r3 提交 `63adc957`，`--twice` 位元一致、`3,135` 成員），r3 L3 `13/13 PASS`（`dry_run`/`render_dry_run`/`diff_tool` PASS）；L1 `43/43` 案例、`326/326` 檢查 PASS 為基準提交 `00931710` 實測（`53m32s`，3 項預期實機排程跳過）；程式碼維持 `73` 檔 `7,075` 行（`CE-70 <= 7,117`，保留 `42` 行餘裕）。
+- **發行包與沙盒**：`investor-intelligence-6.1.0.zip`（已同步公開 GitHub `main` 與 `v6.1.0` 標籤，[GitHub Releases](https://github.com/always7895/investor-intelligence/releases/latest) 提供完整 `3,135` 成員壓縮包、`.manifest.json` 與 `SHA256SUMS`），r3 執行包於 `--twice` 位元一致，r3 L3 `13/13 PASS`（`dry_run`/`render_dry_run`/`diff_tool` PASS）；L1 `43/43` 案例、`326/326` 檢查 PASS 為基準提交 `00931710` 實測（`53m32s`，3 項預期實機排程跳過）；程式碼維持 `73` 檔 `7,075` 行（`CE-70 <= 7,117`，保留 `42` 行餘裕）。
 - **切換與快取健檢**：`v610-cutover-live-r3\kv-pre-deploy`（`16` 鍵、`20261207T195748Z-b8303140ee97`）與 `v610-cutover-live-r3\bk`（`20,109` 檔、`7` 排程）；`Quiesce`/`Install`/`Verify` `40/40 PASS`（`mode=active`、`used=0`、`0` `__pycache__`）；線上 KV 延續 `20261207T195748Z-b8303140ee97`（`livecheck` `all_readable: true`、`15` 鍵皆可讀、`writes: 0`；`put-ledger` `0/600`、`utc_day: 2026-12-08`）；r3 Worker 即時路徑全面覆蓋全球 30+ 市場市值／本益比、銀行業 `PretaxIncome`、HV 波動區間及 ADR／ASX／TAIFEX 即時期權卡。
 
 | Field | Value |
@@ -16,7 +16,7 @@ Facts only. Procedures: [RUNBOOK](../RUNBOOK.md). History: [CHANGELOG](../CHANGE
 | Source verification | `pytest` `638 passed, 82 subtests passed`; `security_check.py` PASS; `documentation_structure_gate.py` PASS (`21` files); `cloud` `tsc` `0` errors + `vitest` (`5` files, `93 passed`); `CE-70` (`73` files / `7,075` lines `<= 7,117`, headroom `42`); `0` `__pycache__`/`.pyc` |
 | Flags & rollback | Private Worker config `V342_GLOBAL_LIVE_ENABLED="true"` (template `"false"`), `V213_LINE_ACCESS_MODE="all_friends"`, `V21_SCHEDULED_PUSH_ENABLED="false"`, `V342_SEC_ONLY_MODE="true"`, `PUBLIC_CACHE` `96142af40b5d4213862d5483fe3a66da`; slots UTC 01/09/17, off-slot `:20`, crons `0 2`, `0 10`, `0 18`, `40 * * * *`; rollback Worker r2 `ca50c45c-9005-4750-a7fe-84f1cae46850` (r1 `02f8bc99-01ce-4c3f-bd90-75b7ac5e8f95`), KV `v610-cutover-live-r3\kv-pre-deploy`, runtime `v610-cutover-live-r3\bk` |
 
-## Owner decisions (D1-D5) & release gates
+## Owner decisions (D1-D5) & release gates / 擁有者決議與發布閘門
 
-- D1: `R5_TOP20` research-only; D2: market partition cap `630`; D3: Yahoo rights-gated; D4/D5: global Serenity Top20 + 10 buffer (`active_pool.json`), non-target-price research only.
-- GitHub `main`, remote tags, releases, and future live changes require explicit operator authorization.
+- D1: `R5_TOP20` research-only (`R5_TOP20` 僅供研究); D2: market partition cap `630` (市場分區上限 `630`); D3: Yahoo rights-gated (Yahoo 來源受授權欄位門控); D4/D5: global Serenity Top20 + 10 buffer (`active_pool.json`), non-target-price research only (非目標價公開研究)。
+- GitHub `main`, remote tags, releases, and future live changes require explicit operator authorization. / 公開分支、遠端標籤、Release 與後續正式線變更皆須維運者明確授權。

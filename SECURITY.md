@@ -1,4 +1,11 @@
-# Security policy
+# Security policy / 安全政策
+
+## 繁體中文安全摘要（v6.1.0）
+
+- **支援範圍**：僅 [STATUS](state/STATUS.md) 所載經獨立驗證生效之正式線版本具備運作狀態；單一原始碼分支或歷史封存檔不自動保證為正式維運版本。
+- **私密漏洞回報**：請使用 GitHub Private Vulnerability Reporting 或既核准之私密管道回報影響範圍與最小重現步驟；嚴禁於公開 Issue 張貼密鑰、帳號識別碼、私密 LINE／投資組合細節或完整利用載荷。
+- **不可妥協邊界**：LINE 與 Cloudflare Worker 僅處理公開研究資料；IBKR 僅限本機唯讀使用，嚴禁流入 LINE、Worker 或公開 KV；禁止自動下單、雲端模型推論與付費資料源回退；實機憑證異動、KV 寫入、排程與部署皆須當次明確授權。
+- **公開期權與全球延遲查詢**：僅支援 `disabled` 與 `allowlist` 准入，群組訊息與第一人稱財務揭露於入口前置拒絕；全球延遲即時查詢 `V342_GLOBAL_LIVE_ENABLED` 預設為 `"false"`（失效封閉），啟用時僅能連線白名單公開 HTTPS 主機且對 KV 零寫入。
 
 ## Supported scope
 
