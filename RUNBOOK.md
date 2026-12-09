@@ -2,7 +2,7 @@
 
 ## 繁體中文快速摘要（v6.1.1）
 
-- **取得發行包與前提**：可自 [GitHub Latest Release](https://github.com/always7895/investor-intelligence/releases/latest) 直接下載單一壓縮包 `investor-intelligence-6.1.0.zip`（含 `investor-intelligence-6.1.0.manifest.json` 與 `SHA256SUMS`），或自原始碼以 `tools\golive\build_v342_package.py --twice` 建置並核對 SHA-256；本機需 Windows PowerShell 5.1（`powershell.exe`，非 `pwsh`）、Python 3.12、Node 20+、已設置 `SEC_CONTACT_EMAIL` 且停用睡眠。
+- **取得發行包與前提**：可自 [GitHub Latest Release](https://github.com/always7895/investor-intelligence/releases/latest) 直接下載單一壓縮包 `investor-intelligence-6.1.1.zip`（含 `investor-intelligence-6.1.1.manifest.json` 與 `SHA256SUMS`），或自原始碼以 `tools\golive\build_v342_package.py --twice` 建置並核對 SHA-256；本機需 Windows PowerShell 5.1（`powershell.exe`，非 `pwsh`）、Python 3.12、Node 20+、已設置 `SEC_CONTACT_EMAIL` 且停用睡眠。
 - **安裝、切換與回滾**：所有 `tools\golive\v342.ps1` 指令須於 `$Base` 以外路徑以 PowerShell 5.1 執行（依序 `kv_snapshot.py capture` -> `Quiesce` -> `Install -DryRun` -> `Install` -> 於 `cloud\` 執行 `wrangler deploy` -> `/health` -> `Verify`）；切換前備份與異常時皆依序先還原 KV 再行 Worker 回滾。
 
 Install and operate Investor Intelligence on one Windows host. Every step has a command and a `Check:` line with the expected result. If a check does not match, stop and use section B6. Placeholders in angle brackets (`<ACCOUNT_ID>`, `<PUBLIC_CACHE_ID>`) are yours; never commit or paste them into logs.

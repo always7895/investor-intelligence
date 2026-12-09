@@ -74,6 +74,11 @@ class V342CadenceTests(TestCase):
         d, state = c.evaluate(c.empty("2026-11-23"), at(1, 5), "scheduled"); self.assertEqual((d, state["scheduled_slots"]), ("ADMITTED_RESERVED", [1]))
         d, state = c.evaluate(c.empty("2026-11-23"), at(9, 0), "scheduled"); self.assertEqual((d, state["scheduled_slots"], state["reserved_tries"]), ("ADMITTED_RESERVED", [1, 9], 2 * c.PUTS_PER_CYCLE)); self.assertEqual(c.evaluate(state, at(10, 0), "scheduled")[0], "OUTSIDE_PUBLICATION_WINDOW")
         within(TemporaryDirectory(), lambda tmp: ((ledger := Path(tmp) / "cadence.json"), self.assertEqual(c.admit(ledger, at(9, 5), "scheduled", commit=True)[0], "ADMITTED_RESERVED"), self.assertEqual(json.loads(ledger.read_text())["scheduled_slots"], [1, 9]), self.assertEqual(c.admit(ledger, at(10, 0), "scheduled", commit=True)[0], "OUTSIDE_PUBLICATION_WINDOW"), self.assertEqual(c.read_state(ledger, at(10))["reserved_tries"], 2 * c.PUTS_PER_CYCLE), self.assertEqual(c.admit(ledger, at(1, 5, day=24), "scheduled", commit=True)[0], "ADMITTED_RESERVED")))
+    def test_catchup_boundaries_cross_day_and_slot_path_consumed(self):
+        e = lambda st, h, m, day=23: c.evaluate(st, at(h, m, day), "scheduled")
+        self.assertEqual(e(c.empty("2026-11-23"), 10, 14)[0], "ADMITTED_CATCHUP"); self.assertEqual(e(c.empty("2026-11-23"), 10, 15)[0], "OUTSIDE_PUBLICATION_WINDOW")
+        self.assertEqual(e(c.empty("2026-11-24"), 0, 50, 24)[0], "OUTSIDE_PUBLICATION_WINDOW"); self.assertEqual(e({**c.empty("2026-11-24")}, 0, 5, 24)[0], "OUTSIDE_PUBLICATION_WINDOW")
+        _, st = e(c.empty("2026-11-23"), 9, 3); self.assertEqual((st["scheduled_slots"], e(st, 10, 0)[0], e(st, 10, 14)[0]), ([1, 9], "OUTSIDE_PUBLICATION_WINDOW", "OUTSIDE_PUBLICATION_WINDOW"))
     def test_utc_window_and_naive_clock_reject(self): self.assertIsNone(c.slot(at(9, 10))); self.assertEqual(c.slot(at(9, 9)), 9); self.assertRaises(c.CadenceDenied, lambda: c.slot(datetime(2026, 11, 23, 8)))
 import contextlib, inspect, io, sys, unittest; from datetime import datetime, timedelta, timezone; from unittest.mock import patch; import v342_cadence as cadence, v342_cycle as cycle, v342_put_ledger as pl
 class C2CycleRunnerTests(unittest.TestCase):
