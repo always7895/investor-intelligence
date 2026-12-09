@@ -84,6 +84,17 @@ class SyRows(KvTestCase):
         (root / SY.carry.CONFIRMED_NAME).write_text("{not json"); self.assertEqual((SY._prune_snapshots(root / names[0]), len(list(root.glob("2026*")))), (0, 40))
         (root / SY.carry.CONFIRMED_NAME).write_text(json.dumps({"run_id": names[0]}))
         with mock.patch.object(Path, "is_symlink", lambda self: self.name == names[1]): (root / names[0] / "objects.json").write_text("{}"); self.assertEqual((SY._prune_snapshots(root / names[0]), (root / names[1]).exists()), (8, True))
+    def test_v612_a1_first_get_is_free_so_the_pointer_keeps_its_retries(self):
+        SY._RB_SPENT[0] = 0.0; ticks = iter(range(0, 100000, 5)); gets = {"snapshot:current": iter([None, "new"])}; get = lambda k: next(gets[k]) if k in gets else "ok"
+        with mock.patch.object(SY, "client_get", get), mock.patch.object(SY.time, "monotonic", lambda: next(ticks)), mock.patch.object(SY.time, "sleep", lambda s: None): self.assertTrue(all(SY._readback(f"k{i}", SY.sha("ok")) == "ok" for i in range(40))); self.assertEqual(SY._RB_SPENT[0], 0.0); self.assertEqual(SY._readback("snapshot:current", SY.sha("new")), "new")
+    def test_v612_a9_run_log_gets_one_line_per_run_rotates_and_preflight_stays_silent(self):
+        import contextlib, io, v342_cycle as cyc; root = self.tmp / "rt"; (root / "scripts").mkdir(parents=True); (root / "config").mkdir()
+        for rel in ("scripts/v342_cadence.py", "config/v342-publication-cadence.json"): (root / rel).write_bytes((ROOT / rel).read_bytes())
+        log = root / "data/v342-publication/run.log"
+        with mock.patch.object(cyc, "ROOT", root), contextlib.redirect_stdout(io.StringIO()): self.assertEqual([cyc.main(["--runtime-root", str(root), "--preflight-only"]) for _ in range(2)], [0, 0])
+        self.assertFalse(log.exists()); B = chr(92); cyc.cadence.append_run_log(root, "cycle", "OK", "PUBLISHED_READBACK_CONFIRMED"); cyc.cadence.append_run_log(root, "cycle", "FAILED", f"C:{B}work{B}x"); lines = log.read_text("utf-8").splitlines(); self.assertEqual([l.split("\t")[1:] for l in lines], [["cycle", "OK", "PUBLISHED_READBACK_CONFIRMED"], ["cycle", "FAILED", "INVALID"]])
+        with mock.patch.object(cyc.cadence, "RUN_LOG_MAX_BYTES", 10): cyc.cadence.append_run_log(root, "cycle", "OK")
+        self.assertTrue((root / "data/v342-publication/run.log.1").is_file())
 from datetime import datetime, timezone; from unittest import TestCase; from tempfile import TemporaryDirectory; import json, sys; import v342_cadence as c; UTC = timezone.utc; at = lambda hour, minute=0, day=23: datetime(2026, 11, day, hour, minute, tzinfo=UTC)
 class V342CadenceTests(TestCase):
     def test_three_fixed_windows_and_duplicate(self): state = c.empty("2026-11-23"); [([((decision := _u0), (state := _u1)) for (_u0, _u1) in [c.evaluate(state, at(h), "scheduled")]], self.assertEqual(decision, "ADMITTED_RESERVED"), [((repeated := _u0), (_ := _u1)) for (_u0, _u1) in [c.evaluate(state, at(h, 1), "scheduled")]], self.assertEqual(repeated, "DUPLICATE_SCHEDULED_SLOT")) for h in c.UTC_SLOTS]; self.assertEqual(state["reserved_tries"], 3 * c.PUTS_PER_CYCLE); denial, _ = c.evaluate(state, at(8), "scheduled"); self.assertEqual(denial, "OUTSIDE_PUBLICATION_WINDOW")

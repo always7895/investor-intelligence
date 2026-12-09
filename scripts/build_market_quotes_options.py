@@ -16,7 +16,7 @@ def _bars_history(symbol: str, currency: str, cap: date, src: str, root: Path) -
     def _do():
         p = root / "universe_prices/bars" / (symbol + ".json")
         if any(x.is_symlink() or (hasattr(x, "is_junction") and x.is_junction()) for x in (p, *p.parents)) or not p.is_file() or p.stat().st_size > 8 * 1024 * 1024: return None
-        if currency != ("SEK" if symbol.endswith(".ST") else "USD"): return None  # bars carry no currency; refuse a mismatch with the symbol
+        if currency != ("SEK" if symbol.endswith(".ST") else "USD" if "." not in symbol else None): return None  # bars carry no currency; refuse a mismatch with the symbol
         rows = [r for r in json.loads(p.read_bytes()) if int(r[0]) < cap.year * 10000 + cap.month * 100 + cap.day][-130:]; stamps = [int(datetime.strptime(str(r[0]), "%Y%m%d").replace(hour=12, tzinfo=timezone.utc).timestamp()) for r in rows]
         return history_vol.from_yahoo_chart(json.dumps({"chart": {"result": [{"meta": {"symbol": symbol, "currency": currency, "instrumentType": "EQUITY", "dataGranularity": "1d"}, "timestamp": stamps, "indicators": {"adjclose": [{"adjclose": [r[2] for r in rows]}]}}], "error": None}}).encode("utf-8"), symbol, currency, cap, src)
     return _try(_do, None, (OSError, ValueError, TypeError, IndexError, KeyError, OverflowError))

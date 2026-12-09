@@ -250,20 +250,10 @@ def test_ce127_identity_sectors_retained_and_nonus_archetype_classified(conn):
 def test_operating_revenue_fallback_and_options_universe_includes_static_aaoi(tmp_path):
     import build_market_quotes_options as mq, build_price_shards as yts, v342_sec_seal as seal; raw = json.dumps({"timeseries": {"result": [{"meta": {"type": ["quarterlyOperatingRevenue"]}, "quarterlyOperatingRevenue": [{"asOfDate": "2026-09-30", "currencyCode": "USD", "reportedValue": {"raw": 269.0}}]}, {"meta": {"type": ["annualOperatingRevenue"]}, "annualOperatingRevenue": [{"asOfDate": "2025-12-31", "currencyCode": "GBP", "reportedValue": {"raw": 97.3}}]}]}}).encode("utf-8"); parsed = yts.parse(raw); assert parsed["quarterlyTotalRevenue"][0]["reportedValue"]["raw"] == 269.0 and parsed["annualTotalRevenue"][0]["reportedValue"]["raw"] == 97.3
     (tmp_path / "config").mkdir(); (tmp_path / "data/cache").mkdir(parents=True); [shutil.copy(ROOT / "config" / f, tmp_path / "config" / f) for f in ("bottleneck-layers-v3.json", "option-adr-map-v1.json")]; (tmp_path / "data/cache/active_pool.json").write_text(json.dumps({"members": [{"symbol": "MU"}], "global_top20": []}), encoding="utf-8"); within(patch.object(mq, "ROOT", tmp_path), lambda: within(patch.object(mq, "LAYERS", tmp_path / "config/bottleneck-layers-v3.json"), lambda: within(patch.object(mq, "ADR_MAP", tmp_path / "config/option-adr-map-v1.json"), lambda: within(patch.object(mq, "V3", tmp_path / "data/cache/v3.json"), lambda: within(patch.object(mq, "TOP20", tmp_path / "data/cache/lkg"), lambda: _ok("AAOI" in mq.universe() and "AAOI" in seal.option_priority({"ranks": [], "universe": []}, ["ZZZZ", "AAOI"])[:1])))))); assert True
-def test_v612_a3_string_cik_from_data_sec_gov_is_accepted():
-    import json as _json, industry_rotation as ir; from datetime import date as _d; body = lambda cik: _json.dumps({"cik": cik, "filings": {"recent": {"form": ["8-K"], "filingDate": ["2026-12-01"], "accessionNumber": ["0001326200-26-000001"], "primaryDocument": ["a.htm"]}}}).encode(); seen = []
-    ev = ir.refresh_sec_events(symbols=["AAA"], cik_map={"AAA": 1326200}, cutoff=_d(2026, 12, 8), fetch=lambda u: (seen.append(u), body("0001326200"))[1]); assert seen == ["https://data.sec.gov/submissions/CIK0001326200.json"] and len(ev) == 1 and "/1326200/" in ev[0]["source_url"]
-    assert len(ir.refresh_sec_events(symbols=["AAA"], cik_map={"AAA": 1326200}, cutoff=_d(2026, 12, 8), fetch=lambda u: body(1326200))) == 1
-    for bad in ("0000000009", "x1", None, True):
-        try: ir.refresh_sec_events(symbols=["AAA"], cik_map={"AAA": 1326200}, cutoff=_d(2026, 12, 8), fetch=lambda u: body(bad))
-        except ValueError: continue
-        raise AssertionError(bad)
-
-
+import pytest, json as _json, shutil, subprocess, urllib.error, build_market_quotes_options as mq, build_price_shards as t05, global_universe as gu, industry_rotation as ir, v342_cadence as cad, v345_collect as v; from datetime import date as _d, datetime as _dt, timedelta as _td, timezone as _tz; from unittest.mock import patch as _p
 def test_v612_a4_hv_falls_back_to_universe_price_bars(tmp_path):
-    import json as _json, build_market_quotes_options as mq; from datetime import date as _d, timedelta as _td; days, d = [], _d(2026, 12, 7)
-    while len(days) < 90:
-        (days.append(d), None) if d.weekday() < 5 else None; d -= _td(days=1)
+    days, d = [], _d(2026, 12, 7)
+    while len(days) < 90: (days.append(d), None) if d.weekday() < 5 else None; d -= _td(days=1)
     adj = [10 + i % 7 + (i % 3) * 0.5 for i in range(90)]; day_ints = [int(x.strftime("%Y%m%d")) for x in sorted(days)]; put = lambda sym, rows: (tmp_path / "data/cache/universe_prices/bars").mkdir(parents=True, exist_ok=True) or (tmp_path / f"data/cache/universe_prices/bars/{sym}.json").write_text(_json.dumps(rows))
     put("SIVE.ST", [[n, a * 3, a, 1000] for n, a in zip(day_ints, adj)]); put("SAME.ST", [[n, a, a, 1000] for n, a in zip(day_ints, adj)])
     with patch.object(mq, "ROOT", tmp_path):
@@ -272,36 +262,40 @@ def test_v612_a4_hv_falls_back_to_universe_price_bars(tmp_path):
         assert mq._bars_history("SIVE.ST", "USD", _d(2026, 12, 9), url, root) is None and mq._bars_history("SIVE.ST", "SEK", _d(2026, 12, 15), url, root) is None; assert mq._bars_history("SIVE.ST", "SEK", _d(2026, 12, 4), url, root)["asof_date"] == "2026-12-03"
         put("SIVE.ST", [[n, a, a, 1000] for n, a in zip(day_ints[:30], adj)]); assert mq._bars_history("SIVE.ST", "SEK", _d(2026, 12, 9), url, root) is None
 def test_v612_a5_split_protection_masks_windows_but_keeps_price():
-    import build_price_shards as t05; from datetime import date as _d, timedelta as _td; base = _d(2025, 3, 1); mk = lambda closes: [(base + _td(days=i), c, c) for i, c in enumerate(closes)]; ev = lambda i: {"date": (base + _td(days=i)).isoformat(), "numerator": 1, "denominator": 2, "splitRatio": "1:2"}; cort = mk([54.63] * 30 + [114.22] * 5 + [91.93] * 5)
+    base = _d(2025, 3, 1); mk = lambda closes: [(base + _td(days=i), c, c) for i, c in enumerate(closes)]; ev = lambda i: {"date": (base + _td(days=i)).isoformat(), "numerator": 1, "denominator": 2, "splitRatio": "1:2"}; cort = mk([54.63] * 30 + [114.22] * 5 + [91.93] * 5)
     q, jumps, ver = t05.assess_outliers(cort, {}); assert q is None and jumps[0]["move_pct"] > 100 and ver == []; m = t05.mask_jump_windows({"ret_6m": 0.1, "ret_6m_start": "2025-01-01", "ret_1y": 0.2, "ret_1y_start": "2025-09-01", "max_drawdown_12m": -0.1, "drawdown_start": "2025-09-01"}, jumps); assert m["ret_6m"] is None and m["ret_1y"] == 0.2 and "已查核" in m["outlier_note"]
-    for closes in ([40.0] * 30 + [20.0] * 10, [40.0] * 30 + [80.0] * 10, [10.0] * 30 + [30.0] * 10):
-        s = mk(closes); q, jumps, ver = t05.assess_outliers(s, {}); assert q is None and len(jumps) == 1 and jumps[0].get("suspect_split") is True and ver == []; assert "疑似未還原分割" in t05.mask_jump_windows({"ret_6m": 1, "ret_6m_start": "2025-01-01"}, jumps)["outlier_note"]
+    for closes in ([40.0] * 30 + [20.0] * 10, [40.0] * 30 + [80.0] * 10, [10.0] * 30 + [30.0] * 10): s = mk(closes); q, jumps, ver = t05.assess_outliers(s, {}); assert q is None and len(jumps) == 1 and jumps[0].get("suspect_split") is True and ver == []; assert "疑似未還原分割" in t05.mask_jump_windows({"ret_6m": 1, "ret_6m_start": "2025-01-01"}, jumps)["outlier_note"]
     s = mk([40.0] * 30 + [20.0] * 10)
-    for off in (0, 1, 2):
-        q, _j, _v = t05.assess_outliers(s, {base + _td(days=30 + off): ev(30 + off)}); assert q is not None and q["reason"] == "SPLIT_UNADJUSTED_OUTLIER" and q["split_event"]["date"] == ev(30 + off)["date"]
+    for off in (0, 1, 2): q, _j, _v = t05.assess_outliers(s, {base + _td(days=30 + off): ev(30 + off)}); assert q is not None and q["reason"] == "SPLIT_UNADJUSTED_OUTLIER" and q["split_event"]["date"] == ev(30 + off)["date"]
     assert t05.assess_outliers(s, {base + _td(days=34): ev(34)})[0] is None
-
-
 def test_v612_a6_legacy_frozen_option_caches_are_not_read(tmp_path):
-    import json as _json, global_universe as gu; (tmp_path / "data/cache").mkdir(parents=True); (tmp_path / "data/v342-options").mkdir(parents=True); (tmp_path / "data/cache/market_quotes_options.json").write_text(_json.dumps({"options": {"OLD": {"weekly": {"expiry": "2099-01-01"}}}})); (tmp_path / "data/v342-options/market_quotes_options.json").write_text(_json.dumps({"options": {"NEW": {}}}))
-    chains = gu._rt_caches(tmp_path)[7]; assert len(chains) == 2 and all("OLD" not in (c or {}) for c in chains) and "NEW" in chains[0]
-
-
+    (tmp_path / "data/cache").mkdir(parents=True); (tmp_path / "data/v342-options").mkdir(parents=True); (tmp_path / "data/cache/market_quotes_options.json").write_text(_json.dumps({"options": {"OLD": {"weekly": {"expiry": "2099-01-01"}}}})); (tmp_path / "data/v342-options/market_quotes_options.json").write_text(_json.dumps({"options": {"NEW": {}}})); chains = gu._rt_caches(tmp_path)[7]; assert len(chains) == 2 and all("OLD" not in (c or {}) for c in chains) and "NEW" in chains[0]
 def test_v612_a10_fail_reasons_keep_a_clean_message_and_still_count_repeats():
-    import urllib.error, v342_cadence as cad, v345_collect as v; from datetime import datetime as _dt, timezone as _tz; B = chr(92)
-    cases = {f"bad C:{B}work{B}First Last{B}x.json end": "bad x.json end", f"open {B}{B}srv{B}share{B}dir a{B}f.txt failed": "open f.txt failed", "no /home/First Last/proj/f.json here": "no f.json here",
+    B = chr(92)
+    cases = {f"bad C:{B}work{B}First Last{B}x.json end": "bad x.json end", f"open {B}{B}srv{B}share{B}dir a{B}f.txt failed": "open f.txt failed", "no /home/First Last/proj/f.json here": "no ~",
              "got Bearer abc.def-123 tok": "got ~ tok", "eyJhbGciOiJI.eyJzdWIiOiIx.sigpart tail": "~ tail", "key AbCdEfGhIjKlMnOpQrStUvWx12 z": "key ~ z", "mail a@b.co x": "mail ~ x", "0123456789abcdef01 e": "~ e", "https://h.example/a?k=1 z": "~ z"}
     for src, want in cases.items(): assert cad.sanitize_text(src) == want, (src, cad.sanitize_text(src))
     reason, retry = v.fail_reason(ValueError(f"bad C:{B}work{B}x.json https://h.example/a?k=0123456789abcdef0123456789 a@b.c")); assert reason == "ValueError:bad x.json ~ ~" and retry is False; assert v.fail_reason(urllib.error.HTTPError("https://h.example/", 503, "x", {}, None))[0] == "HTTP_503" and v.fail_reason(ValueError())[0] == "ValueError"
     fails, now = {}, _dt(2026, 12, 9, tzinfo=_tz.utc); v.fail_record(fails, "1", "ValueError:a", False, now); v.fail_record(fails, "1", "ValueError:b", False, now); assert fails["1"]["count"] == 2 and fails["1"]["reason"] == "ValueError:b"
-
-
 def test_v612_a3_string_cik_in_submission_events_and_daily_index_survives_submission_failure(tmp_path):
-    import json as _json, industry_rotation as ir; from datetime import date as _d; raw = {"cik": "0001326200", "filings": {"recent": {"form": ["8-K"], "filingDate": ["2026-12-01"], "accessionNumber": ["0001326200-26-000001"], "primaryDocument": ["a.htm"]}}}; assert len(ir.sec_submission_events("AAA", raw, cutoff=_d(2026, 12, 8))) == 1
+    raw = {"cik": "0001326200", "filings": {"recent": {"form": ["8-K"], "filingDate": ["2026-12-01"], "accessionNumber": ["0001326200-26-000001"], "primaryDocument": ["a.htm"]}}}; assert len(ir.sec_submission_events("AAA", raw, cutoff=_d(2026, 12, 8))) == 1
+    for bad in ("x1", None, True, 0):
+        with pytest.raises(ValueError): ir.sec_submission_events("AAA", {**raw, "cik": bad}, cutoff=_d(2026, 12, 8))
     layers = _json.loads((ROOT / "config/bottleneck-layers-v3.json").read_text("utf-8")); sym = sorted(ir.registered_us_symbols(layers))[0]; (tmp_path / "t.json").write_text(_json.dumps({"fields": ["cik", "name", "ticker", "exchange"], "data": [[1326200, "X", sym, "Nasdaq"]]}))
-    def stub(url):
-        if "daily-index" in url: return b"CIK|Company Name|Form Type|Date Filed|Filename\n"
-        raise OSError("down")
-    with patch.object(ir, "sec_public_fetcher", lambda: stub), patch.object(ir, "public_notice_fetcher", lambda: stub):
-        assert ir.PE_main(["--refresh-sec", "--ticker-map", str(tmp_path / "t.json"), "--output", str(tmp_path / "o.json"), "--as-of", "2026-12-08"]) == 0
+    stub = lambda url: b"CIK|Company Name|Form Type|Date Filed|Filename\n" if "daily-index" in url else (_ for _ in ()).throw(OSError("down"))
+    with patch.object(ir, "sec_public_fetcher", lambda: stub), patch.object(ir, "public_notice_fetcher", lambda: stub): assert ir.PE_main(["--refresh-sec", "--ticker-map", str(tmp_path / "t.json"), "--output", str(tmp_path / "o.json"), "--as-of", "2026-12-08"]) == 0
     st = [s["status"] for s in _json.loads((tmp_path / "o.json").read_text("utf-8"))["source_status"]]; assert st.count("UNAVAILABLE") >= 1 and st.count("RETRIEVED_METADATA") == 5 and "INVALID_SOURCE" not in st
+def test_v612_r3_codes_survive_home_paths_vanish_and_dotted_symbols_skip_bars(tmp_path):
+    B = chr(92)
+    for src, want in (("SEC_EVENT_ISSUER_MISMATCH", "SEC_EVENT_ISSUER_MISMATCH"), (f"bad C:{B}Users{B}John Doe", "bad ~"), (f"C:{B}Users{B}John Doe{B}a.json fail", "~"), ("x /home/First Last", "x ~")): assert cad.sanitize_text(src, 60) == want, src
+    (tmp_path / "universe_prices/bars").mkdir(parents=True); (tmp_path / "universe_prices/bars/ABB.L.json").write_text(_json.dumps([[20261100 + i, 10.0 + i % 3, 10.0 + i % 3, 1] for i in range(1, 30)])); assert mq._bars_history("ABB.L", "USD", _d(2026, 12, 9), "https://query1.finance.yahoo.com/v8/finance/chart/ABB.L", tmp_path) is None
+def test_v612_r3_split_events_by_ratio_and_weekend_and_adjusted_splits_are_not_masked():
+    mk = lambda start, closes, raws=None: [(start + _td(days=i), c, (raws or closes)[i]) for i, c in enumerate(closes)]; mon, fri = _d(2025, 3, 10), _d(2025, 3, 7); s = mk(mon - _td(days=30), [30.0] * 30 + [20.0] * 10)  # 3:2 split on Monday, event dated the Friday before
+    q, _j, _v = t05.assess_outliers(s, {fri: {"date": fri.isoformat(), "numerator": 3, "denominator": 2}}); assert q is not None and q["reason"] == "SPLIT_UNADJUSTED_OUTLIER"; assert t05.assess_outliers(mk(_d(2025, 3, 1), [20.0] * 40, [60.0] * 20 + [30.0] * 20), {})[:2] == (None, [])
+def test_v612_r3_offslot_main_logs_a_crash_and_taifex_script_fails_cleanly(tmp_path):
+    root = tmp_path / "rt"; (root / "scripts").mkdir(parents=True); (root / "scripts/v345_collect.py").write_text("#")
+    with _p.object(v, "run_all", side_effect=RuntimeError("boom")), pytest.raises(RuntimeError): v.main(["--runtime-root", str(root)])
+    assert "CRASHED\tRuntimeError" in (root / "data/v342-publication/run.log").read_text("utf-8"); ps = shutil.which("powershell")
+    if ps:
+        r = subprocess.run([ps, "-NoProfile", "-File", str(ROOT / "scripts/set_taifex_eod_task_time.ps1"), "-TaskName", "NoSuchTaskX", "-WhatIf"], capture_output=True, text=True, timeout=60); assert r.returncode == 1 and "TAIFEX_TASK_TIME_FAILED" in r.stdout
+        r = subprocess.run([ps, "-NoProfile", "-File", str(ROOT / "scripts/set_taifex_eod_task_time.ps1"), "-DailyTime", "08:00", "-WhatIf"], capture_output=True, text=True, timeout=60); assert r.returncode == 1 and "TAIFEX_TIME_IN_BRIEFING_WINDOW" in r.stdout
