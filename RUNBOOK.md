@@ -7,8 +7,8 @@
 
 Install and operate Investor Intelligence on one Windows host. Every step has a command and a `Check:` line with the expected result. If a check does not match, stop and use section B6. Placeholders in angle brackets (`<ACCOUNT_ID>`, `<PUBLIC_CACHE_ID>`) are yours; never commit or paste them into logs.
 
-**補發（v6.1.1）**：開機後若同一 UTC 日有已過未發的時段（01/09/17），下一個 `:00-:14` 或 `:45-:59` 的整點任務會補發一次並消耗所有錯過時段；`:15-:44` 不補發（避開離峰收集器），隔小時再補。不跨日，每日上限仍為 3 次。
-**Catch-up (v6.1.1)**: after a reboot, if a UTC day has slots (01/09/17) already past and unspent, the next hourly task at `:00-:14` or `:45-:59` publishes once and consumes all missed slots; `:15-:44` never catches up (off-slot collector), the next hour does. Same UTC day only, still at most 3 cycles/day.
+**補發（v6.1.1）**：開機或排程遲到後，若同一 UTC 日有已過未發的時段（01/09/17），在 `:00-:14` 啟動的任務會補發一次並消耗所有錯過時段（正常時段發布也會一併消耗更早錯過的時段，故不會隔小時重複補發）；`:15` 之後不補發，隔小時再補。離峰收集器在 `cadence-state.json` 於 55 分鐘內被寫入時會以 `PUBLICATION_IN_FLIGHT` 跳過，避免與發布重疊。發布未啟用或 put ledger 不可讀時不嘗試補發（回 `CATCHUP_SKIPPED_PUBLICATION_UNAVAILABLE`，不寫 KV、不消耗時段）。不跨 UTC 日，每日上限仍為 3 次。
+**Catch-up (v6.1.1)**: after a reboot or late start, if a UTC day has slots (01/09/17) already past and unspent, a task starting at `:00-:14` publishes once and consumes all missed slots (a normal slot publish also consumes earlier missed slots, so no repeat the next hour); from `:15` on it never catches up and the next hour does. The off-slot collector skips with `PUBLICATION_IN_FLIGHT` when `cadence-state.json` was written within 55 minutes, so the two never overlap. With publication disabled or the put ledger unreadable no catch-up is attempted (`CATCHUP_SKIPPED_PUBLICATION_UNAVAILABLE`, no KV write, no slot spent). Same UTC day only, still at most 3 cycles/day.
 
 Conventions: Windows PowerShell 5.1 (`powershell.exe`, not `pwsh`) for every wrapper call; the wrapper is `tools\golive\v342.ps1` (modes `Quiesce`, `Install`, `Verify`, `Rollback`, `Uninstall`, `Contain`). The shell must not sit under `$Base` during Install or Rollback (the wrapper refuses with `V342W_CWD_INSIDE_INSTALL_ROOT`). Version history: [CHANGELOG](CHANGELOG.md). Live state: [STATUS](state/STATUS.md).
 

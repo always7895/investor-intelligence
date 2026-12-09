@@ -4,6 +4,7 @@
   "max_scheduled_publish_slots_per_utc_day": 3,
   "max_signed_recovery_slots_per_utc_day": 2,
   "minimum_margin": 80,
+  "missed_slot_catchup_start_minute_max": 14,
   "named_other_partitions_daily_worst": {
     "estimate_blobs": 195,
     "identity_shards": 195,
