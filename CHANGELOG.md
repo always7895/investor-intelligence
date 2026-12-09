@@ -2,6 +2,19 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v6.1.2 (2026-12-09: Readback Retry, Pending Recovery & Collector Fixes)
+- **KV 讀回重試與未確認恢復（A1/A2）**：`sync_sealed_snapshot_kv.py` 對物件與 `snapshot:current` 讀回改為每 10 秒僅 GET、最多約 120 秒（不重複 PUT）；同步開始時若有 `.ranking-pointer-pending.json` 且 KV 現值等於該 run 的 `pointer.raw.json`，補完成功後續（confirm_snapshot、blob ledger、清除 `.kv-stage`、移除標記），否則維持原狀。
+- **SEC 申報索引（A3）**：`data.sec.gov` 回傳字串 CIK（如 `0001326200`）導致永遠 `SEC_EVENT_ISSUER_MISMATCH`；改以整數比對，且提交失敗時日索引仍使用真實 `sec_fetch`。
+- **瑞典標的歷史波動率（A4）**：無 `yahoo/chart` 快取時，改用 `universe_prices/bars/<SYM>.json` 的調整後收盤重建 HV20/HV60。
+- **價格分割判定（A5）**：約 2 倍的單日變動無 Yahoo 分割事件時視為真實漲跌，不再隔離（修正 CORT 無價格）。
+- **其他（A6-A12）**：移除已凍結的舊 `cache/` 選擇權快取；每次確認成功後保留最新 30 個快照目錄（不刪目前、last-good、pending）；`run.log` 每次一行、5 MB 輪替（`data/v342-publication/run.log`，只記固定代碼）；失敗原因保留去敏後的簡短訊息；LITE/MRVL `review_by` 改為 2027-01-08（狀態仍 PENDING，須人工重審官方申報）；新增 `scripts/set_taifex_eod_task_time.ps1` 將 TAIFEX EOD 任務改為 07:30（安裝時由操作者執行）。
+- **Readback retry and pending recovery (A1/A2)**: object and `snapshot:current` readback now GETs every 10 s for up to ~120 s (no extra PUT); at sync start a `.ranking-pointer-pending.json` whose pointer matches the live KV value finishes the success tail (confirm_snapshot, blob ledger, `.kv-stage` cleanup, marker removal), otherwise it is left untouched.
+- **SEC submissions (A3)**: `data.sec.gov` serves the CIK as a zero-padded string, which always raised `SEC_EVENT_ISSUER_MISMATCH`; CIKs now compare as integers and the daily-index discovery keeps the real `sec_fetch` when submissions fail.
+- **Swedish historical volatility (A4)**: without a `yahoo/chart` cache, HV20/HV60 are rebuilt from the adjusted closes in `universe_prices/bars/<SYM>.json`.
+- **Split detection (A5)**: a ~2x one-day move without a Yahoo split event is a real move and is no longer quarantined (fixes CORT having no price).
+- **Other (A6-A12)**: frozen legacy `cache/` option caches are no longer read; the newest 30 snapshot dirs are kept after each confirmed run (never current, last-good or pending); one line per run in `data/v342-publication/run.log` (fixed codes only, rotates at 5 MB); failure reasons keep a short sanitised message; LITE/MRVL `review_by` moved to 2027-01-08 (status still PENDING, the official filing needs a human re-review); `scripts/set_taifex_eod_task_time.ps1` moves the TAIFEX EOD task to 07:30 (operator step at install).
+- **Unchanged by design (A11/A14)**: the placeholder KV objects (`v21:*`, `v212:*`, `v213:source-*`) stay because the seal contract lists those keys; the `V342.previous` rollback copy stays until v6.1.2 is verified.
+
 ## v6.1.1 (2026-12-09: Missed-Slot Catch-up)
 - **補發錯過的時段**：開機或排程遲到後，同一 UTC 日內已過未消耗的發布時段（01/09/17），由在 `:00-:14` 啟動的任務補發「一次」（狀態 `ADMITTED_CATCHUP`），所有錯過時段一併消耗；正常時段發布同樣消耗更早錯過的時段。離峰收集器在 `cadence-state.json` 55 分鐘內有寫入時以 `PUBLICATION_IN_FLIGHT` 跳過。發布未啟用或 put ledger 不可讀時不補發。不跨 UTC 日；每日最多 3 次週期與 KV 預算不變（預留額度按消耗時段計）。版本號升為 `6.1.1`。
 - **Missed-slot catch-up**: unspent past slots (01/09/17) of the same UTC day are published once by a task starting at `:00-:14` (`ADMITTED_CATCHUP`), consuming all of them; a normal slot publish also consumes earlier missed slots. The off-slot collector skips with `PUBLICATION_IN_FLIGHT` when `cadence-state.json` was written in the last 55 minutes. No catch-up when publication is disabled or the put ledger is unreadable. Same UTC day only; at most 3 cycles/day, KV budget asserts unchanged. Version bumped to `6.1.1`.

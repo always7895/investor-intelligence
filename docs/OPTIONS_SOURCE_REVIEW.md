@@ -66,7 +66,7 @@ transport-origin authentication or live collection proofs.
 `scripts/task-templates/taifex-options-eod.disabled.xml` stays an inert, disabled **template** with placeholders.
 `scripts/register_taifex_options_eod_task.ps1` (library `scripts/taifex_options_eod_task.ps1`) is the only entrypoint
 that renders it, and it is opt-in: no installer or default refresh calls it, and the operator-authorized rollout runs it
-once. It registers `InvestorIntelligence-TaifexOptionsEod`: one daily local trigger (default 17:30), interactive token,
+once. It registers `InvestorIntelligence-TaifexOptionsEod`: one daily local trigger (default 17:30; v6.1.2 moves an installed task to 07:30 with `scripts/set_taifex_eod_task_time.ps1`), interactive token,
 least privilege, no password, five minute limit, `StartWhenAvailable` left at the template's false (a run missed while the host was off is skipped, so no catch-up lands in the 07:45-08:30 window; the next day's run replaces the file). Its single action is
 `<python> -I -B -X utf8 <SourceRoot>/scripts/fetch_public_source_observations.py --fetch --source taifex_options_eod --output
 <DataRoot>/taifex-options-eod-latest.json`, with `DataRoot` = `%LOCALAPPDATA%\InvestorIntelligence\local-observations\taifex`
@@ -86,6 +86,7 @@ least privilege, no password, five minute limit, `StartWhenAvailable` left at th
   institutional statistics, not re-verified) puts open-interest figures at about 15:00. 17:30 is therefore a conservative
   margin of two and a half hours, not an official guarantee. Every item carries its own `trade_date`, and a run that finds
   an earlier date records that date; nothing is inferred from the run time.
+  v6.1.2 update: the 2026-12-08 17:30 run still held trade date 2026-12-07, so the report of a trade date is not available by 17:30 of that day. Because the after-hours session closes at 05:00 the next calendar day, the trigger moves to 07:30 local (after the close plus margin, and before the refused 07:45-08:30 window). The exact publication time is still not stated by the publisher; the first 07:30 run's `trade_date` is the check.
 - Rights: dataset 11320 is under 政府資料開放授權條款-第1版 (free, attribution), reviewed in
   PUBLIC_SOURCE_RIGHTS_REVIEW_20260909 (retired in v3.5.0). The task selects only `taifex_options_eod`
   (dataset 11320); dataset 11321 (Delta) is not collected by any schedule and its rights remain an open item.
