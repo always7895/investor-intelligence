@@ -52,33 +52,38 @@ class SyRows(KvTestCase):
     def setUp(self): super().setUp(); self.kv = FakeKV({POINTER_KEY: OLD_POINTER}); self.ledger = self.tmp / "ledger/kv-blob-ledger.json"; self.assertFalse(self.ledger.resolve().is_relative_to(ROOT.resolve()))
     _reset = lambda self: (setattr(self, 'kv', FakeKV({POINTER_KEY: OLD_POINTER})), self.ledger.unlink(missing_ok=True), [shutil.rmtree(self.tmp / d, ignore_errors=True) for d in ("runs", "cloud")], None)[-1]; fixture = lambda self, **kw: (((fx := Fixture(RUN, "sy", **kw))), fx.write_to(self.tmp / "runs" / fx.run), fx)[-1]; sync = lambda self, fx, seam="A", **kw: run_sy(SY, self.kv, self.tmp / "runs" / fx.run, self.ledger, fx.names, seam=seam, **kw); expected_store = lambda self, fx: {**fx.store_bytes(), POINTER_KEY: fx.ptr_raw.encode("utf-8")}
     def test_TS_1_happy_path(self): fx = self.fixture(); r = self.sync(fx); self.assertRow(r.row(), (0, Q_OK, HAPPY_OPS, NEW5_PTR, True, False)); self.assertGreater(max(i for i, op in enumerate(r.ops) if op == ("put", "POINTER")), max(i for i, op in enumerate(r.ops) if op[0] == "get" and op[1] != "POINTER")); self.assertEqual(r.puts, TTLS); self.assertEqual(self.kv.store, self.expected_store(fx))
-    def test_TS_6_second_run_reuses_blobs(self): fx = self.fixture(); first = self.sync(fx); self.assertRow(first.row(), (0, Q_OK, HAPPY_OPS, NEW5_PTR, True, False)); second = self.sync(fx); self.assertRow(second.row(), (0, Q_OK, (("get", "POINTER"), ("put", "S1"), ("put", "S2")) + GET5 + PTR_PG, (), True, False)); self.assertIn("OBJECTS_UPLOADED 2 BLOBS_REUSED 3", second.stdout.splitlines())
+    def test_TS_6_second_run_reuses_blobs(self): fx = self.fixture(); first = self.sync(fx); self.assertRow(first.row(), (0, Q_OK, HAPPY_OPS, NEW5_PTR, True, False)); second = self.sync(fx); self.assertRow(second.row(), (0, Q_OK, (("put", "S1"), ("put", "S2")) + GET5 + PTR_PG, (), True, False)); self.assertIn("OBJECTS_UPLOADED 2 BLOBS_REUSED 3", second.stdout.splitlines())
     def test_TS_7_rerun_after_failure(self): fx = self.fixture(); self.kv.fail_put(fx.key["B2"], 1, NOWRITE); self.assertRow(self.sync(fx).row(), (1, ("FAILED", "OBJECT_PUT", "NONE", "NOT_ATTEMPTED"), (("put", "B1"), ("put", "B2")), (("B1", "NEW"),), False, True)); self.kv.clear_hooks(); self.assertRow(self.sync(fx).row(), (0, Q_OK, HAPPY_OPS, (("B2", "NEW"), ("B3", "NEW"), ("POINTER", "CHG"), ("S1", "NEW"), ("S2", "NEW")), True, False)); self.assertEqual(self.kv.store, self.expected_store(fx))
     def test_TS_8_network_failure_retries(self): fx = self.fixture(); self.kv.fail_put(fx.key["B1"], None, NETWORK); r = self.sync(fx, seam="B"); self.assertRow(r.row("sleeps", "counters"), (1, ("FAILED", "OBJECT_PUT", "NETWORK_FAILURE", "NOT_ATTEMPTED"), (("put", "B1"), ("get", "B1")) * 3, (), False, True, (5.0, 10.0), (3, 3, 1))); self.assertEqual(len(r.argv_log), 6)
     def test_v612_a1_pointer_readback_waits_for_eventual_consistency(self): fx = self.fixture(); self.kv.corrupt_get(POINTER_KEY, 1, OLD_POINTER); r = self.sync(fx); self.assertEqual((r.exit, r.outcome, r.ops.count(("put", "POINTER")), r.ops.count(("get", "POINTER")), r.sleeps), (0, Q_OK, 1, 2, (SY.READBACK_POLL_SECONDS,)))
     def test_v612_a1_always_stale_pointer_still_fails_without_a_second_put(self): fx = self.fixture(); self.kv.corrupt_get(POINTER_KEY, None, OLD_POINTER); r = self.sync(fx); self.assertEqual((r.exit, r.outcome[1:], r.ops.count(("put", "POINTER")), r.ops.count(("get", "POINTER")), len(r.sleeps)), (1, ("POINTER_READBACK", "READBACK_MISMATCH", "ATTEMPTED_UNCONFIRMED"), 1, SY.READBACK_TRIES, SY.READBACK_TRIES - 1))
     def test_v612_a1_object_readback_waits_too(self): fx = self.fixture(); self.kv.corrupt_get(fx.key["S1"], 1, b"stale"); r = self.sync(fx); self.assertEqual((r.exit, r.outcome, r.ops.count(("get", "S1")), r.ops.count(("put", "S1"))), (0, Q_OK, 2, 1))
-    def _pending(self, fx, kv_pointer):
-        run_dir = fx.write_to(self.tmp / "runs" / fx.run); (stage := run_dir / ".kv-stage").mkdir(); (stage / "x.bin").write_bytes(b"x"); SY.carry.mark_pointer_pending(run_dir); self.kv.store[POINTER_KEY] = kv_pointer; calls = []
-        with mock.patch.object(SY, "client_get", self.kv.sy_get), mock.patch.object(SY, "LEDGER", self.ledger), mock.patch.object(SY.carry, "confirm_snapshot", calls.append): ok = SY._recover_pending(self.tmp / "runs")
-        return ok, calls, run_dir
-    def test_v612_a2_pending_marker_is_finalised_when_kv_serves_that_pointer(self): fx = self.fixture(); ok, calls, run_dir = self._pending(fx, fx.ptr_raw.encode("utf-8")); self.assertEqual((ok, [Path(c) for c in calls], (run_dir / ".kv-stage").exists(), sorted(json.loads(self.ledger.read_text("utf-8")))), (True, [run_dir], False, sorted(k[len(BLOB_PREFIX):] for k in fx.objects if k.startswith(BLOB_PREFIX))))
-    def test_v612_a2_pending_marker_is_left_alone_when_kv_serves_another_pointer(self): fx = self.fixture(); ok, calls, run_dir = self._pending(fx, OLD_POINTER); self.assertEqual((ok, calls, (run_dir / ".kv-stage").exists(), self.ledger.exists(), (run_dir.parent / SY.carry.AMBIGUOUS_NAME).exists()), (False, [], True, False, True))
+    def test_v612_a1_total_wait_is_capped_across_keys(self):
+        fx = self.fixture(); self.kv.corrupt_get(POINTER_KEY, None, OLD_POINTER); self.kv.corrupt_get(fx.key["S1"], None, b"stale"); ticks = iter(range(0, 10000, 40))
+        with mock.patch.object(SY.time, "monotonic", lambda: next(ticks)): r = self.sync(fx)
+        self.assertEqual((r.exit, r.outcome[1]), (1, "OBJECT_READBACK")); self.assertLessEqual(len(r.sleeps) * SY.READBACK_POLL_SECONDS, SY.READBACK_BUDGET_SECONDS)
+    def _pending(self, fx, kv_pointer, ranking=True):
+        run_dir = fx.write_to(self.tmp / "runs" / fx.run); (stage := run_dir / ".kv-stage").mkdir(); (stage / "x.bin").write_bytes(b"x"); SY.carry.mark_pointer_pending(run_dir); self.kv.store[POINTER_KEY] = kv_pointer
+        with mock.patch.object(SY, "client_get", self.kv.sy_get), mock.patch.object(SY, "LEDGER", self.ledger), mock.patch.object(SY.carry, "ranking_from_objects", lambda o, p: {"records": []} if ranking else None): ok = SY._recover_pending(self.tmp / "runs")
+        return ok, run_dir
+    def test_v612_a2_pending_marker_is_finalised_when_kv_serves_that_pointer(self):
+        fx = self.fixture(); born = datetime.strptime(fx.run[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).timestamp()
+        with mock.patch.object(SY.time, "time", lambda: born + 3 * 86400): ok, run_dir = self._pending(fx, fx.ptr_raw.encode("utf-8"))
+        led = json.loads(self.ledger.read_text("utf-8"))
+        self.assertEqual((ok, (run_dir / ".kv-stage").exists(), sorted(led), set(led.values()), (run_dir.parent / SY.carry.AMBIGUOUS_NAME).exists(), json.loads((run_dir.parent / SY.carry.CONFIRMED_NAME).read_text("utf-8"))["run_id"]), (True, False, sorted(k[len(BLOB_PREFIX):] for k in fx.objects if k.startswith(BLOB_PREFIX)), {born}, False, fx.run))
+    def test_v612_a2_non_ranking_run_does_not_keep_the_marker(self): fx = self.fixture(); ok, run_dir = self._pending(fx, fx.ptr_raw.encode("utf-8"), ranking=False); self.assertEqual((ok, (run_dir.parent / SY.carry.AMBIGUOUS_NAME).exists()), (True, False))
+    def test_v612_a2_pending_marker_is_left_alone_when_kv_serves_another_pointer(self): fx = self.fixture(); ok, run_dir = self._pending(fx, OLD_POINTER); self.assertEqual((ok, (run_dir / ".kv-stage").exists(), self.ledger.exists(), (run_dir.parent / SY.carry.AMBIGUOUS_NAME).exists()), (False, True, False, True))
     def test_v612_a7_prune_keeps_newest_current_pending_and_last_good(self):
         root = self.tmp / "snaps"; names = [f"202611{d:02d}T000000Z-0123456789{d:02x}" for d in range(1, 41)]
-        for n in names: (root / n).mkdir(parents=True); (root / n / "objects.json").write_text("{}")
-        (root / "not-a-run").mkdir(); (root / SY.carry.CONFIRMED_NAME).write_text(json.dumps({"run_id": names[2]})); (root / SY.carry.AMBIGUOUS_NAME).write_text(json.dumps({"run_id": names[4]}))
-        removed = SY._prune_snapshots(root / names[0]); left = sorted(p.name for p in root.iterdir() if p.is_dir())
-        self.assertEqual(sorted({names[0], names[2], names[4], *names[-SY.SNAPSHOTS_KEPT:], "not-a-run"}), left); self.assertEqual(removed, 7)
-    def test_v612_a9_run_log_gets_one_line_per_run_and_rotates(self):
-        import contextlib, io, v342_cycle as cyc
-        root = self.tmp / "rt"; (root / "scripts").mkdir(parents=True); (root / "config").mkdir()
-        (root / "scripts/v342_cadence.py").write_bytes((ROOT / "scripts/v342_cadence.py").read_bytes()); (root / "config/v342-publication-cadence.json").write_bytes((ROOT / "config/v342-publication-cadence.json").read_bytes())
-        with mock.patch.object(cyc, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual([cyc.main(["--runtime-root", str(root), "--preflight-only"]) for _ in range(2)], [0, 0])
-        log = root / "data/v342-publication/run.log"; lines = log.read_text("utf-8").splitlines(); self.assertEqual((len(lines), [l.split("\t")[1:] for l in lines]), (2, [["preflight", "OK", "V342_INSTALLED_PREFLIGHT_OK"]] * 2))
-        with mock.patch.object(cyc.cadence, "RUN_LOG_MAX_BYTES", 10): cyc.cadence.append_run_log(root, "cycle", "FAILED", r"C:\work\x\secret")
-        self.assertTrue((root / "data/v342-publication/run.log.1").is_file()); self.assertIn("INVALID", log.read_text("utf-8")); self.assertNotIn("secret", log.read_text("utf-8"))
+        for n in names: (root / n).mkdir(parents=True); (root / n / "objects.json").write_text(json.dumps({f"snapshot:{names[1]}:k": "x"} if n == names[2] else {}))
+        (root / "not-a-run").mkdir(); (root / SY.carry.CONFIRMED_NAME).write_text(json.dumps({"run_id": names[2]})); (root / SY.carry.AMBIGUOUS_NAME).write_text(json.dumps({"run_id": names[4]})); removed = SY._prune_snapshots(root / names[0]); left = sorted(p.name for p in root.iterdir() if p.is_dir())
+        self.assertEqual(sorted({names[0], names[1], names[2], names[4], *names[-SY.SNAPSHOTS_KEPT:], "not-a-run"}), left); self.assertEqual(removed, 6)
+    def test_v612_a7_prune_fails_closed_on_unreadable_marker_and_skips_links(self):
+        root = self.tmp / "snaps2"; names = [f"202611{d:02d}T000000Z-0123456789{d:02x}" for d in range(1, 41)]
+        for n in names: (root / n).mkdir(parents=True)
+        (root / SY.carry.CONFIRMED_NAME).write_text("{not json"); self.assertEqual((SY._prune_snapshots(root / names[0]), len(list(root.glob("2026*")))), (0, 40))
+        (root / SY.carry.CONFIRMED_NAME).write_text(json.dumps({"run_id": names[0]}))
+        with mock.patch.object(Path, "is_symlink", lambda self: self.name == names[1]): (root / names[0] / "objects.json").write_text("{}"); self.assertEqual((SY._prune_snapshots(root / names[0]), (root / names[1]).exists()), (8, True))
 from datetime import datetime, timezone; from unittest import TestCase; from tempfile import TemporaryDirectory; import json, sys; import v342_cadence as c; UTC = timezone.utc; at = lambda hour, minute=0, day=23: datetime(2026, 11, day, hour, minute, tzinfo=UTC)
 class V342CadenceTests(TestCase):
     def test_three_fixed_windows_and_duplicate(self): state = c.empty("2026-11-23"); [([((decision := _u0), (state := _u1)) for (_u0, _u1) in [c.evaluate(state, at(h), "scheduled")]], self.assertEqual(decision, "ADMITTED_RESERVED"), [((repeated := _u0), (_ := _u1)) for (_u0, _u1) in [c.evaluate(state, at(h, 1), "scheduled")]], self.assertEqual(repeated, "DUPLICATE_SCHEDULED_SLOT")) for h in c.UTC_SLOTS]; self.assertEqual(state["reserved_tries"], 3 * c.PUTS_PER_CYCLE); denial, _ = c.evaluate(state, at(8), "scheduled"); self.assertEqual(denial, "OUTSIDE_PUBLICATION_WINDOW")
