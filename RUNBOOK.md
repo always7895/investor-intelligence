@@ -1,11 +1,14 @@
-# RUNBOOK / 安裝與維運手冊（v6.1.0）
+# RUNBOOK / 安裝與維運手冊（v6.1.1）
 
-## 繁體中文快速摘要（v6.1.0）
+## 繁體中文快速摘要（v6.1.1）
 
 - **取得發行包與前提**：可自 [GitHub Latest Release](https://github.com/always7895/investor-intelligence/releases/latest) 直接下載單一壓縮包 `investor-intelligence-6.1.0.zip`（含 `investor-intelligence-6.1.0.manifest.json` 與 `SHA256SUMS`），或自原始碼以 `tools\golive\build_v342_package.py --twice` 建置並核對 SHA-256；本機需 Windows PowerShell 5.1（`powershell.exe`，非 `pwsh`）、Python 3.12、Node 20+、已設置 `SEC_CONTACT_EMAIL` 且停用睡眠。
 - **安裝、切換與回滾**：所有 `tools\golive\v342.ps1` 指令須於 `$Base` 以外路徑以 PowerShell 5.1 執行（依序 `kv_snapshot.py capture` -> `Quiesce` -> `Install -DryRun` -> `Install` -> 於 `cloud\` 執行 `wrangler deploy` -> `/health` -> `Verify`）；切換前備份與異常時皆依序先還原 KV 再行 Worker 回滾。
 
 Install and operate Investor Intelligence on one Windows host. Every step has a command and a `Check:` line with the expected result. If a check does not match, stop and use section B6. Placeholders in angle brackets (`<ACCOUNT_ID>`, `<PUBLIC_CACHE_ID>`) are yours; never commit or paste them into logs.
+
+**補發（v6.1.1）**：開機後若同一 UTC 日有已過未發的時段（01/09/17），下一個 `:00-:14` 或 `:45-:59` 的整點任務會補發一次並消耗所有錯過時段；`:15-:44` 不補發（避開離峰收集器），隔小時再補。不跨日，每日上限仍為 3 次。
+**Catch-up (v6.1.1)**: after a reboot, if a UTC day has slots (01/09/17) already past and unspent, the next hourly task at `:00-:14` or `:45-:59` publishes once and consumes all missed slots; `:15-:44` never catches up (off-slot collector), the next hour does. Same UTC day only, still at most 3 cycles/day.
 
 Conventions: Windows PowerShell 5.1 (`powershell.exe`, not `pwsh`) for every wrapper call; the wrapper is `tools\golive\v342.ps1` (modes `Quiesce`, `Install`, `Verify`, `Rollback`, `Uninstall`, `Contain`). The shell must not sit under `$Base` during Install or Rollback (the wrapper refuses with `V342W_CWD_INSIDE_INSTALL_ROOT`). Version history: [CHANGELOG](CHANGELOG.md). Live state: [STATUS](state/STATUS.md).
 

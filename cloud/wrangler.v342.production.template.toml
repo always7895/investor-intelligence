@@ -1,4 +1,4 @@
-# v6.1.0 SEC-only Worker config template (B37 V3.4.2 slot contract). Go-live requires independent PASS and Master acceptance.
+# v6.1.1 SEC-only Worker config template (B37 V3.4.2 slot contract). Go-live requires independent PASS and Master acceptance.
 name = "investor-intelligence-v342-sec-only"
 main = "src/v213/v342-production-worker.ts"
 compatibility_date = "2026-08-29"

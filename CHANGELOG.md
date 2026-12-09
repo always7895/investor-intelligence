@@ -2,6 +2,10 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v6.1.1 (2026-12-09: Missed-Slot Catch-up)
+- **補發錯過的時段**：開機或排程遲到後，同一 UTC 日內若有已過但未消耗的發布時段（01/09/17），於 `:00-:14` 或 `:45-:59` 的整點任務准許「一次」補發（狀態 `ADMITTED_CATCHUP`），並將所有錯過的時段一併標記為已消耗；`:15-:44`（離峰收集器視窗）仍回 `OUTSIDE_PUBLICATION_WINDOW`，由下一個整點補發。不跨 UTC 日；每日最多 3 次排程週期與 KV 預算上限不變，預留額度仍按每個被消耗時段計（`reserved_tries == spent * PUTS_PER_CYCLE`）。版本號升為 `6.1.1`。
+- **Missed-slot catch-up**: when a UTC day has slots (01/09/17) already past but unspent, the hourly task admits ONE catch-up run (`ADMITTED_CATCHUP`) at minutes `:00-:14` or `:45-:59`, marking every missed slot spent. Minutes `:15-:44` (off-slot collector window) stay `OUTSIDE_PUBLICATION_WINDOW` and the next hour catches up. Same UTC day only; at most 3 scheduled cycles/day and all KV budget asserts unchanged (reservation is still charged per consumed slot). Version bumped to `6.1.1`.
+
 ## v6.1.0 (2026-12-07: Paired TTM Forensics, Per-Leg Option IV, Retained Seal Recovery & Theorems 29-32 / CE-115..127)
 - **Track A 量化基本面與回測**：Sloan 應計改為 TTM 除以 `total_assets_avg`，NI 與 CFO 成對取 TTM 或成對退回 1Q（Theorem 29、`CE-125`）；`BASE_EFFECT_2Y_STACK` 只比對 TTM 口徑，突破 `Rev_t > 1.25 * Rev_{t-8}` 零誤殺、谷底反彈夾制為 `sqrt(r1/r2) - 1`（Theorem 30）；4 因子週期核心與 Top-20 `ENERGY_COMMODITY_CYCLICAL` `<= 3` 上限（`max_cyclical_top20`）；重疊視窗 HAC 以 `sqrt(365/step)` 年化、DSR 單次折價、`calibrate_kelly_v5` 單調與部分損失 Kelly 精確導數（Theorem 31），Strict Next-Day PIT 回測只在 `strict_next_day` 標 `NEXT_TRADING_DAY`；OpenDART 損益表獨立季報不再差分、EDINET 無 XBRL 文件只列 `metadata_only`（`CE-122`、`CE-126`）；非美交易所保留 `sectors` 並據以分類原型（`CE-127`）。
 - **Track B 期權與價格**：逐腿 IV 隔離與 `[iv_bid, iv_ask]` 區間校驗，單腿失敗只剔除該腿（Theorem 32、`CE-124`）；兩層流動性過濾與 `Decimal` 保守限價（`CE-120`、`CE-123`）；`CarryForward` 5 項修復（失敗路徑仍輸出 `FAILED` JSON）；46 天 LSE 過期分片阻斷與 Yahoo `.L` 備援（`CE-115`）；分數 ADR 比例（`PKX` `0.25`、`KEP` `0.5`，`CE-116`）。
