@@ -1,4 +1,4 @@
-"""Offline tests for scripts/global_free_sources.py; every fetch goes through a mocked fetch_fn."""; import html, io, json, os, time; from datetime import date; from urllib.error import HTTPError; from urllib.parse import urlsplit; import pytest; import global_free_sources as g
+"""Offline tests for scripts/global_free_sources.py; every fetch goes through a mocked fetch_fn."""; import contextlib, html, io, json, os, time; from unittest import mock; from datetime import date; from urllib.error import HTTPError; from urllib.parse import urlsplit; import pytest; import global_free_sources as g
 def fake(routes, calls):
     """url-substring -> bytes | JSON-able | Exception | iterator of those; unmatched -> 404."""
     def fetch(url):
@@ -58,6 +58,13 @@ def test_ce149_wikidata_exchanges_treasury_curve_and_tw_regulatory_notices():
     for raw, as_of in ((b"<html>maintenance</html>", None), (b"Date,2 Yr\n12/11/2026,4.7\n", None), (b'Date,"2 Yr","10 Yr","30 Yr"\n12/11/2026,x,4.8,5\n', None), (csv_raw, date(2026, 12, 9))):
         with pytest.raises(ValueError):
             ir.parse_treasury_yield_curve_csv(raw, as_of)
+    seen, curve = [], {"2025": csv_raw.replace(b"2026", b"2025"), "2026": b'Date,"2 Yr","10 Yr","30 Yr"\n'}
+    def opener(url):
+        seen.append(url); body = curve[url.split("/all?")[0][-4:]]
+        return lambda *_a, **_k: contextlib.nullcontext(io.BytesIO(body))
+    with mock.patch.object(ir.cp, "opener_for", opener), mock.patch.object(ir.cp, "read_bounded_stream", lambda r, _n: r.read()):
+        assert ir.fetch_treasury_yields(date(2026, 1, 1))["date"] == "2025-12-11" and len(seen) == 2  # January falls back to last year's CSV
+        curve["2025"] = b"<html>down</html>"; assert ir.fetch_treasury_yields(date(2026, 1, 1)) is None
     assert "treasury" not in inspect.getsource(ir.rank_companies) and "treasury" not in str(inspect.signature(ir.build_rotation))
 
     payloads = {

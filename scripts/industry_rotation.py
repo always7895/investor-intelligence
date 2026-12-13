@@ -99,13 +99,14 @@ def parse_treasury_yield_curve_csv(raw: bytes, as_of: date | None = None) -> dic
 
 def fetch_treasury_yields(as_of: date) -> dict[str, Any] | None:
     """Fail closed: None on any network or parse error, so the rotation output simply omits treasury_yields."""
-    # shortcut: reads only as_of's calendar year, so the first business days of January give None; add a year-1 fallback if that gap matters.
-    url = TREASURY_CSV_URL.format(year=as_of.year)
-    try:
-        with cp.opener_for(url)(urllib.request.Request(url, headers={"User-Agent": "InvestorIntelligence-Research/1.0 (public statistics)", "Accept": "text/csv"}), timeout=60) as resp:
-            return parse_treasury_yield_curve_csv(cp.read_bounded_stream(resp, 2_000_000), as_of)
-    except Exception:
-        return None
+    for year in (as_of.year, as_of.year - 1):  # early January: the new year's CSV has no row <= as_of yet
+        url = TREASURY_CSV_URL.format(year=year)
+        try:
+            with cp.opener_for(url)(urllib.request.Request(url, headers={"User-Agent": "InvestorIntelligence-Research/1.0 (public statistics)", "Accept": "text/csv"}), timeout=60) as resp:
+                return parse_treasury_yield_curve_csv(cp.read_bounded_stream(resp, 2_000_000), as_of)
+        except Exception:
+            continue
+    return None
 
 
 def main() -> int:

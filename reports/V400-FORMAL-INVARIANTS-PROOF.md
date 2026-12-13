@@ -293,3 +293,16 @@ Wave 3B／3C 補強（v5.4.1，皆在上表同一測試函式內）：
 | **CE-143** | [build_identity_shards.py](../scripts/build_identity_shards.py)、[build_price_shards.py](../scripts/build_price_shards.py)、[v348-lookup.ts](../cloud/src/v213/v348-lookup.ts) | SSE／SZSE／B3／NZX／SGX／SIX 解析（下市、非 6 碼、非 E/NZSX 列剔除）；TWSE／TPEx 產業代碼與證監會行業；證監會金融業排除；`CNY`／`BRL`／`NZD` 幣別；Cloud `resolveIdentity` 與 `observationSymbol` 對 `.SS .SZ .SA .NZ .OL .LS .IR .BJ .MX` | 案例 |
 | **CE-144** | [dynamic_pool.py](../scripts/dynamic_pool.py)（`Inputs`、`evaluate_tw`）、[global_universe.py](../scripts/global_universe.py)（`liquidity_screen`、`_gl_cached`） | `global_pit.sqlite` 開啟時 `Inputs()` 不讀 `nonsec_fundamentals/latest.json`；惰性與預先載入之 `evaluate_global` 相同；逐檔主鍵查詢與單次範圍掃描之流動性切片相同；全球與台股冷熱與未快取逐列相同、熱跑不解析 nonsec JSON；`fundamentals_pit` 新增一列即重算且與未快取相同 | 案例 + 查詢計畫 + 端到端 |
 | **CE-145** | [v342_sec_seal.py](../scripts/v342_sec_seal.py)（`_sr_usd`）、[global_universe.py](../scripts/global_universe.py)（`non_operating_financial`、`needs_text`）、[supply-chain-lead-graph-v1.json](../config/supply-chain-lead-graph-v1.json) | 單位進位不出現 `$1000M`／`$1000K`／`$0K`；`Buy Now, Pay Later Corp` 命中；一般服務 SIC 模組快取；每條供應鏈邊皆有 `evidence_ref` 與標準日期 `verified_asof` | 案例 |
+
+## 18. v7.0.0 反例 CE-146 至 CE-149（單一市場登錄檔、Serenity 證據層、統一閘門尾段、免費全球來源）
+
+結論：未新增編號定理；以屬性與端到端測試綁回實作（[test_security_and_invariants.py](../tests/test_security_and_invariants.py) `test_prop_ce146_*`、`test_prop_ce148_*`，[test_publication_and_seal.py](../tests/test_publication_and_seal.py) `test_prop_ce147_*`，[test_global_free_sources.py](../tests/test_global_free_sources.py) `test_ce149_*`，及 `cloud/test` 的 T1 案例）。
+
+| 反例 | 對象模組 | 形式化不變量與修正保證 | 驗證方法 |
+|---|---|---|---|
+| **CE-146** | [markets-v1.json](../config/markets-v1.json)、[core_primitives.py](../scripts/core_primitives.py)（`markets_registry`）、[v348-lookup.ts](../cloud/src/v213/v348-lookup.ts) | Python 與 Worker 的後綴、市場、幣別對照皆由同一登錄檔導出且逐項相等；`.OL` 為挪威、`.SW` 為瑞士、6 碼 `.SH` 正規化為 `.SS`；`_db_stat` 於交易中回 None；`_xl_col` 遇 4 字母以上欄位失敗關閉 | 案例 + Python／TS 對照 |
+| **CE-147** | [serenity_archetypes.py](../scripts/serenity_archetypes.py)（`confidence6`、`order_claims`）、[bottleneck_top20_v3.py](../scripts/bottleneck_top20_v3.py)、[v342_sec_seal.py](../scripts/v342_sec_seal.py) | 六個信心軸各自獨立不合成；身分不符紀錄在解析前隔離；來源觀點生命週期標記；訂單欄位只在有 PIT 數字或共識時為 SUPPORTED／INFERENCE；以上皆不改 `score_v5` 與排序鍵、不新增 KV 鍵 | 案例 |
+| **CE-148** | [global_universe.py](../scripts/global_universe.py)（`finish_row`、`evaluate_global_symbol`、`exchange_st_status`）、[dynamic_pool.py](../scripts/dynamic_pool.py) | 美股、全球、台股備援共用尾段：`ACUTE_DRAWDOWN_THESIS_BREAK` 只套用於已通過全部閘門之列（分數乘 0.60），`revenue_ttm_usd` 在 Serenity 稽核前寫入；台股備援鑑識對稱；A 股 `*ST` 出場、`ST` 加警示 | 案例 + 端到端 |
+| **CE-149** | [build_identity_shards.py](../scripts/build_identity_shards.py)（Wikidata）、[industry_rotation.py](../scripts/industry_rotation.py)（`parse_treasury_yield_curve_csv`、`fetch_treasury_yields`）、[global_free_sources.py](../scripts/global_free_sources.py)（`fetch_tw_regulatory_notices`） | Wikidata 只補直接來源缺口；殖利率曲線取 `<= as_of` 最新列（時點），格式或數值異常即拒絕，元月初當年無列時改讀前一年，兩年皆失敗回 None；殖利率不進 `rank_companies`／`build_rotation` 簽章；注意／處置清單任一取不到即回 None（未知不視為乾淨） | 案例 + 失敗關閉 |
+
+v7.0.0 實測（T6）：`CE-70` 程式碼 74 檔 3,094,566 B（v6.4.0 為 3,046,237 B，多 48,329 B，未達低於 v6.4.0 之目標；上限維持 3,100,000 B），一行式棘輪 `)[-1]` <= 1,324、`.__setitem__(` <= 587。唯讀實機 `asof=2026-12-11`：未快取 28.19 s、冷建 39.94 s、熱快取 2.25 s（12.5x），三種模式輸出 SHA-256 相同。

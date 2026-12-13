@@ -30,6 +30,11 @@ Specific ticker views decay quickly. Before reporting "Serenity's current view":
 
 Methodology posts may be durable. Ticker conviction, targets, customer maps, position color, and timing are dated observations.
 
+## v7.0.0 source coverage note
+
+- Market, currency and venue names for every listing come from `config/markets-v1.json`; a suffix missing there is an unknown market, not a guess.
+- Free official or open sources added in v7.0.0: Wikidata exchange listings for nine venues (they only fill gaps; a direct exchange feed wins), the US Treasury daily par yield curve (macro context only) and TWSE/TPEx attention and disposition notices (labels, fail closed). None of them is a price target, an order signal or a score input.
+
 ## Research workflow
 
 ### 1. Start with the system change, not the ticker

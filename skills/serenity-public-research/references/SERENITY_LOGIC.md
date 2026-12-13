@@ -170,6 +170,13 @@ Original schema-2 interpretation, unmodified in schema 3:
 - Zero goodwill no longer hides acquired intangibles, >= 8 % dilution, negative CFO or negative FCF behind an asset jump. Unfunded burn (FCF margin <= -50 % without 4 quarters of cash, or <= -35 % with less) is SEVERE_FCF_BURN_UNFUNDED; any FCF margin under -15 % damps fragility continuously. A USD-reporting Xetra quote without a Euro par-value share is UNSPONSORED_SECONDARY_LISTING. A split-adjusted one-day fall of 35 % or more in the last 252 bars that never regained 85 % of the prior close multiplies an eligible score by 0.60 (ACUTE_DRAWDOWN_THESIS_BREAK).
 - One seat per issuer: an SEC Tier-1 1:1 ordinary share trading at least 2x its other listings outranks its home quote; issuer roots skip generic leading words; only listings linked directly to the primary are removed (no transitive chain).
 
+## v7.0.0 system operationalization (not a verbatim Serenity rule)
+
+- One gate tail for every row: US, global and Taiwan fallback rows share `finish_row`, so ACUTE_DRAWDOWN_THESIS_BREAK (score x 0.60) applies only to a row that already passed every gate, and `revenue_ttm_usd` and the Serenity audit are written the same way for all three. Taiwan fallback rows get the same forensic checks as other non-US rows.
+- China A-shares: an exchange `*ST` or delisting-risk name exits as DELISTING_OR_DEREGISTRATION (EXCHANGE_ST_DELIST_RISK); a plain `ST` name keeps its row with EXCHANGE_ST_WARNING.
+- Market identity comes from one registry (`config/markets-v1.json`, 43 suffixes); `.OL` is Norway and `.SW` Switzerland, never an EU default.
+- Macro and regulatory context never enters a company score: the US Treasury par curve sits only in the industry rotation output, and TWSE/TPEx attention or disposition tags are labels; a list that cannot be fetched reads as unknown, never clean.
+
 ## v6.4.0 system operationalization (not a verbatim Serenity rule)
 
 - China A-shares and Taiwan names take the official exchange sector (CSRC industry from SSE / SZSE, TWSE / TPEx 產業別) as industry text; CSRC 金融业 / 银行 / 保险 / 证券 join the non-operating financial exclusion, and CSRC / Taiwan sector words (软件、信息技术、医药、电力、燃气、采矿; 電腦、光電、資訊服務、燃氣、化學、水泥) join the archetype keywords. Keywords are generic sector words, never a ticker list.
