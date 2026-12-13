@@ -26,4 +26,125 @@ def precision_score_v5(symbol: str, sic: Any = None, industry_text: str = "", me
     except TypeError: hit = ck = None
     ((cls := classify_archetype(symbol, sic, industry_text, m, cfg)), (hit := cls["archetype"]), (acache.__setitem__(ck, (hit if cls["basis"] in ("SIC", "KEYWORD") else False)) if (ck is not None and len(acache) < 65536) else None)) if (not hit) else None; fv = (_, _, _, rev_y, ar_y, inv_y, gmc, ebit, e0, r1, r0) = (_f(m, "net_income"), _f(m, "cfo"), _f(m, "total_assets"), _f(m, "revenue_yoy"), _f(m, "ar_yoy"), _f(m, "inventory_yoy"), _f(m, "gross_margin_change"), _f(m, "ebit"), _f(m, "ebit_prior"), _f(m, "revenue"), _f(m, "revenue_prior")); rev_prev, sy, gm, gp1, gp0, arch = _f(m, "revenue_yoy_prev"), _shares_yoy(m), _f(m, "gross_margin"), _f(m, "gross_profit"), _f(m, "gross_profit_prior"), hit; forensic, (g_org, m_org, org_flags) = fq_engine.evaluate(m, fv), organic_growth_haircut(m, (rev_y, rev_prev, r0, sy), org_mult); gm_c, gm_b, igm = (gp1 / r1, gp0 / r0, ((gp1 - gp0) / (r1 - r0) if r1 > r0 else None)) if gp1 is not None and gp0 is not None and r1 is not None and r0 is not None and r1 > 0 and r0 > 0 else (gm, (None if gm is None or gmc is None else gm - gmc), None); iom, acc = forensic["incremental_operating_margin"], (None if g_org is None or rev_prev is None else g_org - max(rev_prev, 0.0)); lift, asinh, sqrt, exp = (iom - ebit / r1) if iom is not None and ebit is not None and r1 is not None and r1 > 0 else (igm - gm_c) if igm is not None else gmc, math.asinh, math.sqrt, math.exp; g_kernel = (w1 * (prior if g_org is None else 0.5 * (1.0 + (z := asinh((g_org - mu1) / t1)) / sqrt(1.0 + z * z))) + w2 * (prior if acc is None else 0.5 * (1.0 + (z := asinh((acc - mu2) / t2)) / sqrt(1.0 + z * z))) + w3 * (prior if lift is None else 0.5 * (1.0 + (z := asinh((lift - mu3) / t3)) / sqrt(1.0 + z * z)))) / gk_wsum; (rows, wsum, th), num, wp = kernels[arch], 0.0, 0.0; [((key := _u0), (get := _u1), (mu := _u2), (tau := _u3), (w := _u4), (sgn := _u5), ((((z := asinh((sgn * v - sgn * mu) / tau)), (num := _op.iadd(num, (w * (0.5 * (1.0 + z / sqrt(1.0 + z * z)))))), (wp := _op.iadd(wp, w))) if ((v := _f(m, key) if get is None else get(m, th)) is not None) else None), None)[-1])[-1] for (_u0, _u1, _u2, _u3, _u4, _u5) in rows]; u_a = ((num + (wsum - wp) * min((num + kappa * prior) / (wp + kappa) if wp + kappa > 0.0 else prior, rho_f if str(m.get("disclosure_regime") or "").upper() in full_regimes else rho_s)) / wsum) if wp < wsum else (num / wp if wp > 0.0 else prior); flags, lc = forensic["flags"] + org_flags, None if lead_confidence is None else cp.finite_float(lead_confidence); (l_tilde := 0.0 if not tier1_eligible else prior if lc is None else ((w0 := asinh(lc / 0.35)), 0.5 * (1.0 + w0 / sqrt(1.0 + w0 * w0)))[-1]); ((l_tilde := min(l_tilde, 0.5)), flags.append("LEAD_BULLWHIP_BLOCKED")) if (tier1_eligible and lc is not None and lc > 0 and bullwhip_blocked(m, arch, acc, forensic["sloan_accrual"])) else None; b, p_pt, p_fr, p_cy = cw_g * g_kernel + cw_u * u_a + cw_l * l_tilde, 1.0, 1.0, 1.0; d_dil = dil_missing if sy is None else 1.0 if sy <= dil_tau else exp(-(atm_slope if (m.get("atm_overhang") or m.get("atm_sales_overhang") or ("ATM_SALES_OVERHANG" in _mflags(m)) or (m.get("has_atm") and m.get("equity_capture") == "MATERIAL_OVERHANG")) else dil_slope) * (sy - dil_tau)); sloan, ni_v, cfo_v = forensic["sloan_accrual"], fv[0], fv[1]; sig = lambda x: 0.5 * (1.0 + math.tanh(0.5 * x)); e_sl = (ni_v - cfo_v) / ((a0 := _f(m, "total_assets_avg") or fv[2]) + sig((rev_y - 0.35) / 0.05) * sig((cfo_v / ni_v - 0.60) / 0.05) * max(0.0, (2.5 + 1.5 * sig(((_f(m, "fcf_margin") or 0.0) - 0.25) / 0.03) if (_f(m, "fcf_ttm") or 0.0) > 0 else 2.5) * ni_v * (4.0 if m.get("ni_basis") == "1Q" else 1.0) - a0)) if (sloan is not None and rev_y is not None and ni_v is not None and cfo_v is not None and ni_v > 0) else sloan; p_sloan = sloan_missing if sloan is None else 1.0 if e_sl <= sloan_tau else exp(-sloan_slope * (e_sl - sloan_tau)); g_wc = max(0.0, (lambda g, dso: g if g is None or dso is None else (w := min(1.0, max(0.0, (75.0 - dso) / 20.0))) * min(g, max(0.0, (dso - 35.0) / 55.0)) + (1.0 - w) * g)(_wcr(ar_y, rev_y), _f(m, "dso_days")) or 0.0, (_wcr(inv_y, rev_y) or 0.0) * (1.0 - min(1.0, max(0.0, acc or 0.0) / 0.05) * min(0.65, 4.0 * max(0.0, -0.02 - sloan)) if arch == "HARDWARE_SUPPLY_BOTTLENECK" and sloan is not None else 1.0)); p_wc, f_fresh = exp(-wc_slope * (max(0.0, g_wc - wc_tau) + ((ma_slope - 1.0) * max(0.0, g_wc - fq_engine._t[1]) if "MARGIN_ANOMALY" in forensic["flags"] else 0.0))), 1.0 if freshness == 1.0 else max(0.0, min(1.0, 1.0 if (f_raw := cp.finite_float(freshness)) is None else f_raw)); pt_gm_max, pt_tol, pt_ratio, pt_slope, cov_min, cov_slope, cov_floor, capex_heavy, hurdle, bloat_slope = ue; ((p_pt := exp(-pt_slope * pt)), flags.append("LOW_MARGIN_PASSTHROUGH_DRAG")) if (gm_b is not None and gm_c is not None and (pt := gm_b - gm_c - pt_tol) > 0.0 and (gm_c < pt_gm_max or (igm is not None and igm < pt_ratio * gm_b))) else None; flags.append("SBC_MASKED_FCF") if ((fcf := _f(m, "fcf_margin")) is not None and fcf > 0.0 and (sbc := _sbc(m)) is not None and fcf <= sbc) else None; td_opt, st_opt, lt_opt = _f(m, "total_debt"), _f(m, "short_term_debt"), _f(m, "long_term_debt"); td, has_debt_data = (td_opt if td_opt is not None else (st_opt or 0.0) + (lt_opt or 0.0)), (td_opt is not None or st_opt is not None or lt_opt is not None); ie, cov_v, cfo_t, ebitda_t, liq = abs(_f(m, "interest_expense") or 0.0), _f(m, "interest_coverage"), _f(m, "cfo_ttm"), _f(m, "ebitda_ttm"), (None if (c := _f(m, "cash")) is None else c + (_f(m, "short_term_investments") or 0.0)); ebit_a = v if (v := _first(m, "ebit_ttm", "oi_ttm")) is not None else None if ebit is None else 4.0 * ebit; ((cash_earn := max(ebitda_t or 0.0, cfo_t or 0.0, 0.0)), ((net_cash_ok := (has_debt_data and liq is not None and liq >= td)), (lev_ok := ((liq is None or (not has_debt_data and liq < 2.0 * ie) or (has_debt_data and td - liq > 1.5 * cash_earn)) and (cfo_t is None or ie <= 0.0 or cfo_t < 2.0 * ie)))), (cov := max((x for x in (cov_v if cov_v is not None else ebit_a / ie if ie > 0.0 else None, *(v / ie for v in (ebitda_t, cfo_t) if v is not None and ie > 0.0)) if x is not None), default=None)), (cg := (1.0 if net_cash_ok or not lev_ok else max(cov_floor, exp(-cov_slope * max(0.0, cov_min - max(0.0, cov)))) if cov is not None else max(cov_floor, exp(-cov_slope * cov_min)) if ((ebit_a if ebit is None else ebit) <= 0.0 and (cfo_t or 0.0) <= 0.0 and (ebitda_t or 0.0) <= 0.0 and not (liq is not None and liq > (st_opt or 0.0) and liq >= -2.0 * (cfo_t or 0.0))) else 1.0)), (cg := (min(cg, max(cov_floor, exp(-cov_slope * ((td - liq) / cash_earn - 3.5)))) if (has_debt_data and not net_cash_ok and liq is not None and cash_earn > 0.0 and td - liq > 3.5 * cash_earn) else cg)), (p_fr := cg), (flags.append("INTEREST_COVERAGE_DISTRESS") if cg < 1.0 else None)) if (ebit_a is not None and arch != "FINANCIAL_EXCHANGE_INFRA" and (ie > 0.0 or td > 0.0 or cov_v is not None)) else None; ((p_fr := _op.imul(p_fr, exp(-bloat_slope * xg))), flags.append("CAPEX_BLOAT_LOW_IROIC")) if (arch != "FINANCIAL_EXCHANGE_INFRA" and (cx := _f(m, "capex_to_revenue")) is not None and cx >= capex_heavy > 0 and (roc := ((ebit - e0) / (cx * r1)) if ebit is not None and e0 is not None and r1 is not None and r1 > 0 else (ebit_a / ic if ebit_a is not None and (ic := _f(m, "invested_capital")) is not None and ic > 0 else None)) is not None and (xg := min(1.0, max(0.0, 1.0 - roc / hurdle))) > 0.0) else None; ((p_fr := _op.imul(p_fr, exp(-1.5 * (-0.15 - fm)))), flags.append("FCF_BURN_DAMPER")) if (arch != "FINANCIAL_EXCHANGE_INFRA" and (fm := _f(m, "fcf_margin")) is not None and fm < -0.15) else None; (((p_cy := exp(-cy_slope * (pct - cy_peak) / (1.0 - cy_peak) * min(1.0, (ig - cy_gap) / (cy_inv - cy_gap)))), flags.append("CYCLICAL_PEAK_INVENTORY_TRAP")) if (arch in ("HARDWARE_SUPPLY_BOTTLENECK", "ENERGY_COMMODITY_CYCLICAL") and pct > cy_peak and inv_y is not None and rev_y is not None and (ig := (inv_y - rev_y) if arch == "ENERGY_COMMODITY_CYCLICAL" else _wcr(inv_y, rev_y)) > cy_gap and not (arch == "HARDWARE_SUPPLY_BOTTLENECK" and acc is not None and acc > 0.05 and sloan is not None and sloan <= 0.0)) else (((p_cy := min(p_cy, exp(-0.5 * cy_slope * (pct - cy_peak) / (1.0 - cy_peak)))), flags.append("CYCLICAL_PEAK_MARGIN_HIGH")) if (arch == "ENERGY_COMMODITY_CYCLICAL" and pct > cy_peak and (inv_y is None or rev_y is None)) else (flags.append("CYCLICAL_INFLECTION_BOTTOM") if (pct <= cy_trough and (gmc or 0.0) > 0.0) else None))) if (m.get("gm_history") and (pct := _V5_GET["_gm_pct"](m, th)) is not None) else None; sc = min(99.999999, round(100.0 * b * f_fresh * d_dil * p_sloan * p_wc * m_org * p_pt * p_fr * p_cy, 6)); return {"symbol": str(symbol or "").upper(), "archetype": arch, "score": sc, "base": round(b, 6), "coverage": round(wp / wsum, 6) if wp < wsum else float(wsum > 0.0), "kernels": {"growth": round(g_kernel, 6), "unit_econ": round(u_a, 6), "lead": round(l_tilde, 6)}, "dampers": {"dilution": d_dil if d_dil == 1.0 else round(d_dil, 6), "sloan": p_sloan if p_sloan == 1.0 else round(p_sloan, 6), "wc": p_wc if p_wc == 1.0 else round(p_wc, 6), "organic": m_org, "freshness": f_fresh if f_fresh == 1.0 else round(f_fresh, 6), "passthrough": p_pt if p_pt == 1.0 else round(p_pt, 6), "fragility": p_fr if p_fr == 1.0 else round(p_fr, 6), "cycle": p_cy if p_cy == 1.0 else round(p_cy, 6)}, "forensic": forensic, "flags": flags}  # continuous cash-burn fragility, independent of ebit_prior
 workbench_payload = lambda root, as_of, out_dir=None: ((pool := (cp.safe_read_json(Path(root) / "data/cache/active_pool.json", {}) or {})), (rows := [assess(str(m.get("symbol") or ""), m.get("sic"), str(m.get("industry") or m.get("layer") or ""), {**(mx := m.get("metrics") or m), "revenue_yoy": v if (v := _f(mx, "revenue_yoy")) is not None else _f(m, "yoy")}) for m in (pool.get("members") or ()) if isinstance(m, Mapping) and m.get("symbol")]), {"available": bool(rows), "archetypes": list(ARCHETYPES), "assessed": rows[:30], "as_of": as_of.isoformat()})[-1]
+CONFIDENCE6_AXES = ("factual_evidence_confidence", "dependency_confidence", "company_capture_confidence", "source_view_freshness", "timing_confidence", "identity_confidence")
+SOURCE_VIEW_STATES = ("ACTIVE", "AGING", "STALE", "SUPERSEDED", "REVERSED", "ARCHIVE_ONLY")
+ORD_NOW_NONE = ["未揭露（無可靠公開訂單數字）", "UNSUPPORTED"]
+ORD_EST_NONE = ["無可靠公開預估", "UNSUPPORTED"]
+
+
+def _row_metric(row: Mapping[str, Any], key: str) -> Any:
+    metrics = row.get("metrics")
+    if row.get(key) is not None or not isinstance(metrics, Mapping):
+        return row.get(key)
+    return metrics.get(key)
+
+
+def confidence6(row: Mapping[str, Any]) -> dict[str, str]:
+    """RM §9: six separate PIT confidence axes, never collapsed into one grade; display/audit only, no score input."""
+    regime = str(_row_metric(row, "disclosure_regime") or "").upper()
+    basis = str(row.get("basis") or "").upper()
+    if _row_metric(row, "stale") is True or "PROXY" in basis:
+        factual = "LOW"
+    elif regime == "US_SEC":
+        factual = "HIGH"
+    elif regime or isinstance(row.get("serenity_audit"), Mapping):
+        factual = "MEDIUM"
+    else:
+        factual = "LOW"
+    layer_ev = str(row.get("layer_evidence") or "").upper()
+    lead = cp.finite_float(row.get("lead_confidence"))
+    if layer_ev == "SUBINDUSTRY_MAPPED":
+        dependency = "HIGH" if lead is not None and lead > 0 else "MEDIUM"
+    elif layer_ev:
+        dependency = "LOW"
+    else:
+        dependency = "UNKNOWN"
+    capture = str(row.get("equity_capture") or "NONE").upper()
+    gm = _f(row, "gross_margin")
+    if gm is None:
+        gm = _f(row["metrics"], "gross_margin") if isinstance(row.get("metrics"), Mapping) else None
+    capture_flags = _mflags(row) & {"EQUITY_CAPTURE_OVERHANG", "ATM_SALES_OVERHANG"}
+    if capture != "NONE":
+        company_capture = "LOW"
+    elif capture_flags or gm is None or gm < 0.40:
+        company_capture = "MEDIUM"
+    else:
+        company_capture = "HIGH"
+    lifecycle = str(row.get("source_view") or row.get("lifecycle") or "").upper()
+    source_view = lifecycle if lifecycle in SOURCE_VIEW_STATES else "NONE"
+    deep_phase = row["deep_report"].get("phase") if isinstance(row.get("deep_report"), Mapping) else None
+    deep_phase = deep_phase if isinstance(deep_phase, Mapping) else {}
+    phase = str(row.get("phase") or row.get("operating_phase") or deep_phase.get("operating_phase") or deep_phase.get("phase") or "").upper()
+    review = row.get("next_review_at") or deep_phase.get("next_review_at")
+    if not phase:
+        timing = "UNKNOWN"
+    elif "BROKEN" in phase:
+        timing = "LOW"
+    else:
+        timing = "HIGH" if review else "MEDIUM"
+    cik = row.get("cik")
+    symbol = str(row.get("symbol") or "")
+    if isinstance(cik, int) and not isinstance(cik, bool) and cik > 0:
+        identity = "HIGH"
+    elif "." in symbol and (row.get("exchange") or row.get("market")):
+        identity = "MEDIUM"
+    else:
+        identity = "LOW"
+    return dict(zip(CONFIDENCE6_AXES, (factual, dependency, company_capture, source_view, timing, identity)))
+
+
+def bottleneck_assessment(row: Mapping[str, Any]) -> dict[str, Any]:
+    """SL §1 / RM §4 fail-closed: a bottleneck position needs evidence-bound demand ramp, effective supply and substitution time."""
+    needed = ("demand_ramp", "effective_supply", "substitution_time")
+    bound = {k: v for k in needed if isinstance(v := row.get(k), Mapping) and v.get("source") and v.get("value") is not None}
+    missing = [k for k in needed if k not in bound]
+    if missing:
+        return {"position": "UNKNOWN", "substitution_years": None, "missing": missing}
+    years = cp.finite_float(bound["substitution_time"]["value"])
+    return {"position": "EVIDENCE_BOUND", "substitution_years": years, "missing": []}
+
+
+def _amount_text(amount: float, currency: Any) -> str:
+    ccy = str(currency or "USD").upper()
+    prefix = "$" if ccy == "USD" else f"{ccy} "
+    if amount >= 1e9:
+        return f"{prefix}{amount / 1e9:.1f}B"
+    return f"{prefix}{amount / 1e6:.1f}M"
+
+
+def order_claims(row: Mapping[str, Any]) -> dict[str, list[str]]:
+    """RM §10 claim-level grounding for the LINE order columns; fail-closed texts when no PIT evidence exists."""
+    orders = row.get("orders") if isinstance(row.get("orders"), Mapping) else {}
+    amount = cp.finite_float(orders.get("amount"))
+    yoy = cp.finite_float(orders.get("yoy") if orders.get("yoy") is not None else _row_metric(row, "rpo_yoy"))
+    yoy_text = "" if yoy is None else f"（YoY {yoy * 100:+.0f}%）"
+    liability = row.get("contract_liability") if isinstance(row.get("contract_liability"), Mapping) else {}
+    cl_amount = cp.finite_float(liability.get("amount"))
+    if amount is not None and amount > 0 and str(orders.get("kind") or "RPO").upper() != "NOT_DISCLOSED":
+        label = "RPO" if str(orders.get("kind") or "RPO").upper() == "RPO" else "在手訂單"
+        now = [f"{label} {_amount_text(amount, orders.get('currency'))}{yoy_text}", "SUPPORTED"]
+    elif cl_amount is not None and cl_amount > 0:
+        now = [f"預收/遞延 {_amount_text(cl_amount, liability.get('currency'))}", "SUPPORTED"]
+    elif yoy is not None:
+        now = [f"RPO 年增 {yoy * 100:+.0f}%", "SUPPORTED"]
+    else:
+        now = list(ORD_NOW_NONE)
+    consensus = row.get("consensus") if isinstance(row.get("consensus"), Mapping) else {}
+    growth = cp.finite_float(consensus.get("revenue_growth"))
+    if growth is not None and -1.0 < growth < 10.0:
+        est = [f"分析師共識營收 {growth * 100:+.0f}%（推論，非已簽約訂單）", "INFERENCE"]
+    else:
+        est = list(ORD_EST_NONE)
+    return {"ord_now": now, "ord_est": est}
+
+
+def serenity_evidence(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Compact display-only sealed-card fields (inside the existing `sr` block, zero new KV keys)."""
+    axes = confidence6(row)
+    out: dict[str, Any] = {**order_claims(row), "c6": [axes[a] for a in CONFIDENCE6_AXES]}
+    if axes["source_view_freshness"] in SOURCE_VIEW_STATES:
+        out["sv"] = axes["source_view_freshness"]
+    return out
+
+
 if __name__ == "__main__": import sys; print(json.dumps(assess(*(sys.argv[1:3] or ["NVDA", "3674"])), ensure_ascii=False, indent=2))

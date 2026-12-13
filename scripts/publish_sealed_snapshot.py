@@ -102,7 +102,7 @@ def _company_blobs(report: dict[str, Any], *, report_sha256: str, option_index: 
     if len(single.encode("utf-8")) <= COMPANY_SHARD_SAFE_PREFLIGHT_BYTES: return {VM_COMPANY_KEY: single}
     over = lambda b, lim=COMPANY_SHARD_SAFE_PREFLIGHT_BYTES: [k for k, v in b.items() if len(v.encode("utf-8")) > lim]
     for n_shards in dict.fromkeys((COMPANY_SHARDS, COMPANY_SHARDS_MAX)):
-        shards = _shard_dicts(meta_base, all_cards, lookup, evicted, n_shards); bodies = {k: _jd(m) for k, m in shards.items()}; [([(_strip_sr(shards[k]["cards"], stage), bodies.__setitem__(k, _jd(shards[k]))) for k in over(bodies)], None)[-1] for stage in ((("rt", "vg", "lc"), ("fq", "ue")))]
+        shards = _shard_dicts(meta_base, all_cards, lookup, evicted, n_shards); bodies = {k: _jd(m) for k, m in shards.items()}; [([(_strip_sr(shards[k]["cards"], stage), bodies.__setitem__(k, _jd(shards[k]))) for k in over(bodies)], None)[-1] for stage in ((("c6", "sv", "rt", "vg", "lc"), ("fq", "ue")))]
         if over(bodies) and isinstance(lookup, dict) and isinstance(lookup.get("rows"), list):
             for cap in (120, 80, 50):
                 if len(lookup["rows"]) > cap:

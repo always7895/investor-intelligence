@@ -266,3 +266,83 @@ def test_v612_r3_offslot_main_logs_a_crash_and_taifex_script_fails_cleanly(tmp_p
     if ps: r = subprocess.run([ps, "-NoProfile", "-File", str(ROOT / "scripts/set_taifex_eod_task_time.ps1"), "-TaskName", "NoSuchTaskX", "-WhatIf"], capture_output=True, text=True, timeout=60); assert r.returncode == 1 and "TAIFEX_TASK_TIME_FAILED" in r.stdout; r = subprocess.run([ps, "-NoProfile", "-File", str(ROOT / "scripts/set_taifex_eod_task_time.ps1"), "-DailyTime", "08:00", "-WhatIf"], capture_output=True, text=True, timeout=60); assert r.returncode == 1 and "TAIFEX_TIME_IN_BRIEFING_WINDOW" in r.stdout
 def test_prop_ce143_official_cn_br_nz_sg_ch_feeds_sectors_cn_financial_guard_and_fx():
     sse = json.dumps({"result": [{"A_STOCK_CODE": "600000", "DELIST_DATE": "-", "FULL_NAME_IN_ENGLISH": "Shanghai Pudong Development Bank Co.,Ltd.", "SEC_NAME_CN": "浦发银行", "CSRC_CODE_DESC": "金融业"}, {"A_STOCK_CODE": "688981", "DELIST_DATE": "", "FULL_NAME": "中芯国际集成电路制造有限公司", "SEC_NAME_CN": "中芯国际", "CSRC_CODE_DESC": "制造业"}, {"A_STOCK_CODE": "600087", "DELIST_DATE": "20140605", "SEC_NAME_CN": "退市长油"}, {"A_STOCK_CODE": "-", "DELIST_DATE": "-", "SEC_NAME_CN": "B"}]}).encode(); szse = xlsx([["板块", "公司全称", "英文名称", "A股代码", "A股简称", "所属行业"], ["主板", "平安银行股份有限公司", "Ping An Bank Co., Ltd.", "000001", "平安银行", "J 金融业"], ["创业板", "宁德时代新能源科技股份有限公司", "", "300750", "宁德时代", "C 制造业"]]); nzx = ('<script id="__NEXT_DATA__" type="application/json">' + json.dumps({"props": {"pageProps": {"dehydratedState": {"queries": [{"queryKey": ["activeInstruments"], "state": {"data": [{"code": "FPH", "name": "Fisher & Paykel Healthcare Ordinary Shares", "securityClass": "E", "marketType": "NZSX", "currencyCode": "NZD"}, {"code": "FPH020", "name": "Bond", "securityClass": "F", "marketType": "NZDX"}, {"code": "FNZ", "name": "Smartshares NZ Top 50 ETF", "securityClass": "E", "marketType": "NZSX", "subCategory": "ETF"}]}}]}}}}) + "</script>").encode(); seen, q, sa, bps = [], dp.load_config()["quality"], __import__("serenity_archetypes"), __import__("build_price_shards"); within(mock.patch.object(shards.cp, "opener_for", lambda url: lambda req, timeout: (seen.append(req), _raise(OSError("offline")))[-1]), lambda: within(pytest.raises(OSError), lambda: shards.http_get(shards.FEEDS["sgx-listed"]))); assert shards.parse_feed("sse-listed", sse) == [["600000", "SSE", "CHINA_SHANGHAI", "China", "Shanghai Pudong Development Bank Co.,Ltd.", "浦发银行", "COMMON_STOCK", "CNY"], ["688981", "SSE", "CHINA_SHANGHAI", "China", "中芯国际集成电路制造有限公司", "中芯国际", "COMMON_STOCK", "CNY"]] and shards.feed_sectors("sse-listed", sse) == {"600000.SS": "金融业", "688981.SS": "制造业"} and shards.parse_feed("szse-listed", szse) == [["000001", "SZSE", "CHINA_SHENZHEN", "China", "Ping An Bank Co., Ltd.", "平安银行", "COMMON_STOCK", "CNY"], ["300750", "SZSE", "CHINA_SHENZHEN", "China", "宁德时代新能源科技股份有限公司", "宁德时代", "COMMON_STOCK", "CNY"]] and shards.feed_sectors("szse-listed", szse) == {"000001.SZ": "金融业", "300750.SZ": "制造业"} and shards.parse_feed("b3-ibra", json.dumps({"results": [{"cod": "PETR4", "asset": "PETROBRAS"}, {"cod": "VALE3", "asset": "VALE"}]}).encode())[0] == ["PETR4", "B3", "BRAZIL", "Brazil", "PETROBRAS", None, "COMMON_STOCK", "BRL"] and [r[0] + ":" + r[6] for r in shards.parse_feed("nzx-nzsx", nzx)] == ["FPH:COMMON_STOCK", "FNZ:ETF"] and shards.parse_feed("sgx-listed", json.dumps({"data": {"prices": [{"type": "stocks", "nc": "D05", "n": "DBS", "cur": "SGD"}, {"type": "reits", "nc": "C38U", "n": "CICT"}]}}).encode()) == [["D05", "SGX", "SINGAPORE", "Singapore", "DBS", None, "COMMON_STOCK", "SGD"]] and shards.parse_feed("six-listed", "Company;Symbol;Primary listing;Traded Currency\nABB Ltd;ABBN;TRUE;CHF\nDual;DU;FALSE;CHF\n".encode()) == [["ABBN", "SIX", "SWITZERLAND", "Switzerland", "ABB Ltd", None, "COMMON_STOCK", "CHF"]] and (seen[0].get_header("Origin"), seen[0].get_header("Referer"), seen[0].get_header("Accept")) == ("https://www.sgx.com", "https://www.sgx.com/", "application/json"); assert shards.feed_sectors("twse-listed", json.dumps([{"公司代號": "2330", "產業別": "24"}, {"公司代號": "2881", "產業別": "17"}, {"公司代號": "9958", "產業別": "80"}]).encode()) == {"2330.TW": "半導體業", "2881.TW": "金融保險業"} and shards.feed_sectors("tpex-listed", json.dumps([{"SecuritiesCompanyCode": "5274", "SecuritiesIndustryCode": "24"}]).encode()) == {"5274.TWO": "半導體業"} and shards.zh_name(["600000", "SSE", "CHINA_SHANGHAI", "China", "SPDB", "浦发银行", "COMMON_STOCK", "CNY"], {}) == ["浦发银行", "OFFICIAL"] and gu.non_operating_financial("", "中國・金融业", q) and not gu.non_operating_financial("", "中國・制造业", q) and [sa.classify_archetype(s, None, t)["archetype"] for s, t in (("600588.SS", "中國・信息传输、软件和信息技术服务业"), ("600900.SS", "中國・电力、热力、燃气及水生产和供应业"), ("600276.SS", "中國・医药制造业"), ("2357.TW", "電腦及週邊設備業"))] == ["SOFTWARE_CLOUD_NETWORK", "ENERGY_COMMODITY_CYCLICAL", "BIOTECH_PHARMA_MEDTECH", "HARDWARE_SUPPLY_BOTTLENECK"] and bps.symbol_market_currency("PETR4.SA") == ("BRAZIL", "BRL") and {"CNY", "BRL", "NZD"} <= set(bps.TARGET_CURRENCIES) and [gu.MARKET_TO_CCY[gu.market_code_of(gu.identity_to_yahoo_symbol(s, v, m))] for s, v, m in (("600000", "SSE", "CHINA_SHANGHAI"), ("000001", "SZSE", "CHINA_SHENZHEN"), ("PETR4", "B3", "BRAZIL"), ("FPH", "NZX", "NEW_ZEALAND"))] == ["CNY", "CNY", "BRL", "NZD"]; sheet = lambda body, extra="": (buf := io.BytesIO(), within(zipfile.ZipFile(buf, "w"), lambda book: book.writestr("xl/worksheets/sheet1.xml", f'{extra}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{body}</sheetData></worksheet>')), buf.getvalue())[-1]; row = lambda *cells: "<row>" + "".join(f'<c r="{r}" t="inlineStr"><is><t>{v}</t></is></c>' for r, v in cells) + "</row>"; sparse = sheet(row(*zip(("A1", "B1", "C1", "D1", "E1", "F1"), ("板块", "公司全称", "英文名称", "A股代码", "A股简称", "所属行业"))) + row(("A2", "主板"), ("C2", "Ping An Bank Co., Ltd."), ("D2", "000001"), ("E2", "平安银行"), ("F2", "J 金融业")) + row(("A3", "创业板"), ("B3", "宁德时代"), ("D3", "300750"), ("F3", "C 制造业"))); bomb = (b2 := io.BytesIO(), within(zipfile.ZipFile(b2, "w", zipfile.ZIP_DEFLATED), lambda z: z.writestr("xl/worksheets/sheet1.xml", b" " * 64_000_001)), b2.getvalue())[-1]; assert shards.xlsx_rows(sparse)[1:] == [["主板", "", "Ping An Bank Co., Ltd.", "000001", "平安银行", "J 金融业"], ["创业板", "宁德时代", "", "300750", "", "C 制造业"]] and shards.parse_feed("szse-listed", sparse) == [["000001", "SZSE", "CHINA_SHENZHEN", "China", "Ping An Bank Co., Ltd.", "平安银行", "COMMON_STOCK", "CNY"], ["300750", "SZSE", "CHINA_SHENZHEN", "China", "宁德时代", None, "COMMON_STOCK", "CNY"]] and shards.feed_sectors("szse-listed", sparse) == {"000001.SZ": "金融业", "300750.SZ": "制造业"}; [within(pytest.raises(ValueError, match=m), lambda _, raw=raw: shards.xlsx_rows(raw)) for raw, m in ((sheet("<row/>", '<!DOCTYPE x [<!ENTITY e SYSTEM "file:///c:/windows/win.ini">]>'), "XML_DTD_REFUSED"), (bomb, "XLSX_MEMBER_TOO_LARGE"), (sheet(row(("XFD1", "x"))), "XLSX_COLUMN_RANGE"))]; h, rq = shards.cp.SafeRedirectHandler(), shards.urllib.request.Request("https://api.sgx.com/x", headers={"Origin": "https://www.sgx.com", "Referer": "https://www.sgx.com/", "Authorization": "Bearer t", "Cookie": "c=1", "User-Agent": "ua"}); [within(pytest.raises(ValueError, match="REDIRECT_REFUSED_302"), lambda _, u=u: h.redirect_request(rq, None, 302, "Found", {}, u)) for u in ("http://api.sgx.com/y", "https://localhost/y", "https://LOCALHOST./y", "https://127.0.0.1/y", "https://127.1/y", "https://2130706433/y", "https://10.1.2.3/y", "https://172.16.0.9/y", "https://192.168.1.1/y", "https://169.254.169.254/latest", "https://[::1]/y", "https://[::ffff:127.0.0.1]/y", "ftp://api.sgx.com/y")]; hop, same = h.redirect_request(rq, None, 302, "Found", {}, "https://cdn.sgx-files.net/y"), h.redirect_request(rq, None, 301, "Moved", {}, "https://api.sgx.com/z"); assert [hop.get_header(k) for k in ("Origin", "Referer", "Authorization", "Cookie", "User-agent")] == [None, None, None, None, "ua"] and (same.get_header("Origin"), same.get_header("Cookie")) == ("https://www.sgx.com", "c=1") and shards.cp.opener_for("https://api.sgx.com/x") == shards.cp._SAFE_OPENER.open and any(isinstance(x, shards.cp.SafeRedirectHandler) for x in shards.cp._SAFE_OPENER.handlers); sse2 = json.dumps({"result": [{"A_STOCK_CODE": " 600000 ", "DELIST_DATE": "-", "SEC_NAME_CN": "浦发银行", "CSRC_CODE_DESC": "金融业"}]}).encode(); assert shards.parse_feed("sse-listed", sse2)[0][:2] == ["600000", "SSE"] and shards.feed_sectors("sse-listed", sse2) == {"600000.SS": "金融业"} and [r[0] for r in shards.parse_feed("nzx-nzsx", nzx.replace(b'<script id="__NEXT_DATA__" type="application/json">', b"<script type='application/json' nonce='n1' id='__NEXT_DATA__'>"))] == ["FPH", "FNZ"]; within(pytest.raises(shards.IdentityShardError, match="IDENTITY_B3_PAGINATED"), lambda: shards.parse_feed("b3-ibra", json.dumps({"page": {"totalPages": 2}, "results": [{"cod": "PETR4", "asset": "P"}]}).encode()))
+T2_NOW = datetime(2026, 12, 13, 9, 0, tzinfo=timezone.utc)
+T2_SER = {"quarterlyTotalRevenue": [{"asOfDate": d, "reportedValue": {"raw": 1.0}} for d in ("2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30")], "annualTotalRevenue": [{"asOfDate": "2024-12-31", "reportedValue": {"raw": 1.0}}, {"asOfDate": "2025-12-31", "reportedValue": {"raw": 1.2}}]}
+T2_VENUES = {"JPX": 9000, "TWSE": 3000, "KRX": 3000, "HKEX": 2500, "LSE": 2500, "XETRA": 2000, "NSE": 3200, "ASX": 2000, "TSX": 1000, "SSE": 4500, "SZSE": 4500, "B3": 1500, "NZX": 300, "SGX": 600, "SIX": 400}
+T2_NEW_MARKETS = {"CN", "BR", "NZ", "SG", "CH"}
+
+
+def _t2_roster_runtime(root):
+    rows = [[f"Q{i:05d}", venue, "", "", f"N{i}", "", "COMMON_STOCK", ""] for venue, n in T2_VENUES.items() for i in range(n)]
+    (root / "data/cache").mkdir(parents=True)
+    (root / "data/cache/identity_shards_latest.json").write_text(json.dumps({"symbol_shards": {"0": {"rows": rows}}}), encoding="utf-8")
+    roster = gu.load_global_identity_roster_file(root / "data/cache/identity_shards_latest.json")[0]
+    assert len(roster) == 40_000
+    return roster
+
+
+def test_t2_40k_market_fair_scheduler_has_zero_premature_evictions(tmp_path):
+    roster = _t2_roster_runtime(tmp_path)
+    stamp = lambda run: (T2_NOW + timedelta(hours=run)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old_syms = [s for s, m in roster.items() if m["market"] not in T2_NEW_MARKETS]
+    store = {"symbols": {s: T2_SER for s in old_syms}, "fetched_at": {s: stamp(-500 + i % 400) for i, s in enumerate(old_syms)}}
+    targets, cursor, total = gu.select_nonsec_batch(tmp_path, batch_size=vc.NONSEC_FUND_BATCH_PER_RUN, store=store)
+    markets = {roster[s]["market"] for s in targets}
+    assert total == 40_000 and cursor == 1 and len(targets) == vc.NONSEC_FUND_BATCH_PER_RUN
+    assert markets == {m["market"] for m in roster.values()} and T2_NEW_MARKETS <= markets
+    # Whole-sweep simulation over the same LRU queues the collector builds, one market-fair batch per hourly run.
+    queues = {}
+    for s in sorted(roster, key=lambda s: (store["fetched_at"].get(s, ""), s)):
+        queues.setdefault(roster[s]["market"], {})[s] = None
+    symbols, fetched_at, seen_runs = dict(store["symbols"]), dict(store["fetched_at"]), set()
+    ideal, run = -(-40_000 // vc.NONSEC_FUND_BATCH_PER_RUN), 0
+    while len(seen_runs) < 40_000 and run < 3 * ideal:
+        batch = gu.fair_nonsec_schedule({m: list(q) for m, q in queues.items()}, vc.NONSEC_FUND_BATCH_PER_RUN, start=run)
+        assert {roster[s]["market"] for s in batch} == set(queues)
+        for s in batch:
+            symbols[s], fetched_at[s] = T2_SER, stamp(run)
+            q = queues[roster[s]["market"]]
+            q[s] = q.pop(s)
+            seen_runs.add(s)
+        assert vc._evict_nonsec(symbols, fetched_at, set(batch), vc.NONSEC_MAX_STORED_SYMBOLS) == []
+        run += 1
+    # sqrt(backlog) weighting refreshes small markets faster, so a full sweep takes longer than the ideal 267 runs, but it completes with no eviction.
+    assert len(symbols) == 40_000 and len(seen_runs) == 40_000
+    assert len(vc._evict_nonsec(dict(symbols), dict(fetched_at), set(), 12_000)) == 28_000
+
+
+def test_t2_sharded_store_touches_only_changed_market_and_matches_legacy(tmp_path):
+    legacy = {"symbols": {"7203.T": T2_SER, "6758.T": T2_SER, "PETR4.SA": T2_SER, "SAP.DE": T2_SER}, "fetched_at": {"7203.T": "2026-12-12T09:00:00Z"}, "tw": {"2330.TW": {"latest_month": "2026-11"}}}
+    vc.write_stamped_cache(tmp_path, "nonsec_fundamentals", legacy, now=T2_NOW, max_age_hours=96.0)
+    want = vc._canon_bytes(gu.load_nonsec_fundamentals(tmp_path)["symbols"])
+    old = vc._old_payload(tmp_path, "nonsec_fundamentals", T2_NOW)
+    vc._write_nonsec_store(tmp_path, {**old, "symbols": dict(old["symbols"])}, old, now=T2_NOW, max_age_hours=96.0, source_meta={})
+    base = tmp_path / "data/cache/nonsec_fundamentals"
+    index = json.loads((base / "latest.json").read_text("utf-8"))["payload"]
+    assert "symbols" not in index and index["sharded"] is True and index["symbol_count"] == 4
+    assert {m: v["count"] for m, v in index["shards"].items()} == {"JP": 2, "BR": 1, "DE": 1}
+    assert vc._canon_bytes(gu.load_nonsec_fundamentals(tmp_path)["symbols"]) == want
+    assert vc._canon_bytes(vc.load_fresh_cache(tmp_path, "nonsec_fundamentals", T2_NOW)["payload"]["symbols"]) == want
+    assert "symbols" not in vc.load_fresh_cache(tmp_path, "nonsec_fundamentals", T2_NOW, merge_shards=False)["payload"]
+    os.utime(base / "shards/JP.json", ns=(1_000_000_000, 1_000_000_000))
+    jp_bytes, stat0 = (base / "shards/JP.json").read_bytes(), gu.nonsec_store_stat(tmp_path)
+    old = vc._old_payload(tmp_path, "nonsec_fundamentals", T2_NOW)
+    vc._write_nonsec_store(tmp_path, {**old, "symbols": {**old["symbols"], "VALE3.SA": dict(T2_SER)}}, old, now=T2_NOW + timedelta(hours=1), max_age_hours=96.0, source_meta={})
+    assert (base / "shards/JP.json").stat().st_mtime_ns == 1_000_000_000 and (base / "shards/JP.json").read_bytes() == jp_bytes
+    assert set(json.loads((base / "shards/BR.json").read_text("utf-8"))["symbols"]) == {"PETR4.SA", "VALE3.SA"}
+    assert gu.nonsec_store_stat(tmp_path) != stat0 and set(gu.load_nonsec_fundamentals(tmp_path)["symbols"]) == {"7203.T", "6758.T", "PETR4.SA", "VALE3.SA", "SAP.DE"}
+
+
+def test_t2_identity_shards_rebuild_when_feeds_adds_an_official_exchange(tmp_path):
+    import build_identity_shards as bis
+    root = tmp_path.resolve()
+    native = root / "data/cache/identity_shards_latest.json"
+    native.parent.mkdir(parents=True)
+    calls = []
+    runner = lambda argv, *a: (calls.append(argv), 0)[1]
+    vc.write_stamped_cache(root, "identity_shards", {"degraded": False}, now=T2_NOW, max_age_hours=192.0)
+    native.write_text(json.dumps({"feeds": [{"id": f} for f in bis.FEEDS if f not in ("lse-main-market", "lse-aim")], "skipped_optional_feeds": ["lse-main-market", "lse-aim"]}), encoding="utf-8")
+    assert vc.collect_identity_shards(root, T2_NOW, runner=runner) == {"collector": "identity_shards", "status": "SKIPPED_FRESH"} and calls == []
+    native.write_text(json.dumps({"feeds": [{"id": f} for f in bis.FEEDS if f != "nzx-nzsx"]}), encoding="utf-8")
+    res = vc.collect_identity_shards(root, T2_NOW, runner=runner)
+    assert res["status"] == "OK" and res["new_feeds"] == ["nzx-nzsx"] and calls[0][calls[0].index("--if-older-than-hours") + 1] == "0.0"

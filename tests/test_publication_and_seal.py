@@ -292,3 +292,62 @@ def test_prop_ce118_options_recovery_forces_sync_and_retained_no_change_receipt_
 def test_prop_ce119_fallback_seal_drops_only_option_blobs_and_keeps_vm_prices_taifex():
     lazy = {"v213:options:v2": OPT, "v213:options-coverage:v1": COV, "v213:prices:v1:US": "{}", seal.TAIFEX_KEY: json.dumps({"schema": "v213-taifex-eod-v1", "trade_date": "2026-12-03"}, separators=(",", ":"))}; kept = seal.without_options(lazy); assert sorted(kept) == sorted(["v213:prices:v1:US", seal.TAIFEX_KEY]) and "without_options(lazy) if opt_lazy" in (ROOT / "scripts/v342_sec_seal.py").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory() as tmp: base, now = Path(tmp), datetime.now(timezone.utc).replace(microsecond=0); kept.pop("v213:prices:v1:US"); directory, _ = within(patch.object(seal, "SCRATCH", base), lambda: within(patch.object(seal, "OUT", base / "data/v342-sec-core/output"), lambda: seal.write_run(fresh_report(now), b"r4fb", now, kept, salt="fb"))); man = next(json.loads(v) for k, v in json.loads((directory / "objects.json").read_text("utf-8")).items() if k.endswith(":v213:snapshot-seal:v1")); assert seal.TAIFEX_KEY in man["objects"] and not any(k.startswith("v213:options") for k in man["objects"])
+def test_prop_ce147_serenity_evidence_layer_quarantine_lifecycle_and_rm_order_contract(tmp_path):
+    import bottleneck_top20_v3 as bt, serenity_archetypes as sa, v342_sec_seal as seal, publish_sealed_snapshot as pub
+    from datetime import datetime, timedelta, timezone
+    us = {"symbol": "NVDA", "cik": 1045810, "basis": "FULL", "layer_evidence": "SUBINDUSTRY_MAPPED", "lead_confidence": 0.4, "equity_capture": "NONE", "phase": "RAMP", "next_review_at": "2027-01-15", "score_v5": 81.5, "rank_key": [1, "NVDA"], "metrics": {"disclosure_regime": "US_SEC", "gross_margin": 0.72, "rpo_yoy": 0.3, "revenue_yoy": 0.9}, "orders": {"kind": "RPO", "amount": 2.5e9, "currency": "USD", "yoy": 0.3}, "consensus": {"revenue_growth": 0.25}}
+    nonus = {"symbol": "SIVE.ST", "exchange": "STO", "basis": "NONUS", "layer_evidence": "FUNDAMENTAL_SCREENED", "equity_capture": "MATERIAL_OVERHANG", "metrics": {"disclosure_regime": "NONUS_IFRS_OR_LOCAL", "stale": True}, "score_v5": 40.0, "rank_key": [9, "SIVE.ST"]}
+    tw = {"symbol": "2330.TW", "market": "TW", "deep_report": {"phase": {"operating_phase": "BROKEN"}}, "metrics": {"disclosure_regime": "TW_MONTHLY_PIT", "gross_margin": 0.55}, "contract_liability": {"amount": 4.2e8, "currency": "TWD"}, "score_v5": 60.0, "rank_key": [3, "2330.TW"]}
+    for row in (us, nonus, tw):
+        before = json.dumps(row, sort_keys=True)
+        axes = sa.confidence6(row)
+        assert tuple(axes) == sa.CONFIDENCE6_AXES and all(isinstance(v, str) and v for v in axes.values())
+        sa.serenity_evidence(row)
+        assert json.dumps(row, sort_keys=True) == before  # display/audit only: score_v5 and rank_key untouched
+    assert [sa.confidence6(r)["factual_evidence_confidence"] for r in (us, nonus, tw)] == ["HIGH", "LOW", "MEDIUM"]
+    assert [sa.confidence6(r)["identity_confidence"] for r in (us, nonus, tw)] == ["HIGH", "MEDIUM", "MEDIUM"]
+    assert [sa.confidence6(r)["timing_confidence"] for r in (us, nonus, tw)] == ["HIGH", "UNKNOWN", "LOW"]
+    assert sa.confidence6(nonus)["company_capture_confidence"] == "LOW" and sa.confidence6(us)["dependency_confidence"] == "HIGH"
+    assert sa.precision_score_v5("NVDA", "3674", "", us["metrics"]) == sa.precision_score_v5("NVDA", "3674", "", dict(us["metrics"]))
+    assert sa.bottleneck_assessment(us) == {"position": "UNKNOWN", "substitution_years": None, "missing": ["demand_ramp", "effective_supply", "substitution_time"]}
+    bound = {k: {"value": 2.0, "source": "10-K"} for k in ("demand_ramp", "effective_supply", "substitution_time")}
+    assert sa.bottleneck_assessment(bound) == {"position": "EVIDENCE_BOUND", "substitution_years": 2.0, "missing": []}
+    assert sa.order_claims(us) == {"ord_now": ["RPO $2.5B（YoY +30%）", "SUPPORTED"], "ord_est": ["分析師共識營收 +25%（推論，非已簽約訂單）", "INFERENCE"]}
+    assert sa.order_claims(tw)["ord_now"] == ["預收/遞延 TWD 420.0M", "SUPPORTED"]
+    assert sa.order_claims(nonus) == {"ord_now": ["未揭露（無可靠公開訂單數字）", "UNSUPPORTED"], "ord_est": ["無可靠公開預估", "UNSUPPORTED"]}
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    posts = [
+        {"id": "1", "author": "@StockGodSerenity", "createdAtISO": "2026-12-01T00:00:00Z", "text": "$NVDA long"},
+        {"id": "2", "sourceUrl": "https://x.com/stockgodserenity/status/2", "createdAtISO": "2026-12-01T00:00:00Z", "text": "$AMD long"},
+        {"id": "3", "author": "aleabitoreddit", "createdAtISO": "2026-12-02T00:00:00Z", "text": "$MU long"},
+    ]
+    kept, stats = bt._prepared_posts({"posts": posts}, now, set())
+    assert stats["quarantined_identity_count"] == 2 and [p["id"] for p in kept] == ["3"]
+    assert bt.admitted_posts({"source_url": "https://github.com/x/stockgodserenity-mirror", "posts": posts}) == ([], 3)
+    iso = lambda days: bt.SS_iso(now - timedelta(days=days))
+    cases = {
+        "ACTIVE": ({"latest_at": iso(5), "stance": "BULLISH"}, "FRESH"),
+        "AGING": ({"latest_at": iso(45), "stance": "BULLISH"}, "FRESH"),
+        "STALE": ({"latest_at": iso(90), "stance": "BULLISH"}, "STALE"),
+        "SUPERSEDED": ({"latest_at": iso(5), "last_stance": "TRIM"}, "FRESH"),
+        "REVERSED": ({"latest_at": iso(5), "last_stance": "BEARISH", "stance": "BEARISH"}, "FRESH"),
+        "ARCHIVE_ONLY": ({"latest_at": iso(5), "source_verification": "ARCHIVE_ONLY"}, "DEAD"),
+    }
+    assert {state: bt.source_view_lifecycle(row, now, mirror) for state, (row, mirror) in cases.items()} == {s: s for s in cases}
+    assert set(cases) == set(bt.SOURCE_VIEW_STATES) == set(sa.SOURCE_VIEW_STATES)
+    assert bt.source_view_lifecycle({"latest_at": iso(5), "source_verification": "OEMBED_VERIFIED"}, now, "DEAD") == "ACTIVE"
+    report = REPORT_v348_lookup
+    t_sup, t_none = [str(r["ticker"]).upper() for r in report["universe"][:2]]
+    audit = {"archetype": "HARDWARE_SUPPLY_BOTTLENECK", "serenity_audit": {"thesis_type": "BOTTLENECK_THESIS"}}
+    members = [{**us, **audit, "symbol": t_sup, "source_view": "AGING"}, {**audit, "symbol": t_none}]
+    (tmp_path / "data/cache").mkdir(parents=True)
+    (tmp_path / "data/cache/active_pool.json").write_text(json.dumps({"members": members, "global_top20": []}), encoding="utf-8")
+    with mock.patch.object(seal, "SCRATCH", tmp_path):
+        sr = seal.serenity_blocks(report)
+    assert sr[t_sup]["ord_now"][1] == "SUPPORTED" and sr[t_sup]["ord_est"][1] == "INFERENCE" and sr[t_sup]["sv"] == "AGING" and len(sr[t_sup]["c6"]) == 6
+    assert sr[t_none]["ord_now"] == ["未揭露（無可靠公開訂單數字）", "UNSUPPORTED"] and sr[t_none]["ord_est"] == ["無可靠公開預估", "UNSUPPORTED"] and "sv" not in sr[t_none]
+    body = json.dumps(report)
+    plain, sealed = pub.build_view_model_lazy(report, report_body=body), pub.build_view_model_lazy(report, report_body=body, serenity=sr)
+    assert plain and set(sealed) == set(plain)  # zero new KV keys
+    cards = {t: c for k, v in sealed.items() if k != pub.VM_TOP20_KEY for t, c in (json.loads(v).get("cards") or {}).items()}
+    assert cards[t_sup]["sr"]["ord_now"] == sr[t_sup]["ord_now"] and cards[t_none]["sr"]["ord_est"] == ["無可靠公開預估", "UNSUPPORTED"]
