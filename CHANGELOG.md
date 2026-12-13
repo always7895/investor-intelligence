@@ -2,6 +2,10 @@
 
 Changes here describe source history, not installed, downloadable or Production equivalence. [STATUS](state/STATUS.md) is the current acceptance ledger.
 
+## v7.0.1 (2026-12-14: production wiring fixes / 正式線接線修正)
+- **繁中**：`serenity_blocks` 讀取 SEC 深度報告（`DISCLOSED` RPO／在手訂單／預收款、`NOT_DISCLOSED` 維持 UNSUPPORTED）與 `tw_regulatory` 快取（`rf` 加「處置股分盤交易」「證交所注意股」，只顯示、不影響排名）；`confidence6` 對無 regime 但 CIK 為正的美股推定 `US_SEC`，並以深度報告毛利／營收補毛利率（>= 98.5% 視為缺 COGS）；新增 `tw_regulatory` 離峰收集器（6 小時、台北日期、失敗不覆寫）；台股 `cogs_gap` 加 `GROSS_MARGIN_COGS_MISSING`；美債殖利率改用 UTC 日期並以精簡 `ty` 併入既有總經本體。0 個新 KV 鍵。共識快取無成長率欄位，`consensus` 未接線。
+- **English**: `serenity_blocks` reads SEC deep reports (disclosed RPO / backlog / contract liability; NOT_DISCLOSED stays UNSUPPORTED) and the `tw_regulatory` cache (display-only disposition/attention risk tags); `confidence6` infers `US_SEC` from a positive CIK on a bare US ticker and takes gross margin from deep-report gross profit / revenue (>= 98.5% means COGS missing); new `tw_regulatory` off-slot collector (6 h, Taipei day, fail closed); TW `cogs_gap` emits `GROSS_MARGIN_COGS_MISSING`; Treasury yields use the UTC day and ride in the existing macro body as compact `ty`. Zero new KV keys. The consensus cache carries no growth field, so `consensus` stays unwired.
+
 ## v7.0.0 (2026-12-13: global registry, Serenity evidence layer & free-source expansion / 全球市場登錄檔、Serenity 證據層與免費來源擴充)
 - **T1 單一市場登錄檔（CE-146）**：`config/markets-v1.json` 收錄 43 個交易所後綴（市場、區域、幣別、中文名、交易所別名、Yahoo 代碼），`core_primitives.markets_registry()` 與 `v348-lookup.ts` 共用，`build_price_shards`、`v342_sec_seal`、`serenity_adaptive`、`public_options_provider_gate`、`global_universe`、`build_identity_shards` 不再各自維護對照表；R2 小修：`.OL` 改挪威（OSLO BORS／EURONEXT OSLO）、`.SW` 改瑞士、6 碼 `.SH` 正規化為 `.SS`、`_db_stat` 在交易中回 None、`_xl_col` 遇 4 字母以上欄位失敗關閉。
 - **T2 非美收集**：非美基本面依市場分片儲存（`NONSEC_MAX_STORED_SYMBOLS` 45,000），重跑略過仍新鮮者，身分快照自動重建。

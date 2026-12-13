@@ -413,3 +413,15 @@ def test_r1_markets_registry_identity_degraded_nonsec_store_and_scheduler_and_ga
     for f in ("bad.json", "list.json"):
         with pytest.raises(pg.PublicDataProviderError): pg.DATA_object(tmp_path / f)
         with pytest.raises(pg.PublicOptionsProviderError): pg._object(tmp_path / f)
+def test_v701_collect_tw_regulatory_writes_cache_and_fails_closed(tmp_path):
+    import global_free_sources as gfs
+    now = datetime(2026, 12, 14, 17, 0, tzinfo=timezone.utc); seen = []
+    with mock.patch.object(gfs, "fetch_tw_regulatory_notices", lambda **kw: (seen.append(kw["as_of"]), {"2330.TW": {"attention": True, "disposition": False}})[1]):
+        assert offslot.collect_tw_regulatory(tmp_path, now) == {"collector": "tw_regulatory", "status": "OK", "count": 1}
+        assert offslot.collect_tw_regulatory(tmp_path, now)["status"] == "SKIPPED_FRESH"
+    assert seen == [date(2026, 12, 15)]  # Taipei day, not the UTC day
+    target = tmp_path / "data/cache/tw_regulatory/latest.json"; before = target.read_bytes()
+    assert offslot.load_fresh_cache(tmp_path, "tw_regulatory", now)["payload"] == {"notices": {"2330.TW": {"attention": True, "disposition": False}}, "count": 1}
+    with mock.patch.object(gfs, "fetch_tw_regulatory_notices", lambda **kw: None):
+        assert offslot.collect_tw_regulatory(tmp_path, now, force=True) == {"collector": "tw_regulatory", "status": "FAILED_OR_EMPTY"}
+    assert target.read_bytes() == before and "tw_regulatory" in offslot.COLLECTOR_ORDER  # failure never clobbers the previous cache

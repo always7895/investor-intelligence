@@ -423,3 +423,9 @@ def test_r1_tab1_nonsec_manifest_stat_cache_copy_fx_subunit_db_stat_and_cooldown
     store = {"symbols": {"Q0.T": {"quarterlyTotalRevenue": []}}, "fetched_at": {"Q0.T": ago(1), "Q1.T": ago(48), "Q2.T": ago(200)}, "failed_at": {"Q0.NZ": ago(2), "Q1.NZ": ago(30)}}
     targets, cursor, total = gu.select_nonsec_batch(rt, batch_size=10, store=store, now=now)
     assert total == 5 and cursor == 1 and set(targets) == {"Q2.T", "Q1.NZ"}  # fresh (<7d) and failed-cooldown (<24h) names never reach the schedule; a 1h-old repair is backed off
+def test_v701_tw_cogs_gap_flags_gross_margin_cogs_missing(tmp_path):
+    q = lambda: [{"asOfDate": d, "currencyCode": "TWD", "reportedValue": {"raw": 1e9 * (1 + 0.1 * i)}} for i, d in enumerate(("2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30"))]
+    inp = dp.Inputs(_v51_min_rt(tmp_path / "v701", nonsec={"9901.TW": {"quarterlyTotalRevenue": q(), "quarterlyGrossProfit": q()}}))
+    inp.tw_rows = [{"symbol": "9901.TW", "name": "TWTest", "sector": "Semi", "ym": "2026-11", "yoy": 60.0, "ytd_yoy": 40.0, "ytd_twd": 8e9}]
+    out = dp.evaluate_tw(inp, AS_OF)["9901.TW"]
+    assert "GROSS_MARGIN_COGS_MISSING" in out["flags"] and out.get("gross_margin") is None  # gross profit == revenue: COGS missing, same as evaluate_global_symbol

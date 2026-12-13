@@ -47,7 +47,9 @@ def macro_serenity(industries, deep):
 def macro_body(now_stamp):
     import industry_rotation as ir; builder, now_dt = pub.macro_builder, parse_utc_iso(now_stamp); cached = offslot.load_fresh_cache(SCRATCH, "macro_industry", now_dt); use_cached = cached is not None and isinstance(cached.get("payload"), dict); ((cur_sha := ir.config_sha256(ir.load_config(cfg_p))), (mf_doc := cp.safe_read_json(macro_file())), ((use_cached := False) if (cached["payload"].get("config_sha256") != cur_sha and isinstance(mf_doc, dict) and mf_doc.get("config_sha256") == cur_sha) else None)) if (use_cached and macro_file().is_file() and (cfg_p := SCRATCH / "config" / "industry-rotation-v1.json").is_file()) else None; ((tp := OUT / "v345-macro-cached-rotation.json").parent.mkdir(parents=True, exist_ok=True), tp.write_text(jd(cached["payload"]), encoding="utf-8"), [((cands := _w0), (deep := _w1), (rot := _w2)) for _w0, _w1, _w2 in (builder.load_rotation_candidates(tp),)]) if use_cached else [((cands := _w0), (deep := _w1), (rot := _w2)) for _w0, _w1, _w2 in (builder.load_rotation_candidates(macro_file()),)]
     if rot is None: return None
-    scoped, (qual, disq) = {k: v for k, v in rot.items() if k != "company_ranking"}, builder.evaluate_candidates(cands); sctx, deep = _try(lambda: macro_serenity(scoped.get("industries") or [], deep), (None, deep)); hist = update(SCRATCH / "data/v342-macro/top5_history.json", [{"id": c["industry_id"], "name": c["industry_name"]} for c in qual[:5]], scoped.get("industries") or [], (now_dt + timedelta(hours=8)).strftime("%Y-%m-%d"), {c["industry_id"] for c in qual}); return next((body for rows, analyses in ((qual, deep), (qual, {c["industry_id"]: deep[c["industry_id"]] for c in qual[:5] if c["industry_id"] in deep}), (qual, {}), (qual[:5], {})) if len((body := jd({**builder.build_macro_overview_output(rows, disq, deep_analyses=analyses, rotation=scoped, generated_at=now_stamp, rotation_history=hist), **({"serenity_context": sctx} if sctx else {})})).encode("utf-8")) <= MACRO_BODY_MAX_BYTES), None)
+    scoped, (qual, disq) = {k: v for k, v in rot.items() if k != "company_ranking"}, builder.evaluate_candidates(cands); sctx, deep = _try(lambda: macro_serenity(scoped.get("industries") or [], deep), (None, deep)); hist = update(SCRATCH / "data/v342-macro/top5_history.json", [{"id": c["industry_id"], "name": c["industry_name"]} for c in qual[:5]], scoped.get("industries") or [], (now_dt + timedelta(hours=8)).strftime("%Y-%m-%d"), {c["industry_id"] for c in qual})
+    ty = scoped.get("treasury_yields"); ty = {"ty": {"d": str(ty.get("date") or "")[:10], **dict(zip(("y2", "y10", "y30", "sp"), vals))}} if isinstance(ty, dict) and None not in (vals := [finite_float(ty.get(k)) for k in ("y2", "y10", "y30", "spread_10y_2y_bps")]) else {}  # compact curve inside the existing macro body, 0 new KV keys
+    return next((body for rows, analyses in ((qual, deep), (qual, {c["industry_id"]: deep[c["industry_id"]] for c in qual[:5] if c["industry_id"] in deep}), (qual, {}), (qual[:5], {})) if len((body := jd({**builder.build_macro_overview_output(rows, disq, deep_analyses=analyses, rotation=scoped, generated_at=now_stamp, rotation_history=hist), **({"serenity_context": sctx} if sctx else {}), **ty})).encode("utf-8")) <= MACRO_BODY_MAX_BYTES), None)
 @_safe(lambda: (None, {}))
 def _nonsec_payload(now): doc = offslot.load_fresh_cache(SCRATCH, "nonsec_fundamentals", now, max_age_hours=96.0); p = doc["payload"] if doc else {}; return ({str(s).upper(): v for s, v in (p.get("symbols") or {}).items()} if doc else None), {str(s).upper(): v for s, v in (p.get("tw") or {}).items()}
 fundamentals_cache = lambda now: _nonsec_payload(now)[0]
@@ -79,8 +81,28 @@ def serenity_blocks(report):
     for m in [*top30, *(pool.get("global_top20") or ())]:
         if isinstance(m, dict) and m.get("symbol"):
             members.setdefault(str(m["symbol"]).upper(), m)
+    rd = lambda rel: (d["payload"] if isinstance(d.get("payload"), dict) else d) if isinstance(d := cp.safe_read_json(SCRATCH / "data/cache" / rel), dict) else {}
+    deep_reports = r if isinstance(r := rd("company_deep_reports_latest.json").get("reports"), dict) else {}
+    tw_reg = (p["notices"] if isinstance(p.get("notices"), dict) else p) if isinstance(tw_doc := offslot.load_fresh_cache(SCRATCH, "tw_regulatory", datetime.now(timezone.utc)), dict) and isinstance(p := tw_doc.get("payload"), dict) else {}
     for sym, block in out.items():
-        block.update(sa.serenity_evidence(members.get(sym, {})))
+        ev_row = dict(members.get(sym, {}))  # shallow copy: the pool row is never mutated
+        if isinstance(cdr := deep_reports.get(sym), dict):
+            ev_row.setdefault("deep_report", cdr); ev_row.setdefault("as_of", cdr.get("as_of"))
+            if "orders" not in ev_row and isinstance(co := cdr.get("orders"), dict):
+                st, ccy = str(co.get("status") or "").upper(), str(co.get("currency") or "USD")
+                if st == "NOT_DISCLOSED":
+                    ev_row["orders"] = {"kind": "NOT_DISCLOSED"}
+                elif st == "DISCLOSED":
+                    if rpo := pos_float(co.get("rpo")):
+                        ev_row["orders"] = {"kind": "RPO", "amount": rpo, "currency": ccy, **({"yoy": co["rpo_yoy"]} if co.get("rpo_yoy") is not None else {})}
+                    elif bk := pos_float(co.get("backlog")):
+                        ev_row["orders"] = {"kind": "BACKLOG", "amount": bk, "currency": ccy}
+                    elif cl := pos_float(co.get("contract_liability")):
+                        ev_row["contract_liability"] = {"amount": cl, "currency": ccy}
+        block.update(sa.serenity_evidence(ev_row))
+        # display-only TW regulatory notices; never feed rank or score
+        if isinstance(tw_n := tw_reg.get(sym), dict) and (extra := [zh for k, zh in (("disposition", "處置股分盤交易"), ("attention", "證交所注意股")) if tw_n.get(k) is True]):
+            block["rf"] = list(dict.fromkeys([*extra, *(block.get("rf") or ())]))[:4]
     return out or None
 @_safe(dict)
 def view_model_lazy(report, option_bodies, ladders=None, extras=None, quotes=None, lookup=None, deep=None, badges=None, metrics=None, split=False, u4=None, serenity=None, deep_extra=None): _zh = lambda: (lambda tickers: (lambda zh: _try(lambda: vm_builder.english_name_fallback(zh, tickers, None, pub.build_zh_names.listing_key, None, {str(v["ticker"]).upper(): str(v["title"]) for v in _rj(offslot.companyfacts_cache_dir(SCRATCH) / "company_tickers.json").values()}), zh, (OSError, ValueError, KeyError, TypeError, AttributeError)))((lambda zh0: _try(lambda: vm_builder.english_name_fallback(zh0, tickers, _rj(SCRATCH / "data/cache/identity_shards_latest.json"), pub.build_zh_names.listing_key, lookup), zh0, (OSError, ValueError)))(pub.build_zh_names.names_for(tickers, identity_path=SCRATCH / "data/cache/identity_shards_latest.json", names_path=SCRATCH / "data/cache/zh_names_latest.json", official_path=SCRATCH / "config/company-zh-names-v1.json"))))([str(r["ticker"]).upper() for r in report.get("universe", [])]); return vm_builder.build_view_model_lazy(report, report_body=jd(report), option_lazy=option_bodies, zh_names=_try(_zh, dict), ladders=ladders, extras=extras, quotes=quotes, lookup=lookup, deep=deep, badges=badges, metrics=metrics, split=split, u4=u4, evicted=evicted_rows(report), serenity=serenity, deep_extra=deep_extra)

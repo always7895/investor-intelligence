@@ -42,6 +42,9 @@ def _row_metric(row: Mapping[str, Any], key: str) -> Any:
 def confidence6(row: Mapping[str, Any]) -> dict[str, str]:
     """RM §9: six separate PIT confidence axes, never collapsed into one grade; display/audit only, no score input."""
     regime = str(_row_metric(row, "disclosure_regime") or "").upper()
+    cik, symbol = row.get("cik"), str(row.get("symbol") or "")
+    if not regime and isinstance(cik, int) and not isinstance(cik, bool) and cik > 0 and "." not in symbol:
+        regime = "US_SEC"  # a positive SEC CIK on a bare US ticker is SEC-filed evidence
     basis = str(row.get("basis") or "").upper()
     if _row_metric(row, "stale") is True or "PROXY" in basis:
         factual = "LOW"
@@ -63,6 +66,8 @@ def confidence6(row: Mapping[str, Any]) -> dict[str, str]:
     gm = _f(row, "gross_margin")
     if gm is None:
         gm = _f(row["metrics"], "gross_margin") if isinstance(row.get("metrics"), Mapping) else None
+    if gm is None and isinstance(dr := row.get("deep_report"), Mapping) and isinstance(dr_m := dr.get("metrics"), Mapping) and (gp := cp.pos_float(dr_m.get("gross_profit"))) and (rv := cp.pos_float(dr_m.get("revenue"))) and 0 < gp / rv < 0.985:
+        gm = gp / rv  # SEC deep-report gross_profit / revenue; >= 98.5% means COGS missing
     capture_flags = _mflags(row) & {"EQUITY_CAPTURE_OVERHANG", "ATM_SALES_OVERHANG"}
     if capture != "NONE":
         company_capture = "LOW"
@@ -84,8 +89,6 @@ def confidence6(row: Mapping[str, Any]) -> dict[str, str]:
         # HIGH only for a real, not-yet-expired review date.
         rd, asof = cp.parse_iso_day(str(review or "")[:10]), cp.parse_iso_day(str(row.get("as_of") or row.get("asof") or "")[:10]) or date.today()
         timing = "HIGH" if rd is not None and rd >= asof else "MEDIUM"
-    cik = row.get("cik")
-    symbol = str(row.get("symbol") or "")
     if isinstance(cik, int) and not isinstance(cik, bool) and cik > 0:
         identity = "HIGH"
     elif "." in symbol and (row.get("exchange") or row.get("market")):
