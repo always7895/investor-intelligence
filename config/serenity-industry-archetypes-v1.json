@@ -42,7 +42,7 @@
   },
   "ENERGY_COMMODITY_CYCLICAL": {
    "zh": "能源原物料循環",
-   "keywords": ["oil", "natural gas", "lng", "uranium", "nuclear", "copper", "lithium", "nickel", "steel", "aluminum", "coal", "mining", "shipping", "tanker", "refining", "chemical", "石油", "天然氣", "鈾", "核能", "鋼鐵", "航運", "礦", "化工", "塑膠", "energy", "materials", "chemicals", "nonferrous metals", "화학", "석유", "철강", "해상 운송", "해운", "marine transportation", "海運"],
+   "keywords": ["oil", "natural gas", "lng", "uranium", "nuclear", "copper", "lithium", "nickel", "steel", "aluminum", "coal", "mining", "shipping", "tanker", "refining", "chemical", "石油", "天然氣", "鈾", "核能", "鋼鐵", "航運", "礦", "化工", "塑膠", "energy", "materials", "chemicals", "nonferrous metals", "화학", "석유", "철강", "해상 운송", "해운", "marine transportation", "海運", "exploration", "petroleum", "oil & gas", "energy resources"],
    "thresholds": {"peak_gm_percentile": 0.80, "trough_gm_percentile": 0.35, "capex_growth_max": 0.25, "min_gm_history": 3}
   },
   "FINANCIAL_EXCHANGE_INFRA": {
