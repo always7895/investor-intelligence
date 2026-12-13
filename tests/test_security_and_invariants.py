@@ -300,3 +300,66 @@ def test_prop_ce145_sr_usd_unit_rounding_bnpl_whitespace_fold_and_lead_graph_evi
 def test_prop_ce146_single_market_registry_python_ts_parity_and_r2_minors(tmp_path):
     import build_identity_shards as bis, build_price_shards as yts, global_universe as gu, serenity_adaptive as sad, v342_sec_seal as seal; reg, ts, live = cp.markets_registry(), (ROOT / "cloud/src/v213/v348-lookup.ts").read_text(encoding="utf-8"), (ROOT / "cloud/src/v213/global-live.ts").read_text(encoding="utf-8"); union = set(re.findall(r'"([A-Z_]+)"', re.search(r"type SupportedMarket = ([^;]+);", ts).group(1))); bad = [s for s, m in reg.items() if not (reg[m["canonical_suffix"]]["market"] == m["market"] and m["market"] in union and gu.SUFFIX_TO_MARKET[s] == gu.market_code_of("X" + s) == sad.market_of("X" + s) == m["code"] and gu.MARKET_TO_CCY[m["code"]] == m["ccy"] and yts.symbol_market_currency("X" + s) == (m.get("price_market", m["market"]), m["ccy"]) and (s == "" or seal.SUFFIX_MARKET[s[1:]] == bis.SUFFIX_MARKET[s[1:]] == m["market"]))]; assert not bad, bad; assert seal.SUFFIX_MARKET["OL"] == "NORWAY" and seal.SUFFIX_MARKET["SW"] == "SWITZERLAND" and {"OSLO BORS", "EURONEXT OSLO"} <= set(reg[".OL"]["venues"]) and reg[".SH"]["canonical_suffix"] == ".SS" and r'.replace(/^(\d{6})\.SH$/, "$1.SS")' in live and 'from "../../../config/markets-v1.json"' in ts and "MARKET_ROWS.filter(m => m.suffix).map(" in ts and not re.search(r'SUFFIX_TABLE|EUROPE_VENUE|\[\"\.[A-Z]{1,3}\", \"[A-Z_]+\"', ts) and {sad.market_of(f"X.{x}") for x in ("SS", "SZ", "SA", "NZ", "OL", "SR", "JK", "BK", "KL", "TA", "WA", "MC", "JO")}.isdisjoint({"EU", "US"})
     conn = gu.sqlite3.connect(tmp_path / "stat.db"); conn.execute("CREATE TABLE t (v)"); conn.commit(); before = gu._db_stat(conn); conn.execute("INSERT INTO t VALUES (1)"); assert conn.in_transaction and gu._db_stat(conn) is None; conn.commit(); after = gu._db_stat(conn); conn.close(); assert after[-1] == before[-1] + 1 and after != before; cp.within(pytest.raises(ValueError, match="XLSX_COLUMN_RANGE"), lambda _: bis._xl_col("AAAA1", 0)); assert bis._xl_col("IV1", 0) == 255 and bis._xl_col(None, 7) == 7
+def test_prop_ce148_unified_gate_tail_tw_forensic_symmetry_ashare_st_and_sv_lifecycle(tmp_path):
+    q = lambda v: [{"asOfDate": d, "currencyCode": "TWD", "reportedValue": {"raw": v * (1 + 0.1 * i)}} for i, d in enumerate(("2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30"))]
+    ns = {s: {"quarterlyTotalRevenue": q(1e10), "quarterlyGrossProfit": q(4e9)} for s in ("9902.TW", "9903.TW", "9904.TW")}
+    sig = {"signals": [{"symbol": "AAA", "lifecycle": "FRESH"}, {"symbol": "BBB"}]}
+    rt = _v51_min_rt(tmp_path / "V213Runtime", nonsec=ns, sig_doc=sig)
+    bars_dir = rt / "data/cache/universe_prices/bars"
+    for sym, drop in (("9902.TW", True), ("9903.TW", False), ("9904.TW", False)):
+        px = [100.0 if not drop or i < 290 else 50.0 for i in range(300)]
+        rows = [[int((AS_OF - timedelta(days=299 - i)).strftime("%Y%m%d")), p, p, 5e6] for i, p in enumerate(px)]
+        (bars_dir / cp.bar_cache_name(sym)).write_text(json.dumps(rows), encoding="utf-8")
+    tw = [{"symbol": s, "name": n, "sector": sec, "ym": "2026-10", "yoy": 40.0, "ytd_yoy": 35.0, "ytd_twd": 9e10} for s, n, sec in (("9902.TW", "Drop", "半導體業"), ("9903.TW", "Calm", "半導體業"), ("9904.TW", "Fin", "金融保險業"))]
+    off = lambda **kw: within(patch.dict(os.environ, {"II_FAST_CACHE_DISABLE": "1"}), lambda: dp.Inputs(rt, **kw))
+    def run(inp):
+        inp.tw_rows, inp.fx_rates = tw, {"USD": 1.0, "TWD": 0.031}
+        return json.dumps(dp.evaluate_tw(inp, AS_OF), sort_keys=True, default=str)
+    ref = run(off())
+    fc = tmp_path / "fc148"
+    cold = run(dp.Inputs(rt, fast_cache_dir=fc))
+    warm = run(dp.Inputs(rt, fast_cache_dir=fc))
+    assert ref == cold == warm
+    out = json.loads(ref)
+    drop, calm, fin = out["9902.TW"], out["9903.TW"], out["9904.TW"]
+    assert calm["exit_reason"] is None and "ACUTE_DRAWDOWN_THESIS_BREAK" not in calm["flags"]
+    assert "ACUTE_DRAWDOWN_THESIS_BREAK" in drop["flags"] and drop["score"] == round(calm["score"] * 0.60, 6)
+    assert fin["exit_reason"] == "NON_OPERATING_FINANCIAL_SIC" and fin["eligible"] is False
+    # China A-share exchange special treatment: *ST / 退市 exits as delisting risk, plain ST warns, ordinary names pass
+    st = gu.exchange_st_status
+    assert [st("600001.SS", n) for n in ("*ST海润", " S*ST前锋", "退市海润", "ST康美", "SST华新", "平安科技", "BEST INC", "Stone Tech")] == ["DELIST", "DELIST", "DELIST", "WARN", "WARN", None, None, None]
+    assert st("0001.HK", "*ST X") is None
+    inp = dp.Inputs(rt)
+    inp.fx_rates = {"USD": 1.0, "CNY": 0.14}
+    cny = {"quarterlyTotalRevenue": [{"asOfDate": d, "currencyCode": "CNY", "reportedValue": {"raw": v}} for d, v in (("2025-09-30", 6e9), ("2025-12-31", 6e9), ("2026-03-31", 8e9), ("2026-06-30", 8e9))]}
+    seen = []
+    real_audit = gu.build_serenity_audit
+    def spy(cand, *a):
+        seen.append("revenue_ttm_usd" in cand)
+        return real_audit(cand, *a)
+    evs = {}
+    with patch.object(gu, "build_serenity_audit", spy):
+        for sym, nm in (("600001.SS", "*ST海润"), ("600002.SS", "ST康美"), ("600003.SS", "平安科技"), ("600004.SZ", "BEST INC")):
+            inp.global_identity = {sym: {"name": nm, "currency": "CNY"}}
+            evs[sym] = gu.evaluate_global_symbol(sym, cny, AS_OF, inp)
+    assert evs["600001.SS"]["exit_reason"] == "DELISTING_OR_DEREGISTRATION" and evs["600001.SS"]["flags"] == ["EXCHANGE_ST_DELIST_RISK"]
+    assert "EXCHANGE_ST_WARNING" in evs["600002.SS"]["flags"]
+    assert not any(f.startswith("EXCHANGE_ST") for s in ("600003.SS", "600004.SZ") for f in evs[s]["flags"])
+    assert seen and all(seen) and all("revenue_ttm_usd" in evs[s] for s in ("600002.SS", "600003.SS"))
+    # US path: revenue_ttm_usd is on the candidate before the Serenity audit reads it
+    pit = tmp_path / "Cache" / "sec_pit"
+    pit.mkdir(parents=True)
+    vals = [{"start": f"{y}-{m:02d}-01", "end": f"{y}-{m + 2:02d}-{30 if m + 2 in (6, 9) else 31}", "val": 1.3 ** (y - 2024) * 1e9, "filed": (date(y, m + 2, 28) + timedelta(days=20)).isoformat(), "form": "10-Q"} for y in (2024, 2025, 2026) for m in (1, 4, 7, 10)]
+    gu.write(pit, {"v": 2, "cik": 1, "facts": {"us-gaap": {"Revenues": {"units": {"USD": vals}}}}})
+    (bars_dir / "T1.json").write_text(json.dumps([[int((AS_OF - timedelta(days=60 - j)).strftime("%Y%m%d")), 50.0, 50.0, 2e6] for j in range(60)]), encoding="utf-8")
+    (rt / "data/cache/sec_universe/latest.json").write_text(json.dumps({"records": {"0000000001": {"t": "T1", "n": "Name 1", "s": "3674", "c": 1}}}), encoding="utf-8")
+    with patch.object(gu, "build_serenity_audit", spy):
+        us_row = dp.evaluate_us(off(), ["0000000001"], [AS_OF])[AS_OF]["T1"]
+    assert "serenity_audit" in us_row and us_row["revenue_ttm_usd"] and all(seen)
+    # sv lifecycle is display-only metadata on member rows
+    assert inp.signal_lifecycles == {"AAA": "FRESH"}
+    c = {"cik": 1, "name": "A", "market": "US", "score": 70.0, "basis": "FULL", "flags": [], "why_zh": "", "layer": None, "industry": "x", "sic": "3674", "sic_group": "36"}
+    entry = {"order": ["AAA", "BBB"], "entry_codes": {"AAA": "INITIAL", "BBB": "INITIAL"}, "entered_on": {"AAA": "2026-12-11", "BBB": "2026-12-11"}, "moves": {}}
+    plain = dp.member_rows(entry, {"AAA": c, "BBB": c})
+    lc = dp.member_rows(entry, {"AAA": c, "BBB": c}, inp.signal_lifecycles)
+    assert lc[0].pop("lifecycle") == "FRESH" and "lifecycle" not in lc[1] and lc == plain

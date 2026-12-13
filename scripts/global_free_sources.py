@@ -33,4 +33,26 @@ def fetch_global_options_chain(symbol, *, fetch_fn=None, cache_dir=None, instrum
     return {**res, "reason": "; ".join(reasons)}
 _fred_last = lambda raw: ((rows := [r for r in csv.reader(io.StringIO(raw.decode("utf-8-sig"))) if len(r) == 2 and _num(r[1]) is not None]), (rows[-1][0], _num(rows[-1][1])))[-1]; _chart_last = lambda raw: ((meta := json.loads(raw)["chart"]["result"][0]["meta"]), req((px := _num(meta.get("regularMarketPrice"))) is not None, "CHART_NO_PRICE"), (_day(meta.get("regularMarketTime")), px))[-1]
 def fetch_fx_and_macro(cache_dir=DEFAULT_CACHE, fetch_fn=None) -> dict: """USD FX (Frankfurter + Yahoo CCY=X), FRED series, Yahoo ^IRX/^VIX/^TNX."""; fetch, fred = fetch_fn or _http_get, SRC["fred"]["series"]; keys = ["fx", *fred, *SRC["yahoo_macro"]["symbols"]]; load = lambda k: (json.loads(_get("frankfurter_fx", fetch, cache_dir, "latest")) if k == "fx" else _fred_last(_get("fred", fetch, cache_dir, "csv", ID=k)) if k in fred else _chart_last(_get("yahoo_macro", fetch, cache_dir, "chart", SYM=quote(k)))); got = dict(zip(keys, _pmap(load, keys))); errors = {k: repr(v)[:200] for k, v in got.items() if isinstance(v, Exception)}; ok = {k: v for k, v in got.items() if k not in errors}; fx, val = ok.pop("fx", {}), lambda *ks: next((ok[k][1] for k in ks if k in ok), None); rates = {"USD": 1.0, **(fx.get("rates") or {}), **{k[:3]: v[1] for k, v in ok.items() if k.endswith("=X")}}; rf, dates = val("^IRX", "DTB3"), {**{k: v[0] for k, v in ok.items()}, "fx": fx.get("date")}; return dict(fx_usd_rates=rates, fx_usd_per_unit={k: round(1.0 / v, 8) for k, v in rates.items() if v and v > 0}, risk_free_rate=rf and round(rf / 100, 6), vix=val("^VIX"), tnx_10y=val("^TNX", "DGS10"), hy_spread=val("BAMLH0A0HYM2"), yield_curve_2s10s=val("T10Y2Y"), asof=max(filter(None, dates.values()), default=None), source_meta=dict(dates=dates, errors=errors, units=CFG["macro_units"]))
+def parse_tw_regulatory_notices(payloads: dict) -> dict:
+    """{tw_regulatory url role: raw JSON} -> {Yahoo symbol: {"attention": bool, "disposition": bool}}; a malformed or empty body raises."""
+    out: dict = {}
+    for role, raw in payloads.items():
+        rows = json.loads(raw.decode("utf-8-sig"))
+        req(isinstance(rows, list) and all(isinstance(r, dict) for r in rows), "TW_REGULATORY_SCHEMA:" + role)
+        suffix, flag = (".TW" if role.startswith("twse") else ".TWO"), ("disposition" if role.endswith("disposition") else "attention")
+        for r in rows:
+            code = str(r.get("Code") or r.get("SecuritiesCompanyCode") or "").strip().upper()
+            if re.fullmatch(r"[0-9A-Z]{4,6}", code):  # TWSE pads an empty list with one blank-code row
+                out.setdefault(code + suffix, {"attention": False, "disposition": False})[flag] = True
+    return out
+
+
+def fetch_tw_regulatory_notices(cache_dir=DEFAULT_CACHE, fetch_fn=None):
+    """TWSE/TPEx attention + disposition lists (TTL-cached). Fail closed: None when any list is unavailable, so unknown never reads as clean."""
+    try:
+        return parse_tw_regulatory_notices({role: _get("tw_regulatory", fetch_fn or _http_get, cache_dir, role) for role in SRC["tw_regulatory"]["urls"]})
+    except Exception:
+        return None
+
+
 def compute_adr_parity(local_px, local_ccy, adr_px, ratio, fx_rates) -> dict: """ratio = local shares per ADR; fx_rates = local units per USD; spread_pct > 0 = ADR rich."""; ccy, px, adr, k = str(local_ccy).upper(), _num(local_px), _num(adr_px), _num(ratio); rate = 1.0 if ccy == "USD" else _num((fx_rates or {}).get(ccy)); return dict(valid=False, implied_adr_usd=None, spread_pct=None, reason="MISSING_OR_NONPOSITIVE_INPUT") if (not all(v and v > 0 for v in (px, adr, k, rate))) else ((implied := (px * k / rate)), dict(valid=True, implied_adr_usd=round(implied, 4), spread_pct=round(100 * (adr / implied - 1), 4), reason=None))[-1]

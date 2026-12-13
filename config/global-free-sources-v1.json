@@ -140,6 +140,18 @@
       "ttl_seconds": 900,
       "urls": {"chain": "https://api.nasdaq.com/api/quote/{SYM}/option-chain?assetclass=stocks"}
     },
+    "tw_regulatory": {
+      "authority_rank": 1,
+      "license": "Open Government Data License, version 1.0 (Taiwan)",
+      "delay_label": "daily, after close",
+      "ttl_seconds": 21600,
+      "urls": {
+        "twse_attention": "https://openapi.twse.com.tw/v1/announcement/notice",
+        "twse_disposition": "https://openapi.twse.com.tw/v1/announcement/punish",
+        "tpex_attention": "https://www.tpex.org.tw/openapi/v1/tpex_trading_warning_information",
+        "tpex_disposition": "https://www.tpex.org.tw/openapi/v1/tpex_disposal_information"
+      }
+    },
     "frankfurter_fx": {
       "authority_rank": 1,
       "license": "ECB euro foreign exchange reference rates via Frankfurter (free, keyless)",

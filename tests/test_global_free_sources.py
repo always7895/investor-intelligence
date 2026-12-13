@@ -25,3 +25,51 @@ def test_taifex_stock_option_auto_mapping_and_per_host_user_agents(monkeypatch):
     assert g.SRC["taifex_options"]["ids"]["2330.TW"] == "CDO" and g.ROUTES[".TW"] == "taifex_options"; row = lambda c: {"Contract": c, "ContractMonth(Week)": "202612", "StrikePrice": "1000", "CallPut": "買權", "Close": "12", "Volume": "1", "OpenInterest": "5", "TradingSession": "一般"}; res = chain("2330.TW", {"MarketReportOpt": [row("CDO"), row("TXO")]}); assert res["ok"] and res["currency"] == "TWD" and [c["strike"] for c in res["contracts"]] == [1000.0]; seen = []; monkeypatch.setattr(g._OPENER, "open", lambda req, timeout: seen.append(req) or io.BytesIO(b"{}")); monkeypatch.setenv("SEC_CONTACT_EMAIL", "research@example.com"); monkeypatch.delenv("SEC_USER_AGENT", raising=False)
     for url in ("https://zh.wikipedia.org/w/api.php", "https://www.sec.gov/files/company_tickers_exchange.json", "https://api.gleif.org/api/v1/x"): assert g._http_get(url) == b"{}"
     wiki, sec, other = (r.get_header("User-agent") for r in seen); assert wiki == g.CFG["user_agents"]["zh.wikipedia.org"] and "research@example.com" in sec and other == g._HEADERS["User-Agent"]
+
+
+def test_ce149_wikidata_exchanges_treasury_curve_and_tw_regulatory_notices():
+    """CE-149: free Wikidata exchange feed, PIT US Treasury curve (macro only) and TWSE/TPEx attention/disposition tags all fail closed."""
+    import inspect
+    import build_identity_shards as shards
+    import industry_rotation as ir
+
+    def binding(qid, ticker, en, tw=None):
+        row = {"ex": {"value": f"http://www.wikidata.org/entity/{qid}"}, "ticker": {"value": ticker}, "en": {"value": en}}
+        return {**row, "tw": {"value": tw}} if tw else row
+
+    good = [binding(qid, f"W{i}", f"Co {qid} {i}") for qid in shards.WIKIDATA_VENUES for i in range(60)]
+    bad = [binding("Q171240", "bad ticker!", "Bad"), binding("Q171240", "NONAME", ""), binding("Q999", "OTHER", "Unknown exchange"), "junk", {"ex": 1}]
+    extra = [binding("Q171240", "vod", "Vodafone Group", "沃達豐"), binding("Q171240", "VOD", "Vodafone Group plc")]
+    rows = shards.parse_feed(shards.WIKIDATA_FEED, json.dumps({"results": {"bindings": good + bad + extra}}).encode())
+    assert len(rows) == 9 * 60 + 1 >= shards.MINIMUM_ROWS[shards.WIKIDATA_FEED] and shards.WIKIDATA_FEED in shards.OPTIONAL_FEEDS
+    assert {r[1] for r in rows} == {"LSE", "IDX", "SET", "BURSA", "TASE", "TADAWUL", "GPW", "BME", "JSE"}
+    assert next(r for r in rows if r[0] == "VOD") == ["VOD", "LSE", "UK", "United Kingdom", "Vodafone Group", "沃達豐", "COMMON_STOCK", "GBX"]
+    with pytest.raises(Exception):
+        shards.parse_feed(shards.WIKIDATA_FEED, b"<html>rate limited</html>")
+    with pytest.raises(shards.IdentityShardError, match="IDENTITY_WIKIDATA_SCHEMA"):
+        shards.parse_feed(shards.WIKIDATA_FEED, json.dumps({"results": {}}).encode())
+    direct = ({"id": "lse-main-market", "rows": 1}, [["VOD", "LSE", "UK", "United Kingdom", "VODAFONE GROUP PLC", None, "COMMON_STOCK", "GBX"]])
+    filled = shards.wikidata_fill_only([({"id": shards.WIKIDATA_FEED, "rows": len(rows)}, rows), direct])
+    assert filled[0] == direct and filled[1][0]["rows"] == len(rows) - 1 and all(r[0] != "VOD" for r in filled[1][1])
+
+    csv_raw = b'Date,"1 Mo","2 Yr","10 Yr","30 Yr"\n12/11/2026,4.29,4.74,4.88,5.26\n12/10/2026,4.29,4.78,4.93,5.30\n'
+    assert ir.parse_treasury_yield_curve_csv(csv_raw) == {"date": "2026-12-11", "y2": 4.74, "y10": 4.88, "y30": 5.26, "spread_10y_2y_bps": 14.0, "source": "home.treasury.gov daily par yield curve"}
+    assert ir.parse_treasury_yield_curve_csv(csv_raw, date(2026, 12, 10))["spread_10y_2y_bps"] == 15.0
+    for raw, as_of in ((b"<html>maintenance</html>", None), (b"Date,2 Yr\n12/11/2026,4.7\n", None), (b'Date,"2 Yr","10 Yr","30 Yr"\n12/11/2026,x,4.8,5\n', None), (csv_raw, date(2026, 12, 9))):
+        with pytest.raises(ValueError):
+            ir.parse_treasury_yield_curve_csv(raw, as_of)
+    assert "treasury" not in inspect.getsource(ir.rank_companies) and "treasury" not in str(inspect.signature(ir.build_rotation))
+
+    payloads = {
+        "twse_attention": json.dumps([{"Code": "2330", "Name": "TSMC"}, {"Code": "", "Name": ""}]).encode(),
+        "twse_disposition": json.dumps([{"Code": "2330"}]).encode(),
+        "tpex_attention": json.dumps([{"SecuritiesCompanyCode": "1591"}]).encode(),
+        "tpex_disposition": json.dumps([{"SecuritiesCompanyCode": "8155"}]).encode(),
+    }
+    assert g.parse_tw_regulatory_notices(payloads) == {"2330.TW": {"attention": True, "disposition": True}, "1591.TWO": {"attention": True, "disposition": False}, "8155.TWO": {"attention": False, "disposition": True}}
+    for broken in (b"", b"<html>busy</html>", b'{"error": 1}', b'["x"]'):
+        with pytest.raises(Exception):
+            g.parse_tw_regulatory_notices({**payloads, "tpex_disposition": broken})
+    routes = {urlsplit(u).path: payloads[role] for role, u in g.SRC["tw_regulatory"]["urls"].items()}
+    assert g.fetch_tw_regulatory_notices(cache_dir=None, fetch_fn=fake(routes, []))["8155.TWO"]["disposition"] is True
+    assert g.fetch_tw_regulatory_notices(cache_dir=None, fetch_fn=fake({"tpex_disposal": b"<html/>", **routes}, [])) is None
