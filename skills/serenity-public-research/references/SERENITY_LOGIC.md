@@ -173,7 +173,7 @@ Original schema-2 interpretation, unmodified in schema 3:
 ## v6.4.0 system operationalization (not a verbatim Serenity rule)
 
 - China A-shares and Taiwan names take the official exchange sector (CSRC industry from SSE / SZSE, TWSE / TPEx 產業別) as industry text; CSRC 金融业 / 银行 / 保险 / 证券 join the non-operating financial exclusion, and CSRC / Taiwan sector words (软件、信息技术、医药、电力、燃气、采矿; 電腦、光電、資訊服務、燃氣、化學、水泥) join the archetype keywords. Keywords are generic sector words, never a ticker list.
-- The acceleration caches change no rule: every number is computed from the same PIT records and bar files, and the cached path equals the file path row for row.
+- `Cache/pit_eval_cache.sqlite` changes no rule: a US row reuses only facts outputs fixed by the last filing filed on or before the evaluation day (`filed_wm`), recomputing staleness, freshness, liquidity, filing killers, ATM, pending, phase, lead confidence and the v5 score every day; a non-US row is reused only when every input it reads is unchanged. The cached path equals the uncached path row for row, and a later day's cache never reaches an earlier day.
 
 ## v6.3.0 system operationalization (not a verbatim Serenity rule)
 
