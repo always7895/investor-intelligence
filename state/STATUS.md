@@ -16,7 +16,7 @@ Facts only. Procedures: [RUNBOOK](../RUNBOOK.md). History: [CHANGELOG](../CHANGE
 | Source verification | `pytest` `638 passed, 82 subtests passed`; `security_check.py` PASS; `documentation_structure_gate.py` PASS (`21` files); `cloud` `tsc` `0` errors + `vitest` (`5` files, `93 passed`); `CE-70` (`73` files / `7,075` lines `<= 7,117`, headroom `42`); `0` `__pycache__`/`.pyc` |
 | Flags & rollback | Private Worker config `V342_GLOBAL_LIVE_ENABLED="true"` (template `"false"`), `V213_LINE_ACCESS_MODE="all_friends"`, `V21_SCHEDULED_PUSH_ENABLED="false"`, `V342_SEC_ONLY_MODE="true"`, `PUBLIC_CACHE` `96142af40b5d4213862d5483fe3a66da`; slots UTC 01/09/17, off-slot `:20`, crons `0 2`, `0 10`, `0 18`, `40 * * * *`; rollback Worker r2 `ca50c45c-9005-4750-a7fe-84f1cae46850` (r1 `02f8bc99-01ce-4c3f-bd90-75b7ac5e8f95`), KV `v610-cutover-live-r3\kv-pre-deploy`, runtime `v610-cutover-live-r3\bk` |
 
-- **源碼候選 / Source candidate v6.3.0**（待切換 / ready for cutover）：分支 `v6.3.0-serenity-slim50`（基於 `3c341aa2`）；已完成全維度 Serenity 補齊、AST／esbuild 等價輕量化（74 檔 5,274 行、`CE-70 <= 5,290`）與 Gemini 審查收斂。Branch `v6.3.0-serenity-slim50`: Serenity complete + slimmed (5,274L); live switches upon install + verify.
+- **源碼候選 / Source candidate v6.4.0**（待切換 / ready for cutover）：分支 `v6.4.0-global-10x`（基於 `18962541`）；全球官方來源擴充（SSE／SZSE／B3／NZX，實跑 42,576 筆）與逐位元一致加速（實測 32.07→26.93 s，約 1.19x，非 10x）；74 檔 5,284 行（`CE-70 <= 5,290`）。Branch `v6.4.0-global-10x`: global feeds + bit-exact caches (1.19x measured).
 
 ## Owner decisions (D1-D5) & release gates / 擁有者決議與發布閘門
 

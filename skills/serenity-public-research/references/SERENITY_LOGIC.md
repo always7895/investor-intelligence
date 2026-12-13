@@ -170,6 +170,11 @@ Original schema-2 interpretation, unmodified in schema 3:
 - Zero goodwill no longer hides acquired intangibles, >= 8 % dilution, negative CFO or negative FCF behind an asset jump. Unfunded burn (FCF margin <= -50 % without 4 quarters of cash, or <= -35 % with less) is SEVERE_FCF_BURN_UNFUNDED; any FCF margin under -15 % damps fragility continuously. A USD-reporting Xetra quote without a Euro par-value share is UNSPONSORED_SECONDARY_LISTING. A split-adjusted one-day fall of 35 % or more in the last 252 bars that never regained 85 % of the prior close multiplies an eligible score by 0.60 (ACUTE_DRAWDOWN_THESIS_BREAK).
 - One seat per issuer: an SEC Tier-1 1:1 ordinary share trading at least 2x its other listings outranks its home quote; issuer roots skip generic leading words; only listings linked directly to the primary are removed (no transitive chain).
 
+## v6.4.0 system operationalization (not a verbatim Serenity rule)
+
+- China A-shares and Taiwan names take the official exchange sector (CSRC industry from SSE / SZSE, TWSE / TPEx 產業別) as industry text; CSRC 金融业 / 银行 / 保险 / 证券 join the non-operating financial exclusion, and CSRC / Taiwan sector words (软件、信息技术、医药、电力、燃气、采矿; 電腦、光電、資訊服務、燃氣、化學、水泥) join the archetype keywords. Keywords are generic sector words, never a ticker list.
+- The acceleration caches change no rule: every number is computed from the same PIT records and bar files, and the cached path equals the file path row for row.
+
 ## v6.3.0 system operationalization (not a verbatim Serenity rule)
 
 - Capital return is shown, never scored: each sealed company card adds 資本回報 (buyback, dividends and SBC TTM in USD from PIT filings, SEC or Yahoo, plus share-count YoY); a missing item is omitted, never shown as 0. Live global cards add buyback and SBC as shares of revenue when Yahoo reports them.

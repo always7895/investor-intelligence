@@ -137,7 +137,7 @@ Prefer:
 
 1. regulator/exchange/statutory filings;
 2. issuer official releases and audited/regulated material;
-3. customer/supplier/counterparty official disclosure;
+3. customer/supplier/counterparty official disclosure (official exchange directories such as SSE, SZSE, B3, NZX, SGX and SIX identify a listing and its regulator sector, never its fundamentals);
 4. government, standards, patents, procurement and technical authority;
 5. reputable institutional/trade corroboration;
 6. reputable media/context;
