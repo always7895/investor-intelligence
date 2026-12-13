@@ -22,12 +22,12 @@
  },
  "portfolio": {
   "_comment": "v5.3 ST-3 portfolio guardrails: seat ordering and exit discipline only, never score points",
-  "max_archetype_top20": 8,
-  "_max_archetype_top20": "the Top-20 seats hold at most this many names of one Serenity archetype while a diversified eligible pool member remains; seats left unfilled relax back to pure rank order",
+  "max_archetype_top20": 12,
+  "_max_archetype_top20": "the Top-20 seats hold at most this many names of one Serenity archetype while a diversified eligible pool member remains; seats left unfilled relax back to pure rank order; 12 (was 8, v6.2.0) so the global hardware / AI bottleneck cluster is not cut for weaker diversifiers",
   "max_sic2_top20": 8,
   "_max_sic2_top20": "same cap per 2-digit SIC major group; names without a SIC group (most non-US) are uncapped",
-  "diversify_max_score_gap": 6.0,
-  "_diversify_max_score_gap": "a diversified name takes a capped seat only while its score is within this many points of the best deferred (capped) name; weaker alternatives never displace a stronger bottleneck, the cap relaxes instead; 6.0 (was 15.0) so a far weaker name never takes a bottleneck seat (ST-7 G7: BB 43.14 displaced MKSI 51.39)",
+  "diversify_max_score_gap": 4.0,
+  "_diversify_max_score_gap": "a diversified name takes a capped seat only while its score is within this many points of the best deferred (capped) name; weaker alternatives never displace a stronger bottleneck, the cap relaxes instead; 4.0 (6.0 in v5.3, 15.0 before) so a weaker steel mill never takes a hardware bottleneck seat (ST-7 G7: BB 43.14 displaced MKSI 51.39)",
   "early_erosion_fast_exit_flags": [
    "INVENTORY_OUTPACING_REVENUE",
    "RECEIVABLES_OUTPACING_REVENUE",
@@ -288,6 +288,11 @@
    "6726",
    "6770"
   ],
-  "_non_operating_financial_sics": "hard gate (NON_OPERATING_FINANCIAL_SIC) unless explicitly in a verified bottleneck layer: excludes commercial banks, insurers, broker-dealers, investment funds and blank-check SPACs lacking operating pricing-power margins"
+  "_non_operating_financial_sics": "hard gate (NON_OPERATING_FINANCIAL_SIC) unless explicitly in a verified bottleneck layer: excludes commercial banks, insurers, broker-dealers, investment funds and blank-check SPACs lacking operating pricing-power margins",
+  "non_operating_financial_keywords": ["bank", "banks", "bancorp", "bancshares", "banco", "insurance", "insurer", "assurance", "reinsurance", "fund", "funds", "reit", "real estate investment trust", "investment trust", "blank check", "acquisition corp", "銀行", "保險", "保険", "壽險", "金控", "은행", "보험", "금융지주", "投資法人", "リート"],
+  "financial_infra_keywords": ["exchange", "clearing", "交易所", "取引所", "거래소"],
+  "_non_operating_financial_keywords": "v6.2.0: the same NON_OPERATING_FINANCIAL_SIC gate for non-US names without a SIC, read from industry text plus company name; a name hitting financial_infra_keywords (exchanges, clearing houses) stays FINANCIAL_EXCHANGE_INFRA and is not gated",
+  "inflection_bridge_min": [0.35, 0.10, 0.15, 0.02],
+  "_inflection_bridge_min": "v6.2.0 INFLECTION_BRIDGE_CONFIRMED: a non-US AUDITED_RESIDUAL_BRIDGE name (prior-year YoY is a full fiscal year) failing the 2-quarter 20 % line is admitted when YoY >= 0.35, prior YoY >= 0.10, acceleration >= 0.15, gross-margin change >= 0.02 and FCF TTM > 0; dead-cat rebounds (prior YoY < 0.10) keep the strict line"
  }
 }
