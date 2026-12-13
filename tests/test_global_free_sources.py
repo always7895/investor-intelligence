@@ -125,4 +125,9 @@ def test_r1_wikidata_normalization_xlsx_bounds_treasury_staleness_and_tw_regulat
     assert g.fetch_tw_regulatory_notices(cache_dir=None, fetch_fn=fake(routes, calls)) is not None and len(calls) == 4
     with mock.patch.dict(g.SRC["tw_regulatory"]["urls"], {"twse_attention": "https://openapi.twse.com.tw/v1/exchangeReport/X"}):
         calls.clear(); assert g.fetch_tw_regulatory_notices(cache_dir=None, fetch_fn=fake(routes, calls)) is None and not any("exchangeReport" in c for c in calls)
+    for bad in ("https://openapi.twse.com.tw/v1/announcement/../exchangeReport/X", "https://openapi.twse.com.tw/v1/announcement/%2e%2e/exchangeReport/X"):  # R2: ".." traversal refused before fetch
+        with mock.patch.dict(g.SRC["tw_regulatory"]["urls"], {"twse_attention": bad}):
+            calls.clear(); assert g.fetch_tw_regulatory_notices(cache_dir=None, fetch_fn=fake(routes, calls)) is None and not any("exchangeReport" in c for c in calls)
+    assert g.fetch_tw_regulatory_notices(cache_dir=None, fetch_fn=fake(routes, []), as_of=date(2020, 1, 1)) is None
+    assert g.fetch_tw_regulatory_notices(cache_dir=None, fetch_fn=fake(routes, []), as_of=g.datetime.now(g.timezone.utc).date()) is not None  # UTC day, not host-local date.today()
     assert g._OPENER and any(isinstance(h, cp.NoRedirectHandler) for h in g._OPENER.handlers) and cp.NoRedirectHandler().redirect_request(None, None, 302, "", {}, "https://evil.example.com/") is None

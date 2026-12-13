@@ -100,7 +100,7 @@ def bottleneck_assessment(row: Mapping[str, Any]) -> dict[str, Any]:
     needed = ("demand_ramp", "effective_supply", "substitution_time")
     import v342_sec_seal as seal
     # Positive finite value and a non-Tier-3 (social / archive) source; "", "TBD", NaN, inf and <= 0 stay unbound.
-    bound = {k: v for k in needed if isinstance(v := row.get(k), Mapping) and (src := v.get("source")) and cp.pos_float(v.get("value"), allow_str=True) is not None and not seal._sr_is_t3(dict(v), str(src)) and not seal._sr_is_t3(src)}
+    bound = {k: v for k in needed if isinstance(v := row.get(k), Mapping) and (src := (s.strip() if isinstance(s := v.get("source"), str) else s)) and cp.pos_float(v.get("value"), allow_str=True) is not None and not seal._sr_is_t3(dict(v), str(src)) and not seal._sr_is_t3(src)}
     missing = [k for k in needed if k not in bound]
     if missing:
         return {"position": "UNKNOWN", "substitution_years": None, "missing": missing}

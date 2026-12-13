@@ -40,6 +40,7 @@ describe("CE-147 RESEARCH_METHOD 7-column company card", () => {
     raw.cards[t] = { ...base, sr: { ...sr, ord_now: ["未揭露（無可靠公開訂單數字）", "UNSUPPORTED"], ord_est: ["X_Y 目標價", "INFERENCE"], c6: ["HIGH"], sv: "BOGUS" } };
     const bad = parseV345CompanyViewModel(structuredClone(raw), raw.report_sha256)!, bsr = (bad.cards[t] as any).sr;
     expect([bsr.ord_est, bsr.c6, bsr.sv]).toEqual([undefined, undefined, undefined]);
+    for (const c6 of [["HIGH", "HIGH", "MEDIUM", "ACTIVE", "HIGH", "BOGUS"], ["HIGH", "HIGH", "MEDIUM", "ACTIVE", "HIGH", "constructor"]]) { raw.cards[t] = { ...base, sr: { ...sr, c6 } }; expect((parseV345CompanyViewModel(structuredClone(raw), raw.report_sha256)!.cards[t] as any).sr.c6).toBeUndefined(); }
     const failed = check(buildCompanyCardFromViewModel(bad, t));
     expect(failed).toContain("未揭露（無可靠公開訂單數字）");
     expect(failed).not.toContain("[實證]");

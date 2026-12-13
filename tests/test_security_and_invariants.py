@@ -392,6 +392,18 @@ def test_prop_ce148_unified_gate_tail_tw_forensic_symmetry_ashare_st_and_sv_life
     inp3 = off(); inp3.tw_rows, inp3.fx_rates = tw, None
     inp3.bars = lambda s: [[int((AS_OF - timedelta(days=299 - i)).strftime("%Y%m%d")), 100.0, 100.0, 0.0 if i >= 294 else 5e6] for i in range(300)]
     assert dp.evaluate_tw(inp3, AS_OF)["9903.TW"]["exit_reason"] == "HALTED_OR_ILLIQUID"
+    # R2 Tab3 MAJOR-1: TW liquidity reads the PIT TWD rate, so fx_rates=None with a PIT db still rejects an illiquid name
+    c4 = gu.connect(rt / gu.DEFAULT_REL); gu.upsert_fx_daily(c4, [{"ccy": "TWD", "rate_date": "2026-11-02", "usd_per_unit": 0.031}]); c4.close()
+    inp4 = off(); inp4.tw_rows, inp4.fx_rates = tw, None
+    inp4.bars = lambda s: [[int((AS_OF - timedelta(days=299 - i)).strftime("%Y%m%d")), 100.0, 100.0, 10.0] for i in range(300)]
+    assert inp4.global_pit is not None and dp.evaluate_tw(inp4, AS_OF)["9903.TW"]["exit_reason"] == "ILLIQUID"
+    # R2 Tab3 MAJOR-1 / MINOR-2: a stale annualTotalRevenue proxy is rejected; GrossProfit == TotalRevenue (missing COGS) masks gross_margin
+    a = lambda d, v: [{"asOfDate": d, "currencyCode": "TWD", "reportedValue": {"raw": v}}]
+    inp5 = off(); inp5.tw_rows, inp5.fx_rates = [*tw, {**tw[1], "symbol": "9905.TW"}], {"USD": 1.0, "TWD": 0.031}
+    inp5.nonsec_symbols = {"9902.TW": {"annualTotalRevenue": a((AS_OF - timedelta(days=600)).isoformat(), 5e10)}, "9903.TW": {"annualTotalRevenue": a((AS_OF - timedelta(days=300)).isoformat(), 5e10)}, "9905.TW": {"quarterlyTotalRevenue": q(1e10), "quarterlyGrossProfit": q(1e10)}}
+    out5 = dp.evaluate_tw(inp5, AS_OF)
+    assert out5["9902.TW"]["revenue_ttm_usd"] is None and out5["9903.TW"]["revenue_ttm_usd"] == pytest.approx(5e10 * 0.031)
+    assert out5["9905.TW"]["gross_margin"] is None and calm["gross_margin"] == pytest.approx(0.4)
 def test_r1_tab1_nonsec_manifest_stat_cache_copy_fx_subunit_db_stat_and_cooldown(tmp_path):
     base = tmp_path / gu.NONSEC_STORE_REL; (base / "shards").mkdir(parents=True)
     w = lambda p, d: cp.atomic_write_json(p, d)

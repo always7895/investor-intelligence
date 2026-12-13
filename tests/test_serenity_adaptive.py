@@ -31,3 +31,11 @@ def test_r1_sparse_coverage_shrinks_percentile_composite():
     rows = [feats(f"U{i}", extra={"revenue_yoy": i / 10, "gross_margin_change": i / 100, "op_leverage": i / 10, "fcf": i * 1e7}) for i in range(10)]; stats = ad.compute_universe_stats(rows)
     full = S(feats("FULL", extra={"revenue_yoy": 2, "gross_margin_change": .5, "op_leverage": 2, "fcf": 9e8}), stats); sparse = S(ad.build_unified_features("SP", {"yahoo_fund": {"currency": "USD", "revenue_ttm": 1e9, "gross_margin_change": .5}}, FX), stats)
     assert set(sparse["percentiles"]) == {"gm_expand_pctile"} and sparse["percentile_composite"] <= 50 + 50 * .2 / .9 + 1e-6 < full["percentile_composite"]
+def test_r2_subunit_fx_dimensional_accel_and_zero_adv():
+    fx = {"GBP": 1.25, "GBp": .0125, "ZAc": .00055}; n = lambda src, f=fx: ad._normalize({"currency": "GBP", "adv": 1e6, **src}, f)[0].get("adv_usd")
+    assert n({"price_currency": "GBp"}) == pytest.approx(1.25e4) and n({"price_currency": "GBP"}) == pytest.approx(1.25e6) and n({"price_currency": " gbp "}) == pytest.approx(1.25e6)
+    assert n({"currency": "ZAR", "price_currency": "ZAc"}) == pytest.approx(550) and n({"price_currency": "GBp"}, {"GBP": 1.25}) is None  # GBp never reads the 100x GBP rate
+    v = ad._stat_values({"revenue_yoy": .5, "revenue_yoy_prev": .3, "revenue_yoy_1y_ago": -.4})
+    assert v["revenue_accel"] == pytest.approx(.2) and v["revenue_yoy"] == pytest.approx(ad.effective_growth(.5, -.4))  # accel stays in 1Y-YoY units
+    bars = [{"close": 10.0, "volume": 1e6}] * 20
+    assert ad.build_unified_features("Z", {"yahoo_fund": {"currency": "USD", "revenue_ttm": 1e9, "adv": 0.0, "bars": bars}}, {})["adv_usd"] == 0.0

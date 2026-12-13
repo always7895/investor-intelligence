@@ -366,6 +366,7 @@ def test_r1_tab2_lifecycle_whitelist_future_ts_nested_quarantine_and_evidence_fa
     assert [sa.bottleneck_assessment(ev(v))["position"] for v in ("", "TBD", float("nan"), float("inf"), 0, -1.0)] == ["UNKNOWN"] * 6
     assert [sa.bottleneck_assessment(ev(2.0, s))["position"] for s in ("reddit thread", "serenity_archive", {"tier": "tier3"}, "10-K")] == ["UNKNOWN"] * 3 + ["EVIDENCE_BOUND"]
     assert sa.bottleneck_assessment(ev("2.5")) == {"position": "EVIDENCE_BOUND", "substitution_years": 2.5, "missing": []}
+    assert [sa.bottleneck_assessment(ev(2.0, s))["position"] for s in ("   ", "\t\n", " 10-K ")] == ["UNKNOWN", "UNKNOWN", "EVIDENCE_BOUND"]  # R2: whitespace-only source fails closed
     base = {"metrics": {"rpo_yoy": 0.3}}
     assert sa.order_claims(base)["ord_now"] == ["RPO 年增 +30%", "SUPPORTED"]
     assert [sa.order_claims(r)["ord_now"] for r in ({**base, "orders": {"kind": "NOT_DISCLOSED"}}, {**base, "basis": "TW_MONTHLY_PROXY"}, {"metrics": {"rpo_yoy": 0.3, "stale": True}}, {**base, "orders": {"kind": "not_disclosed", "amount": 1e9}})] == [list(sa.ORD_NOW_NONE)] * 4
