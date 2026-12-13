@@ -150,7 +150,8 @@
         "twse_disposition": "https://openapi.twse.com.tw/v1/announcement/punish",
         "tpex_attention": "https://www.tpex.org.tw/openapi/v1/tpex_trading_warning_information",
         "tpex_disposition": "https://www.tpex.org.tw/openapi/v1/tpex_disposal_information"
-      }
+      },
+      "path_prefixes": {"openapi.twse.com.tw": "/v1/announcement/", "www.tpex.org.tw": "/openapi/v1/"}
     },
     "frankfurter_fx": {
       "authority_rank": 1,

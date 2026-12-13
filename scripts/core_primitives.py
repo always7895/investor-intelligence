@@ -117,5 +117,17 @@ def evicted(root: Path, today: date) -> dict[str, dict[str, Any]]:
     return out
 tw_symbols = lambda root: [] if (pool := load(root)) is None else list(dict.fromkeys(s for s in [str(m["symbol"]).upper() for m in pool["members"]] + [str(s).upper() for s in pool.get("waiting_tw", [])] if s.endswith((".TW", ".TWO")))); global_symbols = lambda root: [s for s in symbols(root) if "." in s] if (pool := load(root)) is None else list(dict.fromkeys(s for s in [str(m["symbol"]).upper() for m in sorted(pool["members"], key=lambda m: m["rank"])] + [str(r.get("symbol")).upper() for r in pool.get("discovery_radar") or () if isinstance(r, dict)] + [str(s).upper() for s in pool.get("waiting_global", [])] + [str(s).upper() for s in pool.get("waiting_tw", [])] if "." in s))
 @functools.cache
-def markets_registry() -> dict[str, dict[str, Any]]: return {m["suffix"]: m for m in read_json(Path(__file__).resolve().parents[1] / "config" / "markets-v1.json")["markets"]}  # one registry, also imported by cloud/src/v213/v348-lookup.ts
-market_record = lambda symbol: markets_registry().get("." + up.rsplit(".", 1)[1] if "." in (up := str(symbol).strip().upper()) else "")
+def _markets() -> dict[str, dict[str, Any]]:
+    reg, seen = {m["suffix"]: m for m in read_json(Path(__file__).resolve().parents[1] / "config" / "markets-v1.json")["markets"]}, {}
+    for m in reg.values():
+        for v in m["venues"]:
+            if seen.setdefault(v, m["canonical_suffix"]) != m["canonical_suffix"]: raise ValueError(f"MARKETS_DUPLICATE_VENUE:{v}")
+    return reg
+_copy_market = lambda m: {**m, "venues": list(m["venues"])}  # fresh copy: callers may mutate, the cached registry must not change
+def markets_registry() -> dict[str, dict[str, Any]]: return {k: _copy_market(m) for k, m in _markets().items()}  # one registry, also imported by cloud/src/v213/v348-lookup.ts
+_US_SHARE_CLASSES = frozenset("ABCUWRK")
+def market_record(symbol: Any) -> dict[str, Any] | None:
+    reg, up = _markets(), str(symbol).strip().upper()
+    suf = "" if "." not in up else ".SS" if (s := "." + up.rsplit(".", 1)[1]) == ".SH" else s
+    m = reg.get(suf) or (reg[""] if len(suf) == 2 and suf[1] in _US_SHARE_CLASSES else None)  # BRK.B / BF.A are US share classes, not exchanges
+    return None if m is None else _copy_market(m)

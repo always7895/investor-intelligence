@@ -47,7 +47,7 @@ def confidence6(row: Mapping[str, Any]) -> dict[str, str]:
         factual = "LOW"
     elif regime == "US_SEC":
         factual = "HIGH"
-    elif regime or isinstance(row.get("serenity_audit"), Mapping):
+    elif regime or (isinstance(row.get("serenity_audit"), Mapping) and bool(row.get("serenity_audit"))):
         factual = "MEDIUM"
     else:
         factual = "LOW"
@@ -81,7 +81,9 @@ def confidence6(row: Mapping[str, Any]) -> dict[str, str]:
     elif "BROKEN" in phase:
         timing = "LOW"
     else:
-        timing = "HIGH" if review else "MEDIUM"
+        # HIGH only for a real, not-yet-expired review date.
+        rd, asof = cp.parse_iso_day(str(review or "")[:10]), cp.parse_iso_day(str(row.get("as_of") or row.get("asof") or "")[:10]) or date.today()
+        timing = "HIGH" if rd is not None and rd >= asof else "MEDIUM"
     cik = row.get("cik")
     symbol = str(row.get("symbol") or "")
     if isinstance(cik, int) and not isinstance(cik, bool) and cik > 0:
@@ -96,11 +98,13 @@ def confidence6(row: Mapping[str, Any]) -> dict[str, str]:
 def bottleneck_assessment(row: Mapping[str, Any]) -> dict[str, Any]:
     """SL §1 / RM §4 fail-closed: a bottleneck position needs evidence-bound demand ramp, effective supply and substitution time."""
     needed = ("demand_ramp", "effective_supply", "substitution_time")
-    bound = {k: v for k in needed if isinstance(v := row.get(k), Mapping) and v.get("source") and v.get("value") is not None}
+    import v342_sec_seal as seal
+    # Positive finite value and a non-Tier-3 (social / archive) source; "", "TBD", NaN, inf and <= 0 stay unbound.
+    bound = {k: v for k in needed if isinstance(v := row.get(k), Mapping) and (src := v.get("source")) and cp.pos_float(v.get("value"), allow_str=True) is not None and not seal._sr_is_t3(dict(v), str(src)) and not seal._sr_is_t3(src)}
     missing = [k for k in needed if k not in bound]
     if missing:
         return {"position": "UNKNOWN", "substitution_years": None, "missing": missing}
-    years = cp.finite_float(bound["substitution_time"]["value"])
+    years = cp.pos_float(bound["substitution_time"]["value"], allow_str=True)
     return {"position": "EVIDENCE_BOUND", "substitution_years": years, "missing": []}
 
 
@@ -120,7 +124,10 @@ def order_claims(row: Mapping[str, Any]) -> dict[str, list[str]]:
     yoy_text = "" if yoy is None else f"（YoY {yoy * 100:+.0f}%）"
     liability = row.get("contract_liability") if isinstance(row.get("contract_liability"), Mapping) else {}
     cl_amount = cp.finite_float(liability.get("amount"))
-    if amount is not None and amount > 0 and str(orders.get("kind") or "RPO").upper() != "NOT_DISCLOSED":
+    # Fail-closed like confidence6's factual LOW: undisclosed, stale or proxy rows never claim SUPPORTED.
+    if str(orders.get("kind") or "").upper() == "NOT_DISCLOSED" or _row_metric(row, "stale") is True or "PROXY" in str(row.get("basis") or "").upper():
+        now = list(ORD_NOW_NONE)
+    elif amount is not None and amount > 0:
         label = "RPO" if str(orders.get("kind") or "RPO").upper() == "RPO" else "在手訂單"
         now = [f"{label} {_amount_text(amount, orders.get('currency'))}{yoy_text}", "SUPPORTED"]
     elif cl_amount is not None and cl_amount > 0:

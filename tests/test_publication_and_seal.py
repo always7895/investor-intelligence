@@ -351,3 +351,24 @@ def test_prop_ce147_serenity_evidence_layer_quarantine_lifecycle_and_rm_order_co
     assert plain and set(sealed) == set(plain)  # zero new KV keys
     cards = {t: c for k, v in sealed.items() if k != pub.VM_TOP20_KEY for t, c in (json.loads(v).get("cards") or {}).items()}
     assert cards[t_sup]["sr"]["ord_now"] == sr[t_sup]["ord_now"] and cards[t_none]["sr"]["ord_est"] == ["無可靠公開預估", "UNSUPPORTED"]
+def test_r1_tab2_lifecycle_whitelist_future_ts_nested_quarantine_and_evidence_fail_closed():
+    import bottleneck_top20_v3 as bt, serenity_archetypes as sa
+    from datetime import datetime, timedelta, timezone
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc); iso = lambda days: bt.SS_iso(now - timedelta(days=days)); lc = bt.source_view_lifecycle
+    assert [lc({"latest_at": iso(5), "source_verification": s}, now, "DEAD") for s in ("", "UNVERIFIED", "FAILED", "ERROR", None, "ARCHIVE_ONLY", "oembed_ok", "DIRECT_VERIFIED", "OFFICIAL")] == ["ARCHIVE_ONLY"] * 6 + ["ACTIVE"] * 3
+    assert lc({"latest_at": iso(-3), "stance": "BULLISH", "source_verification": "VERIFIED"}, now, "FRESH") == "ARCHIVE_ONLY"  # future timestamp
+    assert [lc({"latest_at": iso(5), k: v}, now) for k, v in (("stance", "trim"), ("stance", "EXIT"), ("last_stance", "REDUCED"), ("stance", "INVALIDATED"), ("last_stance", "bearish"))] == ["SUPERSEDED"] * 4 + ["REVERSED"]
+    q = bt.quarantined_identity
+    assert q({"user": {"profile": {"handle": "%40StockGodSerenity"}}}) and q({"url": "https://x.com/%73tockgodserenity/status/1"}) and q({"author": ["a", {"b": "@STOCKGODSERENITY"}]}) and q({"sourceUrl": "https://x.com/%2573tockgodserenity"})
+    assert not q({"author": "aleabitoreddit", "text": "stockgodserenity"}) and not q(None)
+    assert bt.admitted_posts({"posts": None}) == ([], 0) and bt.admitted_posts({"posts": "x"}) == ([], 0) and bt.admitted_posts({"source_url": "https://github.com/x/%73tockgodserenity", "posts": [{"id": 1}]}) == ([], 1)
+    ev = lambda v, src="10-K": {k: {"value": v, "source": src} for k in ("demand_ramp", "effective_supply", "substitution_time")}
+    assert [sa.bottleneck_assessment(ev(v))["position"] for v in ("", "TBD", float("nan"), float("inf"), 0, -1.0)] == ["UNKNOWN"] * 6
+    assert [sa.bottleneck_assessment(ev(2.0, s))["position"] for s in ("reddit thread", "serenity_archive", {"tier": "tier3"}, "10-K")] == ["UNKNOWN"] * 3 + ["EVIDENCE_BOUND"]
+    assert sa.bottleneck_assessment(ev("2.5")) == {"position": "EVIDENCE_BOUND", "substitution_years": 2.5, "missing": []}
+    base = {"metrics": {"rpo_yoy": 0.3}}
+    assert sa.order_claims(base)["ord_now"] == ["RPO 年增 +30%", "SUPPORTED"]
+    assert [sa.order_claims(r)["ord_now"] for r in ({**base, "orders": {"kind": "NOT_DISCLOSED"}}, {**base, "basis": "TW_MONTHLY_PROXY"}, {"metrics": {"rpo_yoy": 0.3, "stale": True}}, {**base, "orders": {"kind": "not_disclosed", "amount": 1e9}})] == [list(sa.ORD_NOW_NONE)] * 4
+    c6 = lambda **kw: sa.confidence6({"symbol": "X", **kw})
+    assert [c6(serenity_audit=a)["factual_evidence_confidence"] for a in ({}, {"thesis_type": "T"})] == ["LOW", "MEDIUM"]
+    assert [c6(phase="RAMP", next_review_at=r, as_of="2026-12-13")["timing_confidence"] for r in ("2027-01-15", "2026-12-13", "2026-01-01", "TBD")] == ["HIGH", "HIGH", "MEDIUM", "MEDIUM"]

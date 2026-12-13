@@ -82,30 +82,32 @@ TREASURY_CSV_URL = "https://home.treasury.gov/resource-center/data-chart-center/
 
 
 def parse_treasury_yield_curve_csv(raw: bytes, as_of: date | None = None) -> dict[str, Any]:
-    """Latest official daily par yield curve row on or before as_of (PIT). Macro context only, never a company score input."""
-    reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+    """Latest complete official daily par yield curve row on or before as_of (default today, PIT). Macro context only, never a company score input.
+    Rows are validated one by one, so a single blank or malformed row is skipped instead of failing the whole year."""
+    reader, as_of = csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))), as_of or date.today()
     _req({"Date", "2 Yr", "10 Yr", "30 Yr"} <= set(reader.fieldnames or ()), "TREASURY_CSV_SCHEMA", ValueError)
-    best: tuple[date, dict[str, str]] | None = None
+    best: tuple[date, float, float, float] | None = None
     for row in reader:
-        day = datetime.strptime(str(row["Date"]).strip(), "%m/%d/%Y").date()
-        if (as_of is None or day <= as_of) and (best is None or day > best[0]):
-            best = (day, row)
+        try: day, vals = datetime.strptime(str(row["Date"]).strip(), "%m/%d/%Y").date(), tuple(float(row[k]) for k in ("2 Yr", "10 Yr", "30 Yr"))
+        except (TypeError, ValueError): continue
+        if all(math.isfinite(v) and -5 < v < 30 for v in vals) and day <= as_of and (best is None or day > best[0]):
+            best = (day, *vals)
     _req(best is not None, "TREASURY_CSV_NO_ROW", ValueError)
-    day, row = best
-    y2, y10, y30 = (float(row[k]) for k in ("2 Yr", "10 Yr", "30 Yr"))
-    _req(all(math.isfinite(v) and -5 < v < 30 for v in (y2, y10, y30)), "TREASURY_CSV_VALUE", ValueError)
+    day, y2, y10, y30 = best
     return {"date": day.isoformat(), "y2": y2, "y10": y10, "y30": y30, "spread_10y_2y_bps": round((y10 - y2) * 100, 1), "source": "home.treasury.gov daily par yield curve"}
 
 
-def fetch_treasury_yields(as_of: date) -> dict[str, Any] | None:
-    """Fail closed: None on any network or parse error, so the rotation output simply omits treasury_yields."""
-    for year in (as_of.year, as_of.year - 1):  # early January: the new year's CSV has no row <= as_of yet
+def fetch_treasury_yields(as_of: date | None = None) -> dict[str, Any] | None:
+    """Fail closed: None on any network or parse error, or a curve more than 10 days older than as_of, so the rotation output simply omits treasury_yields."""
+    as_of = as_of or date.today()
+    for year in (as_of.year, as_of.year - 1) if as_of.month == 1 and as_of.day <= 10 else (as_of.year,):  # early January: the new year's CSV has no row <= as_of yet
         url = TREASURY_CSV_URL.format(year=year)
         try:
             with cp.opener_for(url)(urllib.request.Request(url, headers={"User-Agent": "InvestorIntelligence-Research/1.0 (public statistics)", "Accept": "text/csv"}), timeout=60) as resp:
-                return parse_treasury_yield_curve_csv(cp.read_bounded_stream(resp, 2_000_000), as_of)
+                out = parse_treasury_yield_curve_csv(cp.read_bounded_stream(resp, 2_000_000), as_of)
         except Exception:
             continue
+        return out if (as_of - date.fromisoformat(out["date"])).days <= 10 else None
     return None
 
 

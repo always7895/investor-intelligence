@@ -177,16 +177,18 @@ def quarantined_identity(record: Any) -> bool:
     """RM identity quarantine: @stockgodserenity is a different author and never merges into @aleabitoreddit leads."""
     if not isinstance(record, dict):
         return False
-    for name in _IDENTITY_FIELDS:
-        value = record.get(name)
-        text = json.dumps(value, ensure_ascii=True) if isinstance(value, (dict, list)) else str(value or "")
-        if QUARANTINED_IDENTITY in text.lower():
+    stack, nodes = [(record.get(name), 0) for name in _IDENTITY_FIELDS], 0
+    while stack and nodes < 256:  # bounded walk: depth <= 6, <= 256 nodes; percent-encoding and nesting cannot hide the handle
+        value, depth = stack.pop(); nodes += 1
+        if isinstance(value, (dict, list)):
+            stack.extend((v, depth + 1) for v in (value.values() if isinstance(value, dict) else value) if depth < 6)
+        elif QUARANTINED_IDENTITY in urllib.parse.unquote(urllib.parse.unquote(str(value or ""))).lower():
             return True
     return False
 
 
 def admitted_posts(archive: dict[str, Any]) -> tuple[list[Any], int]:
-    posts = archive.get("posts", [])
+    posts = archive.get("posts") if isinstance(archive, dict) and isinstance(archive.get("posts"), list) else []
     if quarantined_identity(archive):
         return [], len(posts)
     kept = [post for post in posts if not quarantined_identity(post)]
@@ -195,15 +197,19 @@ def admitted_posts(archive: dict[str, Any]) -> tuple[list[Any], int]:
 
 def source_view_lifecycle(row: dict[str, Any], now: datetime, mirror_status: str = "FRESH") -> str:
     """RM §7 lifecycle from stance flip, decay age, oEmbed verification and mirror status; display-only, no score input."""
-    if row.get("last_stance") == "BEARISH" or row.get("stance") == "BEARISH":
+    stances = {str(row.get(k) or "").strip().upper() for k in ("last_stance", "stance")}
+    if "BEARISH" in stances:
         return "REVERSED"
-    if row.get("last_stance") == "TRIM":
+    if stances & {"TRIM", "REDUCED", "EXIT", "INVALIDATED"}:
         return "SUPERSEDED"
     latest = parse_time(row.get("latest_at"))
-    verified = row.get("source_verification") not in (None, "ARCHIVE_ONLY") or row.get("direct_content_verified") is True
+    # Whitelist: only a positive verification status counts; "", UNVERIFIED, FAILED, ERROR, ARCHIVE_ONLY fail closed.
+    verified = str(row.get("source_verification") or "").strip().upper() in ("OEMBED_OK", "OEMBED_VERIFIED", "DIRECT_VERIFIED", "OFFICIAL", "VERIFIED") or row.get("direct_content_verified") is True
     if latest is None or (mirror_status in ("DEAD", "UNKNOWN") and not verified):
         return "ARCHIVE_ONLY"
     age_days = (now - latest).total_seconds() / 86400
+    if age_days < 0:  # a future timestamp is never ACTIVE
+        return "ARCHIVE_ONLY"
     if age_days <= HALF_LIFE_DAYS:
         return "ACTIVE"
     return "AGING" if age_days <= 2 * HALF_LIFE_DAYS else "STALE"

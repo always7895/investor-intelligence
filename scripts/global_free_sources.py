@@ -1,4 +1,4 @@
-"""Free global data hub (Taiwan bulk, options on 6 venues, FX/macro): SSRF-allowlisted keyless HTTPS, TTL cache, fail closed."""; from __future__ import annotations; import csv, hashlib, html, http.cookiejar, io, ipaddress, json, re, time, urllib.request; from concurrent.futures import ThreadPoolExecutor; from datetime import datetime, timedelta, timezone; from pathlib import Path; from urllib.error import HTTPError; from urllib.parse import quote, urlsplit; from core_primitives import NoRedirectHandler, atomic_write_bytes, check_https_url, finite_float, open_nasdaq, read_bounded_stream, req, sec_identity_headers, try_call; ROOT = Path(__file__).resolve().parents[1]; CFG = json.loads((ROOT / "config/global-free-sources-v1.json").read_text("utf-8")); SRC, TW_FIELDS, ALLOWED = CFG["sources"], CFG["taiwan_fields"], frozenset(CFG["allowed_hosts"]); OUT_FIELDS = [f for role in TW_FIELDS.values() for f in role if f[0] != "_"]; [("ids_file" in _m and _m["ids"].update({k + _m["ids_file_suffix"]: v for k, v in json.loads((ROOT / _m["ids_file"]).read_text("utf-8"))["single_stock_options"].items()})) for _m in SRC.values()]; ROUTES = {sfx: src for src, m in SRC.items() for sfx in m.get("suffixes", [])}; DEFAULT_CACHE = ROOT / CFG["default_cache_dir"]; _HEADERS = {"User-Agent": "InvestorIntelligence/7.0.0 (+public-research)", "Accept": "application/json,*/*"}; _YAHOO_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"; _OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), NoRedirectHandler()); _assert_allowed_host = lambda url: ((host := (urlsplit(str(url)).hostname or "").lower()), req(not (host == "localhost" or try_call(lambda: ipaddress.ip_address(host), None, ValueError) is not None), "URL_REFUSED:" + host), check_https_url(url, allowed_hosts=ALLOWED).hostname)[-1]
+"""Free global data hub (Taiwan bulk, options on 6 venues, FX/macro): SSRF-allowlisted keyless HTTPS, TTL cache, fail closed."""; from __future__ import annotations; import csv, hashlib, html, http.cookiejar, io, ipaddress, json, re, time, urllib.request; from concurrent.futures import ThreadPoolExecutor; from datetime import date, datetime, timedelta, timezone; from pathlib import Path; from urllib.error import HTTPError; from urllib.parse import quote, urlsplit; from core_primitives import NoRedirectHandler, atomic_write_bytes, check_https_url, finite_float, open_nasdaq, read_bounded_stream, req, sec_identity_headers, try_call; ROOT = Path(__file__).resolve().parents[1]; CFG = json.loads((ROOT / "config/global-free-sources-v1.json").read_text("utf-8")); SRC, TW_FIELDS, ALLOWED = CFG["sources"], CFG["taiwan_fields"], frozenset(CFG["allowed_hosts"]); OUT_FIELDS = [f for role in TW_FIELDS.values() for f in role if f[0] != "_"]; [("ids_file" in _m and _m["ids"].update({k + _m["ids_file_suffix"]: v for k, v in json.loads((ROOT / _m["ids_file"]).read_text("utf-8"))["single_stock_options"].items()})) for _m in SRC.values()]; ROUTES = {sfx: src for src, m in SRC.items() for sfx in m.get("suffixes", [])}; DEFAULT_CACHE = ROOT / CFG["default_cache_dir"]; _HEADERS = {"User-Agent": "InvestorIntelligence/7.0.0 (+public-research)", "Accept": "application/json,*/*"}; _YAHOO_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"; _OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), NoRedirectHandler()); _assert_allowed_host = lambda url: ((host := (urlsplit(str(url)).hostname or "").lower()), req(not (host == "localhost" or try_call(lambda: ipaddress.ip_address(host), None, ValueError) is not None), "URL_REFUSED:" + host), check_https_url(url, allowed_hosts=ALLOWED).hostname)[-1]
 def _http_get(url):
     with ((ua := {"User-Agent": CFG["user_agents"][host]} if (host := _assert_allowed_host(url)) in CFG["user_agents"] else sec_identity_headers() if host == "www.sec.gov" else {"User-Agent": _YAHOO_UA} if host.endswith(".yahoo.com") else {}), (open_nasdaq if host == "api.nasdaq.com" else _OPENER.open))[-1](urllib.request.Request(url, headers={**_HEADERS, **ua}), timeout=90) as resp: return read_bounded_stream(resp, 16_000_000)
 _get = lambda src, fetch, cache_dir=None, key="chain", **fmt: ((url := SRC[src]["urls"][key].format(**fmt)), _assert_allowed_host(url), (path := (cache_dir and Path(cache_dir) / (hashlib.sha256(url.encode()).hexdigest()[:32] + ".bin"))), (path.read_bytes() if (path and path.is_file() and time.time() - path.stat().st_mtime < SRC[src]["ttl_seconds"]) else ((raw := fetch(url)), (path and atomic_write_bytes(path, raw)), raw)[-1]))[-1]
@@ -33,24 +33,39 @@ def fetch_global_options_chain(symbol, *, fetch_fn=None, cache_dir=None, instrum
     return {**res, "reason": "; ".join(reasons)}
 _fred_last = lambda raw: ((rows := [r for r in csv.reader(io.StringIO(raw.decode("utf-8-sig"))) if len(r) == 2 and _num(r[1]) is not None]), (rows[-1][0], _num(rows[-1][1])))[-1]; _chart_last = lambda raw: ((meta := json.loads(raw)["chart"]["result"][0]["meta"]), req((px := _num(meta.get("regularMarketPrice"))) is not None, "CHART_NO_PRICE"), (_day(meta.get("regularMarketTime")), px))[-1]
 def fetch_fx_and_macro(cache_dir=DEFAULT_CACHE, fetch_fn=None) -> dict: """USD FX (Frankfurter + Yahoo CCY=X), FRED series, Yahoo ^IRX/^VIX/^TNX."""; fetch, fred = fetch_fn or _http_get, SRC["fred"]["series"]; keys = ["fx", *fred, *SRC["yahoo_macro"]["symbols"]]; load = lambda k: (json.loads(_get("frankfurter_fx", fetch, cache_dir, "latest")) if k == "fx" else _fred_last(_get("fred", fetch, cache_dir, "csv", ID=k)) if k in fred else _chart_last(_get("yahoo_macro", fetch, cache_dir, "chart", SYM=quote(k)))); got = dict(zip(keys, _pmap(load, keys))); errors = {k: repr(v)[:200] for k, v in got.items() if isinstance(v, Exception)}; ok = {k: v for k, v in got.items() if k not in errors}; fx, val = ok.pop("fx", {}), lambda *ks: next((ok[k][1] for k in ks if k in ok), None); rates = {"USD": 1.0, **(fx.get("rates") or {}), **{k[:3]: v[1] for k, v in ok.items() if k.endswith("=X")}}; rf, dates = val("^IRX", "DTB3"), {**{k: v[0] for k, v in ok.items()}, "fx": fx.get("date")}; return dict(fx_usd_rates=rates, fx_usd_per_unit={k: round(1.0 / v, 8) for k, v in rates.items() if v and v > 0}, risk_free_rate=rf and round(rf / 100, 6), vix=val("^VIX"), tnx_10y=val("^TNX", "DGS10"), hy_spread=val("BAMLH0A0HYM2"), yield_curve_2s10s=val("T10Y2Y"), asof=max(filter(None, dates.values()), default=None), source_meta=dict(dates=dates, errors=errors, units=CFG["macro_units"]))
-def parse_tw_regulatory_notices(payloads: dict) -> dict:
-    """{tw_regulatory url role: raw JSON} -> {Yahoo symbol: {"attention": bool, "disposition": bool}}; a malformed or empty body raises."""
-    out: dict = {}
+_ROC_DAY = re.compile(r"(\d{3})[/.-]?(\d{2})[/.-]?(\d{2})")
+_roc_days = lambda text: [date(int(y) + 1911, int(m), int(d)) for y, m, d in _ROC_DAY.findall(str(text or ""))]
+
+
+def parse_tw_regulatory_notices(payloads: dict, as_of: date | None = None) -> dict:
+    """{tw_regulatory url role: raw JSON} -> {Yahoo symbol: {"attention": bool, "disposition": bool}}; a malformed or empty body raises.
+    A disposition counts only while start <= as_of <= end of its ROC DispositionPeriod (e.g. 1150710~1150723); a row without a readable period stays flagged."""
+    req(bool(payloads), "TW_REGULATORY_SCHEMA")
+    out, as_of = {}, as_of or date.today()
     for role, raw in payloads.items():
         rows = json.loads(raw.decode("utf-8-sig"))
         req(isinstance(rows, list) and all(isinstance(r, dict) for r in rows), "TW_REGULATORY_SCHEMA:" + role)
+        req(not rows or any(k in r for r in rows for k in ("Code", "SecuritiesCompanyCode")), "TW_REGULATORY_SCHEMA:" + role)  # renamed columns must not read as an empty list
         suffix, flag = (".TW" if role.startswith("twse") else ".TWO"), ("disposition" if role.endswith("disposition") else "attention")
         for r in rows:
             code = str(r.get("Code") or r.get("SecuritiesCompanyCode") or "").strip().upper()
-            if re.fullmatch(r"[0-9A-Z]{4,6}", code):  # TWSE pads an empty list with one blank-code row
-                out.setdefault(code + suffix, {"attention": False, "disposition": False})[flag] = True
+            span = _roc_days(r.get("DispositionPeriod")) if flag == "disposition" else []
+            notice = _roc_days(r.get("Date"))
+            if not re.fullmatch(r"[0-9]{4}", code) or (len(span) >= 2 and not span[0] <= as_of <= span[1]) or (notice and notice[0] > as_of):
+                continue  # blank pad row, warrant / CB code, expired or not-yet-effective notice
+            out.setdefault(code + suffix, {"attention": False, "disposition": False})[flag] = True
     return out
 
 
-def fetch_tw_regulatory_notices(cache_dir=DEFAULT_CACHE, fetch_fn=None):
-    """TWSE/TPEx attention + disposition lists (TTL-cached). Fail closed: None when any list is unavailable, so unknown never reads as clean."""
+def fetch_tw_regulatory_notices(cache_dir=DEFAULT_CACHE, fetch_fn=None, as_of: date | None = None):
+    """TWSE/TPEx attention + disposition lists (TTL-cached). Fail closed: None when any list is unavailable, so unknown never reads as clean.
+    These are live snapshots: a historical as_of gets None (no point-in-time history), never today's list."""
+    if as_of is not None and as_of < date.today():
+        return None
+    prefixes, fetch = SRC["tw_regulatory"]["path_prefixes"], fetch_fn or _http_get
+    guarded = lambda url: (req(urlsplit(url).path.startswith(prefixes.get(_assert_allowed_host(url), "\0")), "TW_REGULATORY_URL_REFUSED"), fetch(url))[1]
     try:
-        return parse_tw_regulatory_notices({role: _get("tw_regulatory", fetch_fn or _http_get, cache_dir, role) for role in SRC["tw_regulatory"]["urls"]})
+        return parse_tw_regulatory_notices({role: _get("tw_regulatory", guarded, cache_dir, role) for role in SRC["tw_regulatory"]["urls"]}, as_of)
     except Exception:
         return None
 

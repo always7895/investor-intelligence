@@ -58,12 +58,12 @@ def test_ce149_wikidata_exchanges_treasury_curve_and_tw_regulatory_notices():
     for raw, as_of in ((b"<html>maintenance</html>", None), (b"Date,2 Yr\n12/11/2026,4.7\n", None), (b'Date,"2 Yr","10 Yr","30 Yr"\n12/11/2026,x,4.8,5\n', None), (csv_raw, date(2026, 12, 9))):
         with pytest.raises(ValueError):
             ir.parse_treasury_yield_curve_csv(raw, as_of)
-    seen, curve = [], {"2025": csv_raw.replace(b"2026", b"2025"), "2026": b'Date,"2 Yr","10 Yr","30 Yr"\n'}
+    seen, curve = [], {"2025": csv_raw.replace(b"2026", b"2025").replace(b"12/11", b"12/31"), "2026": b'Date,"2 Yr","10 Yr","30 Yr"\n'}
     def opener(url):
         seen.append(url); body = curve[url.split("/all?")[0][-4:]]
         return lambda *_a, **_k: contextlib.nullcontext(io.BytesIO(body))
     with mock.patch.object(ir.cp, "opener_for", opener), mock.patch.object(ir.cp, "read_bounded_stream", lambda r, _n: r.read()):
-        assert ir.fetch_treasury_yields(date(2026, 1, 1))["date"] == "2025-12-11" and len(seen) == 2  # January falls back to last year's CSV
+        assert ir.fetch_treasury_yields(date(2026, 1, 1))["date"] == "2025-12-31" and len(seen) == 2  # January falls back to last year's CSV
         curve["2025"] = b"<html>down</html>"; assert ir.fetch_treasury_yields(date(2026, 1, 1)) is None
     assert "treasury" not in inspect.getsource(ir.rank_companies) and "treasury" not in str(inspect.signature(ir.build_rotation))
 
@@ -80,3 +80,49 @@ def test_ce149_wikidata_exchanges_treasury_curve_and_tw_regulatory_notices():
     routes = {urlsplit(u).path: payloads[role] for role, u in g.SRC["tw_regulatory"]["urls"].items()}
     assert g.fetch_tw_regulatory_notices(cache_dir=None, fetch_fn=fake(routes, []))["8155.TWO"]["disposition"] is True
     assert g.fetch_tw_regulatory_notices(cache_dir=None, fetch_fn=fake({"tpex_disposal": b"<html/>", **routes}, [])) is None
+
+
+def test_r1_wikidata_normalization_xlsx_bounds_treasury_staleness_and_tw_regulatory_windows():
+    """R1: Wikidata fail-closed + ticker/venue canonicalization + non-common filter; OOXML XFD bound; Treasury per-row/staleness; TW notice windows + PIT + URL allowlist."""
+    import build_identity_shards as shards
+    import core_primitives as cp
+    import industry_rotation as ir
+
+    b = lambda qid, t, en: {"ex": {"value": f"http://www.wikidata.org/entity/{qid}"}, "ticker": {"value": t}, "en": {"value": en}}
+    with pytest.raises(shards.IdentityShardError, match="IDENTITY_WIKIDATA_SCHEMA"):
+        shards.parse_wikidata_listings(json.dumps({"results": {"bindings": []}}).encode())
+    rows = shards.parse_wikidata_listings(json.dumps({"results": {"bindings": [b("Q171240", "VOD.L", "Vodafone"), b("Q171240", "BT.A", "BT Group"), b("Q59551", "PKO.WA", "PKO BP"), b("Q171240", "SMT", "Scottish Mortgage Investment Trust"), b("Q171240", "ISF", "iShares Core FTSE 100 UCITS ETF"), b("Q2006583", "9999", "Saudi REIT Fund")]}}).encode())
+    assert [r[:2] for r in rows] == [["PKO", "GPW"], ["BT.A", "LSE"], ["VOD", "LSE"]] and "P582" in shards.WIKIDATA_QUERY and "P576" in shards.WIKIDATA_QUERY
+    assert shards._wd_ticker("700.HK", ("HKEX", "HK", "Hong Kong", "HKD")) == "0700" and shards._wd_ticker("SAP.DE", None) == "SAP"
+    filled = shards.wikidata_fill_only([({"id": shards.WIKIDATA_FEED}, rows), ({"id": "lse"}, [["VOD", "LONDON STOCK EXCHANGE", "UK"]])])
+    assert [r[0] for r in filled[1][1]] == ["PKO", "BT.A"]  # venue alias canonicalized before the taken check
+    assert shards._xl_col("XFD1", 0) == 16383 and shards._xl_col("C1", 2) == 2
+    for ref, nxt in (("XFE1", 0), (None, 16384), ("A1", 3)):
+        with pytest.raises(ValueError, match="XLSX_COLUMN_RANGE"):
+            shards._xl_col(ref, nxt)
+
+    head = b'Date,"2 Yr","10 Yr","30 Yr"\n'
+    assert ir.parse_treasury_yield_curve_csv(head + b"12/11/2026,,,\n12/10/2026,4.78,4.93,5.30\n", date(2026, 12, 11))["date"] == "2026-12-10"
+    with pytest.raises(ValueError):
+        ir.parse_treasury_yield_curve_csv(head + b"12/31/2099,4,4,4\n")  # default as_of is today: no future rows
+    served, curve = [], {"2026": head + b"01/02/2026,4.7,4.8,5.2\n", "2025": head + b"12/31/2025,4.7,4.8,5.2\n"}
+    def opener(url):
+        served.append(url.split("/all?")[0][-4:])
+        return lambda *_a, **_k: contextlib.nullcontext(io.BytesIO(curve[served[-1]]))
+    with mock.patch.object(ir.cp, "opener_for", opener), mock.patch.object(ir.cp, "read_bounded_stream", lambda r, _n: r.read()):
+        assert ir.fetch_treasury_yields(date(2026, 1, 12)) is not None and ir.fetch_treasury_yields(date(2026, 1, 13)) is None  # 11 days stale
+        curve["2026"] = b"<html/>"; served.clear(); assert ir.fetch_treasury_yields(date(2026, 3, 2)) is None and served == ["2026"]  # no prior-year fallback after Jan 10
+
+    p = lambda role, rows: {role: json.dumps(rows).encode()}
+    today = date(2026, 7, 15)
+    disp = [{"Code": "2330", "DispositionPeriod": "1150710~1150723"}, {"Code": "2317", "DispositionPeriod": "115/06/24～115/07/09"}, {"Code": "2454", "DispositionPeriod": "1150720~1150801"}, {"Code": "1234", "Date": "1150716"}, {"Code": "123456", "DispositionPeriod": ""}, {"Code": "12345"}]
+    assert g.parse_tw_regulatory_notices(p("twse_disposition", disp), today) == {"2330.TW": {"attention": False, "disposition": True}}
+    for bad in ({}, p("tpex_attention", [{"Symbol": "1591"}])):
+        with pytest.raises(ValueError, match="TW_REGULATORY_SCHEMA"):
+            g.parse_tw_regulatory_notices(bad, today)
+    assert g.fetch_tw_regulatory_notices(cache_dir=None, fetch_fn=fake({}, []), as_of=date(2020, 1, 2)) is None  # historical as_of never reads today's live list
+    calls = []; routes = {urlsplit(u).path: [{"Code": "2330"}] for u in g.SRC["tw_regulatory"]["urls"].values()}
+    assert g.fetch_tw_regulatory_notices(cache_dir=None, fetch_fn=fake(routes, calls)) is not None and len(calls) == 4
+    with mock.patch.dict(g.SRC["tw_regulatory"]["urls"], {"twse_attention": "https://openapi.twse.com.tw/v1/exchangeReport/X"}):
+        calls.clear(); assert g.fetch_tw_regulatory_notices(cache_dir=None, fetch_fn=fake(routes, calls)) is None and not any("exchangeReport" in c for c in calls)
+    assert g._OPENER and any(isinstance(h, cp.NoRedirectHandler) for h in g._OPENER.handlers) and cp.NoRedirectHandler().redirect_request(None, None, 302, "", {}, "https://evil.example.com/") is None

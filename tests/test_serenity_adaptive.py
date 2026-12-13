@@ -13,4 +13,21 @@ def test_discovery_radar(): t = ad.partition_global_tiers([S(feats("SIVE.ST", "y
 @pytest.mark.parametrize("extra,code", [({"shares_yoy": .2}, "TOXIC_DILUTION"), ({"gross_margin_change": -.1}, "SEVERE_MARGIN_COLLAPSE"), ({"active_atm": .5}, "ACTIVE_ATM_VETO"), ({"gross_profit": -1}, "GROSS_PROFIT_NONPOSITIVE"), ({"cash": 1e8, "cfo": -2e8}, "RUNWAY_CRITICAL")])
 def test_hard_vetoes(extra, code): r = S(feats("BAD", extra=extra)); assert code in r["vetoes"] and r["score"] == 0.0; assert not any(ad.partition_global_tiers([r]).values())
 def test_score_ignores_options_momentum_macro(): stats = ad.compute_universe_stats([feats(f"U{i}", extra={"revenue_yoy": i / 10}) for i in range(6)]); a = S(feats("X", options_summary={"atm_iv": .25}, yf={"ret_6m": 0}), stats); b = S(feats("X", options_summary={"atm_iv": .9, "call_put_oi_ratio": 2}, yf={"ret_6m": .5}), stats, {"vix": 30}); assert (a["score"], a["core_score"]) == (b["score"], b["core_score"]); assert a["confirmation_badges"] == ["OPTIONS_IV_CALM"]; assert b["confirmation_badges"] == ["OPTIONS_IV_HIGH", "OPTIONS_OI_CALL_DOMINANT", "PRICE_MOMENTUM_UP", "MACRO_VIX_STRESS"]
-def test_two_year_stack(): f = feats("RB", extra={"revenue_yoy": .5, "revenue_yoy_prev": -.4}); assert f["revenue_stack_2y"] == pytest.approx(-.1); assert ad.effective_growth(.5, -.4) == pytest.approx((1.5 * .6) ** .5 - 1); assert "EASY_COMP_2Y_STACK" in S(f)["forensic_flags"]
+def test_two_year_stack(): f = feats("RB", extra={"revenue_yoy": .5, "revenue_yoy_1y_ago": -.4}); assert f["revenue_stack_2y"] == pytest.approx(-.1); assert ad.effective_growth(.5, -.4) == pytest.approx((1.5 * .6) ** .5 - 1); assert "EASY_COMP_2Y_STACK" in S(f)["forensic_flags"]
+def test_r1_prev_quarter_yoy_is_not_a_two_year_stack():  # revenue_yoy_prev is Q(t-1) YoY, never Q(t-4)
+    f = feats("SEQ", extra={"revenue_yoy": .5, "revenue_yoy_prev": -.4}); r = S(f); assert "revenue_stack_2y" not in f and "EASY_COMP_2Y_STACK" not in r["forensic_flags"]
+    assert feats("PRE", extra={"revenue_yoy": .5, "revenue_stack_2y": .2})["revenue_stack_2y"] == .2
+def test_r1_market_of_bare_and_unknown_suffix(): assert [ad.market_of(s) for s in ("NVDA", "AAPL", "BRK-B", "BRK.B", "2330.TW", "X.ZZZ")] == ["US", "US", "US", "US", "TW", "OTHER"]
+@pytest.mark.parametrize("text,arch", [("半導體業", HW), ("光通訊", HW), ("軟體服務", SW), ("製藥", BIO), ("醫材", BIO), ("航運業", EN), ("鋼鐵工業", EN), ("銀行", FIN), ("證券", FIN), ("金融保險業", FIN), ("租賃", FIN)])
+def test_r1_traditional_chinese_keywords(text, arch): assert ad.infer_dynamic_archetype("1234.TW", sector_text=text)["archetype"] == arch
+def test_r1_financial_veto_and_missing_gross_profit():
+    for sector in ("金融保險業", "銀行"): r = S(feats("2882.TW", "tw_bulk", "TWD", 1e11, sector)); assert "NON_OPERATING_FINANCIAL" in r["vetoes"] and r["score"] == 0.0 and not any(ad.partition_global_tiers([r]).values())
+    assert "GROSS_PROFIT_NONPOSITIVE" in S(feats("NEG", extra={"gross_profit": None, "gross_margin": -.05}))["vetoes"] and "GROSS_PROFIT_NONPOSITIVE" not in S(feats("OK"))["vetoes"]
+def test_r1_zero_volume_days_count_in_adv():
+    bars = [{"close": 10.0, "volume": 0}] * 19 + [{"close": 10.0, "volume": 1e6}, {"close": None, "volume": 5e9}]
+    assert ad.build_unified_features("Z", {"yahoo_fund": {"currency": "USD", "revenue_ttm": 1e9, "bars": bars[:20]}}, {})["adv_usd"] == pytest.approx(5e5)
+    assert ad.build_unified_features("Z", {"yahoo_fund": {"currency": "USD", "revenue_ttm": 1e9, "bars": bars}}, {})["adv_usd"] == pytest.approx(1e7 / 19)
+def test_r1_sparse_coverage_shrinks_percentile_composite():
+    rows = [feats(f"U{i}", extra={"revenue_yoy": i / 10, "gross_margin_change": i / 100, "op_leverage": i / 10, "fcf": i * 1e7}) for i in range(10)]; stats = ad.compute_universe_stats(rows)
+    full = S(feats("FULL", extra={"revenue_yoy": 2, "gross_margin_change": .5, "op_leverage": 2, "fcf": 9e8}), stats); sparse = S(ad.build_unified_features("SP", {"yahoo_fund": {"currency": "USD", "revenue_ttm": 1e9, "gross_margin_change": .5}}, FX), stats)
+    assert set(sparse["percentiles"]) == {"gm_expand_pctile"} and sparse["percentile_composite"] <= 50 + 50 * .2 / .9 + 1e-6 < full["percentile_composite"]
