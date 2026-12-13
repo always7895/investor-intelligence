@@ -286,10 +286,13 @@
    "6399",
    "6722",
    "6726",
-   "6770"
+   "6770",
+   "6141",
+   "6153",
+   "6159"
   ],
   "_non_operating_financial_sics": "hard gate (NON_OPERATING_FINANCIAL_SIC) unless explicitly in a verified bottleneck layer: excludes commercial banks, insurers, broker-dealers, investment funds and blank-check SPACs lacking operating pricing-power margins",
-  "non_operating_financial_keywords": ["bank", "banks", "bancorp", "bancshares", "banco", "insurance", "insurer", "assurance", "reinsurance", "fund", "funds", "reit", "real estate investment trust", "investment trust", "blank check", "acquisition corp", "銀行", "保險", "保険", "壽險", "金控", "은행", "보험", "금융지주", "投資法人", "リート"],
+  "non_operating_financial_keywords": ["bank", "banks", "bancorp", "bancshares", "banco", "insurance", "insurer", "life assurance", "bancassurance", "reinsurance", "banque", "banca", "sparkasse", "landesbank", "versicherung", "versicherungs", "rückversicherung", "assicurazioni", "seguros", "försäkring", "forsikring", "buy now pay later", "bnpl", "consumer lending", "loan origination", "fund", "funds", "reit", "real estate investment trust", "investment trust", "blank check", "acquisition corp", "銀行", "保險", "保険", "壽險", "金控", "은행", "보험", "금융지주", "投資法人", "リート投資法人", "j-reit", "証券", "證券", "증권"],
   "financial_infra_keywords": ["exchange", "clearing", "交易所", "取引所", "거래소"],
   "_non_operating_financial_keywords": "v6.2.0: the same NON_OPERATING_FINANCIAL_SIC gate for non-US names without a SIC, read from industry text plus company name; a name hitting financial_infra_keywords (exchanges, clearing houses) stays FINANCIAL_EXCHANGE_INFRA and is not gated",
   "inflection_bridge_min": [0.35, 0.10, 0.15, 0.02],

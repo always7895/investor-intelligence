@@ -201,7 +201,7 @@ The final visible order is exactly:
 For each ticker retain, even if not displayed in LINE:
 
 - architecture/system-change map;
-- supply-chain layer and evidence-bound graph;
+- supply-chain layer and evidence-bound graph (each edge: evidence_ref, metric_driver capex or revenue, and verified_asof; a backtest day before verified_asof sees no edge, and cache rows enter only after period end + statutory lag or an observed fetch);
 - qualified/effective substitute map;
 - demand/capacity/qualification timeline;
 - signed order/commitment evidence;
