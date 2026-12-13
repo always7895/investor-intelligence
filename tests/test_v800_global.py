@@ -25,6 +25,23 @@ def test_nt_cure_producer_and_pit_parity():
     assert gu.nt_cured_on([("20-F/A", "2026-05-02"), ("20-F", "2026-04-30")], "NT 20-F", "2026-04-28") == "2026-04-30"
 
 
+def test_nt_amendments_neither_cure_nor_double_count():
+    r = lambda f, d, p="2026-09-30": {"form": f, "filed": d, "items": "", "period": p}
+    amend_only = [r("NT 10-Q", "2026-11-16"), r("10-Q/A", "2026-11-16", "2026-06-30")]
+    assert gu.nt_cured_on([(x["form"], x["filed"], x["period"]) for x in amend_only], "NT 10-Q", "2026-11-16", "2026-09-30") is None
+    assert "LATE_FILING_NOTICE" in gu.killer_flags(amend_only, "2026-12-11")
+    assert gu.nt_cured_on([("10-Q", "2026-11-20", "2026-06-30")], "NT 10-Q", "2026-11-16", "2026-09-30") is None  # older quarter
+    pair = [r("NT 10-Q", "2026-11-16"), r("NT 10-Q/A", "2026-11-18"), r("10-Q", "2026-11-20")]
+    assert gu.nt_cured_on([("10-Q", "2026-11-20")], "NT 10-Q/A", "2026-11-18") == "2026-11-20"
+    assert "LATE_FILING_NOTICE" not in gu.killer_flags(pair, "2026-12-11")  # one late filing, cured; not chronic
+    rec = {**_recent([(x["form"], x["filed"]) for x in pair]), "reportDate": ["2026-09-30"] * 3}
+    kl = vc.killers_meta(rec, 1, date(2026, 12, 11))
+    assert sorted(k[2] for k in kl) == ["NT 10-Q", "NT 10-Q/A"] and all(k[3] == "2026-11-20" and k[4] == "2026-09-30" for k in kl)
+    assert dp.check_filing_killers(None, {"kl": kl}, date(2026, 12, 11), dp.load_config())[0] is None
+    old = vc.killers_meta(_recent([("NT 10-K", "2025-12-20")]), 1, date(2026, 12, 11))
+    assert old and dp.check_filing_killers(None, {"kl": old}, date(2025, 12, 30), dp.load_config())[0] == "LATE_FILING_NOTICE"  # 2x lookback keeps PIT history
+
+
 def test_layered_symbol_keeps_official_sector_and_default_basis_is_unclassified(tmp_path):
     inp = dp.Inputs(_v51_min_rt(tmp_path / "rt"))
     inp.fx_rates = {"USD": 1.0, "TWD": 0.03}
@@ -52,12 +69,15 @@ def test_layered_symbol_keeps_official_sector_and_default_basis_is_unclassified(
 
     with patch.object(gu, "score_v5", default_basis):
         assert gu.evaluate_global_symbol(sym, ser, AS_OF, inp)["archetype"] is None
+    inp.global_identity[sym]["sic"] = "1311"  # SIC outranks the sector keyword; the result must not be re-derived without it
+    assert gu.evaluate_global_symbol(sym, ser, AS_OF, inp)["archetype"] == "ENERGY_COMMODITY_CYCLICAL"
 
 
 def test_thesis_capped_for_unclassified_energy_and_exchange_rows():
     metrics = {"gross_margin": 0.55, "gross_margin_change": 0.05}
     flags = ["OPERATING_LEVERAGE_CONFIRMED", "PREPAYMENT_RPO_CONFIRMED"]
     audit = lambda cand: gu.build_serenity_audit(cand, metrics, list(flags), {})["thesis_type"]
-    assert audit({}) == audit({"archetype": "HARDWARE_SUPPLY_BOTTLENECK"}) == "BOTTLENECK_THESIS"
-    for arch in (None, "ENERGY_COMMODITY_CYCLICAL", "FINANCIAL_EXCHANGE_INFRA"):
+    assert audit({"archetype": "HARDWARE_SUPPLY_BOTTLENECK"}) == "BOTTLENECK_THESIS"
+    assert audit({}) == "HYBRID"  # a row with no archetype never claims a bottleneck thesis
+    for arch in (None, "", "ENERGY_COMMODITY_CYCLICAL", "FINANCIAL_EXCHANGE_INFRA"):
         assert audit({"archetype": arch}) == "HYBRID"

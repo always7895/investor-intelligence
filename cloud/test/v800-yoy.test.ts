@@ -15,4 +15,15 @@ describe("v8.0.0 T4: LINE Top20 list vs card YoY consistency", () => {
     assertLineMessages(buildTop20UxMessages(vm, {}) as never);
     const nus = hero(buildTop20UxBubbles(vm, { cards: { CORT: { ticker: "CORT", mx: { xs: [null, null, null, null, null, 64, null] } } } } as never).slice(2, 7)[1]); expect(nus.match(/一季對去年同季/g)).toHaveLength(1); expect(nus).toContain("年度 YoY 未取得");  // non-US quarterly note is not repeated as the annual line
   });
+  it("keeps a model revenue estimate, falls back on a null/NaN list YoY and uses the FY fact note when the annual YoY is missing", async () => {
+    const vm = await fixture(), base = buildTop20UxBubbles(vm, {}).slice(2, 7).map(hero);
+    vm.gt20.rows.push(row(3, "ALAB", 1.5), row(4, "CRDO", null as never), row(5, "SEI", Number.NaN));
+    vm.rows[2].est = { ...(vm.rows[2].est ?? { ord: null, px: null }), rev: [1, "USD", 5e9], rg: 0.3 };
+    const alab = hero(buildTop20UxBubbles(vm, {}).slice(2, 7)[2]);
+    expect(alab).toContain("營收成長預估（12M）"); expect(alab).not.toContain('"營收 YoY"');  // c.rev present: list YoY never overwrites it
+    const cards = buildTop20UxBubbles(vm, {}).slice(2, 7).map(hero); expect(cards[3]).toBe(base[3]); expect(cards[4]).toBe(base[4]);  // r[3] null / NaN: no quarterly hero
+    Object.assign(vm.rows[1], { revenue_yoy: null, est: { ...(vm.rows[1].est ?? { ord: null, px: null }), rev: null, fy: [98.7, "Y", "CAP"] } });
+    const cort = hero(buildTop20UxBubbles(vm, {}).slice(2, 7)[1]);
+    expect(cort).toContain('"營收 YoY"'); expect(cort).toContain("最近財年營收年增 +98.7%");
+  });
 });

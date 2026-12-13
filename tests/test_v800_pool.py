@@ -73,6 +73,29 @@ def test_model_version_rebaseline_one_shot_in_place_and_noop(tmp_path, monkeypat
     assert list(_ledger(tmp_path)["days"]) == [d2] and e["exited"] == {"D": "POOL_CUTOVER"} and e["model_version"] == mv and e["changes"] == 0
 
 
+def test_rebaseline_uses_prev_as_reference_and_keeps_scores(tmp_path, monkeypatch):
+    cfg = _cfg()
+    inp, mv = SimpleNamespace(cfg=cfg), cfg["rotation"]["model_version"]
+    d0, d1 = "2026-12-01", "2026-12-02"
+    _stub_eval(monkeypatch, {d1: _pool(A=90, N=85, B=80, C=70)})
+    e0 = _seed(tmp_path, d0, _pool(A=90, B=80, C=70, D=60), cfg)
+    stale = dp.advance(None, d1, _pool(A=90, B=80, X=75, C=70), 0, cfg)
+    stale.update(entered_on={s: "2026-11-15" for s in stale["order"]}, names={}, last_scores={}, last_ranks={})
+    led = _ledger(tmp_path)
+    led["days"][d1] = stale
+    (tmp_path / "data" / "cache" / dp.LEDGER_FILE).write_text(json.dumps(led), encoding="utf-8")
+    dp.run_days(inp, [d1], tmp_path)
+    e = _ledger(tmp_path)["days"][d1]
+    assert e["model_version"] == mv and e["superseded_order"] == e0["order"]
+    assert set(e0["order"]) - set(e["order"]) == set(e["exited"]) == {"D"}  # conservation against prev, not the stale d1 row
+    assert e["entered_on"]["A"] == "2026-11-01" and e["last_scores"]["D"] is not None and e["last_ranks"]["D"] == e0["order"].index("D") + 1
+    # Only the stale day itself exists: it is its own reference, so evicted rows still carry scores and ranks.
+    _seed(tmp_path, d1, _pool(A=90, B=80, C=70, D=60), cfg)
+    dp.run_days(inp, [d1], tmp_path)
+    e = _ledger(tmp_path)["days"][d1]
+    assert e["exited"] == {"D": "POOL_CUTOVER"} and e["last_scores"]["D"] is not None and e["last_ranks"]["D"] is not None
+
+
 def test_same_model_version_keeps_anti_whipsaw_rotation(tmp_path, monkeypatch):
     cfg = _cfg()
     assert (cfg["rotation"]["min_delta"], cfg["rotation"]["confirm_days"], cfg["rotation"]["max_changes_per_day"], cfg["rotation"]["max_changes_per_week"]) == (3.0, 2, 2, 6)
@@ -103,13 +126,18 @@ def test_nt_cure_is_pit_and_chronic_late_filer_stays_blocked():
 def test_us_prepayment_yoy_pit_and_materiality():
     def pit(rows):
         return {"facts": {"us-gaap": {"ContractWithCustomerLiability": {"units": {"USD": rows}}}}}
-    rows = [{"end": "2025-09-30", "val": 100.0, "filed": "2025-10-30"}, {"end": "2026-09-30", "val": 250.0, "filed": "2026-10-30"}]
-    assert dp._prepay(pit(rows), "2026-09-30", "2026-11-01", 1000.0, {}) == {"prepayment_yoy": 1.5}
-    assert dp._prepay(pit(rows), "2026-09-30", "2026-10-15", 1000.0, {}) == {}
-    assert dp._prepay(pit(rows), "2026-09-30", "2026-11-01", 1000.0, {"rpo_yoy": 0.3}) == {}
+    rows = [{"end": "2025-09-30", "val": 100e6, "filed": "2025-10-30"}, {"end": "2026-09-30", "val": 250e6, "filed": "2026-10-30"}]
+    assert dp._prepay(pit(rows), "2026-09-30", "2026-11-01", 1e9, {}) == {"prepayment_yoy": 1.5}
+    assert dp._prepay(pit(rows), "2026-09-30", "2026-10-15", 1e9, {}) == {}
+    assert dp._prepay(pit(rows), "2026-09-30", "2026-11-01", 1e9, {"rpo_yoy": 0.3}) == {}
     tiny = [{"end": "2025-09-30", "val": 76e3, "filed": "2025-10-30"}, {"end": "2026-09-30", "val": 284e3, "filed": "2026-10-30"}]
-    assert dp._prepay(pit(tiny), "2026-09-30", "2026-11-01", 1e8, {}) == {}
-    assert dp._prepay(pit(tiny), "2026-09-30", "2026-11-01", 2e7, {})["prepayment_yoy"] > 2.7
+    assert dp._prepay(pit(tiny), "2026-09-30", "2026-11-01", 1e8, {}) == {} and dp._prepay(pit(tiny), "2026-09-30", "2026-11-01", 2e7, {}) == {}
+    boom = [{"end": "2025-09-30", "val": 1e3, "filed": "2025-10-30"}, {"end": "2026-09-30", "val": 10.5e6, "filed": "2026-10-30"}]
+    assert dp._prepay(pit(boom), "2026-09-30", "2026-11-01", 5e8, {}) == {}  # $1k base: no +1,049,900 %
+    mu = [{"end": "2025-08-28", "val": 169e6, "filed": "2025-10-03"}, {"end": "2026-08-27", "val": 13.0e9, "filed": "2026-10-02"}]
+    assert dp._prepay(pit(mu), "2026-08-27", "2026-11-01", 133e9, {})["prepayment_yoy"] > 75.0
+    two = {"facts": {"us-gaap": {"ContractWithCustomerLiability": {"units": {"USD": [{"end": "2025-09-30", "val": 0.0, "filed": "2025-10-30"}, {"end": "2026-09-30", "val": 0.0, "filed": "2026-10-30"}]}}, "ContractWithCustomerLiabilityCurrent": {"units": {"USD": rows}}}}}
+    assert dp._prepay(two, "2026-09-30", "2026-11-01", 1e9, {}) == {"prepayment_yoy": 1.5}  # zero first tag falls through
 
 
 def test_global_top20_skips_disqualified_and_refresh_syncs_numbers(tmp_path, monkeypatch):
@@ -132,4 +160,5 @@ def test_global_top20_skips_disqualified_and_refresh_syncs_numbers(tmp_path, mon
     rows = {r["symbol"]: r for r in out["members"]}
     assert rows["A"]["archetype"] == "HARDWARE_SUPPLY_BOTTLENECK" and rows["A"]["industry"] == "半導體業" and rows["A"]["yoy"] == 1.2346 and rows["A"]["score"] == 91
     assert rows["B"]["gate_reason"] == "LATE_FILING_NOTICE" and [r["symbol"] for r in out["global_top20"]] == ["A", "C"]
+    assert rows["B"]["eligible"] is False and rows["A"]["eligible"] is True and [r["rank"] for r in out["global_top20"]] == [1, 2] and rows["C"]["rank"] == 3
     assert json.loads((tmp_path / "data" / "cache" / dp.POOL_FILE).read_text(encoding="utf-8"))["numbers_asof"] == "2026-12-02"
