@@ -16,7 +16,7 @@ Facts only. Procedures: [RUNBOOK](../RUNBOOK.md). History: [CHANGELOG](../CHANGE
 | Source verification | `pytest` `638 passed, 82 subtests passed`; `security_check.py` PASS; `documentation_structure_gate.py` PASS (`21` files); `cloud` `tsc` `0` errors + `vitest` (`5` files, `93 passed`); `CE-70` (`73` files / `7,075` lines `<= 7,117`, headroom `42`); `0` `__pycache__`/`.pyc` |
 | Flags & rollback | Private Worker config `V342_GLOBAL_LIVE_ENABLED="true"` (template `"false"`), `V213_LINE_ACCESS_MODE="all_friends"`, `V21_SCHEDULED_PUSH_ENABLED="false"`, `V342_SEC_ONLY_MODE="true"`, `PUBLIC_CACHE` `96142af40b5d4213862d5483fe3a66da`; slots UTC 01/09/17, off-slot `:20`, crons `0 2`, `0 10`, `0 18`, `40 * * * *`; rollback Worker r2 `ca50c45c-9005-4750-a7fe-84f1cae46850` (r1 `02f8bc99-01ce-4c3f-bd90-75b7ac5e8f95`), KV `v610-cutover-live-r3\kv-pre-deploy`, runtime `v610-cutover-live-r3\bk` |
 
-- **源碼候選 / Source candidate v6.2.0**（未部署 / not deployed）：分支 `v6.2.0-serenity-100x`；正式線仍為上列版本，安裝與切換須當次授權。Branch `v6.2.0-serenity-100x`; live stays as above until an authorized install.
+- **源碼候選 / Source candidate v6.3.0 Wave 1**（未部署 / not deployed）：分支 `v6.3.0-serenity-slim50`（基於 `3c341aa2`）；下一步 Wave 2 精簡程式碼，安裝與切換須當次授權。Branch `v6.3.0-serenity-slim50`; next: Wave 2 slimming; live stays as above until an authorized install.
 
 ## Owner decisions (D1-D5) & release gates / 擁有者決議與發布閘門
 

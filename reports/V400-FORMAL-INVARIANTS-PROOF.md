@@ -272,3 +272,14 @@ Wave 3B／3C 補強（v5.4.1，皆在上表同一測試函式內）：
 | **CE-132** | [dynamic_pool.py](../scripts/dynamic_pool.py)（`dedupe_listings`、`_merge_day_candidates`）、[v342-sec-growth.ts](../cloud/src/v213/v342-sec-growth.ts) | MU 與 MTE.DE（名根 + 季度 + 營收 + 年增）、TSM 與 2330.TW（ADR 對照）、ASML.AS 與 ASME.DE（跨市場雙胞胎）各只留一席；同營收但毛利不同的他檔不受影響；`CROSS_LISTING_DUPLICATE` 有中文原因 | 合成候選 |
 | **CE-133** | [supply-chain-lead-graph-v1.json](../config/supply-chain-lead-graph-v1.json)、[dynamic_pool.py](../scripts/dynamic_pool.py)（`_fund_signals`） | 設定檔 0 拒收、全為 `SUPPLY_CHAIN_EVIDENCE`、`lead_days` 30-90、無 Item 1A／依賴字樣；上游季報在申報前（`2026-08-28` 看不到 `2026-06-30` 季）不產生領先值，20 個隨機 asof 的訊號日期皆 `<= asof`（延續 Theorem 17、CE-51、CE-59） | 隨機 asof |
 | **CE-134** | [v345_collect.py](../scripts/v345_collect.py)（`_append_pit_obs`、`_fetch_retry`、`run_all`） | 年報期末 `2026-09-30` 觀測於 `2026-12-09` 時 `filed_date = 2026-12-09`（非 `2026-12-29`），季報 `2026-11-29`；未變值但 PIT 庫缺的期間補寫一次；`IncompleteRead` 重試一次後成功，連續失敗拋出，`run_all` 記為 `FAILED` 不中斷 | 案例 |
+
+## 16. v6.3.0 Wave 1 反例 CE-139 至 CE-141（資本回報、平滑 k_roa、非美對稱、SIC 7389 信貸、宏觀遙測與 SQLite 關閉）
+
+結論：Theorem 35 之後未新增編號定理；`k_roa` 平滑化以 SymPy 證明單調與連續，其餘以屬性與端到端測試綁回實作（[test_security_and_invariants.py](../tests/test_security_and_invariants.py) `test_prop_ce139_*`、`test_formal_proof_ce140_*`、`test_prop_ce141_*`，及 `cloud/test` 的 CE-139／CE-141 案例）。
+
+| 反例 | 對象模組 | 形式化不變量與修正保證 | 驗證方法 |
+|---|---|---|---|
+| **CE-139** | [core_primitives.py](../scripts/core_primitives.py)（`PIT_CONCEPTS`）、[v342_sec_seal.py](../scripts/v342_sec_seal.py)（`_sr_cr`）、[v352-ux.ts](../cloud/src/v213/v352-ux.ts)、[global-live.ts](../cloud/src/v213/global-live.ts) | 所有品質與資本科目皆在 PIT 允許清單內（v6.2.0 前美股回購與股利被剝除）；`sr.cr` 只列有值項目、缺項不補 0、<= 64 字、無代碼字樣；分片解析保留合法值、丟棄代碼或超長值；即時卡回購／SBC 以營收占比呈現，未申報不顯示 | 案例 + Flex 28 KB |
+| **CE-140** | [serenity_archetypes.py](../scripts/serenity_archetypes.py)（`k_roa`）、[global_universe.py](../scripts/global_universe.py)（`evaluate_global_symbol`、`non_operating_financial`、`lending_hits`） | `k(f) = 5/2 + 3/2 sigmoid((f - 1/4)/(3/100))`：`k(1/4) = 13/4`、極限 `5/2`／`4`、`dk/df = (200/9)(k - 5/2)(4 - k) > 0`，在 `f = 0.25` 無跳階；非美 `fcf_ttm`、`dso_days` 進入 v5 指標；SIC 7389 以 Item 1 兩次以上之 BNPL 關鍵字走 `NON_OPERATING_FINANCIAL_SIC`，單次提及與資料中心不受影響 | SymPy + 端到端 |
+| **CE-141** | [v342_sec_seal.py](../scripts/v342_sec_seal.py)（`macro_serenity`）、[macro-products.ts](../cloud/src/v213/macro-products.ts)、[v345_collect.py](../scripts/v345_collect.py)（`_pit_write_close`） | 遙測行 <= 90 字、無代碼與目標價字樣；評估日之後才驗證的資本支出邊不補資本支出維度、原深度分析不被改寫；格式錯誤的遙測不渲染；最後 PIT 提交拋錯時 SQLite 仍關閉 | 案例 + 故障注入 |
+
