@@ -170,6 +170,17 @@ Original schema-2 interpretation, unmodified in schema 3:
 - Zero goodwill no longer hides acquired intangibles, >= 8 % dilution, negative CFO or negative FCF behind an asset jump. Unfunded burn (FCF margin <= -50 % without 4 quarters of cash, or <= -35 % with less) is SEVERE_FCF_BURN_UNFUNDED; any FCF margin under -15 % damps fragility continuously. A USD-reporting Xetra quote without a Euro par-value share is UNSPONSORED_SECONDARY_LISTING. A split-adjusted one-day fall of 35 % or more in the last 252 bars that never regained 85 % of the prior close multiplies an eligible score by 0.60 (ACUTE_DRAWDOWN_THESIS_BREAK).
 - One seat per issuer: an SEC Tier-1 1:1 ordinary share trading at least 2x its other listings outranks its home quote; issuer roots skip generic leading words; only listings linked directly to the primary are removed (no transitive chain).
 
+## v8.0.0 system operationalization (not a verbatim Serenity rule)
+
+- Organic growth is cut only with acquisition evidence (M&A tokens or a positive goodwill + intangibles change, sized against prior assets); without it organic growth equals revenue YoY, so balance-sheet growth alone no longer discounts a fast grower.
+- Hardware inventory gaps get relief of at most 0.65 when organic growth is high (logistic around 35%) and accruals are low; the relief uses organic growth, never raw YoY, so rebounds and acquisition spikes get none.
+- A DEFAULT archetype basis (no SIC, keyword or sector match) uses the unit-economics prior, reports coverage 0 and a null archetype, and the thesis is capped at HYBRID: an unclassified name is never labelled a hardware bottleneck.
+- US rows without RPO use contract-liability (prepayment) YoY from PIT filings, only when the larger side is at least 1% of TTM revenue.
+- A Rule 12b-25 NT notice blocks until its PIT cure date (the matching 10-Q/10-K or amendment); two or more NT notices in the window mark a chronic late filer that stays blocked.
+- A `rotation.model_version` change re-baselines the pool once (`POOL_CUTOVER`, no weekly quota spent); disqualified members leave the Top 20 at the next refresh.
+- LINE cards lead with the same latest-quarter YoY as the list; FY YoY is the labelled secondary note.
+- `serenity_archive.json` stays static: its producer `serenity_signals.py` was removed in v6.0.0 (`6c4c202c`). It feeds the research workbench only and has zero Top 20 impact.
+
 ## v7.0.0 system operationalization (not a verbatim Serenity rule)
 
 - One gate tail for every row: US, global and Taiwan fallback rows share `finish_row`, so ACUTE_DRAWDOWN_THESIS_BREAK (score x 0.60) applies only to a row that already passed every gate, and `revenue_ttm_usd` and the Serenity audit are written the same way for all three. Taiwan fallback rows get the same forensic checks as other non-US rows.

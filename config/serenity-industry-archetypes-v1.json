@@ -27,7 +27,7 @@
  "archetypes": {
   "HARDWARE_SUPPLY_BOTTLENECK": {
    "zh": "硬體供應瓶頸",
-   "keywords": ["semiconductor", "memory", "dram", "nand", "hbm", "optical", "photonic", "transceiver", "laser", "substrate", "gpu", "accelerator", "data center", "power", "grid", "transformer", "switchgear", "turbine", "defense", "aerospace", "space", "satellite", "robot", "automation", "半導體", "記憶體", "光通訊", "電網", "電機", "國防", "航太", "機器人", "電子", "semiconductors", "electric appliances", "precision instruments", "machinery", "transportation equipment", "technology hardware", "반도체", "전자부품", "电子设备", "电气机械", "专用设备", "通用设备", "仪器仪表", "航空航天", "半导体", "集成电路", "電腦", "光電", "通信網路"],
+   "keywords": ["semiconductor", "memory", "dram", "nand", "hbm", "optical", "photonic", "transceiver", "laser", "substrate", "gpu", "accelerator", "data center", "power", "grid", "transformer", "switchgear", "turbine", "defense", "aerospace", "space", "satellite", "robot", "automation", "半導體", "記憶體", "光通訊", "電網", "電機", "國防", "航太", "機器人", "電子", "semiconductors", "electric appliances", "precision instruments", "machinery", "transportation equipment", "technology hardware", "반도체", "기계", "전자부품", "电子设备", "电气机械", "专用设备", "通用设备", "仪器仪表", "航空航天", "半导体", "集成电路", "電腦", "光電", "通信網路"],
    "thresholds": {"gm_expand_min": 0.02, "rpo_yoy_min": 0.20, "working_capital_gap_max": 0.25, "capex_to_revenue_min": 0.03}
   },
   "SOFTWARE_CLOUD_NETWORK": {

@@ -199,6 +199,8 @@ The final visible order is exactly:
 
 `公司現在訂單` may use disclosed backlog/order book, signed commitments, fixed quantities, minimum-take/MOQ, capacity reservations and prepayments.
 
+Revenue YoY in the list and on each card is the latest quarter against the same quarter a year earlier; a fiscal-year YoY appears only as a labelled secondary note (FYyyyy) and a quarterly note is never repeated as the annual line.
+
 `未來訂單預估` must be evidence-bound. Do not invent a total order or revenue number. Fail closed with `未揭露（無可靠公開訂單數字）` / `無可靠公開預估` when necessary.
 
 ## Required final research object

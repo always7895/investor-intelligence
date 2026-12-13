@@ -7,6 +7,8 @@
   "_comment": "cards are built for top_n + buffer names only"
  },
  "rotation": {
+  "model_version": "8.0.0",
+  "_model_version": "a ledger entry of another model_version triggers one one-shot re-baseline (POOL_CUTOVER, changes 0)",
   "min_delta": 3.0,
   "_min_delta": "retained at 3.0 after empirical anti-whipsaw check (1.8 triggered A-B-A flip on +-2.0 jitter)",
   "confirm_days": 2,
