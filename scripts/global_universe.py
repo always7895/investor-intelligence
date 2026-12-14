@@ -763,7 +763,7 @@ def evaluate_global_symbol(symbol, series, day, inp, *, tw_row = None, nonus_bas
             ell = max(0.0, -math.log(max(1e-6, f1 / f0))) if y is not None and f1 and f0 and f1 / f0 > 0 else 0.0
             return (1.0 + y) * (f1 / f0) ** min(1.0, (ell - 0.20) / 0.20) - 1.0 if ell > 0.20 else y
         y0 = yoy
-        yoy, yoy_prev = defl(yoy, end_dt_ord), defl(yoy_prev, cp._day_ord(rev_q[-2][0]) if len(rev_q) >= 2 else end_dt_ord - 182)
+        yoy, yoy_prev = defl(yoy, end_dt_ord), defl(yoy_prev, cp._day_ord(rev_q[-2][0]) if len(rev_q) >= 2 else end_dt_ord - (182 if semi_ok or rev_basis_tag == "SEMI_TTM_BRIDGE" else 365))
         flags += ["FX_DEVALUATION_DEFLATED"] if yoy != y0 else []
     stale, rev_ttm_usd, cur_rev, rev_q_equiv = day.toordinal() - end_dt_ord > FRESH_QUARTER_DAYS, rev_ttm * eff_flow_fx, (rev_q[-1][1] if rev_q else rev_ttm), rev_ttm / 4.0
     f_fresh, cadence_kind, overdue_days = statutory_freshness(sorted({end, *(d for d, _ in rev_q)}), market, day, basis="SEMI_ANNUAL_2H_BASIS" if semi_ok or rev_basis_tag == "SEMI_TTM_BRIDGE" else ("TW_MONTHLY_HYBRID" if tw_confirmed else None))
