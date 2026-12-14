@@ -57,3 +57,14 @@ def test_keywords_unique_lowercase_and_name_words_do_not_classify():
     kws = [k for a in CFG["archetypes"].values() for k in a["keywords"]]
     assert len(kws) == len(set(kws)) and all(k == k.lower() for k in kws)
     assert sa.classify_archetype("X", None, "香港市場標的 汽車之家", {}, CFG)["basis"] != "KEYWORD"
+
+
+@pytest.mark.parametrize("ic", [5.0e9, 0.0, -1.0e8, None])
+def test_ttm_loss_capex_bloat_regardless_of_invested_capital(ic):
+    r, base = sa.precision_score_v5("X", "7370", "", _bloat(invested_capital=ic)), sa.precision_score_v5("X", "7370", "", _bloat())
+    assert BLOAT in r["flags"] and r["dampers"]["fragility"] == base["dampers"]["fragility"]
+
+
+def test_profitable_net_cash_compounder_untouched_by_negative_invested_capital():
+    a, b = (sa.precision_score_v5("X", "7370", "", _bloat(ebit_ttm=9e8, invested_capital=ic)) for ic in (5.0e9, -1.0e8))
+    assert BLOAT not in b["flags"] and a["flags"] == b["flags"] and a["score"] == b["score"]

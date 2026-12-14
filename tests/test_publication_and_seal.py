@@ -401,7 +401,7 @@ def test_v701_serenity_blocks_wire_deep_reports_cik_and_tw_regulatory(tmp_path):
     assert set(pub.build_view_model_lazy(REPORT_v348_lookup, report_body=body, serenity=sr)) == set(pub.build_view_model_lazy(REPORT_v348_lookup, report_body=body))  # zero new KV keys
 def test_v1000_seal_fixes(tmp_path):
     deny, p, now = t13._deny(), tmp_path / "p", datetime(2026, 12, 14)
-    assert {t13._clean_ind(s, deny) for s in ("成\U0001F600長分AI", "成成長分長分AI", "Target Price AI")} == {"AI"}
+    assert {t13._clean_ind(s, deny) for s in ("成\U0001F600長分AI", "成成長分長分AI", "Target Price AI")} == {"AI"} and t13._clean_ind("A" * 18 + " Scoreboard", deny) == "A" * 18
     def gt(asof, rows):
         p.write_text(json.dumps({"asof": asof, "global_top20": rows, "discovery_radar": [{"symbol": "A", "revenue_ttm_usd": 9e8, "score": 60.0, "yoy": 9999.99999}]}))
         return t13.global_top20(None, now, p), t13.discovery_radar_block(None, now, p)

@@ -132,9 +132,11 @@ def _deny():
     return re.compile("|".join(_rj(SCRATCH / "config/denylist-v1.json")["words"]), re.I)
 def _clean_ind(raw, deny):
     s = "".join(ch for ch in re.sub(r"[\x00-\x1f\x7f\s]+", " ", str(raw or "")) if ord(ch) <= 0xFFFF)  # BMP first: Python len == JS UTF-16 length, and a dropped emoji cannot rejoin a word after the strip
-    while deny.search(s):  # fixed point: "成成長分長分" re-forms a word after one pass
-        s = re.sub(r" {2,}", " ", deny.sub("", s))
-    return s.strip()[:24]
+    for cut in (None, 24):  # re-check after the cut: "A" * 18 + " Scoreboard" truncates to "... Score"
+        s = s.strip()[:cut]
+        while deny.search(s):  # fixed point: "成成長分長分" re-forms a word after one pass
+            s = re.sub(r" {2,}", " ", deny.sub("", s))
+    return s.strip()
 _ymd = lambda s: bool(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", s))  # fromisoformat alone admits "2026-W50-1"
 def global_top20(root: Path, now: datetime, path: Path | None = None) -> tuple[dict[str, Any] | None, str]:
     try:
