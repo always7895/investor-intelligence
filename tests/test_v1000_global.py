@@ -31,10 +31,8 @@ def test_fy_residual_fill_is_atomic_across_the_flow_family():
     rm = gu._rows_view(_ser(quarterlyTotalRevenue=FY_Q, annualTotalRevenue=ann, quarterlyNetIncome=[(d, v / 10) for d, v in FY_Q], annualNetIncome=[("2025-12-31", 50.0)]), "2026-06-30")
     assert dict(gu._pit_rows(rm, "quarterlyTotalRevenue", "2026-06-30"))["2025-09-30"] == 120.0
     assert dict(gu._pit_rows(rm, "quarterlyNetIncome", "2026-06-30"))["2025-09-30"] == pytest.approx(16.0)
-    # 6274.TWO shape: NI lacks its annual row, so revenue is not filled either
     rm = gu._rows_view(_ser(quarterlyTotalRevenue=FY_Q, annualTotalRevenue=ann, quarterlyNetIncome=[(d, v / 10) for d, v in FY_Q]), "2026-06-30")
     assert "2025-09-30" not in dict(gu._pit_rows(rm, "quarterlyTotalRevenue", "2026-06-30"))
-    # residual outside [3%, 70%] of the year, or an annual row not yet visible: no fill
     for a, asof in ((345.0, "2026-06-30"), (460.0, "2025-12-30")):
         rm = gu._rows_view(_ser(quarterlyTotalRevenue=FY_Q, annualTotalRevenue=[("2025-12-31", a)]), asof)
         assert "2025-09-30" not in dict(gu._pit_rows(rm, "quarterlyTotalRevenue", "2026-06-30"))
@@ -102,12 +100,12 @@ def test_r1_quote_currency_follows_listing_subunits(tmp_path):
     import publish_sealed_snapshot as pub
     from tests.test_security_and_invariants import AS_OF, _v51_min_rt, dp
     from tests.test_v800_global import _ser as _ser7
-    inp = dp.Inputs(_v51_min_rt(tmp_path / "rt"))  # USD-quoted London line: 0.90 USD, not 0.90 GBP = 1.14 USD
+    inp = dp.Inputs(_v51_min_rt(tmp_path / "rt"))
     inp.fx_rates, inp.global_identity = {"USD": 1.0, "GBP": 1.27}, {"USDQ.L": {"currency": "USD"}}
     inp.bars = lambda _s: [[int(f"{AS_OF:%Y%m%d}"), 0.90, 0.90, 2e6]] * 100
     row = gu.evaluate_global_symbol("USDQ.L", _ser7(quarterlyTotalRevenue=1e10), AS_OF, inp)
     assert (row["quote_currency"], row["exit_reason"]) == ("USD", "PRICE_BELOW_MIN")
-    conn, seen = sqlite3.connect(":memory:"), {}  # a name outside Stage-0 keeps its prices_daily ccy
+    conn, seen = sqlite3.connect(":memory:"), {}
     conn.executescript(gu.SCHEMA)
     funnel = {"series": {}, "ranked": [], "features": {}, "slices": {"1234.TA": [["2026-12-10", 1.0, 1.0, 1.0, 1.0, "ILS"]]}}
     view = SimpleNamespace(cfg={"candidates": {"borderless_global_mode": True}}, global_pit=conn)
@@ -115,7 +113,7 @@ def test_r1_quote_currency_follows_listing_subunits(tmp_path):
         gu._evaluate_global(view, [AS_OF], only={"1234.TA"})
     assert seen == {"1234.TA": "ILS"}
     bars = tmp_path / "rt/data/cache/universe_prices/bars"
-    for sym, vol in (("JOX.JO", 1e5), ("TAX.TA", 5e3)):  # 1000 minor units: R5.5M -> $55k/day, ILA 5M -> $14k/day
+    for sym, vol in (("JOX.JO", 1e5), ("TAX.TA", 5e3)):
         (bars / cp.bar_cache_name(sym)).write_text(json.dumps([[20261101 + i, 1000.0 + i % 3, 1000.0 + i % 3, vol] for i in range(25)]))
     fx = {"USD": 1.0, "ZAR": 0.055, "ILS": 0.28}
     assert [gu._stage0_tier(tmp_path / "rt", s, {"market": m, "currency": c}, fx, 5e6, 2) for s, m, c in (("JOX.JO", "ZA", "ZAR"), ("TAX.TA", "IL", "ILS"))] == [None, None]
@@ -124,7 +122,7 @@ def test_r1_quote_currency_follows_listing_subunits(tmp_path):
 
 def test_r1_half_year_basis_only_in_semi_markets_with_true_halves():
     gapped = {"quarterlyTotalRevenue": [("2024-06-30", 100.0), ("2024-12-31", 110.0), ("2025-06-30", 105.0)], "annualTotalRevenue": [("2024-12-31", 400.0), ("2025-12-31", 444.4)]}
-    for mkt in ("JP", "TW", "HK"):  # JP/TW never; HK Q2 + Q4 = 210 < 80% of FY 400 proves 3-month rows
+    for mkt in ("JP", "TW", "HK"):
         rm = gu._rows_view(_ser(**gapped), "2026-06-30", mkt)
         assert "2025-12-31" not in dict(gu._pit_rows(rm, "quarterlyTotalRevenue", "2026-06-30"))
         assert not gu._semi_cadence(dict(gapped["quarterlyTotalRevenue"]), mkt, dict(gapped["annualTotalRevenue"]))

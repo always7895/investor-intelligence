@@ -44,16 +44,16 @@ def test_nt_amendments_neither_cure_nor_double_count():
     amend_only = [r("NT 10-Q", "2026-11-16"), r("10-Q/A", "2026-11-16", "2026-06-30")]
     assert gu.nt_cured_on([(x["form"], x["filed"], x["period"]) for x in amend_only], "NT 10-Q", "2026-11-16", "2026-09-30") is None
     assert "LATE_FILING_NOTICE" in gu.killer_flags(amend_only, "2026-12-11")
-    assert gu.nt_cured_on([("10-Q", "2026-11-20", "2026-06-30")], "NT 10-Q", "2026-11-16", "2026-09-30") is None  # older quarter
+    assert gu.nt_cured_on([("10-Q", "2026-11-20", "2026-06-30")], "NT 10-Q", "2026-11-16", "2026-09-30") is None
     pair = [r("NT 10-Q", "2026-11-16"), r("NT 10-Q/A", "2026-11-18"), r("10-Q", "2026-11-20")]
     assert gu.nt_cured_on([("10-Q", "2026-11-20")], "NT 10-Q/A", "2026-11-18") == "2026-11-20"
-    assert "LATE_FILING_NOTICE" not in gu.killer_flags(pair, "2026-12-11")  # one late filing, cured; not chronic
+    assert "LATE_FILING_NOTICE" not in gu.killer_flags(pair, "2026-12-11")
     rec = {**_recent([(x["form"], x["filed"]) for x in pair]), "reportDate": ["2026-09-30"] * 3}
     kl = vc.killers_meta(rec, 1, date(2026, 12, 11))
     assert sorted(k[2] for k in kl) == ["NT 10-Q", "NT 10-Q/A"] and all(k[3] == "2026-11-20" and k[4] == "2026-09-30" for k in kl)
     assert dp.check_filing_killers(None, {"kl": kl}, date(2026, 12, 11), dp.load_config())[0] is None
     old = vc.killers_meta(_recent([("NT 10-K", "2025-12-20")]), 1, date(2026, 12, 11))
-    assert old and dp.check_filing_killers(None, {"kl": old}, date(2025, 12, 30), dp.load_config())[0] == "LATE_FILING_NOTICE"  # 2x lookback keeps PIT history
+    assert old and dp.check_filing_killers(None, {"kl": old}, date(2025, 12, 30), dp.load_config())[0] == "LATE_FILING_NOTICE"
 
 
 def test_layered_symbol_keeps_official_sector_and_default_basis_is_unclassified(tmp_path):
@@ -77,7 +77,7 @@ def test_layered_symbol_keeps_official_sector_and_default_basis_is_unclassified(
 
     with patch.object(gu, "score_v5", default_basis):
         assert gu.evaluate_global_symbol(sym, ser, AS_OF, inp)["archetype"] is None
-    inp.global_identity[sym]["sic"] = "1311"  # SIC outranks the sector keyword; the result must not be re-derived without it
+    inp.global_identity[sym]["sic"] = "1311"
     assert gu.evaluate_global_symbol(sym, ser, AS_OF, inp)["archetype"] == "ENERGY_COMMODITY_CYCLICAL"
 
 
@@ -86,7 +86,7 @@ def test_thesis_capped_for_unclassified_energy_and_exchange_rows():
     flags = ["OPERATING_LEVERAGE_CONFIRMED", "PREPAYMENT_RPO_CONFIRMED"]
     audit = lambda cand: gu.build_serenity_audit(cand, metrics, list(flags), {})["thesis_type"]
     assert audit({"archetype": "HARDWARE_SUPPLY_BOTTLENECK"}) == "BOTTLENECK_THESIS"
-    assert audit({}) == "HYBRID"  # a row with no archetype never claims a bottleneck thesis
+    assert audit({}) == "HYBRID"
     for arch in (None, "", "ENERGY_COMMODITY_CYCLICAL", "FINANCIAL_EXCHANGE_INFRA"):
         assert audit({"archetype": arch}) == "HYBRID"
 
@@ -129,18 +129,17 @@ def test_r1a_ytd_gap_and_ltm_guards():
     q1, q3, y9 = _f("2026-01-01", "2026-03-31", 100), _f("2026-07-01", "2026-09-30", 120), _f("2026-01-01", "2026-09-30", 330, "2026-11-01")
     gap = lambda qs, ytds, c=(): cp.derive_ytd_gap_candidates({q["end"]: q for q in qs}, {}, {}, ytds, c, "USD")
     assert gap([q1, q3], [y9])["2026-06-30"]["val"] == 110
-    # a 10-Q/A filed after the 10-K wins even though the 10-K covers a later end
     fq = [_f("2025-01-01", "2025-03-31", 100), _f("2025-07-01", "2025-09-30", 100), _f("2025-10-01", "2025-12-31", 100)]
     fy, amend = _f("2025-01-01", "2025-12-31", 410, "2027-03-01"), _f("2025-01-01", "2025-09-30", 320, "2027-04-01")
     assert gap(fq, [fy, amend])["2025-06-30"]["val"] == 120 and gap(fq, [fy])["2025-06-30"]["val"] == 110
-    assert gap([q1, _f("2026-03-15", "2026-06-14", 100)], [y9]) == {}  # overlapping inside quarters
-    assert gap([q1, q3], [y9], ["2026-03-31"]) == {} == gap([q1, q3], [y9], ["2026-09-30"])  # conflicted operand / YTD
+    assert gap([q1, _f("2026-03-15", "2026-06-14", 100)], [y9]) == {}
+    assert gap([q1, q3], [y9], ["2026-03-31"]) == {} == gap([q1, q3], [y9], ["2026-09-30"])
     ltm = lambda rs, end="2026-06-30", **kw: cp.ltm_from_ytd({"facts": {"x": {"R": {"units": {"EUR": rs}}}}}, "x:R", {end: {"unit": "EUR"}}, **kw)
     fy, h1 = _f("2025-01-01", "2025-12-31", 1000), _f("2025-01-01", "2025-06-30", 500)
     assert ltm([fy, h1, _f("2026-01-01", "2026-06-30", 600)]) == 1100
-    assert ltm([fy, _f("2025-01-01", "2025-06-30", 1000), _f("2026-01-01", "2026-06-30", 600)]) is None  # restated prior >= FY: stub <= 0
-    assert ltm([fy, _f("2025-01-01", "2025-06-30", 100), _f("2026-01-01", "2026-06-30", 100)]) is None  # discontinued ops: stub 9x the YTD run-rate
-    assert ltm([fy, h1, _f("2026-01-01", "2026-06-30", 600), _f("2026-04-01", "2026-06-30", 300), _f("2026-04-01", "2026-06-30", 310)]) is None  # conflicted end
+    assert ltm([fy, _f("2025-01-01", "2025-06-30", 1000), _f("2026-01-01", "2026-06-30", 600)]) is None
+    assert ltm([fy, _f("2025-01-01", "2025-06-30", 100), _f("2026-01-01", "2026-06-30", 100)]) is None
+    assert ltm([fy, h1, _f("2026-01-01", "2026-06-30", 600), _f("2026-04-01", "2026-06-30", 300), _f("2026-04-01", "2026-06-30", 310)]) is None
     assert ltm([_f("2025-01-01", "2025-12-31", -100), _f("2025-01-01", "2025-06-30", -40), _f("2026-01-01", "2026-06-30", -90)], signed=True) == -150
     assert ltm([fy, h1, _f("2026-01-01", "2026-06-30", 600)], signed=True) == 1100
 
@@ -163,7 +162,7 @@ def test_r1a_sec_core_derives_missing_q2_and_basis_validates():
 
 def test_r1a_radar_tier1_acute_and_stage0_floor(tmp_path):
     inp, seen, real = _inp(tmp_path, name="S"), [], gu.score_v5
-    inp.bars = lambda _s: [[int(f"{AS_OF - timedelta(days=99 - i):%Y%m%d}"), 100.0, 100.0, 1e6] for i in range(100)]  # $3M ADV: Tier-B
+    inp.bars = lambda _s: [[int(f"{AS_OF - timedelta(days=99 - i):%Y%m%d}"), 100.0, 100.0, 1e6] for i in range(100)]
 
     def spy(metrics, **kw):
         seen.append(kw["tier1_eligible"])

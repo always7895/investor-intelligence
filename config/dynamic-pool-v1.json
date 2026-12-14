@@ -7,7 +7,7 @@
   "_comment": "cards are built for top_n + buffer names only"
  },
  "rotation": {
-  "model_version": "10.0.0",
+  "model_version": "11.0.0",
   "_model_version": "a ledger entry of another model_version triggers one one-shot re-baseline (POOL_CUTOVER, changes 0)",
   "min_delta": 3.0,
   "_min_delta": "retained at 3.0 after empirical anti-whipsaw check (1.8 triggered A-B-A flip on +-2.0 jitter)",
@@ -105,6 +105,7 @@
   "_borderless_global_mode": "v4.0: one borderless Top 20 across all markets; global_prefilter_top no longer caps evaluation (borderless_prefilter_top, 0 = no cap) and data/cache/global_pit.sqlite supplies point-in-time series (filed_date <= asof) when present",
   "borderless_prefilter_top": 0,
   "global_fund_batch_per_run": 250,
+  "fpi_fund_batch_per_run": 40,
   "global_price_batch_per_run": 400,
   "tw_min_ytd_revenue_twd": 6000000000.0,
   "_tw_min_ytd_revenue_twd": "Taiwan names need cumulative revenue of at least NT$6bn (~US$200M, aligned with US revenue_ttm_min_usd)",

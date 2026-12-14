@@ -61,12 +61,12 @@ def test_hardware_inventory_relief_formula_and_gates():
                 if acc <= 0:
                     assert abs(r) < 1e-3
                 if sloan > SLOAN_TAU:
-                    assert r <= 0.65 * sig(-4.0 / 3.0) + 1e-3  # tapers smoothly past sloan_tau, no cliff
+                    assert r <= 0.65 * sig(-4.0 / 3.0) + 1e-3
                 if rev <= 0.20:
-                    assert r - ramp * old <= 0.65 * sig(-3.0) + 1e-3  # logistic tail only, ~0.03
-    assert 0.0 < 0.32 - 0.3 < 0.05 and 0.0 < _relief(0.32, 0.3, -0.06) < _relief(0.36, 0.3, -0.06)  # partial acceleration ramp
+                    assert r - ramp * old <= 0.65 * sig(-3.0) + 1e-3
+    assert 0.0 < 0.32 - 0.3 < 0.05 and 0.0 < _relief(0.32, 0.3, -0.06) < _relief(0.36, 0.3, -0.06)
     left, right = _relief(2.0, 0.3, SLOAN_TAU - 1e-4), _relief(2.0, 0.3, SLOAN_TAU + 1e-4)
-    assert abs(left - right) < 2e-3, (left, right)  # continuous at sloan_tau
+    assert abs(left - right) < 2e-3, (left, right)
 
 
 def test_default_basis_gets_no_hardware_inventory_relief():
@@ -83,17 +83,16 @@ def test_wc_monotone_in_inventory_gap_and_stagnant_stuffing_still_crushed():
 def test_default_archetype_uses_missing_prior_and_reports_basis():
     r = sa.precision_score_v5("T", None, "", _m())
     assert (r["archetype_basis"], r["kernels"]["unit_econ"], r["coverage"]) == ("DEFAULT", PRIOR, 0.0)
-    for _ in range(2):  # second call is served from the classification cache
+    for _ in range(2):
         assert sa.precision_score_v5("T", "3674", "", _m())["archetype_basis"] == "SIC"
         assert sa.precision_score_v5("T", None, "semiconductor", _m())["archetype_basis"] == "KEYWORD"
     assert sa.classify_archetype("T", None, "특수 목적용 기계 제조업")["archetype"] == HW
 
 
-# Anonymized 2026-12-11 PIT live shapes: (sic, text, lead, metrics, expected score).
 LIVE = (
     ("3672", "x", 0.509, {"revenue_yoy": 0.825, "revenue_yoy_prev": 0.624, "gross_margin_change": -0.0204, "shares_yoy": 0.0963, "gross_margin": 0.11, "revenue": 5.8297e9, "revenue_prior": 3.194e9, "ebit": 4.6e8, "ebit_prior": 3.25e8, "net_income": 1.25e9, "cfo": 1.41e9, "total_assets_avg": 1.09e10, "assets_yoy": 1.29, "inventory_yoy": 1.2, "capex_to_revenue": 0.0473}, 21.98),
     ("3679", "x", 0.804, {"revenue_yoy": 0.612, "revenue_yoy_prev": 0.241, "gross_margin_change": 0.00333, "shares_yoy": 0.00712, "revenue": 4.3128e9, "revenue_prior": 2.6758e9, "ebit": 9.838e8, "ebit_prior": 5.167e8, "net_income": 2.1e9, "cfo": 3.64e9, "total_assets_avg": 1.45e10, "inventory_yoy": 1.29, "capex_to_revenue": 0.0395}, 56.26),
-    ("3674", "x", 0.0831, {"revenue_yoy": 1.54, "revenue_yoy_prev": 1.04, "gross_margin_change": -0.0397, "shares_yoy": 0.0348, "revenue": 5.849e8, "revenue_prior": 2.30575e8, "ebit": 1.79056e8, "ebit_prior": 5.5406e7, "net_income": 4.61e8, "cfo": 4.37e8, "dso_days": 44.3, "total_assets_avg": 1.85e9, "inventory_yoy": 2.89, "capex_to_revenue": 0.0592}, 35.99),  # sloan +0.013: smooth taper keeps ~76 % of the relief
+    ("3674", "x", 0.0831, {"revenue_yoy": 1.54, "revenue_yoy_prev": 1.04, "gross_margin_change": -0.0397, "shares_yoy": 0.0348, "revenue": 5.849e8, "revenue_prior": 2.30575e8, "ebit": 1.79056e8, "ebit_prior": 5.5406e7, "net_income": 4.61e8, "cfo": 4.37e8, "dso_days": 44.3, "total_assets_avg": 1.85e9, "inventory_yoy": 2.89, "capex_to_revenue": 0.0592}, 35.99),
     (None, "anon", None, {"revenue_yoy": 0.413, "revenue_yoy_prev": 0.323, "gross_margin_change": 0.187, "shares_yoy": -0.019, "net_income": 1.42e10, "cfo": 2.09e10, "inventory_yoy": 0.0776, "total_assets_avg": 9.22e10, "capex_to_revenue": 0.14}, 56.06),
 )
 
@@ -102,5 +101,5 @@ def test_live_shapes_reproduce_v800_scores():
     for sic, text, lead, m, want in LIVE:
         r = sa.precision_score_v5("T", sic, text, m, lead_confidence=lead)
         assert abs(r["score"] - want) <= 0.5, (sic, r["score"], want)
-        assert sa.organic_growth_haircut(m)[0] == m["revenue_yoy"]  # no M&A evidence: hyper-growth not deflated
-    assert r["archetype_basis"] == "DEFAULT" and r["coverage"] == 0.0  # unclassified oil/gas shape no longer scores as hardware unit-econ
+        assert sa.organic_growth_haircut(m)[0] == m["revenue_yoy"]
+    assert r["archetype_basis"] == "DEFAULT" and r["coverage"] == 0.0

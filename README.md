@@ -2,21 +2,19 @@
 
 [Latest Release / 最新壓縮包下載][latest] · [RUNBOOK](RUNBOOK.md) (install / 安裝維運) · [STATUS](state/STATUS.md) (live receipt / 正式線現況) · [SECURITY](SECURITY.md) (boundaries / 安全邊界)
 
-## 繁體中文說明（v10.0.0）
+## 繁體中文說明（v11.0.0）
 
-- **系統定位**：隱私優先、零雲端推論費用的公開市場研究系統。每日依 Serenity 準則篩選全球 30+ 市場、SEC／TWSE／亞歐官方財報（跨幣別／ADR 市值與本益比、銀行保險 `PretaxIncome`）及公開期權（美股／ADR／ASX／TAIFEX／Nordic、HV `±1σ`），UTC `01/09/17` 封存，Cloudflare Worker 自公開 KV 唯讀回覆 LINE（無 AI 模型）；程式碼 `83` 檔 `3.23 MB`（`CE-70` <= `3.25 MB`），SymPy `Theorem 1-35`／`CE-1..149`。
-- **v10.0.0 全球 Serenity 對等**：非美原子化 FY／H2 殘差補季、同季配對、NT 期間防護、子幣別匯率、收集器防飢餓、資本支出膨脹與 FCF 浮存金防護；小型潛力雷達（`radar`）與美股 `F1`／`F1b` 沿用。
-- **明確不做的事**：不自動下單、不暴露個人投資組合、不提供報酬保證或股價預估（非目標價）、不在免費資料源失敗時付費回退。
-- **核心硬紅線**：LINE 僅限公開研究；IBKR 僅限本機唯讀且與 Worker、LINE 及公開 KV 完全隔離；缺漏事實保留為缺失不填零；任何正式環境變更（KV、排程、部署、推播）須當次授權。
-- **下載與離線驗證**：[Latest Release][latest] 提供 `investor-intelligence-<version>.zip`、`.manifest.json` 與 `SHA256SUMS`（v10.0.0 為源碼候選）；開發需 Python 3.12 與 Node 20+，驗證指令同下方英文段。
+- **系統定位**：隱私優先、零雲端推論費用的公開市場研究系統。每日依 Serenity 準則篩選全球 30+ 市場與官方財報（跨幣別／ADR 市值與本益比、`PretaxIncome`）及公開期權（美股／ADR／ASX／TAIFEX／Nordic、HV `±1σ`），UTC `01/09/17` 封存，Worker 自公開 KV 唯讀回覆 LINE（無 AI 模型）；程式碼 `87` 檔 `3.24 MB`（`CE-70 <= 3.25 MB`），SymPy `Theorem 1-40`／`CE-1..149`。
+- **v11.0.0 超精準選股與全球覆蓋**：美股 `20-F`/`40-F` 外國發行人季報疊加、拆股／配股免疫（`Theorem 36`）與拆股日線重定基、繼續營業／ASC 321 未實現利益隔離（`Theorem 37`）、季度只補不蓋（`Theorem 38`）、台股雙月季內確認、半年報 `trailing*` 橋接（`Theorem 39`）、LSE 官方 `Instrument list.xlsx` 與北歐產業、毛利回收年限估值乘數（`Theorem 40`）與自有 FCF 回購回饋。
+- **明確不做與硬紅線**：不自動下單、不暴露個人持倉、不提供報酬保證或股價預估（非目標價）、免費源失敗不付費回退；LINE 僅限公開研究，IBKR 僅限本機唯讀且與 Worker／KV 完全隔離；缺漏保留缺失不填零；正式環境變更須當次授權。
+- **下載與驗證**：[Latest Release][latest] 提供 `investor-intelligence-<version>.zip`、`.manifest.json` 與 `SHA256SUMS`（需 Python 3.12 與 Node 20+）。
 
-## English Overview (v10.0.0)
+## English Overview (v11.0.0)
 
-- **What it is**: Privacy-first, zero-AI public-market research in LINE (`v10.0.0`). Screens 30+ markets and official filings daily under Serenity standards (cross-currency/ADR market cap & P/E, `PretaxIncome`, US/ADR/ASX/TAIFEX/Nordic options, `±1σ` HV bands), seals Top20 at `01/09/17 UTC`, and serves Worker replies from sealed KV. `83` files / `3.23 MB` (`CE-70` cap `3.25 MB`), SymPy `Theorem 1-35` & `CE-1..149`.
-- **v10.0.0 Global Serenity parity**: non-US atomic FY/H2 residual fill, paired-quarter fallback, NT period guard, sub-unit FX, anti-starvation global collectors, capex-bloat and FCF-float guards; the Discovery Radar and US `F1`/`F1b` TTM carry over.
-- **What it is not**: Never trades, exposes portfolios, forecasts prices/returns, or buys paid data when free sources fail.
-- **Hard rules**: LINE accepts public inputs only; IBKR stays local read-only, isolated from Worker, LINE, and KV (no owner IDs or secrets stored). Unsupported facts stay missing, never zero. Serenity and Leopold Aschenbrenner are contextual research inputs, not order signals. Live changes require explicit authorization.
-- **Download & Develop**: [Latest Release][latest] ships `investor-intelligence-<version>.zip`, `.manifest.json` and `SHA256SUMS` (v10.0.0 is a source candidate). Offline checks (Python 3.12, `requirements-ci.txt`; Node 20+): `python scripts/security_check.py`, `python scripts/documentation_structure_gate.py`, `python -B -m pytest -q tests`, and in `cloud/` `npm ci --ignore-scripts && npm run typecheck && npm test`.
+- **What it is**: Privacy-first, zero-AI public-market research in LINE (`v11.0.0`). Screens 30+ markets and official filings daily under Serenity standards (ADR/FX market cap & P/E, `PretaxIncome`, US/ADR/ASX/TAIFEX/Nordic options, `±1σ` HV bands), seals Top20 at `01/09/17 UTC`, and serves Worker replies from sealed KV. `87` files / `3.24 MB` (`CE-70 <= 3.25 MB`), SymPy `Theorem 1-40` & `CE-1..149`.
+- **v11.0.0 Serenity super-precision & global coverage**: US FPI (`20-F`/`40-F`) quarterly overlay, split/bonus-issue immunity (`Theorem 36`) & split bar re-basing, continuing-ops / ASC 321 unrealized-gain Sloan isolation (`Theorem 37`), fill-only residual bridge (`Theorem 38`), TW 2M QTD confirmation, semi-annual `trailing*` bridge (`Theorem 39`), official LSE `Instrument list.xlsx` & Nordic sectors, and gross-profit payback asymmetry (`Theorem 40`) with owner-FCF buyback credit.
+- **Boundaries**: Never trades, exposes portfolios, forecasts prices/returns, or buys paid fallback data. LINE is public-only; IBKR is local read-only, isolated from Worker/LINE/KV; missing facts never default to zero; live changes need explicit authorization.
+- **Download & Checks**: [Latest Release][latest] ships `.zip`, `.manifest.json` and `SHA256SUMS`. Checks: `python scripts/security_check.py`, `python scripts/documentation_structure_gate.py`, `python -B -m pytest -q tests`, and in `cloud/` `npm ci --ignore-scripts && npm run typecheck && npm test`.
 
 [latest]: https://github.com/always7895/investor-intelligence/releases/latest
 

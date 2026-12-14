@@ -50,7 +50,7 @@ def test_model_version_rebaseline_one_shot_in_place_and_noop(tmp_path, monkeypat
     cfg = _cfg()
     inp = SimpleNamespace(cfg=cfg)
     mv = cfg["rotation"]["model_version"]
-    assert mv == "10.0.0"
+    assert mv == "11.0.0"
     d1, d2 = "2026-12-01", "2026-12-02"
     day2 = _pool(A=90, B=80, N=85, C=70, D=40)
     _stub_eval(monkeypatch, {d1: _pool(A=90, B=80, C=70, D=60), d2: day2})
@@ -66,7 +66,6 @@ def test_model_version_rebaseline_one_shot_in_place_and_noop(tmp_path, monkeypat
     snap = _ledger(tmp_path)
     dp.run_days(inp, [d2], tmp_path)
     assert _ledger(tmp_path) == snap
-    # A target day already sealed under an older model is recomputed in place from its own inputs.
     _seed(tmp_path, d2, _pool(A=90, B=80, C=70, D=60), cfg)
     dp.run_days(inp, [d2], tmp_path)
     e = _ledger(tmp_path)["days"][d2]
@@ -87,9 +86,8 @@ def test_rebaseline_uses_prev_as_reference_and_keeps_scores(tmp_path, monkeypatc
     dp.run_days(inp, [d1], tmp_path)
     e = _ledger(tmp_path)["days"][d1]
     assert e["model_version"] == mv and e["superseded_order"] == e0["order"]
-    assert set(e0["order"]) - set(e["order"]) == set(e["exited"]) == {"D"}  # conservation against prev, not the stale d1 row
+    assert set(e0["order"]) - set(e["order"]) == set(e["exited"]) == {"D"}
     assert e["entered_on"]["A"] == "2026-11-01" and e["last_scores"]["D"] is not None and e["last_ranks"]["D"] == e0["order"].index("D") + 1
-    # Only the stale day itself exists: it is its own reference, so evicted rows still carry scores and ranks.
     _seed(tmp_path, d1, _pool(A=90, B=80, C=70, D=60), cfg)
     dp.run_days(inp, [d1], tmp_path)
     e = _ledger(tmp_path)["days"][d1]
@@ -133,11 +131,11 @@ def test_us_prepayment_yoy_pit_and_materiality():
     tiny = [{"end": "2025-09-30", "val": 76e3, "filed": "2025-10-30"}, {"end": "2026-09-30", "val": 284e3, "filed": "2026-10-30"}]
     assert dp._prepay(pit(tiny), "2026-09-30", "2026-11-01", 1e8, {}) == {} and dp._prepay(pit(tiny), "2026-09-30", "2026-11-01", 2e7, {}) == {}
     boom = [{"end": "2025-09-30", "val": 1e3, "filed": "2025-10-30"}, {"end": "2026-09-30", "val": 10.5e6, "filed": "2026-10-30"}]
-    assert dp._prepay(pit(boom), "2026-09-30", "2026-11-01", 5e8, {}) == {}  # $1k base: no +1,049,900 %
+    assert dp._prepay(pit(boom), "2026-09-30", "2026-11-01", 5e8, {}) == {}
     mu = [{"end": "2025-08-28", "val": 169e6, "filed": "2025-10-03"}, {"end": "2026-08-27", "val": 13.0e9, "filed": "2026-10-02"}]
     assert dp._prepay(pit(mu), "2026-08-27", "2026-11-01", 133e9, {})["prepayment_yoy"] > 75.0
     two = {"facts": {"us-gaap": {"ContractWithCustomerLiability": {"units": {"USD": [{"end": "2025-09-30", "val": 0.0, "filed": "2025-10-30"}, {"end": "2026-09-30", "val": 0.0, "filed": "2026-10-30"}]}}, "ContractWithCustomerLiabilityCurrent": {"units": {"USD": rows}}}}}
-    assert dp._prepay(two, "2026-09-30", "2026-11-01", 1e9, {}) == {"prepayment_yoy": 1.5}  # zero first tag falls through
+    assert dp._prepay(two, "2026-09-30", "2026-11-01", 1e9, {}) == {"prepayment_yoy": 1.5}
 
 
 def test_global_top20_skips_disqualified_and_refresh_syncs_numbers(tmp_path, monkeypatch):
@@ -164,7 +162,6 @@ def test_global_top20_skips_disqualified_and_refresh_syncs_numbers(tmp_path, mon
     assert json.loads((tmp_path / "data" / "cache" / dp.POOL_FILE).read_text(encoding="utf-8"))["numbers_asof"] == "2026-12-02"
 
 
-# v9.0.0 T2: revenue floor is the last quality gate; radar = sub-floor names passing every v5 gate
 RTBM = "REVENUE_TTM_BELOW_MIN"
 DAY = date(2026, 12, 1)
 ENDS = ["2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30"]
@@ -267,7 +264,7 @@ def test_discovery_radar_admission_order_and_tags():
     assert [r["symbol"] for r in dp.discovery_radar(_radar_cand(), {"LIVE"}, cfg)] == ["A", "B"]
     cfg["discovery_radar"]["enabled"] = False
     assert dp.discovery_radar(_radar_cand(), set(), cfg) == []
-    assert dp.RADAR_EXITS == (None, RTBM, "ILLIQUID") and dp.load_config()["rotation"]["model_version"] == "10.0.0"
+    assert dp.RADAR_EXITS == (None, RTBM, "ILLIQUID") and dp.load_config()["rotation"]["model_version"] == "11.0.0"
 
 
 def _ytd_doc(quarters, fy, y25, y26, filed="2026-10-30"):
@@ -288,18 +285,18 @@ def _f1b(gm=None, **tags):
 
 def test_f1b_bridged_issuer_gets_symmetric_ttm_gates():
     gp = lambda k: _ytd_doc([v * k for v in REV], 520e6 * k, 360e6 * k, 645e6 * k)
-    assert _f1b() == "REVENUE_CONCEPT_PARTIAL"  # no constructible profit / cash TTM
+    assert _f1b() == "REVENUE_CONCEPT_PARTIAL"
     assert _f1b(gm=-0.05) == "GROSS_PROFIT_NONPOSITIVE"
-    assert _f1b(GrossProfit=gp(-0.2)) == "GROSS_PROFIT_NONPOSITIVE"  # GP TTM only exists as FY + YTD - prior YTD
+    assert _f1b(GrossProfit=gp(-0.2)) == "GROSS_PROFIT_NONPOSITIVE"
     assert _f1b(GrossProfit=gp(0.5)) is None
     burn = {"GrossProfit": gp(0.5), "OperatingIncomeLoss": gp(-0.1), "NetCashProvidedByUsedInOperatingActivities": gp(-0.1),
             "CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": [{"end": "2026-09-30", "val": 1e6, "filed": "2026-10-30", "form": "10-Q"}]}}}
     assert _f1b(**burn) == "FUNDING_RUNWAY_CRITICAL"
     acq = lambda v: {"BusinessCombinationRevenueOfAcquireeSinceAcquisitionDateActual": {"units": {"USD": [{"start": "2026-01-01", "end": "2026-09-30", "val": v, "filed": "2026-10-30", "form": "10-Q"}]}}}
-    assert _f1b(GrossProfit=gp(0.5), **acq(1e8)) == "ACQUISITION_DRIVEN"  # no prior FY revenue to measure against: fail closed
+    assert _f1b(GrossProfit=gp(0.5), **acq(1e8)) == "ACQUISITION_DRIVEN"
     fy_rev = {"start": "2025-01-01", "end": "2025-12-31", "val": 500e6, "filed": "2026-02-15", "form": "10-K"}
     rev_fy = lambda v: _f1b(GrossProfit=gp(0.5), **acq(v), Revenues={"units": {"USD": [r for r in _q8(REV)["units"]["USD"] if r["end"] != "2026-03-31"] + [fy_rev]}})
-    assert rev_fy(2e8) == "ACQUISITION_DRIVEN" and rev_fy(1e7) is None  # TTM 795M vs FY 500M: 200M of 295M growth acquired
+    assert rev_fy(2e8) == "ACQUISITION_DRIVEN" and rev_fy(1e7) is None
 
 
 def test_waiting_global_drops_every_sub_floor_name():
