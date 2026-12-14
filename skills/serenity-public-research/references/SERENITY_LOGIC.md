@@ -170,6 +170,15 @@ Original schema-2 interpretation, unmodified in schema 3:
 - Zero goodwill no longer hides acquired intangibles, >= 8 % dilution, negative CFO or negative FCF behind an asset jump. Unfunded burn (FCF margin <= -50 % without 4 quarters of cash, or <= -35 % with less) is SEVERE_FCF_BURN_UNFUNDED; any FCF margin under -15 % damps fragility continuously. A USD-reporting Xetra quote without a Euro par-value share is UNSPONSORED_SECONDARY_LISTING. A split-adjusted one-day fall of 35 % or more in the last 252 bars that never regained 85 % of the prior close multiplies an eligible score by 0.60 (ACUTE_DRAWDOWN_THESIS_BREAK).
 - One seat per issuer: an SEC Tier-1 1:1 ordinary share trading at least 2x its other listings outranks its home quote; issuer roots skip generic leading words; only listings linked directly to the primary are removed (no transitive chain).
 
+## v10.0.0 system operationalization (not a verbatim Serenity rule)
+
+- A non-US quarter missing from the feed is filled only by an exact accounting identity (FY minus three filed quarters, or H2 = FY minus H1) and only atomically: revenue, gross profit, operating income and net income are filled together or not at all; a name that still lacks a quarter exits as `QUARTER_FEED_GAP` (waiting list above the USD 200M floor), never `SEASONALITY_ALIENATION`.
+- Year-over-year ratios (incremental operating margin, operating leverage, gross-margin change, receivable / inventory divergence) fall back to the same quarter a year earlier, so a ratio is never computed across mismatched periods.
+- An NT late-filing notice whose stated period is on or after its filing date is invalid data; it is cured by the first original periodic filing on or after the notice, and the chronic-filer rule (two or more NTs in the window) is unchanged.
+- Prices quoted in a sub-unit (agorot, cents, pence) are converted by the ISO 4217 minor-unit convention, not a ticker list.
+- Capex bloat: when operating income is not positive, return on capital uses the lower of incremental ROC and EBIT / invested capital. FCF above revenue (client float in operating cash flow) voids `fcf_margin` / `fcf_ttm`, adds `CASHFLOW_FLOAT_ANOMALY` and withholds `FCF_POSITIVE_CONFIRMED` on US and non-US rows alike; cash burn is still penalised.
+- `rotation.model_version` `10.0.0` re-baselines the pool once (`POOL_CUTOVER`, zero weekly turnover), because non-US scores changed meaning; no threshold was lowered and no industry is excluded.
+
 ## v9.0.0 system operationalization (not a verbatim Serenity rule)
 
 - The Discovery Radar scores every industry with the same Serenity v5 model and the full forensic gate chain as the Top 20; there is no industry or ticker blacklist, so a pre-revenue clinical name is excluded only by the gates it fails (revenue floor, funding runway, dilution), never by its sector.

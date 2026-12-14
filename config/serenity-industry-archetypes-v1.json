@@ -27,32 +27,32 @@
  "archetypes": {
   "HARDWARE_SUPPLY_BOTTLENECK": {
    "zh": "硬體供應瓶頸",
-   "keywords": ["semiconductor", "memory", "dram", "nand", "hbm", "optical", "photonic", "transceiver", "laser", "substrate", "gpu", "accelerator", "data center", "power", "grid", "transformer", "switchgear", "turbine", "defense", "aerospace", "space", "satellite", "robot", "automation", "半導體", "記憶體", "光通訊", "電網", "電機", "國防", "航太", "機器人", "電子", "semiconductors", "electric appliances", "precision instruments", "machinery", "transportation equipment", "technology hardware", "반도체", "기계", "전자부품", "电子设备", "电气机械", "专用设备", "通用设备", "仪器仪表", "航空航天", "半导体", "集成电路", "電腦", "光電", "通信網路"],
+   "keywords": ["semiconductor", "memory", "dram", "nand", "hbm", "optical", "photonic", "transceiver", "laser", "substrate", "gpu", "accelerator", "data center", "power", "grid", "transformer", "switchgear", "turbine", "defense", "aerospace", "space", "satellite", "robot", "automation", "半導體", "記憶體", "光通訊", "電網", "電機", "國防", "航太", "機器人", "電子", "semiconductors", "electric appliances", "precision instruments", "machinery", "transportation equipment", "technology hardware", "반도체", "기계", "전자부품", "电子设备", "电气机械", "专用设备", "通用设备", "仪器仪表", "航空航天", "半导体", "集成电路", "電腦", "光電", "通信網路", "capital goods", "electrical equipment", "electronic components", "metal products", "construction", "engineering", "shipbuilding", "automobiles", "auto parts", "auto manufacturers", "communication equipment", "computer hardware", "consumer electronics", "散熱", "散热", "液冷", "汽車工業", "建筑", "전기장비", "전동기", "발전기", "전지", "통신 및 방송 장비", "컴퓨터 및 주변장치", "음향기기", "정밀기기", "광학기기", "항공기", "우주선", "선박 및 보트", "총포탄", "운송장비 제조", "금속제품", "금속 가공", "공사업", "토목", "엔지니어링", "자동차", "조명장치", "先進封裝", "건설업"],
    "thresholds": {"gm_expand_min": 0.02, "rpo_yoy_min": 0.20, "working_capital_gap_max": 0.25, "capex_to_revenue_min": 0.03}
   },
   "SOFTWARE_CLOUD_NETWORK": {
    "zh": "軟體雲端網路",
-   "keywords": ["software", "saas", "cloud", "cybersecurity", "security platform", "database", "observability", "fintech", "payments", "network infrastructure", "cdn", "軟體", "雲端", "資安", "支付", "information & communication", "소프트웨어", "软件", "信息技术", "互联网", "資訊服務"],
+   "keywords": ["software", "saas", "cloud", "cybersecurity", "security platform", "database", "observability", "fintech", "payments", "network infrastructure", "cdn", "軟體", "雲端", "資安", "支付", "information & communication", "소프트웨어", "软件", "信息技术", "互联网", "資訊服務", "telecommunication", "telecom", "information technology", "it services", "프로그래밍", "시스템 통합", "호스팅", "포털", "정보 서비스", "통신업", "방송업"],
    "thresholds": {"rule_of_40_min": 0.40, "gross_margin_min": 0.65, "rpo_yoy_min": 0.20, "sbc_to_revenue_max": 0.25, "sbc_prior": 0.15}
   },
   "BIOTECH_PHARMA_MEDTECH": {
    "zh": "生技製藥醫材",
-   "keywords": ["biotech", "pharma", "therapeutic", "oncology", "biologic", "vaccine", "medical device", "diagnostic", "medtech", "clinical", "生技", "製藥", "醫材", "醫療", "pharmaceutical", "pharmaceuticals", "health care", "의약", "의료", "医药", "医疗", "卫生"],
+   "keywords": ["biotech", "pharma", "therapeutic", "oncology", "biologic", "vaccine", "medical device", "diagnostic", "medtech", "clinical", "生技", "製藥", "醫材", "醫療", "pharmaceutical", "pharmaceuticals", "health care", "의약", "의료", "医药", "医疗", "卫生", "biotechnology", "life sciences", "healthcare", "medical", "drug manufacturers", "연구개발"],
    "thresholds": {"min_runway_quarters": 8.0, "commercial_step_change_min": 0.40, "toxic_dilution_yoy_max": 0.20}
   },
   "ENERGY_COMMODITY_CYCLICAL": {
    "zh": "能源原物料循環",
-   "keywords": ["oil", "natural gas", "lng", "uranium", "nuclear", "copper", "lithium", "nickel", "steel", "aluminum", "coal", "mining", "shipping", "tanker", "refining", "chemical", "石油", "天然氣", "鈾", "核能", "鋼鐵", "航運", "礦", "化工", "塑膠", "energy", "materials", "chemicals", "nonferrous metals", "화학", "석유", "철강", "해상 운송", "해운", "marine transportation", "海運", "oil exploration", "gas exploration", "mineral exploration", "exploration & production", "oil & gas exploration", "exploration ltd", "petroleum", "oil & gas", "energy resources", "采矿", "煤炭", "燃气", "电力", "有色金属", "黑色金属", "冶炼", "化学原料", "水上运输", "燃氣", "化學", "水泥"],
+   "keywords": ["oil", "natural gas", "lng", "uranium", "nuclear", "copper", "lithium", "nickel", "steel", "aluminum", "coal", "mining", "shipping", "tanker", "refining", "chemical", "石油", "天然氣", "鈾", "核能", "鋼鐵", "航運", "礦", "化工", "塑膠", "energy", "materials", "chemicals", "nonferrous metals", "화학", "석유", "철강", "해상 운송", "해운", "marine transportation", "海運", "oil exploration", "gas exploration", "mineral exploration", "exploration & production", "oil & gas exploration", "exploration ltd", "petroleum", "oil & gas", "energy resources", "采矿", "煤炭", "燃气", "电力", "有色金属", "黑色金属", "冶炼", "化学原料", "水上运输", "燃氣", "化學", "水泥", "utilities", "metals & mining", "mines", "minerals", "precious metals", "nonferrous", "non-ferrous", "pulp", "paper", "rubber", "ceramics", "fishery", "agriculture", "forestry", "land transportation", "warehousing", "logistics", "freight", "trucking", "railroads", "交通运输", "仓储", "水电", "煤气", "环保", "水利", "农林牧渔", "渔业", "綠能", "環保", "橡膠", "造紙", "陶瓷", "農業科技", "建材", "電纜", "케이블", "비철금속", "주조", "시멘트", "플라스틱", "합성고무", "고무", "펄프", "판지", "종이", "유리", "요업", "비금속 광물", "가스", "전기업", "화물 운송", "비료", "농약", "목재", "나무제품", "재배", "어업", "폐기물"],
    "thresholds": {"peak_gm_percentile": 0.80, "trough_gm_percentile": 0.35, "capex_growth_max": 0.25, "min_gm_history": 3}
   },
   "FINANCIAL_EXCHANGE_INFRA": {
    "zh": "金融交易所基建",
-   "keywords": ["exchange", "clearing", "bank", "insurance", "reinsurance", "asset management", "broker", "custody", "交易所", "銀行", "保險", "證券", "金融", "banks", "securities", "은행", "보험", "증권", "금융"],
+   "keywords": ["exchange", "clearing", "bank", "insurance", "reinsurance", "asset management", "broker", "custody", "交易所", "銀行", "保險", "證券", "金融", "banks", "securities", "은행", "보험", "증권", "금융", "financial", "financing", "finance", "capital markets", "real estate", "reits", "부동산", "신탁", "투자업", "房地产"],
    "thresholds": {"roe_min": 0.15, "net_revenue_yoy_min": 0.10, "operating_leverage_min": 0.0, "capital_ratio_min": 0.10}
   },
   "CONSUMER_BRAND_PLATFORM": {
    "zh": "消費品牌平台",
-   "keywords": ["brand", "retail", "apparel", "footwear", "restaurant", "beverage", "luxury", "cosmetics", "marketplace", "e-commerce", "travel", "gaming", "streaming", "品牌", "零售", "餐飲", "電商", "觀光", "食品", "foods", "consumer", "음식료", "소매"],
+   "keywords": ["brand", "retail", "apparel", "footwear", "restaurant", "beverage", "luxury", "cosmetics", "marketplace", "e-commerce", "travel", "gaming", "streaming", "品牌", "零售", "餐飲", "電商", "觀光", "食品", "foods", "consumer", "음식료", "소매", "wholesale", "other products", "textiles", "apparels", "household", "personal products", "entertainment", "leisure", "beverages", "food", "retailing", "hotels", "restaurants", "education", "air transportation", "airlines", "娱乐", "文化", "教育", "住宿", "餐饮", "紡織", "居家", "休閒", "文化創意", "百貨", "貿易", "도매", "의복", "직물", "섬유", "신발", "가방", "장신용품", "가구", "식품", "음료", "사료", "육류", "수산물", "곡물", "과실", "과자", "담배", "영화", "출판", "여행", "숙박", "오락", "스포츠", "교육", "교습", "항공 여객", "가정용 기기"],
    "thresholds": {"gm_pricing_min": 0.40, "inventory_turns_min": 4.0, "cfo_to_ni_min": 0.90, "roic_min": 0.15, "net_buyback_yield_min": 0.0}
   }
  },

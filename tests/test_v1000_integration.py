@@ -1,0 +1,43 @@
+"""v10.0.0 T5: US FCF float guard, QUARTER_FEED_GAP waiting_global, model_version 10.0.0 cutover."""
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_options_and_collectors import PQ_CFG, PQ_DAY, pq_doc, q8, r, t11  # noqa: E402
+from test_v800_pool import _c, _cfg, _ledger, _pool, _seed, _stub_eval, dp  # noqa: E402
+
+
+def _fcf_flags(cfo):
+    d = pq_doc({"NetCashProvidedByUsedInOperatingActivities": q8(r(cfo)), "PaymentsToAcquirePropertyPlantAndEquipment": q8(r(0.05))})
+    return dp.check(d, t11.facts_metrics(d, 7, PQ_DAY), None, PQ_DAY, PQ_CFG)[1]
+
+
+def test_us_fcf_confirmed_needs_fcf_not_above_revenue():
+    assert "FCF_POSITIVE_CONFIRMED" in _fcf_flags(0.3)
+    assert "FCF_POSITIVE_CONFIRMED" not in _fcf_flags(1.5)  # PAYS-shape client float
+    fl = []
+    assert dp.cyclical_peak_phase({"flags": ["CASHFLOW_FLOAT_ANOMALY", "X"]}, {}, fl, None) is None and fl == ["CASHFLOW_FLOAT_ANOMALY"]
+
+
+def test_quarter_feed_gap_waits_above_floor_only():
+    cfg, day, cand = _cfg(top_n=2, buffer=1), "2026-12-01", _pool(A=90, B=80, C=70)
+    assert "QUARTER_FEED_GAP" in dp._WG_EXITS
+    for sym, rev in (("BIG.T", 3e8), ("SMALL.T", 5e7)):
+        cand[sym] = _c(sym, 40, market="JP", eligible=False, exit_reason="QUARTER_FEED_GAP", revenue_ttm_usd=rev)
+    entry = dp.advance(None, day, cand, 0, cfg)
+    entry.update(names={}, last_scores={}, last_ranks={})
+    wg = dp.pool_doc(entry, cand, {"days": {day: entry}}, cfg, day)["waiting_global"]
+    assert "BIG.T" in wg and "SMALL.T" not in wg
+
+
+def test_model_version_10_cutover_spends_no_quota(tmp_path, monkeypatch):
+    assert dp.load_config()["rotation"]["model_version"] == "10.0.0"
+    assert dp.RADAR_EXITS == (None, "REVENUE_TTM_BELOW_MIN", "ILLIQUID")
+    cfg, d1, d2 = _cfg(), "2026-12-10", "2026-12-11"
+    _stub_eval(monkeypatch, {d2: _pool(A=90, N=85, B=80, C=70)})
+    _seed(tmp_path, d1, _pool(A=90, B=80, C=70, D=60), cfg, mv="8.0.0")
+    dp.run_days(SimpleNamespace(cfg=cfg), [d2], tmp_path)
+    e = _ledger(tmp_path)["days"][d2]
+    assert e["rebaseline"] == {"from": "8.0.0", "to": "10.0.0"} and e["changes"] == 0 and e["exited"] == {"D": "POOL_CUTOVER"}
