@@ -12,11 +12,10 @@ BLOAT, FLOAT = "CAPEX_BLOAT_LOW_IROIC", "CASHFLOW_FLOAT_ANOMALY"
 
 
 def _bloat(**o):
-    # 6589.TW shape: TTM EBIT -783M, single-quarter loss narrowed -177.2M -> -70.5M, capex-heavy
     return {"revenue_yoy": 0.30, "revenue": 4.0e8, "revenue_prior": 3.0e8, "ebit": -70.5e6, "ebit_prior": -177.2e6, "ebit_ttm": -783e6, "capex_to_revenue": 0.40, "invested_capital": 5.0e9, **o}
 
 
-@pytest.mark.parametrize("sic,text", [(None, "生技醫療業"), ("7370", ""), ("2836", ""), ("4581", "")])  # 6589.TW, FSLY, TWST, SKYH shapes
+@pytest.mark.parametrize("sic,text", [(None, "生技醫療業"), ("7370", ""), ("2836", ""), ("4581", "")])
 def test_ttm_loss_with_narrowing_quarter_cannot_bypass_capex_bloat(sic, text):
     r = sa.precision_score_v5("X", sic, text, _bloat())
     assert r["archetype"] != "FINANCIAL_EXCHANGE_INFRA" and BLOAT in r["flags"] and r["dampers"]["fragility"] <= 0.6066
@@ -45,7 +44,6 @@ def test_negative_fcf_burn_untouched():
     ("韓國・건물 건설업", "HARDWARE_SUPPLY_BOTTLENECK"), ("日本・Construction", "HARDWARE_SUPPLY_BOTTLENECK"), ("日本・Wholesale Trade", "CONSUMER_BRAND_PLATFORM"),
     ("日本・Other Products", "CONSUMER_BRAND_PLATFORM"), ("日本・Real Estate", "FINANCIAL_EXCHANGE_INFRA"), ("綠能環保", "ENERGY_COMMODITY_CYCLICAL"),
     ("交通运输、仓储和邮政业", "ENERGY_COMMODITY_CYCLICAL"), ("先進封裝與載板（CoWoS／ABF／玻璃） packaging Glass and Ceramics Products", "HARDWARE_SUPPLY_BOTTLENECK"),
-    # collisions: 1605.TW and 1288.HK keep their archetypes
     ("電氣化關鍵戰略金屬（銅／稀土／工業氣體） strategic_metals_copper_rare_earth 電器電纜", "ENERGY_COMMODITY_CYCLICAL"), ("香港市場標的 中國農業銀行", "FINANCIAL_EXCHANGE_INFRA"),
 ])
 def test_multilingual_sector_keywords(text, arch):

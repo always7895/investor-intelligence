@@ -30,10 +30,13 @@ def test_fill_only_bridge_tw_qtd_semi_ttm():
 
 
 def test_currency_split_prepay_facts():
-    g, c, mixed = gu._ccy_guard({"quarterlyTotalRevenue": S("USD", q=Q(1, 2))["q"] + S("CLP", q=[("2026-09-30", 9.0)])["q"]})
-    assert (c, mixed, len(g["quarterlyTotalRevenue"])) == ("CLP", True, 1)
+    mx = {"quarterlyTotalRevenue": S("USD", q=Q(1, 2))["q"] + S("CLP", q=[("2026-09-30", 9.0)])["q"]}
+    g, c, mixed = gu._ccy_guard(mx)
+    assert (c, mixed, len(g["quarterlyTotalRevenue"])) == ("CLP", True, 1) and gu._ccy_guard(mx, "2025-12-31")[1:] == ("USD", False)
     r = lambda inp, ser, sh, sy: gu._split_relief("Y", D, inp, ser, "2026-12-14", [], sh, sy)
     assert r(NS(split_events=lambda s: [[20260401, 2, 1]]), {}, Q(0, 100.0, 0, 0, 0, 204.0), 1.04) == (A(0.02), "STOCK_SPLIT_ADJUSTED")
+    assert r(NS(split_events=lambda s, a: [[20260401, 1, 10]]), {}, Q(0, 100.0, 0, 0, 0, 15.0), -0.85) == (A(0.50), "REVERSE_SPLIT_ADJUSTED")
+    assert r(NS(split_events=lambda s, a: [[20260401, 1, 10]]), {}, Q(0, 10.0, 0, 0, 0, 10.1), 0.01) == (0.01, None)
     eq = lambda x: r(NS(), S(annualIssuanceOfCapitalStock=Q(0, 0, x), annualStockholdersEquity=Q(0, 1e3, 0, 0, 0, 1050)), Q(0, 100, 0, 0, 0, 120), 0.2)
     assert (eq(1e-9), eq(50)) == ((None, "SHARE_COUNT_PRO_RATA_SUSPECT"), (0.2, None))
     assert gu._prepay(S(quarterlyCurrentDeferredRevenue=Q(10, 10, 9, 9, 9, 20), quarterlyNonCurrentDeferredRevenue=Q(5, 5, 5, 5, 5, 10)), "2026-12-14") == (A(1.0), 30)

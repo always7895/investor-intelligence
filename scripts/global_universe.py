@@ -614,14 +614,16 @@ def _gw_pack(series, asof, end, total_assets, gm_chg, pq, inc, gwx):
     big = bool(gw and gw > 0 and ((total_assets and total_assets > 0 and gw / total_assets > gwx) or (gwd is not None and inc and inc > 0 and gwd / inc > gwx)))
     return gwd, ixd, big and ((gm_chg is not None and gm_chg < 0) or bool(om_down))
 def _audited_residual_bridge(rev_q, ann_rev, min_yoy): pairs = [i for i in range(1, len(ann_rev)) if 340 <= cp._day_ord(ann_rev[i][0]) - cp._day_ord(ann_rev[i - 1][0]) <= 390 and ann_rev[i][1] > 0 and ann_rev[i - 1][1] > 0]; return _residual_1a(rev_q, ann_rev, min_yoy) if (not pairs) else ((None, None, "QUARTER_FEED_GAP") if (len(rev_q) < 4 or not _quarter_gap_ok([d for d, _ in rev_q[-4:]])) else ((last4 := rev_q[-4:]), (idx := max((i for i in pairs if ann_rev[i][0] <= last4[-1][0]), default=pairs[-1])), [((a1_end := _u0), (a1_val := _u1)) for (_u0, _u1) in [ann_rev[idx]]], (a0_val := ann_rev[idx - 1][1]), ((after := [q for q in last4 if q[0] > a1_end]), (tail := [q for q in last4 if q[0] <= a1_end])), (k := len(after)), ((None, None, "TTM_OVERLAP_DOUBLE_COUNT") if (k == 0) else ((None, None, "FISCAL_CALENDAR_MISMATCH") if (k == 4 or abs((cp._day_ord(last4[-1][0]) - cp._day_ord(a1_end)) - round(91.25 * k)) > 20) else (((r_tail := sum(v for _, v in tail)), (y_curr := sum(v for _, v in after))), ((y_prior := (a1_val - r_tail)), (ttm := (y_curr + r_tail))), ((None, None, "YTD_NON_MONOTONE_OR_RESTATED") if (y_prior <= 0 or y_curr <= 0) else ((g_prev := (a1_val / a0_val - 1.0)), ((y_curr / y_prior - 1.0, g_prev, None) if (k in (2, 3)) else ((None, None, "SEASONALITY_ALIENATION") if (max(v for _, v in last4) / ttm > 0.55) else (((g_ytd := (y_curr / y_prior - 1.0)), (g_curr := (ttm / a1_val - 1.0))), ((g_curr, g_prev, None) if (ttm > a1_val > a0_val and g_ytd >= min_yoy and g_curr >= min_yoy and g_prev >= min_yoy) else (g_curr, g_prev, "YOY_NOT_CONFIRMED_2Q")))[-1])))[-1]))[-1])))[-1])
-def _ccy_guard(series):
+def _ccy_guard(series, asof=None):
     keys = ("quarterlyTotalRevenue", "annualTotalRevenue", "trailingOperatingRevenue", "trailingTotalRevenue")
-    rev = [[r for r in series.get(k) or () if isinstance(r, dict) and r.get("currencyCode")] for k in keys] if series else []
-    if len({str(r["currencyCode"]).upper() for rows in rev for r in rows}) < 2:
-        return series, nsf.currency(series) if series else None, False
-    c = str(max(next(rows for rows in rev if rows), key=lambda r: str(r.get("asOfDate")))["currencyCode"]).upper()
+    pit = [[r for r in series.get(k) or () if isinstance(r, dict) and r.get("currencyCode") and (not asof or str(r.get("asOfDate"))[:10] <= asof)] for k in keys] if series else []
+    all_c = {str(r["currencyCode"]).upper() for k in (keys if series else ()) for r in series.get(k) or () if isinstance(r, dict) and r.get("currencyCode")}
+    pit_c = {str(r["currencyCode"]).upper() for rows in pit for r in rows}
+    if len(all_c) < 2 or not pit_c:
+        return series, (next(iter(pit_c), None) or (nsf.currency(series) if series else None)), False
+    c = str(max(next(rows for rows in pit if rows), key=lambda r: str(r.get("asOfDate")))["currencyCode"]).upper()
     keep = lambda r: not (isinstance(r, dict) and r.get("currencyCode")) or str(r["currencyCode"]).upper() == c
-    return {k: [r for r in v if keep(r)] if isinstance(v, list) else v for k, v in series.items()}, c, True
+    return {k: [r for r in v if keep(r)] if isinstance(v, list) else v for k, v in series.items()}, c, len(pit_c) > 1
 def _semi_ttm(series, asof):
     if not series:
         return None
@@ -651,15 +653,17 @@ def _split_relief(sym, day, inp, series, asof, ttm_ends, sh, sy):
         return sy, None
     k, r, lo, hi, fn = 1.0 + sy, 1.0, int(p_end.replace("-", "")), int(sh[-1][0].replace("-", "")), getattr(inp, "split_events", None)
     try:
-        evs = fn(sym, day) if callable(fn) else ()
+        evs = fn(sym, asof) if callable(fn) else ()
     except TypeError:
         evs = fn(sym)
     for ev in evs or ():
         d = int(str(ev[0]).replace("-", "")[:8])
         if lo < d <= hi and d <= int(asof.replace("-", "")):
             r *= ev[1] / ev[2] if len(ev) > 2 else ev[1]
-    if r != 1.0:
-        return (k / r - 1.0, "STOCK_SPLIT_ADJUSTED" if r > 1 else "REVERSE_SPLIT_ADJUSTED") if abs(k / r - 1.0) <= 0.25 else (sy, None)
+    if r > 1.0 and abs(k / r - 1.0) <= 0.25:
+        return k / r - 1.0, "STOCK_SPLIT_ADJUSTED"
+    if r < 1.0 and k < 1.0 and k / r >= 0.75:
+        return k / r - 1.0, "REVERSE_SPLIT_ADJUSTED"
     if k < 1.10 or not any(abs(k * q / p - 1.0) <= 0.025 for p in range(2, 21) for q in range(1, min(p, 11))):
         return sy, None
     iss = _ttm_at(_pit_rows(series, "quarterlyIssuanceOfCapitalStock", asof), ttm_ends) if ttm_ends else None
@@ -671,7 +675,7 @@ def _split_relief(sym, day, inp, series, asof, ttm_ends, sh, sy):
         return None, "SHARE_COUNT_PRO_RATA_SUSPECT"
     return sy, None
 def evaluate_global_symbol(symbol: str, series: dict[str, Any] | None, day: date, inp: Any, *, tw_row: dict[str, Any] | None = None, nonus_basis: dict[str, Any] | None = None, m_out: dict | None = None) -> dict[str, Any]:
-    import dynamic_pool as dp; cfg, q_cfg, asof, cut, sym = inp.cfg, inp.cfg["quality"], day.isoformat(), day.year * 10000 + day.month * 100 + day.day, str(symbol).upper(); market, roster_meta, rot_sub, layer_info, fb = market_code_of(sym), _dattr(inp, "global_identity").get(sym) or {}, _dattr(inp, "rotation_subindustries").get(sym), _dattr(inp, "static_layers").get(sym), _dattr(inp, "fallback_names"); tw_sec = str((tw_row or {}).get("sector") or "").strip(); tw_sec = f"{tw_sec} {roster_meta['sector']}" if tw_sec in ("其他業", "其他") and roster_meta.get("sector") else tw_sec; layer, industry, phase = (rot_sub[0] if rot_sub else (layer_info[0] if layer_info else None)), (rot_sub[1] if rot_sub else (tw_sec or (layer_info[1] if layer_info else f"{MARKET_ZH.get(market, market)}・{roster_meta['sector']}" if roster_meta.get("sector") else f"{MARKET_ZH.get(market, market)}市場標的"))), _dattr(inp, "phases").get(sym); layer_ev, name, basis_ccy = ("SUBINDUSTRY_MAPPED" if (rot_sub or tw_sec or layer) else "FUNDAMENTAL_SCREENED"), (tw_row or {}).get("name") or roster_meta.get("name") or fb.get(sym) or "", (nonus_basis.get("currency") if isinstance(nonus_basis, dict) else None); (basis_ccy := ops[0][0].get("unit")) if (isinstance(nonus_basis, dict) and not basis_ccy and isinstance(ops := nonus_basis.get("operands"), list) and ops and isinstance(ops[0], list) and ops[0] and isinstance(ops[0][0], dict)) else None; series, series_ccy, mixed = _ccy_guard(series); report_ccy = series_ccy or basis_ccy or roster_meta.get("currency") or MARKET_TO_CCY.get(market, "USD"); fx_rates, pit_conn = _dattr(inp, "fx_rates", {"USD": 1.0}), getattr(inp, "_conn", None) or (c if isinstance(c := getattr(inp, "global_pit", None), sqlite3.Connection) else None)
+    import dynamic_pool as dp; cfg, q_cfg, asof, cut, sym = inp.cfg, inp.cfg["quality"], day.isoformat(), day.year * 10000 + day.month * 100 + day.day, str(symbol).upper(); market, roster_meta, rot_sub, layer_info, fb = market_code_of(sym), _dattr(inp, "global_identity").get(sym) or {}, _dattr(inp, "rotation_subindustries").get(sym), _dattr(inp, "static_layers").get(sym), _dattr(inp, "fallback_names"); tw_sec = str((tw_row or {}).get("sector") or "").strip(); tw_sec = f"{tw_sec} {roster_meta['sector']}" if tw_sec in ("其他業", "其他") and roster_meta.get("sector") else tw_sec; layer, industry, phase = (rot_sub[0] if rot_sub else (layer_info[0] if layer_info else None)), (rot_sub[1] if rot_sub else (tw_sec or (layer_info[1] if layer_info else f"{MARKET_ZH.get(market, market)}・{roster_meta['sector']}" if roster_meta.get("sector") else f"{MARKET_ZH.get(market, market)}市場標的"))), _dattr(inp, "phases").get(sym); layer_ev, name, basis_ccy = ("SUBINDUSTRY_MAPPED" if (rot_sub or tw_sec or layer) else "FUNDAMENTAL_SCREENED"), (tw_row or {}).get("name") or roster_meta.get("name") or fb.get(sym) or "", (nonus_basis.get("currency") if isinstance(nonus_basis, dict) else None); (basis_ccy := ops[0][0].get("unit")) if (isinstance(nonus_basis, dict) and not basis_ccy and isinstance(ops := nonus_basis.get("operands"), list) and ops and isinstance(ops[0], list) and ops[0] and isinstance(ops[0][0], dict)) else None; series, series_ccy, mixed = _ccy_guard(series, asof); report_ccy = series_ccy or basis_ccy or roster_meta.get("currency") or MARKET_TO_CCY.get(market, "USD"); fx_rates, pit_conn = _dattr(inp, "fx_rates", {"USD": 1.0}), getattr(inp, "_conn", None) or (c if isinstance(c := getattr(inp, "global_pit", None), sqlite3.Connection) else None)
     if ((memo := (inp.fx_memo if isinstance(inp, _PitView) else getattr(inp, "__dict__", {}).setdefault("_fx_memo", {}).setdefault(asof, {}) if hasattr(inp, "__dict__") else {})), (fx_get := (lambda ccy: 1.0 if str(ccy).upper() == "USD" else memo[ccy] if ccy in memo else memo.setdefault(ccy, spot_fx_usd(pit_conn, ccy, asof, fallback=fx_rates)[0] if pit_conn is not None else fx_usd(ccy, fx_rates)))), (flow_fx := (lambda e_ord: memo[k] if (k := (report_ccy, e_ord)) in memo else memo.setdefault(k, _flow_fx(pit_conn, report_ccy, e_ord, day, asof, report_fx, fx_rates)))), ((report_fx := fx_get(report_ccy)), (raw_quote_ccy := _dattr(inp, "price_currencies").get(sym) or {"USD": "USD", "EUR": "EUR"}.get(str(roster_meta.get("currency") or "").strip().upper()) or MARKET_QUOTE_CCY.get(market, str(report_ccy)))), ((quote_fx := fx_get(raw_quote_ccy)), (leads_attr := getattr(inp, "leads", None)), (sic := (roster_meta.get("sic") or (tw_row or {}).get("sic") or _adr_sic(inp, sym)))), (base := {"symbol": sym, "cik": None, "name": str(name).strip(), "market": market, "currency": str(report_ccy).upper(), "quote_currency": str(raw_quote_ccy), "fx_usd_per_unit": report_fx, "flow_fx_usd_per_unit": report_fx, "fx_basis": "FX_SPOT_FALLBACK", "sic": sic, "sic_group": str(sic)[:2] if sic else None, "layer": layer, "layer_evidence": layer_ev, "industry": industry, "score": 0.0, "basis": "NO_REVENUE_BASIS", "eligible": False, "exit_reason": None, "flags": [], "equity_capture": "NONE", "phase": phase, "yoy": None, "quarter": None, "ready": True, "wait_reason": None, "why_zh": "", "shares_yoy": None, "gross_margin": None, "revenue_ttm_usd": None, "serenity_audit": None, "lead": sym in (leads_attr if isinstance(leads_attr, (set, frozenset, list, tuple)) else ())}), (report_fx is None))[-1]: return {**base, "exit_reason": "NO_FX_RATE"}
     if market == "DE" and str(report_ccy).upper() == "USD" and not re.search(r"\bEO\b", str(roster_meta.get("name") or name)): return {**base, "exit_reason": "UNSPONSORED_SECONDARY_LISTING"}
     # ST names are undated: live days only (no lookahead)
@@ -757,7 +761,7 @@ def evaluate_global_symbol(symbol: str, series: dict[str, Any] | None, day: date
     if market != "US" and liq.get("px_usd") and sh_now and sh_now > 0:  # no ADR ratio for US rows
         mcap = liq["px_usd"] * sh_now
         debt = (extras.get("short_term_debt") or 0.0) + (extras.get("long_term_debt") or 0.0)
-        c4.update(mcap_usd=mcap, ev_usd=max(mcap + (debt - (cash_val or 0.0)) * report_fx, 0.5 * mcap), gp_run_usd=min(4.0 * gp_cur * eff_flow_fx, 2.0 * gp_t) if gp_cur and gp_t else gp_t, owner_fcf_ttm=None if fcf_ttm is None or extras.get("sbc_ttm") is None else fcf_ttm - extras["sbc_ttm"])
+        c4.update(mcap_usd=mcap, ev_usd=max(mcap + (debt - (cash_val or 0.0)) * report_fx, 0.5 * mcap), gp_run_usd=min(4.0 * gp_cur * eff_flow_fx, 2.0 * gp_t) if gp_cur and gp_t else gp_t, owner_fcf_ttm=None if fcf_ttm is None or extras.get("sbc_ttm") is None else fcf_ttm - abs(extras["sbc_ttm"]))
     metrics = {"asof": asof, "quarter_end": end, "revenue_yoy": yoy, "revenue_yoy_prev": yoy_prev, "revenue_acceleration": None if yoy is None or yoy_prev is None else (yoy - yoy_prev), "gross_margin": gm, "gross_margin_change": gm_chg, "rpo_yoy": None, "shares_yoy": shares_yoy, "offerings_12m": None, "late_notices_12m": None, "capture_score": round(cs, 4), "revenue_ttm": rev_ttm, "revenue_ttm_usd": rev_ttm_usd, "stale": stale, "rev_q_equiv": rev_q_equiv, "ebit": pq[0], "ebit_prior": pq[1], "revenue": pq[2], "revenue_prior": pq[3], "goodwill_delta": gwp[0], "intangibles_ex_gw_delta": gwp[1], "net_income": ni_ttm, "cfo": cfo_ttm, "cfo_ttm": cfo_ttm, "total_assets": total_assets, "fcf_margin": _div(fcf_ttm, rev_ttm), "fcf_ttm": fcf_ttm, "dso_days": (365.0 * ar_end / (4.0 * (cur_rev if q_ok else rev_q_equiv)) if series and (ar_end := dict(_pit_rows(series, "quarterlyAccountsReceivable", asof)).get(end)) is not None and ar_end >= 0 and (cur_rev if q_ok else rev_q_equiv) > 0 else None), "cash": cash_val, "ar_yoy": ar_yoy, "inventory_yoy": inv_yoy, **extras, **c4, "disclosure_regime": "TW_MONTHLY_PIT" if market == "TW" else "NONUS_IFRS_OR_LOCAL", "flags": flags}
     eq_sev, eq_flags = dp.equity_capture_severity(metrics, None, False, inp.limits, cfg)
     flags.extend(eq_flags)
@@ -785,7 +789,7 @@ def fpi_overlay(sym, sec_metrics, day, inp):
         return None
     sec_rev = cp.pos_float(sm.get("revenue_ttm_usd") or sm.get("revenue_ttm"))
     if sec_rev and sec_q:
-        ser_c = _ccy_guard(ser)[0]
+        ser_c = _ccy_guard(ser, asof)[0]
         a = next((v for e, v in _pit_rows(ser_c, "annualTotalRevenue", asof) if abs(cp._day_ord(e) - cp._day_ord(sec_q)) <= 10), None)
         q4 = [(e, v) for e, v in _pit_rows(ser_c, "quarterlyTotalRevenue", asof) if e <= sec_q][-4:]
         if a is None and len(q4) == 4 and _quarter_gap_ok([e for e, _ in q4]) and abs(cp._day_ord(q4[-1][0]) - cp._day_ord(sec_q)) <= 10:
@@ -795,6 +799,7 @@ def fpi_overlay(sym, sec_metrics, day, inp):
             return {"mismatch": True, "flags": ["FPI_CROSS_SOURCE_MISMATCH"]}
     money = lambda k, v: isinstance(v, float) and not re.search("yoy|margin|_change|accel|score|_days|_to_|coverage|roic|_usd", k)
     met = {k: v * row["fx_usd_per_unit" if re.search("assets|cash|debt|invested", k) else "flow_fx_usd_per_unit"] if money(k, v) else v for k, v in m.items()}
+    met["owner_fcf_ttm"] = None if met.get("fcf_ttm") is None or met.get("sbc_ttm") is None else met["fcf_ttm"] - abs(met["sbc_ttm"])
     met["quarter_end"] = row["quarter"]
     qual = None if row.get("exit_reason") in ("NO_PRICE_DATA", "ILLIQUID", "PRICE_BELOW_MIN", "HALTED_5D", "HALTED_OR_ILLIQUID") else row.get("exit_reason")
     return {"quarter_end": row["quarter"], "metrics": met, "quality": qual, "flags": ["FPI_QUARTERLY_OVERLAY", *row["flags"]]}

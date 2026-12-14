@@ -29,7 +29,7 @@ def test_price_seed_is_fair_per_suffix_capped_and_skips_recent_attempts(tmp_path
     names = {"DEAD.L": {"s": "FETCH_FAILED", "f": 1, "a": "2026-12-12"}, "OLD.L": {"s": "NO_YAHOO_DATA", "f": 5, "u": "2026-11-01"}}
     seed = vc._global_price_targets(tmp_path, NOW, names)
     assert len(seed) == vc.GLOBAL_PRICES_ROSTER_SEED == 200 and "DEAD.L" not in seed and "OLD.L" in seed
-    assert sum(s.endswith(".SS") for s in seed[:20]) >= 5  # .SS no longer waits behind 2,900 .SZ names
+    assert sum(s.endswith(".SS") for s in seed[:20]) >= 5
     assert vc._global_price_targets(tmp_path, NOW) == vc._global_price_targets(tmp_path, NOW, {})
 
 
@@ -40,7 +40,7 @@ def test_fetch_failed_backoff_and_attempt_stamp(tmp_path, monkeypatch):
     assert vc._price_backoff(ff(2, 2), today) and not vc._price_backoff(ff(2, 3), today)
     assert vc._price_backoff(ff(9, 13), today) and not vc._price_backoff(ff(9, 14), today)
     assert not vc._price_backoff(None, today) and not vc._price_backoff({"s": "OK", "u": today.isoformat()}, today)
-    assert not vc._price_backoff({"s": "FETCH_FAILED", "f": 1}, today)  # legacy state without a stamp is due
+    assert not vc._price_backoff({"s": "FETCH_FAILED", "f": 1}, today)
     monkeypatch.setattr(yts, "fetch_bars", lambda *a: (_ for _ in ()).throw(OSError("down")))
     st = yts.refresh("ZZZZ.L", None, tmp_path, None, None, today, lambda s: None)
     assert st["s"] == "FETCH_FAILED" and st["a"] == today.isoformat() and "u" not in st
@@ -95,5 +95,5 @@ def test_post_run_steps_stop_before_the_task_scheduler_limit(tmp_path, monkeypat
     monkeypatch.setattr(vc, "refresh_revenue_consensus", lambda *a, **k: called.append("consensus"))
     monkeypatch.setattr(vc, "stale_lines", lambda root, now: [])
     monkeypatch.setattr(vc.cadence, "append_run_log", lambda *a: None)
-    monkeypatch.setattr(vc, "TASK_STOP_SECONDS", vc.POST_STEP_MIN_SECONDS)  # budget already spent
+    monkeypatch.setattr(vc, "TASK_STOP_SECONDS", vc.POST_STEP_MIN_SECONDS)
     assert vc.main(["--runtime-root", str(tmp_path)]) == 0 and called == []

@@ -27,7 +27,7 @@ def test_lse_workbook_nordic_sectors_and_one_download(monkeypatch):
     assert [(r[0], r[6], r[7]) for r in bis.parse_feed("lse-main-market", raw)] == [("RPI", "COMMON_STOCK", "GBX"), ("RR.", "COMMON_STOCK", "GBX"), ("SMSN", "ADR", "USD"), ("PFX", "PREFERRED_STOCK", "GBP")]
     assert bis.parse_feed("lse-aim", raw) == [["IQE", "LSE", "UK", "United Kingdom", "IQE PLC", None, "COMMON_STOCK", "GBX"]]
     assert bis.feed_sectors("lse-main-market", raw) == {"RPI.L": "Tech", "RR.L": "Ind", "SMSN.L": "Tel", "PFX.L": "Bank"}
-    assert bis.feed_sectors("lse-aim", b"[]") == {}  # legacy JSON keeps lse_rows (tests/test_options_and_collectors.py)
+    assert bis.feed_sectors("lse-aim", b"[]") == {}
     nordic = json.dumps({"data": {"instrumentListing": {"rows": [{"symbol": "VOLV B", "sector": "Industrials"}]}}}).encode()
     assert [bis.feed_sectors(f, nordic) for f in ("nasdaq-stockholm-first-north", "nasdaq-hel", "nasdaq-cph", "nasdaq-ice")] == [{f"VOLV-B.{s}": "Industrials"} for s in ("ST", "HE", "CO", "IC")]
     calls, link = [], bis.FEEDS["lse-aim"].split("#")[0]
@@ -37,7 +37,7 @@ def test_lse_workbook_nordic_sectors_and_one_download(monkeypatch):
     calls.clear()
     monkeypatch.setattr(bis, "_fetch", lambda u: b"ok" if calls else calls.append(u) or (_ for _ in ()).throw(TimeoutError()))
     with patch.object(bis.time, "sleep"):
-        assert bis.http_get("https://x.cn/") == b"ok" and calls == ["https://x.cn/"]  # one retry
+        assert bis.http_get("https://x.cn/") == b"ok" and calls == ["https://x.cn/"]
 
 
 def bars(d0, d1, px, adj=None):
@@ -70,6 +70,7 @@ def test_split_rebase_adj_jump_refetch_and_repair(tmp_path, monkeypatch):
     assert "sp_ok" not in st and starts == [date(2026, 11, 13)]
     st, got, starts = refresh(tmp_path, monkeypatch, halved, [(bars(20261101, 20261121, 40.0), None, [])], box)
     assert starts == [full] and box == [0] and st["sp_ok"] == 1 and {b[1] for b in got} == {40.0}
+    assert bps._rebase([[20261120, 0.0, 0.0, 0]], [[20261120, 0.0, 0.0, 0]], [[20261125, 0, 1]], []) is False
 
 
 def test_nonsec_keys_backfill_fpi_cursor_mops_dedupe_and_tw_fields(tmp_path):
@@ -82,7 +83,7 @@ def test_nonsec_keys_backfill_fpi_cursor_mops_dedupe_and_tw_fields(tmp_path):
     seen = []
     with patch.object(gu, "select_nonsec_batch", lambda *a, **k: (["TSM", "SAP.DE"], 1, 2)):
         vc.collect_nonsec_fundamentals(tmp_path, now, fetch=lambda u: seen.append(u) or (json.dumps({"timeseries": {"result": [keys]}}).encode() if "yahoo" in u else b"[]"), force=True, sleep_fn=lambda s: None)
-    assert sum(f"period1={int(now.timestamp()) - 8 * 365 * 86400}&" in u for u in seen) == 2  # 4 annual rows no longer skip the backfill
+    assert sum(f"period1={int(now.timestamp()) - 8 * 365 * 86400}&" in u for u in seen) == 2
     db = sqlite3.connect(tmp_path / gu.DEFAULT_REL)
     assert dict(db.execute("SELECT symbol, source_id FROM filings_cursor")) == {"TSM": "nonsec-timeseries-fpi", "SAP.DE": "issuer-quarterly"}
     assert db.execute("SELECT filed_date FROM fundamentals_pit WHERE metric='trailingOperatingRevenue' AND symbol='TSM'").fetchall() == [("2026-09-28",)]

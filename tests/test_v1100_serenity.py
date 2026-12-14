@@ -30,7 +30,9 @@ def test_p_val_neutral_shadow_dead_cat():
 def test_buyback_credit_and_sloan_roa_spared():
     d = lambda c=ON, **o: ps(c, shares_yoy=-0.04, **o)["dampers"]["dilution"]
     assert d(owner_fcf_ttm=5, buyback_ttm=3) == d(fcf_ttm=6, sbc_ttm=1, buyback_ttm=3) == 1.02
-    assert {d(owner_fcf_ttm=-1, buyback_ttm=3), d(owner_fcf_ttm=5, buyback_ttm=8), d(buyback_ttm=3), d(OFF, owner_fcf_ttm=5, buyback_ttm=3)} == {1.0}
+    assert {d(owner_fcf_ttm=-1, buyback_ttm=3), d(owner_fcf_ttm=5, buyback_ttm=8), d(buyback_ttm=3), d(OFF, owner_fcf_ttm=5, buyback_ttm=3), d(owner_fcf_ttm=5, buyback_ttm=3, has_atm=True)} == {1.0}
+    import v342_sec_seal as seal
+    assert {"INFLECTION_BRIDGE_CONFIRMED", "TW_MONTHLY_3M_BRIDGE"} <= set(seal._SR_SIG_ZH)
     nv, hi = {"revenue_yoy": 1.03, "net_income": 226.3, "cfo": 203.7, "total_assets": 150}, "SLOAN_ACCRUAL_HIGH"
     r, bl = ps(**nv), ps(**{**nv, "revenue_yoy": 0.1})
     assert hi in r["forensic"]["flags"] and hi in bl["flags"] and hi not in r["flags"]

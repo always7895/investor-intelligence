@@ -18,7 +18,7 @@ def _by_end(facts, tag, dur=None):
 _restated = lambda rows: rows[-1]["val"] / rows[0]["val"] if rows and str(rows[-1].get("filed")) > str(rows[0].get("filed")) else None
 def split_adjusted_shares(facts, latest, events=()):
     """Theorem 36: split-immune shares_yoy -> (yoy, basis, flags)."""
-    od, k, eff, lo_split, iso8 = cp._day_ord, 1.0, "", "", lambda n: f"{n // 10000:04d}-{n // 100 % 100:02d}-{n % 100:02d}"
+    od, k, eff, lo_split, lo_inc, iso8 = cp._day_ord, 1.0, "", "", False, lambda n: f"{n // 10000:04d}-{n // 100 % 100:02d}-{n % 100:02d}"
     dei, waso, bas, cso, tag = map(_by_end, [facts] * 5, (SHARES_TAGS[0], DILUTED_SHARES_TAG, *cp.SPLIT_TAGS), (0, (80, 100), (80, 100), 0, 0))
     near = lambda ser, end, lo, hi: min((e for e in ser if lo <= od(end) - od(e) <= hi), key=lambda e: abs(od(end) - od(e) - 365), default=None)
     d1 = min((e for e in dei if 0 <= od(e) - od(latest) <= DEI_COVER_MAX_LAG_DAYS), default=None)
@@ -32,7 +32,7 @@ def split_adjusted_shares(facts, latest, events=()):
         wits = [_restated(bas.get(w0)), _restated(cso.get(w0)), *(x[-1]["val"] for x in tag.values()), evs and r]
         # a reverse k only raises measured dilution: no witness needed
         if kd < 1 or any(x and abs(x / kd - 1) <= 0.025 for x in wits) or (not bas and dr and abs(dr / kd - 1) <= 0.08):
-            k, eff, lo_split = kd, waso[w0][-1]["filed"], waso[w0][0]["filed"]
+            k, eff, lo_split, lo_inc = kd, waso[w0][-1]["filed"], waso[w0][0]["filed"], True
     for x in tag.values() if k == 1 and lo else ():
         kt = _rational_split(x[-1]["val"])
         if kt and lo < x[-1]["end"] <= hi and any(y and abs(y / kt - 1) <= 0.12 for y in (dr, wr)):
@@ -40,7 +40,7 @@ def split_adjusted_shares(facts, latest, events=()):
     if k == 1 and evs and r != 1 and (dr or wr) and (r < 1 or max(dr or 0, wr or 0) >= 0.75 * r):
         k, eff = _rational_split(r) or r, iso8(min(e[0] for e in evs))
         lo_split = eff
-    sy_d = dr / (k if d0 < lo_split else 1) - 1 if dr else None
+    sy_d = dr / (k if (d0 <= lo_split if lo_inc else d0 < lo_split) else 1) - 1 if dr else None
     sy_w = waso[latest][-1]["val"] / (waso[w0][-1]["val"] * (k if str(waso[w0][-1].get("filed")) < eff else 1)) - 1 if w0 else None
     if k != 1:
         sy, basis = max((v, b) for v, b in ((sy_d, "OUTSTANDING"), (sy_w, "DILUTED_WEIGHTED_AVERAGE")) if v is not None)

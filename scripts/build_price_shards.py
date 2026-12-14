@@ -148,14 +148,16 @@ def _rebase(old: list[list[Any]], new: list[list[Any]], splits: list[list[Any]],
         return False
     nd = {b[0]: b for b in new}
     for s, num, den in splits:
+        if not (cp.pos_float(num) and cp.pos_float(den)):
+            continue
         pre = [b for b in old if b[0] < s]
-        ov = [b[1] / nd[b[0]][1] for b in pre if b[0] in nd]
-        if [s, num, den] not in prev and pre and (ov and abs(statistics.median(ov) * den / num - 1) <= 0.2 or new[0][0] >= s and abs(pre[-1][1] / new[0][1] * den / num - 1) <= 0.35):
+        ov = [b[1] / nd[b[0]][1] for b in pre if b[0] in nd and nd[b[0]][1] > 0]
+        if [s, num, den] not in prev and pre and (ov and abs(statistics.median(ov) * den / num - 1) <= 0.2 or new[0][0] >= s and new[0][1] > 0 and abs(pre[-1][1] / new[0][1] * den / num - 1) <= 0.35):
             for b in pre:
                 b[1:3], b[3], b[4:] = [x * den / num for x in b[1:3]], int(round(b[3] * num / den)), [x * den / num for x in b[4:]]
-    ov = [(b, nd[b[0]]) for b in old if b[0] in nd]
+    ov = [(b, nd[b[0]]) for b in old if b[0] in nd and min(b[1], b[2], nd[b[0]][1], nd[b[0]][2]) > 0]
     if not ov:
-        return bool(old) and abs(new[0][1] / old[-1][1] - 1) > 0.25
+        return bool(old) and old[-1][1] > 0 and abs(new[0][1] / old[-1][1] - 1) > 0.25
     k = statistics.median(n[2] / b[2] for b, n in ov)
     for b in old:
         if b[0] < new[0][0] and abs(k - 1) > 0.02:
