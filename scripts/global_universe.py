@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Global equity discovery and 100x Serenity evaluation across all supported non-US markets."""; from __future__ import annotations; import math, re, statistics, sys, unicodedata; from datetime import date, timedelta; from pathlib import Path; from typing import Any, Iterable, Sequence; import bottleneck_top20_v3 as top20; import core_primitives as cp; from typing import Callable; from collections import Counter; from typing import Mapping; from statistics import NormalDist; import bisect; import copy; from itertools import groupby; import hashlib; import itertools; import operator; import os; from urllib.parse import quote; import revenue_consensus_quarterly as sc; import sqlite3; import threading; import time; from datetime import timezone; import urllib.parse, urllib.request; ROOT = Path(__file__).resolve().parents[1]; DEFAULT_REL, WAL_BATCH_SIZE, WAL_CHECKPOINT_BYTES = Path("data") / "cache" / "global_pit.sqlite", 5_000, 64 * 1024 * 1024; SCHEMA = "CREATE TABLE IF NOT EXISTS prices_daily(symbol TEXT NOT NULL, trade_date TEXT NOT NULL, open REAL, high REAL, low REAL, close REAL, adj_close REAL, volume REAL, ccy TEXT, PRIMARY KEY(symbol, trade_date)) WITHOUT ROWID;CREATE INDEX IF NOT EXISTS ix_prices_day ON prices_daily(trade_date);CREATE TABLE IF NOT EXISTS fundamentals_pit(symbol TEXT NOT NULL, metric TEXT NOT NULL, period_end TEXT NOT NULL, filed_date TEXT NOT NULL, observed_at_utc TEXT NOT NULL DEFAULT '', value REAL NOT NULL, ccy TEXT, tier INTEGER, source_id TEXT NOT NULL, PRIMARY KEY(symbol, metric, period_end, filed_date, observed_at_utc, source_id)) WITHOUT ROWID;CREATE INDEX IF NOT EXISTS ix_fund_filed ON fundamentals_pit(filed_date);DROP INDEX IF EXISTS ix_fund_lookup;CREATE INDEX IF NOT EXISTS ix_fund_pit_scan ON fundamentals_pit(metric, filed_date, tier);CREATE TABLE IF NOT EXISTS filings_cursor(symbol TEXT NOT NULL, source_id TEXT NOT NULL, last_filed_date TEXT, last_checked_utc TEXT, etag TEXT, PRIMARY KEY(symbol, source_id)) WITHOUT ROWID;CREATE TABLE IF NOT EXISTS fx_daily(ccy TEXT NOT NULL, rate_date TEXT NOT NULL, usd_per_unit REAL NOT NULL, source_id TEXT NOT NULL, PRIMARY KEY(ccy, rate_date)) WITHOUT ROWID;CREATE TABLE IF NOT EXISTS symbol_terminal(symbol TEXT NOT NULL PRIMARY KEY, terminal_status TEXT NOT NULL, terminal_date TEXT NOT NULL, observed_at_utc TEXT NOT NULL, source_id TEXT NOT NULL) WITHOUT ROWID;CREATE TRIGGER IF NOT EXISTS tr_terminal_no_update BEFORE UPDATE ON symbol_terminal BEGIN SELECT RAISE(ABORT, 'TERMINAL_STATUS_IMMUTABLE'); END;CREATE TRIGGER IF NOT EXISTS tr_terminal_no_delete BEFORE DELETE ON symbol_terminal BEGIN SELECT RAISE(ABORT, 'TERMINAL_STATUS_IMMUTABLE'); END;"; JURISDICTIONS: dict[str, tuple[str, int]] = {"US": ("sec-edgar", 1), "TW": ("tw-mops", 30), "JP": ("jp-edinet", 1), "KR": ("kr-opendart", 1), "HK": ("hkex-news", 7), "OTHER": ("issuer-quarterly", 91)}; _SUFFIX_JUR, QUARTER_FILING_DUE_DAYS, NONSEC_LAG_DAYS, BENCHMARK_SYMBOLS = {".TW": "TW", ".TWO": "TW", ".T": "JP", ".KS": "KR", ".KQ": "KR", ".HK": "HK"}, 100, {"quarterly": 60, "annual": 90}, ("ACWI", "SPY", "QQQ", "SOXX"); jurisdiction_of = lambda symbol: "US" if "." not in (up := str(symbol or "").strip().upper()) else _SUFFIX_JUR.get("." + up.rsplit(".", 1)[1], "OTHER"); _term_dict = lambda r: {"symbol": r[0], "terminal_status": r[1], "terminal_date": r[2], "observed_at_utc": r[3], "source_id": r[4]}; _asof_cutoffs = lambda asof: (str(asof)[:10], str(asof) if "T" in str(asof) else f"{str(asof)[:10]}T23:59:59Z");
-_SUBUNIT = {"GBp": "GBP", "GBX": "GBP", "GBx": "GBP", "ZAc": "ZAR", "ZAC": "ZAR", "ILA": "ILS"}  # minor-unit quotes (1/100)
+_SUBUNIT = {"GBp": "GBP", "GBX": "GBP", "GBx": "GBP", "ZAc": "ZAR", "ZAC": "ZAR", "ILA": "ILS"}                             
 def _norm_ccy(raw):
     s = str(raw or "").strip()
     if not s:
@@ -45,7 +45,7 @@ def upsert_prices(conn, rows):
 _tier = lambda t: (cp.req(t is None or (isinstance(t, int) and not isinstance(t, bool) and t in (1, 2, 3)), f"INVALID_TIER:{t!r}"), t)[-1]
 def upsert_fundamentals(conn, rows, cursors = ()):
     for k, (sql, chunk) in (((obs_rows := []), (legacy_rows := [])), [(((tier := _tier(r.get("tier"))), (metric := str(r.get("metric") or r.get("concept") or "").strip()), (obs := str(r.get("observed_at_utc") or "").strip())), (filed := (r.get("filed_date") or (obs[:10] if cp.canonical_day(obs[:10]) else None))), ((obs_rows if obs else legacy_rows).append((str(r["symbol"]).upper(), metric, r["period_end"], filed, obs, float(r["value"]), r.get("ccy"), tier, str(r.get("source_id") or "unknown"))) if (metric and cp.canonical_day(r.get("period_end")) and cp.canonical_day(filed) and filed >= r["period_end"] and cp.finite_float(r.get("value")) is not None) else None), None)[-1] for r in rows], (chunks := ([(sql, batch[i:i + WAL_BATCH_SIZE]) for sql, batch in (("INSERT OR IGNORE INTO fundamentals_pit VALUES (?,?,?,?,?,?,?,?,?)", obs_rows), ("INSERT OR REPLACE INTO fundamentals_pit VALUES (?,?,?,?,?,?,?,?,?)", legacy_rows)) for i in range(0, len(batch), WAL_BATCH_SIZE)] or [("", [])])), enumerate(chunks))[-1]:
-        with conn: (conn.executemany(sql, chunk) if sql else None); (conn.executemany("INSERT OR REPLACE INTO filings_cursor VALUES (?,?,?,?,?)", list(cursors)) if cursors and k == len(chunks) - 1 else None)  # cursors commit with the last batch: never ahead of their rows
+        with conn: (conn.executemany(sql, chunk) if sql else None); (conn.executemany("INSERT OR REPLACE INTO filings_cursor VALUES (?,?,?,?,?)", list(cursors)) if cursors and k == len(chunks) - 1 else None)                                                                 
     _maybe_checkpoint(conn); return len(obs_rows) + len(legacy_rows)
 def upsert_cursor(conn, symbol, source_id, last_filed_date, last_checked_utc, etag = None):
     with conn: conn.execute("INSERT OR REPLACE INTO filings_cursor VALUES (?,?,?,?,?)", (str(symbol).upper(), source_id, last_filed_date, last_checked_utc, etag))
@@ -130,7 +130,7 @@ def compact_facts(facts, today):
                 end, filed = r.get("end"), r.get("filed")
                 if isinstance(end, str) and isinstance(filed, str) and filed >= end >= floor and cp.finite_float(r.get("val")) is not None:
                     by.setdefault((r.get("start") or "", end), []).append({**({"start": r["start"]} if r.get("start") else {}), "end": end, "val": r["val"], "filed": filed, "form": r.get("form") or ""})
-            for k in sorted(by):  # Theorem 45
+            for k in sorted(by):              
                 last = None
                 for f in sorted({x["filed"] for x in by[k]}):
                     vs = {}
@@ -160,7 +160,7 @@ def listing(store_dir):
             stamp.touch()
             if not old:
                 os.utime(stamp, (0, 0))
-        cut = stamp.stat().st_mtime  # pre-v12 records: rebuild
+        cut = stamp.stat().st_mtime                            
         return {int(m.group(1)): (t if (t := e.stat().st_mtime) >= cut else 0.0) for e in os.scandir(store_dir) if e.is_file() and (m := RECORD_FILE.fullmatch(e.name))}
     except OSError: return {}
 def _db_stat(conn):
@@ -267,7 +267,7 @@ def nonsec_needs_repair(series, fetched_at_ts = None, now = None, market = None)
         return True
     pos = lambda key: [r for r in (series.get(key) or ()) if isinstance(r, dict) and cp.pos_float((r.get("reportedValue") or {}).get("raw")) and cp.parse_iso_day(str(r.get("asOfDate") or ""))]
     rq, ra = pos("quarterlyTotalRevenue"), sorted({str(r["asOfDate"]) for r in pos("annualTotalRevenue")})
-    cool = 30 * 86400 if len(ra) >= 2 and len(rq) <= 4 else 72 * 3600  # annual filers
+    cool = 30 * 86400 if len(ra) >= 2 and len(rq) <= 4 else 72 * 3600                 
     if fetched_at_ts and now is not None and (dt := cp.parse_utc_iso(str(fetched_at_ts))) is not None and 0 <= (now - dt).total_seconds() < cool:
         return False
     if _semi_cadence({str(r["asOfDate"]): 0.0 for r in rq}, market):
@@ -280,20 +280,15 @@ def nonsec_priority_anchors(runtime, roster = None):
         for ind in doc.get("industries") or (): (raw.extend(str(x or "").strip().upper() for x in (ind.get("global_peers") or ()) if str(x or "").strip()), [((u := str(c or "").strip().upper()), (([((tw := _u0), (two := _u1)) for (_u0, _u1) in [((u, u) if "." in u else (f"{u}.TW", f"{u}.TWO"))]], raw.append(tw if tw in rmap and not tw.endswith(".TWO") else (two if two in rmap else tw))) if (not (not u)) else None), None)[-1] for c in (ind.get("tw_tickers") or ())]) if (not (not isinstance(ind, dict))) else None
     raw.extend(str(v.get("symbol") or "") for sec in ("cashtags", "names") for v in (stm.get(sec).values() if isinstance(stm.get(sec), dict) else ()) if isinstance(v, dict)) if isinstance(stm := _read_json(runtime / "config" / "serenity-ticker-map-v1.json"), dict) else None; raw.extend(str(k) for sec in ("listings", "workbench_liquid_adrs") if isinstance(tbl := adr.get(sec), dict) for k in tbl) if isinstance(adr := _read_json(runtime / "config" / "option-adr-map-v1.json"), dict) else None; raw.extend((two if two in rmap and tw not in rmap else tw) for code in sso for tw, two in ((f"{str(code).strip().upper()}.TW", f"{str(code).strip().upper()}.TWO"),)) if (isinstance(tfx := _read_json(runtime / "config" / "taifex-stock-option-underlyings-v1.json"), dict) and isinstance(sso := tfx.get("single_stock_options"), dict)) else None; return interleave_nonsec_markets(raw)
 NONSEC_STORE_REL = Path("data") / "cache" / "nonsec_fundamentals"
-
-
 def merge_nonsec_shards(index_path, payload):
     if not isinstance(payload, dict) or payload.get("sharded") is not True:
         return payload
     symbols: dict[str, Any] = {}
     for mkt in sorted(payload.get("shards") or {}):
-        # shard precedes its index: a newer shard is still valid
         doc = cp.safe_read_json(Path(index_path).parent / "shards" / f"{mkt}.json", {})
         if isinstance(doc, dict) and isinstance(doc.get("symbols"), dict):
             symbols.update(doc["symbols"])
     return {**payload, "symbols": symbols}
-
-
 def load_nonsec_fundamentals(root):
     try: key = repr(nonsec_store_stat(root))
     except OSError: return {}
@@ -303,18 +298,12 @@ def load_nonsec_fundamentals(root):
         doc = cp.safe_read_json(p, {}, encoding="utf-8-sig")
         hit = _NONSEC_DOC_CACHE[rp] = (key, merge_nonsec_shards(p, doc["payload"] if isinstance(doc.get("payload"), dict) else doc) if isinstance(doc, dict) else {})
     return {k: (dict(v) if isinstance(v, dict) else v) for k, v in hit[1].items()}
-
-
 _NONSEC_DOC_CACHE: dict[str, Any] = {}
 _NONSEC_MANIFEST_CACHE: dict[Any, Any] = {}
-
-
 def _nonsec_manifest(p):
     doc = cp.safe_read_json(p, {}, encoding="utf-8-sig")
     doc = doc.get("payload") if isinstance(doc, dict) and isinstance(doc.get("payload"), dict) else doc
     return sorted(doc["shards"]) if isinstance(doc, dict) and doc.get("sharded") is True and isinstance(doc.get("shards"), dict) else []
-
-
 def nonsec_store_stat(root):
     base = Path(root) / NONSEC_STORE_REL
     st = (base / "latest.json").stat()
@@ -323,8 +312,6 @@ def nonsec_store_stat(root):
         try: s = (base / "shards" / f"{mkt}.json").stat(); out.append([f"{mkt}.json", s.st_mtime_ns, s.st_size])
         except FileNotFoundError: out.append([f"{mkt}.json", None, None])
     return out
-
-
 def fair_nonsec_schedule(queues, batch_size, *, skip = (), start = 0):
     skip = set(skip)
     order = sorted(m for m, q in queues.items() if q)
@@ -354,8 +341,6 @@ def fair_nonsec_schedule(queues, batch_size, *, skip = (), start = 0):
             if i >= len(q):
                 del pos[m]
     return out
-
-
 def select_nonsec_batch(root, *, cursor = 0, batch_size = 40, cfg = None, store = None, now = None, fpi_symbols = (), fpi_batch_size = 0):
     import core_primitives as active_pool
     now = now or datetime.now(timezone.utc)
@@ -367,7 +352,6 @@ def select_nonsec_batch(root, *, cursor = 0, batch_size = 40, cfg = None, store 
         [add(sym) for _, sym in sorted(tw_hits, key=lambda item: (-item[0], item[1]))[:tw_top or None]]
     pdoc = _read_json(runtime / "data" / "cache" / "prices" / "latest.json"); fx = _price_fx(pdoc); min_dv_hi, max_halt, by_mkt = float(gates.get("min_median_dollar_volume_usd", 5e6)), int(gates.get("halt_max_days_5d", (cfg or {}).get("halt_max_days_5d", 2))), {}; fetched = {str(k).upper(): str(v) for k, v in (ns_doc.get("fetched_at") or {}).items()}
     failed = {str(k).upper(): str(v) for k, v in (ns_doc.get("failed_at") or {}).items()}
-    # fresh (<7d) and failed (<24h) names skip the schedule
     hours = lambda ts: (now - dt).total_seconds() / 3600.0 if ts and (dt := cp.parse_utc_iso(ts)) is not None else None
     total, cooling = 0, lambda sym: any(h is not None and 0 <= h < lim for h, lim in ((hours(fetched.get(sym)), 168.0), (hours(failed.get(sym)), 24.0)))
     for sym, meta in roster.items():
@@ -376,13 +360,12 @@ def select_nonsec_batch(root, *, cursor = 0, batch_size = 40, cfg = None, store 
         tier = _stage0_tier(runtime, sym, meta, fx, min_dv_hi, max_halt, float(rc.get("min_adv_usd", 300_000.0)) if (rc := (cfg or {}).get("discovery_radar") or {}).get("enabled") else 500_000.0)
         total += tier is not None
         if tier is not None and not cooling(sym):
-            # least recently touched first; a failure counts as a touch
             last = max(fetched.get(sym, ""), failed.get(sym, ""))
-            by_mkt.setdefault("." + sym.rsplit(".", 1)[1], []).append((last, tier))  # per Yahoo suffix: .SS never queues behind .SZ
+            by_mkt.setdefault("." + sym.rsplit(".", 1)[1], []).append((last, tier))                                                 
     queues = {m: [tier[1] for _, tier in sorted(ts)] for m, ts in by_mkt.items()}
     n_fpi = fpi_batch_size or int(cand_cfg.get("fpi_fund_batch_per_run", (cfg or {}).get("fpi_fund_batch_per_run", 0)))
     fpi = sorted((len(s) == 5 and s[-1] in "FY", max(fetched.get(s, ""), failed.get(s, "")), s) for s in {str(x).strip().upper() for x in fpi_symbols} - seen if s and not cooling(s))
-    for _, _, sym in fpi[:max(n_fpi, 0)]:  # D1 FPI sub-batch
+    for _, _, sym in fpi[:max(n_fpi, 0)]:                    
         seen.add(sym)
         priority.append(sym)
     for sym in repairs:
@@ -426,7 +409,7 @@ def _is_halted_5d_generic(bars, asof_int, max_bad_days):
     return False if (not parsed) else ((parsed.sort(key=lambda x: x[0]) if all(x[0] is not None for x in parsed) else None), _bad_tail([(h, lo, v) for _, h, lo, _, v in reversed(parsed[-20:])], max_bad_days))[-1]
 def acute_drawdown_break(bars, cut, window = 252): rows = bars[:_fast_bisect_bars(bars, cut)] if getattr(bars, "_sorted_ok", False) else [b for b in bars if b[0] <= cut]; px = [p for b in rows[-window - 1:] if (p := cp.pos_float(b[2] if len(b) > 2 else b[1]) or cp.pos_float(b[1])) is not None]; return any(px[i] <= 0.65 * px[i - 1] and max(px[i:]) < 0.85 * px[i - 1] for i in range(1, len(px)))
 def finish_row(c, metrics, flags, cfg, acute, rev_usd, why = None):
-    if c.get("exit_reason") in (None, "REVENUE_TTM_BELOW_MIN", "ILLIQUID") and acute and acute():  # radar picks too
+    if c.get("exit_reason") in (None, "REVENUE_TTM_BELOW_MIN", "ILLIQUID") and acute and acute():                   
         c["score"] = round(c["score"] * 0.60, 6)
         flags.append("ACUTE_DRAWDOWN_THESIS_BREAK")
     c["flags"], c["revenue_ttm_usd"] = flags, rev_usd
@@ -436,7 +419,7 @@ def finish_row(c, metrics, flags, cfg, acute, rev_usd, why = None):
     if why is not None: c["why_zh"] = why(c["score"], flags)
     c["serenity_audit"] = build_serenity_audit(c, metrics, flags, cfg)
     return c
-_today = date.today  # patchable "now" for the live-only ST gate
+_today = date.today                                             
 def exchange_st_status(symbol, *names):
     if not str(symbol).upper().endswith((".SS", ".SZ")):
         return None
@@ -520,7 +503,7 @@ def _lse_scale_check(market, raw_q_ccy, quote_fx, bars, cut, end, rev_ttm, rev_t
     if ((ccys := {str(r.get("currencyCode") or "").strip() for rows in (series or {}).values() for r in (rows or ()) if isinstance(r, dict) and r.get("currencyCode")}), ((major in ccys and any(_SUBUNIT.get(c) == major for c in ccys)) or (gp_ttm is not None and rev_ttm > 0 and abs(gp_ttm) / rev_ttm >= 50.0) or (ann_rev and rev_ttm > 0 and abs(cp._day_ord(end) - cp._day_ord(ann_rev[-1][0])) <= 400 and (ann_rev[-1][1] / rev_ttm >= 50.0 or rev_ttm / ann_rev[-1][1] >= 50.0))))[-1]: return quote_fx, str(raw_q_ccy), True
     q_ccy, q_fx = str(raw_q_ccy), quote_fx
     if not shares_latest and q_fx and q_ccy.upper() == major and closes and statistics.median(closes[-20:]) > 500 and 0 < rev_ttm_usd < 1e9:
-        return q_fx * 0.01, sub, False  # mislabelled sub-unit
+        return q_fx * 0.01, sub, False                        
     if closes and shares_latest and q_fx and rev_ttm_usd > 0:
         if ((ps := ((closes[-1] * shares_latest * q_fx) / rev_ttm_usd)), (((q_fx := (q_fx * 0.01)), (q_ccy := sub), (ps := (ps * 0.01))) if (q_ccy.upper() == major and ps >= 50.0 and 0.05 <= ps * 0.01 <= 50.0) else None), (ps >= 200.0 or ps <= 0.02))[-1]: return q_fx, q_ccy, True
     return q_fx, q_ccy, False
@@ -600,12 +583,12 @@ def _rows_view(series, asof, market=None):
     else:
         run(lambda b: "annual" + b, _FLOW, lambda e: [_mend(e, -3 * j) for j in range(4)], lambda v, a: 0.03 * a <= v <= 0.70 * a)
     ytd = _FLOW[:4]
-    if all(_pit_rows(rm, f"ytd{b}_Q3", asof) for b in ytd):  # only once the YTD GP/OI/NI operands are collected too
+    if all(_pit_rows(rm, f"ytd{b}_Q3", asof) for b in ytd):                                                         
         run(lambda b: f"ytd{b}_Q3", ytd, lambda e: [e, _mend(e, -3), _mend(e, -6)], lambda v, a: 0.03 * a <= v <= 0.70 * a)
     for b, add in filled.items():
         rm._rc["quarterly" + b] = sorted({**dict(_rows_m(rm, "quarterly" + b)), **add}.items())
     return rm
-def _wk_norm(y, o, t):  # E3
+def _wk_norm(y, o, t):      
     if y is None or t < 5:
         return y
     dt, da = o[t] - o[t - 1], o[t - 4] - o[t - 5]
@@ -634,7 +617,7 @@ def _op_pair(series, asof, oi_ttm, p_oi, rev_ttm, p_rev, ex=None):
     if not m:
         return oi_ttm, p_oi, rev_ttm, p_rev
     e, a, od, rd = m
-    if ex is not None:  # P0-5
+    if ex is not None:        
         gd = dict(_pit_rows(series, "quarterlyGrossProfit", asof))
         ex.update(gross_profit=gd.get(e), gross_profit_prior=gd.get(a))
     return od[e], od[a], rd[e], rd[a]
@@ -657,7 +640,7 @@ def _gw_pack(series, asof, end, total_assets, gm_chg, pq, inc, gwx):
     vals = []
     for b in ("Goodwill", "OtherIntangibleAssets"):
         rows = (_pit_rows(series, "quarterly" + b, asof) or _pit_rows(series, "annual" + b, asof)) if series else []
-        rows = rows if rows and end and abs(cp._day_ord(end) - cp._day_ord(rows[-1][0])) <= MAX_ANNUAL_TO_QUARTER_LAG_DAYS else []  # stale balance rows are no roll-up evidence
+        rows = rows if rows and end and abs(cp._day_ord(end) - cp._day_ord(rows[-1][0])) <= MAX_ANNUAL_TO_QUARTER_LAG_DAYS else []                                              
         ago = _year_ago_val(rows, rows[-1][0]) if rows else None
         vals.append((rows[-1][1] if rows else None, rows[-1][1] - ago if ago is not None else None))
     (gw, gwd), (_, ixd) = vals
@@ -731,7 +714,6 @@ def evaluate_global_symbol(symbol, series, day, inp, *, tw_row = None, nonus_bas
     import dynamic_pool as dp; cfg, q_cfg, asof, cut, sym = inp.cfg, inp.cfg["quality"], day.isoformat(), day.year * 10000 + day.month * 100 + day.day, str(symbol).upper(); market, roster_meta, rot_sub, layer_info, fb = market_code_of(sym), _dattr(inp, "global_identity").get(sym) or {}, _dattr(inp, "rotation_subindustries").get(sym), _dattr(inp, "static_layers").get(sym), _dattr(inp, "fallback_names"); tw_sec = str((tw_row or {}).get("sector") or "").strip(); tw_sec = f"{tw_sec} {roster_meta['sector']}" if tw_sec in ("其他業", "其他") and roster_meta.get("sector") else tw_sec; layer, industry, phase = (rot_sub[0] if rot_sub else (layer_info[0] if layer_info else None)), (rot_sub[1] if rot_sub else (tw_sec or (layer_info[1] if layer_info else _localize_sector(market, roster_meta["sector"]) if roster_meta.get("sector") else f"{MARKET_ZH.get(market, market)}市場標的"))), _dattr(inp, "phases").get(sym); layer_ev, name, basis_ccy = ("SUBINDUSTRY_MAPPED" if (rot_sub or tw_sec or layer) else "FUNDAMENTAL_SCREENED"), (tw_row or {}).get("name") or roster_meta.get("name") or fb.get(sym) or "", (nonus_basis.get("currency") if isinstance(nonus_basis, dict) else None); (basis_ccy := ops[0][0].get("unit")) if (isinstance(nonus_basis, dict) and not basis_ccy and isinstance(ops := nonus_basis.get("operands"), list) and ops and isinstance(ops[0], list) and ops[0] and isinstance(ops[0][0], dict)) else None; series, series_ccy, mixed = _ccy_guard(series, asof); report_ccy = series_ccy or basis_ccy or roster_meta.get("currency") or MARKET_TO_CCY.get(market, "USD"); fx_rates, pit_conn = _dattr(inp, "fx_rates", {"USD": 1.0}), getattr(inp, "_conn", None) or (c if isinstance(c := getattr(inp, "global_pit", None), sqlite3.Connection) else None)
     if ((memo := (inp.fx_memo if isinstance(inp, _PitView) else getattr(inp, "__dict__", {}).setdefault("_fx_memo", {}).setdefault(asof, {}) if hasattr(inp, "__dict__") else {})), (fx_get := (lambda ccy: 1.0 if str(ccy).upper() == "USD" else memo[ccy] if ccy in memo else memo.setdefault(ccy, spot_fx_usd(pit_conn, ccy, asof, fallback=fx_rates)[0] if pit_conn is not None else fx_usd(ccy, fx_rates)))), (flow_fx := (lambda e_ord: memo[k] if (k := (report_ccy, e_ord)) in memo else memo.setdefault(k, _flow_fx(pit_conn, report_ccy, e_ord, day, asof, report_fx, fx_rates)))), ((report_fx := fx_get(report_ccy)), (raw_quote_ccy := _dattr(inp, "price_currencies").get(sym) or _yahoo_ccy(getattr(inp, "root", None), sym) or {"USD": "USD", "EUR": "EUR"}.get(str(roster_meta.get("currency") or "").strip().upper()) or MARKET_QUOTE_CCY.get(market, str(report_ccy)))), ((quote_fx := fx_get(raw_quote_ccy)), (leads_attr := getattr(inp, "leads", None)), (sic := (roster_meta.get("sic") or (tw_row or {}).get("sic") or _adr_sic(inp, sym)))), (base := {"symbol": sym, "cik": None, "name": str(name).strip(), "market": market, "currency": str(report_ccy).upper(), "quote_currency": str(raw_quote_ccy), "fx_usd_per_unit": report_fx, "flow_fx_usd_per_unit": report_fx, "fx_basis": "FX_SPOT_FALLBACK", "sic": sic, "sic_group": str(sic)[:2] if sic else None, "layer": layer, "layer_evidence": layer_ev, "industry": industry, "score": 0.0, "basis": "NO_REVENUE_BASIS", "eligible": False, "exit_reason": None, "flags": [], "equity_capture": "NONE", "phase": phase, "yoy": None, "quarter": None, "ready": True, "wait_reason": None, "why_zh": "", "shares_yoy": None, "gross_margin": None, "revenue_ttm_usd": None, "serenity_audit": None, "lead": sym in (leads_attr if isinstance(leads_attr, (set, frozenset, list, tuple)) else ())}), (report_fx is None))[-1]: return {**base, "exit_reason": "NO_FX_RATE"}
     if market == "DE" and str(report_ccy).upper() == "USD" and not re.search(r"\bEO\b", str(roster_meta.get("name") or name)): return {**base, "exit_reason": "UNSPONSORED_SECONDARY_LISTING"}
-    # ST names are undated: live days only (no lookahead)
     st = exchange_st_status(sym, name, *(roster_meta.get(k) for k in ("name", "name_zh", "native_name"))) if abs((_today() - day).days) <= 14 else None
     if st == "DELIST": return {**base, "exit_reason": "DELISTING_OR_DEREGISTRATION", "flags": ["EXCHANGE_ST_DELIST_RISK"]}
     st_warn = (["EXCHANGE_ST_WARNING"] if st else []) + (["CURRENCY_MIXED_SERIES"] if mixed else [])
@@ -765,7 +747,7 @@ def evaluate_global_symbol(symbol, series, day, inp, *, tw_row = None, nonus_bas
             bg, bg_prev, b_err = _audited_residual_bridge(rev_q, ann_rev, q_cfg["yoy_confirm_min"])
         if b_err in ("TTM_OVERLAP_DOUBLE_COUNT", "FISCAL_CALENDAR_MISMATCH", "YTD_NON_MONOTONE_OR_RESTATED", "SEASONALITY_ALIENATION"):
             bridge_blocker = b_err
-        elif bg is not None and bg_prev is not None:  # Theorem 38: fill-only
+        elif bg is not None and bg_prev is not None:                         
             if yoy_prev is None:
                 yoy_prev, rev_basis_tag, bridge_blocker = bg_prev, "AUDITED_RESIDUAL_BRIDGE", b_err
             yoy = bg if yoy is None else yoy
@@ -776,7 +758,7 @@ def evaluate_global_symbol(symbol, series, day, inp, *, tw_row = None, nonus_bas
     end_dt_ord = cp._day_ord(end)
     eff_flow_fx, fx_basis = flow_fx(end_dt_ord)
     if str(report_ccy).upper() != "USD" and pit_conn is not None and yoy is not None:
-        def defl(y, e_ord):  # E2
+        def defl(y, e_ord):      
             f1, f0 = flow_fx(e_ord)[0], flow_fx(e_ord - 365)[0]
             ell = max(0.0, -math.log(max(1e-6, f1 / f0))) if y is not None and f1 and f0 and f1 / f0 > 0 else 0.0
             return (1.0 + y) * (f1 / f0) ** min(1.0, (ell - 0.20) / 0.20) - 1.0 if ell > 0.20 else y
@@ -793,7 +775,7 @@ def evaluate_global_symbol(symbol, series, day, inp, *, tw_row = None, nonus_bas
     nid = q_ttm("NetIncomeDiscontinuousOperations")
     if nid is None and ni_ttm is not None and (nic := q_ttm("NetIncomeContinuousOperations")) is not None:
         nid = ni_ttm - nic
-    if nid and nid > 0 and ni_ttm is not None:  # Theorem 37
+    if nid and nid > 0 and ni_ttm is not None:              
         cfo_c = q_ttm("CashFlowFromContinuingOperatingActivities")
         ni_ttm, cfo_ttm = ni_ttm - nid, cfo_ttm if cfo_c is None else cfo_c
         flags.append("SLOAN_CONTINUING_OPS_BASIS")
@@ -803,7 +785,7 @@ def evaluate_global_symbol(symbol, series, day, inp, *, tw_row = None, nonus_bas
     gm, gp_cur, gp_ago = (gp_ttm / rev_ttm if gp_ttm is not None and rev_ttm > 0 else None), dict(gp_q).get(end), _year_ago_val(gp_q, end)
     cogs_gap = gm is not None and gm >= 0.985
     gm = None if cogs_gap else gm
-    if cogs_gap:  # E4
+    if cogs_gap:      
         gp_cur = extras["gross_profit"] = extras["gross_profit_prior"] = None
         extras["gm_history"] = [g for g in (extras.get("gm_history") or ()) if 0 < g < 0.985]
     gm_chg = ((gp_cur / cur_rev - gp_ago / ago_rev) if not cogs_gap and gp_cur is not None and gp_ago is not None and cur_rev > 0 and ago_rev and ago_rev > 0 else (None if cogs_gap else _paired_gm_chg(series, asof)))
@@ -826,7 +808,7 @@ def evaluate_global_symbol(symbol, series, day, inp, *, tw_row = None, nonus_bas
     liq, c4, sh_now, gp_t = dp.liquidity(bars, day, cfg, fx_rate=quote_fx), {"roic": oi_ttm * 0.79 / ic if oi_ttm is not None and (ic := extras.get("invested_capital")) and ic > 0 else None, "cfo_to_ni": cfo_ttm / ni_ttm if cfo_ttm is not None and ni_ttm and ni_ttm > 0 else None}, (sh_rows[-1][1] if sh_rows and abs(cp._day_ord(end) - cp._day_ord(sh_rows[-1][0])) <= 400 else None), (None if gp_ttm is None or cogs_gap else gp_ttm * eff_flow_fx)
     gam = max((g for g in (extras.get("gm_history") or ()) if 0 < g < 0.985), default=1.0)
     c4["gp_run_usd"] = (min(4.0 * gp_cur * eff_flow_fx, 2.0 * gp_t) if gp_cur is not None and gp_t > 0 else gp_t) if gp_t is not None else (rev_ttm_usd * gam if rev_ttm_usd > 0 else None)
-    if market != "US" and liq.get("px_usd") and sh_now and sh_now > 0:  # no ADR ratio for US rows
+    if market != "US" and liq.get("px_usd") and sh_now and sh_now > 0:                            
         mcap = liq["px_usd"] * sh_now
         debt = (extras.get("short_term_debt") or 0.0) + (extras.get("long_term_debt") or 0.0)
         flags += ["VALUATION_GP_PROXY_UPPER"] if gp_t is None and c4["gp_run_usd"] else []
@@ -945,7 +927,7 @@ def sticky_rank(prev_order, scores, *, top_n = TOP_N, buffer = BUFFER, min_delta
         if ((weakest := min(seats, key=lambda i: (scores[i], i))), (round(scores[ch] - scores[weakest], 6) < min_delta))[-1] or ([seats.__setitem__(seats.index(weakest), _u7) for _u7 in [ch]], [reasons.__setitem__(ch, _u8) for _u8 in ["ENTER_OUTSCORED"]], exits.__setitem__(weakest, "OUTSCORED"), False)[-1]: break
     order = sorted(seats, key=lambda i: prev_order.index(i) if i in prev_order else len(prev_order) + pos[i])
     idx0 = {s: i for i, s in enumerate(order)}
-    for x in sorted(order, key=lambda s: (-scores[s], idx0[s])):  # Theorem 41
+    for x in sorted(order, key=lambda s: (-scores[s], idx0[s])):              
         i = order.index(x)
         k = next((j for j in range(i) if round(scores[x] - scores[order[j]], 6) >= min_delta), None)
         if k is not None:
@@ -959,13 +941,13 @@ def nt_key(form, period, filed):
     return _nt_base(form), str(period or "") or str(filed)[:7]
 def nt_cured_on(rows, form, filed, nt_period = None):
     base = _nt_base(form)
-    nt_period = nt_period if nt_period and nt_period < filed else ""  # an NT is filed after its period ends: period >= filed is invalid data
+    nt_period = nt_period if nt_period and nt_period < filed else ""                                                                         
     return min((r[1] for r in rows if r[0] == base and r[1] >= filed and (not nt_period or len(r) < 3 or not r[2] or r[2] >= nt_period)), default=None)
 def killer_flags(submission_rows, asof, window_days = KILLER_WINDOW_DAYS):
     floor, flags = (_day(asof) - timedelta(days=window_days)).isoformat(), set()
     seen = [(r["form"], r["filed"], r.get("period")) for r in submission_rows if r["filed"] <= asof]
     window = [r for r in submission_rows if floor <= r["filed"] <= asof]
-    chronic = len({nt_key(r["form"], r.get("period"), r["filed"]) for r in window if r["form"].startswith("NT ")}) >= 2  # chronic late filer: a later cure never clears it
+    chronic = len({nt_key(r["form"], r.get("period"), r["filed"]) for r in window if r["form"].startswith("NT ")}) >= 2                                                    
     for row in window:
         if row["form"] in TERMINAL_FORMS: flags.add("DELISTING_OR_DEREGISTRATION")
         elif row["form"].startswith("NT "):

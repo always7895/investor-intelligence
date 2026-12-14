@@ -21,16 +21,15 @@ def evaluate(state, now, mode, *, signed_allowance = False):
     cp.req((not (state["utc_day"] != (u := utc(now)).strftime("%Y-%m-%d"))), "DAY_STATE_MISMATCH", CadenceDenied); res = {**state, "scheduled_slots": list(state["scheduled_slots"])}; status = "ADMITTED_RESERVED"
     if mode == "scheduled":
         if (s := slot(u)) is None:
-            # catch-up only at minutes :00-:14 so it never overlaps the off-slot collector (:20 start)
             if u.minute >= 15: return "OUTSIDE_PUBLICATION_WINDOW", state
             due = [h for h in UTC_SLOTS if h <= u.hour]; status = "ADMITTED_CATCHUP"
         else:
             if s in state["scheduled_slots"]: return "DUPLICATE_SCHEDULED_SLOT", state
             due = [h for h in UTC_SLOTS if h <= s]
-        missed = [h for h in due if h not in state["scheduled_slots"]]  # one run consumes every unspent slot already past (same UTC day)
+        missed = [h for h in due if h not in state["scheduled_slots"]]                                                                   
         if not missed: return "OUTSIDE_PUBLICATION_WINDOW", state
         if len(state["scheduled_slots"]) >= SCHEDULED_MAX: return "SCHEDULED_DAILY_LIMIT", state
-        res["scheduled_slots"] = sorted([*res["scheduled_slots"], *missed]); res["reserved_tries"] += PUTS_PER_CYCLE * (len(missed) - 1)  # read_state requires reserved_tries == spent * PUTS_PER_CYCLE
+        res["scheduled_slots"] = sorted([*res["scheduled_slots"], *missed]); res["reserved_tries"] += PUTS_PER_CYCLE * (len(missed) - 1)                                                                
     elif mode == "recovery":
         if not signed_allowance: return "SIGNED_RECOVERY_ALLOWANCE_REQUIRED", state
         if state["recovery_count"] >= RECOVERY_MAX: return "RECOVERY_DAILY_LIMIT", state

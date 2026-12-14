@@ -35,28 +35,24 @@ _fred_last = lambda raw: ((rows := [r for r in csv.reader(io.StringIO(raw.decode
 def fetch_fx_and_macro(cache_dir=DEFAULT_CACHE, fetch_fn=None): """USD FX (Frankfurter + Yahoo CCY=X), FRED series, Yahoo ^IRX/^VIX/^TNX."""; fetch, fred = fetch_fn or _http_get, SRC["fred"]["series"]; keys = ["fx", *fred, *SRC["yahoo_macro"]["symbols"]]; load = lambda k: (json.loads(_get("frankfurter_fx", fetch, cache_dir, "latest")) if k == "fx" else _fred_last(_get("fred", fetch, cache_dir, "csv", ID=k)) if k in fred else _chart_last(_get("yahoo_macro", fetch, cache_dir, "chart", SYM=quote(k)))); got = dict(zip(keys, _pmap(load, keys))); errors = {k: repr(v)[:200] for k, v in got.items() if isinstance(v, Exception)}; ok = {k: v for k, v in got.items() if k not in errors}; fx, val = ok.pop("fx", {}), lambda *ks: next((ok[k][1] for k in ks if k in ok), None); rates = {"USD": 1.0, **(fx.get("rates") or {}), **{k[:3]: v[1] for k, v in ok.items() if k.endswith("=X")}}; rf, dates = val("^IRX", "DTB3"), {**{k: v[0] for k, v in ok.items()}, "fx": fx.get("date")}; return dict(fx_usd_rates=rates, fx_usd_per_unit={k: round(1.0 / v, 8) for k, v in rates.items() if v and v > 0}, risk_free_rate=rf and round(rf / 100, 6), vix=val("^VIX"), tnx_10y=val("^TNX", "DGS10"), hy_spread=val("BAMLH0A0HYM2"), yield_curve_2s10s=val("T10Y2Y"), asof=max(filter(None, dates.values()), default=None), source_meta=dict(dates=dates, errors=errors, units=CFG["macro_units"]))
 _ROC_DAY = re.compile(r"(\d{3})[/.-]?(\d{2})[/.-]?(\d{2})")
 _roc_days = lambda text: [date(int(y) + 1911, int(m), int(d)) for y, m, d in _ROC_DAY.findall(str(text or ""))]
-
-
 def parse_tw_regulatory_notices(payloads, as_of = None):
     """{tw_regulatory url role: raw JSON} -> {Yahoo symbol: {"attention": bool, "disposition": bool}}; a malformed or empty body raises.
     A disposition counts only while start <= as_of <= end of its ROC DispositionPeriod (e.g. 1150710~1150723); a row without a readable period stays flagged."""
     req(bool(payloads), "TW_REGULATORY_SCHEMA")
-    out, as_of = {}, as_of or datetime.now(timezone(timedelta(hours=8))).date()  # Taipei day, matching the ROC DispositionPeriod
+    out, as_of = {}, as_of or datetime.now(timezone(timedelta(hours=8))).date()                                                  
     for role, raw in payloads.items():
         rows = json.loads(raw.decode("utf-8-sig"))
         req(isinstance(rows, list) and all(isinstance(r, dict) for r in rows), "TW_REGULATORY_SCHEMA:" + role)
-        req(not rows or any(k in r for r in rows for k in ("Code", "SecuritiesCompanyCode")), "TW_REGULATORY_SCHEMA:" + role)  # renamed columns must not read as an empty list
+        req(not rows or any(k in r for r in rows for k in ("Code", "SecuritiesCompanyCode")), "TW_REGULATORY_SCHEMA:" + role)                                                  
         suffix, flag = (".TW" if role.startswith("twse") else ".TWO"), ("disposition" if role.endswith("disposition") else "attention")
         for r in rows:
             code = str(r.get("Code") or r.get("SecuritiesCompanyCode") or "").strip().upper()
             span = _roc_days(r.get("DispositionPeriod")) if flag == "disposition" else []
             notice = _roc_days(r.get("Date"))
             if not re.fullmatch(r"[0-9]{4}", code) or (len(span) >= 2 and not span[0] <= as_of <= span[1]) or (notice and notice[0] > as_of):
-                continue  # blank pad row, warrant / CB code, expired or not-yet-effective notice
+                continue                                                                         
             out.setdefault(code + suffix, {"attention": False, "disposition": False})[flag] = True
     return out
-
-
 def fetch_tw_regulatory_notices(cache_dir=DEFAULT_CACHE, fetch_fn=None, as_of = None):
     """TWSE/TPEx attention + disposition lists (TTL-cached). Fail closed: None when any list is unavailable, so unknown never reads as clean.
     These are live snapshots: a historical as_of gets None (no point-in-time history), never today's list."""
@@ -68,6 +64,4 @@ def fetch_tw_regulatory_notices(cache_dir=DEFAULT_CACHE, fetch_fn=None, as_of = 
         return parse_tw_regulatory_notices({role: _get("tw_regulatory", guarded, cache_dir, role) for role in SRC["tw_regulatory"]["urls"]}, as_of)
     except Exception:
         return None
-
-
 def compute_adr_parity(local_px, local_ccy, adr_px, ratio, fx_rates): """ratio = local shares per ADR; fx_rates = local units per USD; spread_pct > 0 = ADR rich."""; ccy, px, adr, k = str(local_ccy).upper(), _num(local_px), _num(adr_px), _num(ratio); rate = 1.0 if ccy == "USD" else _num((fx_rates or {}).get(ccy)); return dict(valid=False, implied_adr_usd=None, spread_pct=None, reason="MISSING_OR_NONPOSITIVE_INPUT") if (not all(v and v > 0 for v in (px, adr, k, rate))) else ((implied := (px * k / rate)), dict(valid=True, implied_adr_usd=round(implied, 4), spread_pct=round(100 * (adr / implied - 1), 4), reason=None))[-1]
