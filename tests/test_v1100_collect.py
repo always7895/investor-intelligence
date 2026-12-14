@@ -8,15 +8,12 @@ import zipfile
 from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import build_identity_shards as bis  # noqa: E402
-import build_price_shards as bps  # noqa: E402
-import global_universe as gu  # noqa: E402
-import v345_collect as vc  # noqa: E402
-
-
+import build_identity_shards as bis              
+import build_price_shards as bps              
+import global_universe as gu              
+import v345_collect as vc              
 def test_lse_workbook_nordic_sectors_and_one_download(monkeypatch):
     rows = [["x"], ["TIDM", "Issuer Name", "Instrument Name", "MiFIR Identifier Code", "ICB Super-Sector Name", "Trading Currency", "LSE Market"]]
     rows += [r.split("|") for r in ("RPI|RPI PLC|ORD|SHRS|Tech|GBX|MAIN MARKET", "RR.|RR PLC|ORD|SHRS|Ind||MAIN MARKET", "SMSN|SAMSUNG|GDR|DPRS|Tel|USD|MAIN MARKET", "PFX|P|8% PREF|SHRS|Bank|GBP|MAIN MARKET", "ISF|I|ETF|ETFS|F|GBX|MAIN MARKET", "IQE|IQE PLC|ORD|SHRS|Tech|GBX|AIM")]
@@ -38,20 +35,14 @@ def test_lse_workbook_nordic_sectors_and_one_download(monkeypatch):
     monkeypatch.setattr(bis, "_fetch", lambda u: b"ok" if calls else calls.append(u) or (_ for _ in ()).throw(TimeoutError()))
     with patch.object(bis.time, "sleep"):
         assert bis.http_get("https://x.cn/") == b"ok" and calls == ["https://x.cn/"]
-
-
 def bars(d0, d1, px, adj=None):
     return [[d, px, adj or px, 900] for d in range(d0, d1)]
-
-
 def refresh(tmp, mp, old, chunks, repair=None):
     starts = []
     bps.write_cache_atomic(bps.bars_file(tmp, "ZZ"), old)
     mp.setattr(bps, "_fetch_bars_with_meta", lambda t, f, lim, s, e, sl: (starts.append(s), chunks[len(starts) - 1])[1])
     st = bps.refresh("ZZ", None, tmp, None, None, date(2026, 12, 11), None, repair)
     return st, bps.load_bars(tmp, "ZZ"), starts
-
-
 def test_split_rebase_adj_jump_refetch_and_repair(tmp_path, monkeypatch):
     ts = int(datetime(2026, 12, 9, tzinfo=timezone.utc).timestamp())
     ev = {"a": {"date": ts, "numerator": 3.0, "denominator": 1.0}, "b": {"date": ts, "numerator": 2, "denominator": 2}, "c": 1}
@@ -71,8 +62,6 @@ def test_split_rebase_adj_jump_refetch_and_repair(tmp_path, monkeypatch):
     st, got, starts = refresh(tmp_path, monkeypatch, halved, [(bars(20261101, 20261121, 40.0), None, [])], box)
     assert starts == [full] and box == [0] and st["sp_ok"] == 1 and {b[1] for b in got} == {40.0}
     assert bps._rebase([[20261120, 0.0, 0.0, 0]], [[20261120, 0.0, 0.0, 0]], [[20261125, 0, 1]], []) is False
-
-
 def test_nonsec_keys_backfill_fpi_cursor_mops_dedupe_and_tw_fields(tmp_path):
     shutil.copytree(ROOT / "config", tmp_path / "config")
     now = datetime(2026, 12, 14, 9, tzinfo=timezone.utc)

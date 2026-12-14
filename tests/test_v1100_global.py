@@ -1,21 +1,14 @@
 from datetime import date
 from types import SimpleNamespace as NS
-
 import pytest, sympy as sp
-
 import dynamic_pool as dp, global_universe as gu
-
 D, A = date(2026, 12, 14), pytest.approx
 S = lambda c="TWD", **k: {m: [{"asOfDate": d, "currencyCode": c, "reportedValue": {"raw": v}} for d, v in r] for m, r in k.items()}
 Q = lambda *v: [(f"202{5 + (i > 2)}-{('06-30', '09-30', '12-31', '03-31')[i % 4]}", x) for i, x in enumerate(v) if x]
 I = lambda **k: NS(cfg=dp.load_config(), limits={}, fx_rates={"USD": 1.0, "TWD": 0.03, "GBP": 1.3}, bars=lambda s: [[20261201 + i, 50.0, 50.0, 1e6] for i in range(10)], **k)
-
-
 def ev(sym, ser, **k):
     m = {}
     return gu.evaluate_global_symbol(sym, ser, D, I(**k), m_out=m)["flags"], m
-
-
 def test_fill_only_bridge_tw_qtd_semi_ttm():
     f, m = ev("2344.TW", S(quarterlyTotalRevenue=Q(21018, 0, 26625, 38253, 59843, 82331), annualTotalRevenue=[("2024-12-31", 81610), ("2025-12-31", 89406)]))
     assert (m["revenue_yoy"], m["revenue_yoy_prev"]) == A((180427 / 62781 - 1, 59843 / 21018 - 1)) and "NONUS_AUDITED_RESIDUAL_BRIDGE" in f
@@ -23,12 +16,10 @@ def test_fill_only_bridge_tw_qtd_semi_ttm():
     f, m = ev("3450.TW", S(quarterlyTotalRevenue=Q(0, 1855743, 2121948, 2e6, 2.5e6, 3755855)), tw_months={"3450.TW": tw})
     assert (m["revenue_yoy"], m["revenue_yoy_prev"]) == A((0.9348, 1.0239), abs=1e-4) and "TW_MONTHLY_QTD_BRIDGE" in f
     assert not any(gu._tw_ym_pit_ok(y, D) for y in ("bad", "1800-01", None))
-    h1, h2, h3 = sp.symbols("h1:4", positive=True)  # Theorem 39
+    h1, h2, h3 = sp.symbols("h1:4", positive=True)              
     assert sp.simplify(h3 / h1 - 1 - ((h2 + h3) / (h1 + h2) - 1) * (h1 + h2) / h1) == 0
     f, m = ev("RPI.L", S("GBP", annualTotalRevenue=[("2024-12-31", 280.0), ("2025-12-31", 323.2)], trailingOperatingRevenue=[("2026-06-30", 444.6)]))
     assert "SEMI_TTM_BRIDGE" in f and (m["revenue_yoy"], m["revenue_yoy_prev"]) == A((444.6 / 323.2 - 1, 323.2 / 280 - 1))
-
-
 def test_currency_split_prepay_facts():
     mx = {"quarterlyTotalRevenue": S("USD", q=Q(1, 2))["q"] + S("CLP", q=[("2026-09-30", 9.0)])["q"]}
     g, c, mixed = gu._ccy_guard(mx)
@@ -44,8 +35,6 @@ def test_currency_split_prepay_facts():
     rows = [{"end": "2025-09-30", "val": v, "filed": f} for v, f in ((10, "2025-11-01"), (30, "2026-11-01"))]
     assert [x["val"] for x in gu.compact_facts({"facts": {"us-gaap": {w: {"units": {"u": rows}}}}}, D)["facts"]["us-gaap"][w]["units"]["u"]] == [10, 30]
     assert gu._ACCT["계약부채"] == "CurrentDeferredRevenue" and "ORDER_PREPAY_LEADING" in gu.POSITIVE_SIGNAL_FLAGS
-
-
 def test_fpi_overlay_and_cross_source_check():
     c = gu.connect()
     rows = [("quarterlyTotalRevenue", *x) for x in Q(100, 110, 120, 130, 150, 180)] + [("annualTotalRevenue", "2025-12-31", 450)]

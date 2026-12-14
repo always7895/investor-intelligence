@@ -48,7 +48,7 @@ def upload_option_blobs(root, run):
         res.select("market"); staged.mkdir(exist_ok=True); ledger, now_ts = sync.load_ledger(), time.time()
         for i, (key, body) in enumerate(blobs):
             # content-addressed blob still live for over half its TTL
-            if isinstance(at := ledger.get(key[len(sync.BLOB_PREFIX):]), (int, float)) and now_ts - at < 0.5 * sync.BLOB_TTL_SECONDS: continue
+            if isinstance(at := ledger.get(key[len(sync.BLOB_PREFIX):]), (int, float)) and 0 <= now_ts - at < 0.5 * sync.BLOB_TTL_SECONDS: continue
             (fp := staged / f"blob-{i}.bin").write_bytes(body.encode("utf-8"))
             if not sync.client_put(key, fp, sync.BLOB_TTL_SECONDS) or (live := sync.client_get(key)) is None or sync.sha(live) != sync.sha(body): return False
             ledger[key[len(sync.BLOB_PREFIX):]] = time.time()

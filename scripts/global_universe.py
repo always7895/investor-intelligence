@@ -134,7 +134,7 @@ def compact_facts(facts, today):
                 last = None
                 for f in sorted({x["filed"] for x in by[k]}):
                     vs = {}
-                    for x in sorted(by[k], key=lambda x: str(x["val"])):
+                    for x in sorted(by[k], key=lambda x: (float(x["val"]), str(x.get("form") or ""))):
                         if x["filed"] == f:
                             vs.setdefault(float(x["val"]), x)
                     if len(vs) > 1 or last is None or len(last) > 1 or set(vs) != set(last):
@@ -609,7 +609,7 @@ def _wk_norm(y, o, t):  # E3
     if y is None or t < 5:
         return y
     dt, da = o[t] - o[t - 1], o[t - 4] - o[t - 5]
-    return (1.0 + y) * da / dt - 1.0 if 75 <= dt <= 110 and 75 <= da <= 110 and abs(dt - da) >= 5 else y
+    return (1.0 + y) * da / dt - 1.0 if 340 <= o[t] - o[t - 4] <= 390 and 75 <= dt <= 110 and 75 <= da <= 110 and abs(dt - da) >= 5 else y
 def _yago(rows, end):
     t = cp._day_ord(end)
     hits = [d for d, v in rows if v > 0 and 330 <= t - cp._day_ord(d) <= 400]
@@ -825,7 +825,7 @@ def evaluate_global_symbol(symbol, series, day, inp, *, tw_row = None, nonus_bas
     cs = top20.capture_score({"revenue_yoy": yoy, "revenue_yoy_prev": yoy_prev, "gross_margin_change": gm_chg, "rpo_yoy": None})[0] if yoy is not None else 0.0
     liq, c4, sh_now, gp_t = dp.liquidity(bars, day, cfg, fx_rate=quote_fx), {"roic": oi_ttm * 0.79 / ic if oi_ttm is not None and (ic := extras.get("invested_capital")) and ic > 0 else None, "cfo_to_ni": cfo_ttm / ni_ttm if cfo_ttm is not None and ni_ttm and ni_ttm > 0 else None}, (sh_rows[-1][1] if sh_rows and abs(cp._day_ord(end) - cp._day_ord(sh_rows[-1][0])) <= 400 else None), (None if gp_ttm is None or cogs_gap else gp_ttm * eff_flow_fx)
     gam = max((g for g in (extras.get("gm_history") or ()) if 0 < g < 0.985), default=1.0)
-    c4["gp_run_usd"] = (min(4.0 * gp_cur * eff_flow_fx, 2.0 * gp_t) if gp_cur and gp_t else gp_t) if gp_t else (rev_ttm_usd * gam if rev_ttm_usd > 0 else None)
+    c4["gp_run_usd"] = (min(4.0 * gp_cur * eff_flow_fx, 2.0 * gp_t) if gp_cur is not None and gp_t > 0 else gp_t) if gp_t is not None else (rev_ttm_usd * gam if rev_ttm_usd > 0 else None)
     if market != "US" and liq.get("px_usd") and sh_now and sh_now > 0:  # no ADR ratio for US rows
         mcap = liq["px_usd"] * sh_now
         debt = (extras.get("short_term_debt") or 0.0) + (extras.get("long_term_debt") or 0.0)
@@ -869,7 +869,7 @@ def fpi_overlay(sym, sec_metrics, day, inp):
             sec_rev, fx = float(sm["revenue_ttm"]), 1.0
         else:
             fx = flow(row["currency"])
-            sec_rev = sec_rev if sm.get("revenue_ttm_usd") or unit in ("", "USD") else sec_rev * (flow(unit) or 0.0)
+            sec_rev = float(sm["revenue_ttm"]) * (flow(unit) or 0.0) if unit not in ("", "USD") and cp.pos_float(sm.get("revenue_ttm")) else (sec_rev if sm.get("revenue_ttm_usd") or unit in ("", "USD") else sec_rev * (flow(unit) or 0.0))
         if a and fx and sec_rev and abs(a * fx / sec_rev - 1.0) > (0.05 if row["currency"] == "USD" else 0.10):
             return {"mismatch": True, "flags": ["FPI_CROSS_SOURCE_MISMATCH"]}
     money = lambda k, v: type(v) in (int, float) and not re.search("yoy|margin|_change|accel|score|_days|_to_|coverage|roic|_usd", k)

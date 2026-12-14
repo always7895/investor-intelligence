@@ -51,3 +51,7 @@ def test_real_pool_any_hour_and_blob_ledger_reuse(tmp_path, monkeypatch):
     monkeypatch.setattr(sync, "save_ledger", lambda d: None)
     monkeypatch.setattr(sync, "client_put", lambda *a: puts.append(a) or True)
     assert cyc.upload_option_blobs(tmp_path, run) is True and puts == []
+    monkeypatch.setattr(sync, "load_ledger", lambda: {digest: time.time() + 9999})
+    monkeypatch.setattr(sync, "client_get", lambda k: body)
+    monkeypatch.setattr(cyc.write_policy.PublicationWriteReservation, "authorize", lambda self, now: True)
+    assert cyc.upload_option_blobs(tmp_path, run) is True and len(puts) == 1

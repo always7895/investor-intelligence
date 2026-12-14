@@ -4,38 +4,25 @@ import importlib
 import json
 from datetime import date, timedelta
 from types import SimpleNamespace
-
 dp = importlib.import_module("dynamic_pool")
-
-
 def _cfg(top_n=3, buffer=1):
     cfg = copy.deepcopy(dp.load_config())
     cfg["size"].update(top_n=top_n, buffer=buffer)
     return cfg
-
-
 def _c(sym, score, **kw):
     row = {"symbol": sym, "cik": None, "name": sym, "market": "TW", "currency": "TWD", "sic": None, "sic_group": None, "layer": None, "industry": "x", "score": score, "basis": "V5_CONTINUOUS", "eligible": True, "exit_reason": None, "flags": [], "phase": None, "yoy": 0.5, "ready": True, "wait_reason": None, "why_zh": "", "archetype": None}
     row.update(kw)
     return row
-
-
 def _pool(**scores):
     return {s: _c(s, v) for s, v in scores.items()}
-
-
 def _stub_eval(monkeypatch, by_day):
     monkeypatch.setattr(dp, "evaluate_us", lambda inp, ids, days, pinned=(): {d: {} for d in days})
     monkeypatch.setattr(dp, "_eval_global", lambda gu, inp, dates, pinned: {d: {} for d in dates})
     monkeypatch.setattr(dp, "_eval_tw", lambda inp, dt: copy.deepcopy(by_day[dt.isoformat()]))
     monkeypatch.setattr(dp, "_cand_ids", lambda inp, members, dt: [])
     monkeypatch.setattr(dp, "dedupe_listings", lambda cand: cand)
-
-
 def _ledger(out):
     return json.loads((out / "data" / "cache" / dp.LEDGER_FILE).read_text(encoding="utf-8"))
-
-
 def _seed(out, day, cand, cfg, mv=None):
     entry = dp.advance(None, day, cand, 0, cfg)
     entry.update(entered_on={s: "2026-11-01" for s in entry["order"]}, names={}, last_scores={}, last_ranks={})
@@ -44,8 +31,6 @@ def _seed(out, day, cand, cfg, mv=None):
     (out / "data" / "cache").mkdir(parents=True, exist_ok=True)
     (out / "data" / "cache" / dp.LEDGER_FILE).write_text(json.dumps({"schema": "x", "days": {day: entry}}), encoding="utf-8")
     return entry
-
-
 def test_model_version_rebaseline_one_shot_in_place_and_noop(tmp_path, monkeypatch):
     cfg = _cfg()
     inp = SimpleNamespace(cfg=cfg)
@@ -70,8 +55,6 @@ def test_model_version_rebaseline_one_shot_in_place_and_noop(tmp_path, monkeypat
     dp.run_days(inp, [d2], tmp_path)
     e = _ledger(tmp_path)["days"][d2]
     assert list(_ledger(tmp_path)["days"]) == [d2] and e["exited"] == {"D": "POOL_CUTOVER"} and e["model_version"] == mv and e["changes"] == 0
-
-
 def test_rebaseline_uses_prev_as_reference_and_keeps_scores(tmp_path, monkeypatch):
     cfg = _cfg()
     inp, mv = SimpleNamespace(cfg=cfg), cfg["rotation"]["model_version"]
@@ -92,8 +75,6 @@ def test_rebaseline_uses_prev_as_reference_and_keeps_scores(tmp_path, monkeypatc
     dp.run_days(inp, [d1], tmp_path)
     e = _ledger(tmp_path)["days"][d1]
     assert e["exited"] == {"D": "POOL_CUTOVER"} and e["last_scores"]["D"] is not None and e["last_ranks"]["D"] is not None
-
-
 def test_same_model_version_keeps_anti_whipsaw_rotation(tmp_path, monkeypatch):
     cfg = _cfg()
     assert (cfg["rotation"]["min_delta"], cfg["rotation"]["confirm_days"], cfg["rotation"]["max_changes_per_day"], cfg["rotation"]["max_changes_per_week"]) == (3.0, 2, 2, 6)
@@ -107,8 +88,6 @@ def test_same_model_version_keeps_anti_whipsaw_rotation(tmp_path, monkeypatch):
     assert "N" not in led["days"][days[1]]["order"] and "N" in led["days"][days[2]]["order"]
     rep = dp.analyze(led, days)
     assert rep["max_day"] <= 2 and rep["total"] == 1 and rep["aba_flips"] == []
-
-
 def test_nt_cure_is_pit_and_chronic_late_filer_stays_blocked():
     cfg = dp.load_config()
     one = {"kl": [["LATE_FILING_NOTICE", "2026-11-10", "NT 10-Q", "2026-11-20"]]}
@@ -119,8 +98,6 @@ def test_nt_cure_is_pit_and_chronic_late_filer_stays_blocked():
     assert dp.check_filing_killers(None, legacy, date(2026, 11, 25), cfg)[0] == "LATE_FILING_NOTICE"
     chronic = {"kl": [["LATE_FILING_NOTICE", "2026-06-01", "NT 10-K", "2026-06-10"], *one["kl"]]}
     assert dp.check_filing_killers(None, chronic, date(2026, 11, 25), cfg)[0] == "LATE_FILING_NOTICE"
-
-
 def test_us_prepayment_yoy_pit_and_materiality():
     def pit(rows):
         return {"facts": {"us-gaap": {"ContractWithCustomerLiability": {"units": {"USD": rows}}}}}
@@ -136,8 +113,6 @@ def test_us_prepayment_yoy_pit_and_materiality():
     assert dp._prepay(pit(mu), "2026-08-27", "2026-11-01", 133e9, {})["prepayment_yoy"] > 75.0
     two = {"facts": {"us-gaap": {"ContractWithCustomerLiability": {"units": {"USD": [{"end": "2025-09-30", "val": 0.0, "filed": "2025-10-30"}, {"end": "2026-09-30", "val": 0.0, "filed": "2026-10-30"}]}}, "ContractWithCustomerLiabilityCurrent": {"units": {"USD": rows}}}}}
     assert dp._prepay(two, "2026-09-30", "2026-11-01", 1e9, {}) == {"prepayment_yoy": 1.5}
-
-
 def test_global_top20_skips_disqualified_and_refresh_syncs_numbers(tmp_path, monkeypatch):
     cfg = _cfg(top_n=2, buffer=1)
     day = "2026-12-01"
@@ -160,22 +135,16 @@ def test_global_top20_skips_disqualified_and_refresh_syncs_numbers(tmp_path, mon
     assert rows["B"]["gate_reason"] == "LATE_FILING_NOTICE" and [r["symbol"] for r in out["global_top20"]] == ["A", "C"]
     assert rows["B"]["eligible"] is False and rows["A"]["eligible"] is True and [r["rank"] for r in out["global_top20"]] == [1, 2] and rows["C"]["rank"] == 3
     assert json.loads((tmp_path / "data" / "cache" / dp.POOL_FILE).read_text(encoding="utf-8"))["numbers_asof"] == "2026-12-02"
-
-
 RTBM = "REVENUE_TTM_BELOW_MIN"
 DAY = date(2026, 12, 1)
 ENDS = ["2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30"]
 REV = [100e6, 110e6, 120e6, 130e6, 150e6, 175e6, 210e6, 260e6]
-
-
 def _q8(vals):
     rows = []
     for end, val in zip(ENDS, vals):
         e = date.fromisoformat(end)
         rows.append({"start": (e - timedelta(days=90)).isoformat(), "end": end, "val": val, "filed": (e + timedelta(days=30)).isoformat(), "form": "10-Q"})
     return {"units": {"USD": rows}}
-
-
 def _check(scale, ttm_none=False, **tags):
     rev = [v * scale for v in REV]
     doc = {"cik": 7, "facts": {"us-gaap": {"Revenues": _q8(rev), "GrossProfit": _q8([v * 0.5 for v in rev]), **tags}}}
@@ -183,8 +152,6 @@ def _check(scale, ttm_none=False, **tags):
     if ttm_none:
         metrics["revenue_ttm"] = None
     return dp.check(doc, metrics, None, DAY, dp.load_config())[0]
-
-
 def test_check_runs_every_gate_before_revenue_floor():
     burn = {
         "OperatingIncomeLoss": _q8([-5e6] * 8),
@@ -196,25 +163,19 @@ def test_check_runs_every_gate_before_revenue_floor():
     assert _check(1.0, ttm_none=True) == RTBM
     assert _check(1.0) is None
     assert _check(1.0, **burn) == "FUNDING_RUNWAY_CRITICAL"
-
-
 def test_gate_reason_ranks_revenue_floor_after_price_before_liquidity():
     cfg = dp.load_config()
     gates = cfg["gates"]
     limits = {gates["dilution_pct_policy_key"]: 20.0, gates["atm_pct_policy_key"]: 50.0}
-
     def reason(shares_yoy=0.0, price_ok=True, dv_ok=True):
         metrics = {"stale": False, "shares_yoy": shares_yoy}
         liq = {"price_ok": price_ok, "dv_ok": dv_ok}
         return dp.gate_reason(metrics, False, None, liq, None, limits, cfg, RTBM)
-
     assert reason(shares_yoy=0.30) == "DILUTION_BLOCK"
     assert reason(dv_ok=False) == RTBM
     assert reason(price_ok=False, dv_ok=False) == "PRICE_BELOW_MIN"
     assert reason() == RTBM
     assert dp.gate_reason({"stale": False, "shares_yoy": 0.0}, False, None, {"price_ok": True, "dv_ok": False}, None, limits, cfg, None) == "ILLIQUID"
-
-
 def test_waiting_global_skips_sub_floor_yoy_failures():
     cfg = _cfg(top_n=2, buffer=1)
     day = "2026-12-01"
@@ -226,8 +187,6 @@ def test_waiting_global_skips_sub_floor_yoy_failures():
     doc = dp.pool_doc(entry, cand, {"days": {day: entry}}, cfg, day)
     assert {"BIG.T", "NOREV.T"} <= set(doc["waiting_global"])
     assert "SMALL.T" not in doc["waiting_global"]
-
-
 def _radar_cand():
     base = {"market": "KR", "currency": "KRW", "exit_reason": RTBM, "revenue_ttm_usd": 5e7, "liquidity": {"dv": 1e6}, "eligible": False}
     rows = {
@@ -246,8 +205,6 @@ def _radar_cand():
         "LOW": dict(score=49.9),
     }
     return {sym: _c(sym, kw.pop("score"), **{**base, **kw}) for sym, kw in rows.items()}
-
-
 def test_discovery_radar_admission_order_and_tags():
     cfg = _cfg()
     cfg["discovery_radar"].update(enabled=True, top_n=20, min_score=50.0)
@@ -265,15 +222,11 @@ def test_discovery_radar_admission_order_and_tags():
     cfg["discovery_radar"]["enabled"] = False
     assert dp.discovery_radar(_radar_cand(), set(), cfg) == []
     assert dp.RADAR_EXITS == (None, RTBM, "ILLIQUID") and dp.load_config()["rotation"]["model_version"] == "12.0.0"
-
-
 def _ytd_doc(quarters, fy, y25, y26, filed="2026-10-30"):
     rows = [r for r in _q8(quarters)["units"]["USD"] if r["end"] not in ("2026-03-31", "2026-06-30")]
     for s, e, v in (("2025-01-01", "2025-12-31", fy), ("2025-01-01", "2025-09-30", y25), ("2026-01-01", "2026-09-30", y26)):
         rows.append({"start": s, "end": e, "val": v, "filed": filed, "form": "10-Q"})
     return {"units": {"USD": rows}}
-
-
 def _f1b(gm=None, **tags):
     """F1b-bridged issuer: the revenue quarter series has a hole, so revenue_ttm came from FY + YTD."""
     rev = {"units": {"USD": [r for r in _q8(REV)["units"]["USD"] if r["end"] != "2026-03-31"]}}
@@ -281,8 +234,6 @@ def _f1b(gm=None, **tags):
     m = importlib.import_module("global_universe").facts_metrics(doc, 7, DAY)
     m.update(revenue_ttm=sum(REV[-4:]), revenue_yoy=0.5, revenue_yoy_prev=0.5, quarter_end="2026-09-30", gross_margin=gm)
     return dp.check(doc, m, None, DAY, dp.load_config())[0]
-
-
 def test_f1b_bridged_issuer_gets_symmetric_ttm_gates():
     gp = lambda k: _ytd_doc([v * k for v in REV], 520e6 * k, 360e6 * k, 645e6 * k)
     assert _f1b() == "REVENUE_CONCEPT_PARTIAL"
@@ -297,8 +248,6 @@ def test_f1b_bridged_issuer_gets_symmetric_ttm_gates():
     fy_rev = {"start": "2025-01-01", "end": "2025-12-31", "val": 500e6, "filed": "2026-02-15", "form": "10-K"}
     rev_fy = lambda v: _f1b(GrossProfit=gp(0.5), **acq(v), Revenues={"units": {"USD": [r for r in _q8(REV)["units"]["USD"] if r["end"] != "2026-03-31"] + [fy_rev]}})
     assert rev_fy(2e8) == "ACQUISITION_DRIVEN" and rev_fy(1e7) is None
-
-
 def test_waiting_global_drops_every_sub_floor_name():
     cfg = _cfg(top_n=2, buffer=1)
     day = "2026-12-01"
@@ -309,8 +258,6 @@ def test_waiting_global_drops_every_sub_floor_name():
     entry.update(names={}, last_scores={}, last_ranks={})
     wg = dp.pool_doc(entry, cand, {"days": {day: entry}}, cfg, day)["waiting_global"]
     assert "BIGIPO.T" in wg and "IPO.T" not in wg
-
-
 def test_us_sub_floor_ipo_waits_for_bars(tmp_path):
     import os
     from unittest.mock import patch

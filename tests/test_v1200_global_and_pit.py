@@ -44,3 +44,19 @@ def test_theorems_42_44_and_fpi_batch_order(tmp_path):
     batch, _, _ = gu.select_nonsec_batch(tmp_path, batch_size=5, store={"symbols": {}}, fpi_symbols=["ZZZZF", "TSM", "YYYYY", "ASML"], fpi_batch_size=2)
     assert batch[:2] == ["ASML", "TSM"]
     conn.close()
+
+
+def test_r1_fpi_fuse_annual_gp_compact_numeric_and_korea_pit(monkeypatch):
+    import bottleneck_top20_v3 as top, dynamic_pool as dp
+    cfg = dp.load_config()
+    monkeypatch.setattr(dp.t11, "fpi_overlay", lambda *a: {"quarter_end": "2026-09-30", "metrics": {"quarter_end": "2026-09-30", "revenue_yoy_prev": 0.4}, "quality": None})
+    fm = dp._fpi_fuse(None, "TSM", {"basis_period": "FPI_ANNUAL", "quarter_end": "2025-12-31", "offerings_12m": 2, "late_notices_12m": 1, "gross_margin": 0.59}, date(2026, 12, 14), None, [], None, {}, cfg)[0]
+    assert (fm["offerings_12m"], fm["late_notices_12m"], "gross_margin" in fm) == (2, 1, False)
+    r = lambda v, f: {"start": "2025-01-01", "end": "2025-12-31", "val": v, "filed": f}
+    got = gu.compact_facts({"facts": {"us-gaap": {"GrossProfit": {"units": {"USD": [r(1200000000, "2026-03-01"), r(90000000, "2026-03-01")]}}}}}, date(2026, 12, 14))
+    assert [x["val"] for x in got["facts"]["us-gaap"]["GrossProfit"]["units"]["USD"]] == [90000000, 1200000000]
+    pit_u = {"facts": {"us-gaap": {"GrossProfit": {"units": {"USD": [r(9e7, "2026-03-01"), r(1.2e9, "2026-03-01")]}}, "Revenues": {"units": {"USD": [r(2e9, "2026-03-01")]}}, "CostOfRevenue": {"units": {"USD": [r(8e8, "2026-03-01")]}}}}}
+    assert dp._annual_gp(pit_u, "2026-03-31") == pytest.approx(1.2e9)
+    assert gu._wk_norm(0.1, [0, 91, 200, 350, 500, 650, 748], 6) == 0.1
+    assert top._wk_yoy({"start": "2026-01-01", "end": "2026-04-08", "val": 110.0}, {"start": "2025-01-01", "end": "2025-04-01", "val": 100.0}) == pytest.approx(1.1 * 91 / 98 - 1)
+    assert top.korea_orders("298040.KS", as_of=date(2026, 5, 1)) is None and top.korea_orders("298040.KS", as_of=date(2027, 2, 1)) is None

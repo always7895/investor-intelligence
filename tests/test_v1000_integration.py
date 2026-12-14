@@ -2,25 +2,17 @@
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from test_options_and_collectors import PQ_CFG, PQ_DAY, pq_doc, q8, r, t11  # noqa: E402
-from test_v800_pool import _c, _cfg, _ledger, _pool, _seed, _stub_eval, dp  # noqa: E402
-
-
+from test_options_and_collectors import PQ_CFG, PQ_DAY, pq_doc, q8, r, t11              
+from test_v800_pool import _c, _cfg, _ledger, _pool, _seed, _stub_eval, dp              
 def _fcf_flags(cfo):
     d = pq_doc({"NetCashProvidedByUsedInOperatingActivities": q8(r(cfo)), "PaymentsToAcquirePropertyPlantAndEquipment": q8(r(0.05))})
     return dp.check(d, t11.facts_metrics(d, 7, PQ_DAY), None, PQ_DAY, PQ_CFG)[1]
-
-
 def test_us_fcf_confirmed_needs_fcf_not_above_revenue():
     assert "FCF_POSITIVE_CONFIRMED" in _fcf_flags(0.3)
-    assert "FCF_POSITIVE_CONFIRMED" not in _fcf_flags(1.5)  # PAYS-shape client float
+    assert "FCF_POSITIVE_CONFIRMED" not in _fcf_flags(1.5)                           
     fl = []
     assert dp.cyclical_peak_phase({"flags": ["CASHFLOW_FLOAT_ANOMALY", "X"]}, {}, fl, None) is None and fl == ["CASHFLOW_FLOAT_ANOMALY"]
-
-
 def test_quarter_feed_gap_waits_above_floor_only():
     cfg, day, cand = _cfg(top_n=2, buffer=1), "2026-12-01", _pool(A=90, B=80, C=70)
     assert "QUARTER_FEED_GAP" in dp._WG_EXITS
@@ -30,8 +22,6 @@ def test_quarter_feed_gap_waits_above_floor_only():
     entry.update(names={}, last_scores={}, last_ranks={})
     wg = dp.pool_doc(entry, cand, {"days": {day: entry}}, cfg, day)["waiting_global"]
     assert "BIG.T" in wg and "SMALL.T" not in wg
-
-
 def test_model_version_10_cutover_spends_no_quota(tmp_path, monkeypatch):
     assert dp.load_config()["rotation"]["model_version"] == "12.0.0"
     assert dp.RADAR_EXITS == (None, "REVENUE_TTM_BELOW_MIN", "ILLIQUID")
@@ -41,8 +31,6 @@ def test_model_version_10_cutover_spends_no_quota(tmp_path, monkeypatch):
     dp.run_days(SimpleNamespace(cfg=cfg), [d2], tmp_path)
     e = _ledger(tmp_path)["days"][d2]
     assert e["rebaseline"] == {"from": "10.0.0", "to": "12.0.0"} and e["changes"] == 0 and e["exited"] == {"D": "POOL_CUTOVER"}
-
-
 def test_v1100_e2e_fpi_overlay_and_zh_signal_labels():
     from datetime import date
     import global_universe as gu, v342_sec_seal as seal
