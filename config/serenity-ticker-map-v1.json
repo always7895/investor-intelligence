@@ -11,7 +11,12 @@
     "SKHY": {"symbol": "000660.KS", "name": "SK hynix", "exchange": "KRX", "currency": "KRW"},
     "HPS.A": {"symbol": "HPS-A.TO", "name": "Hammond Power Solutions", "exchange": "TSX", "currency": "CAD"},
     "IQE": {"symbol": "IQE.L", "name": "IQE plc", "exchange": "LSE", "currency": "GBP"},
-    "ENR": {"symbol": "ENR.DE", "name": "Siemens Energy", "exchange": "Xetra", "currency": "EUR"}
+    "ENR": {"symbol": "ENR.DE", "name": "Siemens Energy", "exchange": "Xetra", "currency": "EUR"},
+    "BESI": {"symbol": "BESI.AS", "name": "BE Semiconductor Industries", "exchange": "Euronext Amsterdam", "currency": "EUR"},
+    "AIXA": {"symbol": "AIXA.DE", "name": "AIXTRON SE", "exchange": "Xetra", "currency": "EUR"},
+    "IFX": {"symbol": "IFX.DE", "name": "Infineon Technologies", "exchange": "Xetra", "currency": "EUR"},
+    "LYC": {"symbol": "LYC.AX", "name": "Lynas Rare Earths", "exchange": "ASX", "currency": "AUD"},
+    "NEO": {"symbol": "NEO.TO", "name": "Neo Performance Materials", "exchange": "TSX", "currency": "CAD"}
   },
   "names": {
     "samsung": {"symbol": "005930.KS", "name": "Samsung Electronics", "exchange": "KRX", "currency": "KRW"},
@@ -28,6 +33,24 @@
     "soitec": {"symbol": "SOI.PA", "name": "Soitec", "exchange": "Euronext Paris", "currency": "EUR"},
     "lpkf": {"symbol": "LPK.DE", "name": "LPKF Laser & Electronics", "exchange": "Xetra", "currency": "EUR"},
     "nittobo": {"symbol": "3110.T", "name": "Nitto Boseki", "exchange": "TSE", "currency": "JPY"},
-    "ibiden": {"symbol": "4062.T", "name": "Ibiden", "exchange": "TSE", "currency": "JPY"}
+    "ibiden": {"symbol": "4062.T", "name": "Ibiden", "exchange": "TSE", "currency": "JPY"},
+    "sumitomo electric": {"symbol": "5802.T", "name": "Sumitomo Electric Industries", "exchange": "TSE", "currency": "JPY"},
+    "disco": {"symbol": "6146.T", "name": "DISCO Corporation", "exchange": "TSE", "currency": "JPY"},
+    "hanmi semiconductor": {"symbol": "042700.KS", "name": "Hanmi Semiconductor", "exchange": "KRX", "currency": "KRW"},
+    "harmonic drive": {"symbol": "6324.T", "name": "Harmonic Drive Systems", "exchange": "TSE", "currency": "JPY"},
+    "nabtesco": {"symbol": "6268.T", "name": "Nabtesco Corporation", "exchange": "TSE", "currency": "JPY"},
+    "thk": {"symbol": "6481.T", "name": "THK Co., Ltd.", "exchange": "TSE", "currency": "JPY"},
+    "winbond": {"symbol": "2344.TW", "name": "Winbond Electronics", "exchange": "TWSE", "currency": "TWD"},
+    "esmt": {"symbol": "3006.TW", "name": "Elite Semiconductor Microelectronics Technology", "exchange": "TWSE", "currency": "TWD"},
+    "king slide": {"symbol": "2059.TW", "name": "King Slide Works", "exchange": "TWSE", "currency": "TWD"},
+    "besi": {"symbol": "BESI.AS", "name": "BE Semiconductor Industries", "exchange": "Euronext Amsterdam", "currency": "EUR"},
+    "aixtron": {"symbol": "AIXA.DE", "name": "AIXTRON SE", "exchange": "Xetra", "currency": "EUR"},
+    "infineon": {"symbol": "IFX.DE", "name": "Infineon Technologies", "exchange": "Xetra", "currency": "EUR"},
+    "ajinomoto": {"symbol": "2802.T", "name": "Ajinomoto Co., Inc.", "exchange": "TSE", "currency": "JPY"},
+    "sumitomo bakelite": {"symbol": "4203.T", "name": "Sumitomo Bakelite", "exchange": "TSE", "currency": "JPY"},
+    "tokyo ohka kogyo": {"symbol": "4186.T", "name": "Tokyo Ohka Kogyo", "exchange": "TSE", "currency": "JPY"},
+    "shin-etsu": {"symbol": "4063.T", "name": "Shin-Etsu Chemical", "exchange": "TSE", "currency": "JPY"},
+    "neo performance": {"symbol": "NEO.TO", "name": "Neo Performance Materials", "exchange": "TSX", "currency": "CAD"},
+    "lynas": {"symbol": "LYC.AX", "name": "Lynas Rare Earths", "exchange": "ASX", "currency": "AUD"}
   }
 }

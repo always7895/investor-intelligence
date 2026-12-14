@@ -47,7 +47,7 @@
   },
   "FINANCIAL_EXCHANGE_INFRA": {
    "zh": "金融交易所基建",
-   "keywords": ["exchange", "clearing", "bank", "insurance", "reinsurance", "asset management", "broker", "custody", "交易所", "銀行", "保險", "證券", "金融", "banks", "securities", "은행", "보험", "증권", "금융", "financial", "financing", "finance", "capital markets", "real estate", "reits", "부동산", "신탁", "투자업", "房地产"],
+   "keywords": ["exchange", "clearing", "bank", "insurance", "reinsurance", "asset management", "stockbroker", "brokerage", "custody", "交易所", "銀行", "保險", "證券", "金融", "banks", "securities", "은행", "보험", "증권", "금융", "financial", "financing", "finance", "capital markets", "real estate", "reits", "부동산", "신탁", "투자업", "房地产"],
    "thresholds": {"roe_min": 0.15, "net_revenue_yoy_min": 0.10, "operating_leverage_min": 0.0, "capital_ratio_min": 0.10}
   },
   "CONSUMER_BRAND_PLATFORM": {

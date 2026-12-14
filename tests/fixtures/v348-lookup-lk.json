@@ -30,6 +30,17 @@
    "src": "REVIEWED"
   },
   {
+   "s": "042700.KS",
+   "a": [],
+   "n": "Hanmi Semiconductor",
+   "x": "KRX",
+   "c": "KRW",
+   "k": "KOREA",
+   "i": null,
+   "cv": 0,
+   "src": "REVIEWED"
+  },
+  {
    "s": "138080.KQ",
    "a": [
     "OESOLUTIONS"
@@ -43,6 +54,32 @@
    "src": "REVIEWED"
   },
   {
+   "s": "2059.TW",
+   "a": [
+    "KINGSLIDE"
+   ],
+   "n": "King Slide Works",
+   "x": "TWSE",
+   "c": "TWD",
+   "k": "TAIWAN",
+   "i": null,
+   "cv": 0,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "2344.TW",
+   "a": [
+    "WINBOND"
+   ],
+   "n": "Winbond Electronics",
+   "x": "TWSE",
+   "c": "TWD",
+   "k": "TAIWAN",
+   "i": null,
+   "cv": 0,
+   "src": "REVIEWED"
+  },
+  {
    "s": "267260.KS",
    "a": [],
    "n": "267260.KS",
@@ -52,6 +89,19 @@
    "i": null,
    "cv": 1,
    "src": "UNIVERSE"
+  },
+  {
+   "s": "2802.T",
+   "a": [
+    "AJINOMOTO"
+   ],
+   "n": "Ajinomoto Co., Inc.",
+   "x": "TSE",
+   "c": "JPY",
+   "k": "JAPAN",
+   "i": null,
+   "cv": 0,
+   "src": "REVIEWED"
   },
   {
    "s": "298040.KS",
@@ -130,6 +180,43 @@
    "src": "REVIEWED"
   },
   {
+   "s": "4063.T",
+   "a": [
+    "SHIN-ETSU"
+   ],
+   "n": "Shin-Etsu Chemical",
+   "x": "TSE",
+   "c": "JPY",
+   "k": "JAPAN",
+   "i": null,
+   "cv": 0,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "4186.T",
+   "a": [
+    "TOKYOOHKAKOGYO"
+   ],
+   "n": "Tokyo Ohka Kogyo",
+   "x": "TSE",
+   "c": "JPY",
+   "k": "JAPAN",
+   "i": null,
+   "cv": 0,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "4203.T",
+   "a": [],
+   "n": "Sumitomo Bakelite",
+   "x": "TSE",
+   "c": "JPY",
+   "k": "JAPAN",
+   "i": null,
+   "cv": 0,
+   "src": "REVIEWED"
+  },
+  {
    "s": "5351.TWO",
    "a": [
     "ETRON"
@@ -143,15 +230,54 @@
    "src": "REVIEWED"
   },
   {
-   "s": "6268.T",
+   "s": "5802.T",
    "a": [],
-   "n": "6268.T",
-   "x": "?",
-   "c": "?",
+   "n": "Sumitomo Electric Industries",
+   "x": "TSE",
+   "c": "JPY",
+   "k": "JAPAN",
+   "i": null,
+   "cv": 0,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "6146.T",
+   "a": [
+    "DISCO"
+   ],
+   "n": "DISCO Corporation",
+   "x": "TSE",
+   "c": "JPY",
+   "k": "JAPAN",
+   "i": null,
+   "cv": 0,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "6268.T",
+   "a": [
+    "NABTESCO"
+   ],
+   "n": "Nabtesco Corporation",
+   "x": "TSE",
+   "c": "JPY",
    "k": "JAPAN",
    "i": null,
    "cv": 1,
-   "src": "UNIVERSE"
+   "src": "REVIEWED"
+  },
+  {
+   "s": "6324.T",
+   "a": [
+    "HARMONICDRIVE"
+   ],
+   "n": "Harmonic Drive Systems",
+   "x": "TSE",
+   "c": "JPY",
+   "k": "JAPAN",
+   "i": null,
+   "cv": 0,
+   "src": "REVIEWED"
   },
   {
    "s": "6451.TW",
@@ -164,6 +290,19 @@
    "k": "TAIWAN",
    "i": null,
    "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "6481.T",
+   "a": [
+    "THK"
+   ],
+   "n": "THK Co., Ltd.",
+   "x": "TSE",
+   "c": "JPY",
+   "k": "JAPAN",
+   "i": null,
+   "cv": 0,
    "src": "REVIEWED"
   },
   {
@@ -188,6 +327,33 @@
    "k": "JAPAN",
    "i": null,
    "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "AIXA.DE",
+   "a": [
+    "AIXA",
+    "AIXTRON"
+   ],
+   "n": "AIXTRON SE",
+   "x": "Xetra",
+   "c": "EUR",
+   "k": "EUROPE",
+   "i": null,
+   "cv": 0,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "BESI.AS",
+   "a": [
+    "BESI"
+   ],
+   "n": "BE Semiconductor Industries",
+   "x": "Euronext Amsterdam",
+   "c": "EUR",
+   "k": "EUROPE",
+   "i": null,
+   "cv": 0,
    "src": "REVIEWED"
   },
   {
@@ -218,6 +384,20 @@
    "src": "REVIEWED"
   },
   {
+   "s": "IFX.DE",
+   "a": [
+    "IFX",
+    "INFINEON"
+   ],
+   "n": "Infineon Technologies",
+   "x": "Xetra",
+   "c": "EUR",
+   "k": "EUROPE",
+   "i": null,
+   "cv": 0,
+   "src": "REVIEWED"
+  },
+  {
    "s": "IQE.L",
    "a": [
     "IQE"
@@ -242,6 +422,34 @@
    "k": "EUROPE",
    "i": null,
    "cv": 1,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "LYC.AX",
+   "a": [
+    "LYC",
+    "LYNAS"
+   ],
+   "n": "Lynas Rare Earths",
+   "x": "ASX",
+   "c": "AUD",
+   "k": "AUSTRALIA",
+   "i": null,
+   "cv": 0,
+   "src": "REVIEWED"
+  },
+  {
+   "s": "NEO.TO",
+   "a": [
+    "NEO",
+    "NEOPERFORMANCE"
+   ],
+   "n": "Neo Performance Materials",
+   "x": "TSX",
+   "c": "CAD",
+   "k": "CANADA",
+   "i": null,
+   "cv": 0,
    "src": "REVIEWED"
   },
   {

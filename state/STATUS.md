@@ -16,7 +16,7 @@ Facts only. Procedures: [RUNBOOK](../RUNBOOK.md). History: [CHANGELOG](../CHANGE
 | Source verification | `pytest` `638 passed, 82 subtests passed`; `security_check.py` PASS; `documentation_structure_gate.py` PASS (`21` files); `cloud` `tsc` `0` errors + `vitest` (`5` files, `93 passed`); `CE-70` (`73` files / `7,075` lines `<= 7,117`, headroom `42`); `0` `__pycache__`/`.pyc` |
 | Flags & rollback | Private Worker config `V342_GLOBAL_LIVE_ENABLED="true"` (template `"false"`), `V213_LINE_ACCESS_MODE="all_friends"`, `V21_SCHEDULED_PUSH_ENABLED="false"`, `V342_SEC_ONLY_MODE="true"`, `PUBLIC_CACHE` `96142af40b5d4213862d5483fe3a66da`; slots UTC 01/09/17, off-slot `:20`, crons `0 2`, `0 10`, `0 18`, `40 * * * *`; rollback Worker r2 `ca50c45c-9005-4750-a7fe-84f1cae46850` (r1 `02f8bc99-01ce-4c3f-bd90-75b7ac5e8f95`), KV `v610-cutover-live-r3\kv-pre-deploy`, runtime `v610-cutover-live-r3\bk` |
 
-- **源碼候選 / Source candidate v12.0.0**：任一時段自動輪替與單調支配排序（`Theorem 41`）、`<5Q` 冷卻解鎖 FPI、收盤後日線重抓與 `13..15` 碼代碼、毛利上界回本（`Theorem 42`）、52/53 週正規化（`Theorem 43`）、高貶值實質平減（`Theorem 44`）、`compact_facts` 無損等價（`Theorem 45`）、297 業種繁中化與非美深度卡；`rotation.model_version == "12.0.0"`（`POOL_CUTOVER`、`changes 0`）、`PUTS_PER_CYCLE == 102`、`VIEW_MODEL_BLOBS == 3`、0 新 KV 鍵。歷代見 [CHANGELOG](../CHANGELOG.md)。
+- **源碼候選 / Source candidate v13.0.0**：原型專屬主軸與假性 `100%` 毛利守衛（`Theorem 47`）、業外利息與融資租賃資本支出還原及連續 `424B5` 警示（`Theorem 46`）、德股非歐元次級掛牌與雷達去重、FPI 佇列防飢餓與動態幣別、併購完成解鎖及 PIT 訂單直讀（`Theorem 48`）；`rotation.model_version == "13.0.0"`（`POOL_CUTOVER`、`changes 0`）、`PUTS_PER_CYCLE == 102`、`VIEW_MODEL_BLOBS == 3`、0 新 KV 鍵。歷代見 [CHANGELOG](../CHANGELOG.md)。
 
 ## Owner decisions (D1-D5) & release gates / 擁有者決議與發布閘門
 

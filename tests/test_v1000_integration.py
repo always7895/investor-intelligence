@@ -23,14 +23,14 @@ def test_quarter_feed_gap_waits_above_floor_only():
     wg = dp.pool_doc(entry, cand, {"days": {day: entry}}, cfg, day)["waiting_global"]
     assert "BIG.T" in wg and "SMALL.T" not in wg
 def test_model_version_10_cutover_spends_no_quota(tmp_path, monkeypatch):
-    assert dp.load_config()["rotation"]["model_version"] == "12.0.0"
+    assert dp.load_config()["rotation"]["model_version"] == "13.0.0"
     assert dp.RADAR_EXITS == (None, "REVENUE_TTM_BELOW_MIN", "ILLIQUID")
     cfg, d1, d2 = _cfg(), "2026-12-10", "2026-12-11"
     _stub_eval(monkeypatch, {d2: _pool(A=90, N=85, B=80, C=70)})
     _seed(tmp_path, d1, _pool(A=90, B=80, C=70, D=60), cfg, mv="10.0.0")
     dp.run_days(SimpleNamespace(cfg=cfg), [d2], tmp_path)
     e = _ledger(tmp_path)["days"][d2]
-    assert e["rebaseline"] == {"from": "10.0.0", "to": "12.0.0"} and e["changes"] == 0 and e["exited"] == {"D": "POOL_CUTOVER"}
+    assert e["rebaseline"] == {"from": "10.0.0", "to": "13.0.0"} and e["changes"] == 0 and e["exited"] == {"D": "POOL_CUTOVER"}
 def test_v1100_e2e_fpi_overlay_and_zh_signal_labels():
     from datetime import date
     import global_universe as gu, v342_sec_seal as seal
