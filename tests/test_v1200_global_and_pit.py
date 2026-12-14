@@ -59,4 +59,4 @@ def test_r1_fpi_fuse_annual_gp_compact_numeric_and_korea_pit(monkeypatch):
     assert dp._annual_gp(pit_u, "2026-03-31") == pytest.approx(1.2e9)
     assert gu._wk_norm(0.1, [0, 91, 200, 350, 500, 650, 748], 6) == 0.1
     assert top._wk_yoy({"start": "2026-01-01", "end": "2026-04-08", "val": 110.0}, {"start": "2025-01-01", "end": "2025-04-01", "val": 100.0}) == pytest.approx(1.1 * 91 / 98 - 1)
-    assert top.korea_orders("298040.KS", as_of=date(2026, 5, 1)) is None and top.korea_orders("298040.KS", as_of=date(2027, 2, 1)) is None
+    assert top.korea_orders("298040.KS", as_of=date(2026, 7, 15)) is None and top.korea_orders("298040.KS", as_of=date(2026, 8, 1)) is not None and top.korea_orders("298040.KS", as_of=date(2027, 2, 1)) is None

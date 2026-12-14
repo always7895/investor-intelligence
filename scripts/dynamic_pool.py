@@ -54,7 +54,7 @@ def _macro_phases(root):
     for rel in ("cache/macro_industry/latest.json", "v342-macro/industry_rotation_latest.json", "cache/industry_rotation_latest.json"):
         doc = gu.cache_doc(root, rel)
         day = cp.parse_iso_day(str(doc.get("as_of") or doc.get("generated_at") or "")[:10])
-        if day and 0 <= (date.today() - day).days <= 30:
+        if day and 0 <= (datetime.now(timezone.utc).date() - day).days <= 30:
             ph = {str(t).upper(): str(p) for t, p in (doc.get("non_eligible_phases") or {}).items() if p}
             ph.update({str(r["ticker"]).upper(): str(r["phase"]) for r in doc.get("company_ranking") or () if isinstance(r, dict) and r.get("ticker") and r.get("phase")})
             return ph
