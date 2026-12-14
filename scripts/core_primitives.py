@@ -131,3 +131,47 @@ def market_record(symbol: Any) -> dict[str, Any] | None:
     suf = "" if "." not in up else ".SS" if (s := "." + up.rsplit(".", 1)[1]) == ".SH" else s
     m = reg.get(suf) or (reg[""] if len(suf) == 2 and suf[1] in _US_SHARE_CLASSES else None)  # BRK.B / BF.A are US share classes, not exchanges
     return None if m is None else _copy_market(m)
+
+
+def derive_ytd_gap_candidates(series, six_m, nine_m, annual, conflicted, unit):
+    out, o = {}, _day_ord
+    for ytd in sorted([*six_m.values(), *nine_m.values(), *annual], key=lambda r: (r["end"], r["filed"])):  # amendments (later filed) supersede originals
+        lo, hi = o(ytd["start"]), o(ytd["end"])
+        inside = sorted((q for q in series.values() if not q.get("derived") and o(q["start"]) >= lo - 5 and o(q["end"]) <= hi + 5), key=lambda q: q["start"])
+        gaps = [(a, b - 1) for a, b in zip([lo] + [o(q["end"]) + 1 for q in inside], [o(q["start"]) for q in inside] + [hi + 1]) if b - a > 5]
+        if len(inside) != round((hi - lo) / 91.3) - 1 or len(gaps) != 1 or not 80 <= gaps[0][1] - gaps[0][0] <= 119:
+            continue
+        g_start, g_end = (date.fromordinal(d).isoformat() for d in gaps[0])
+        val = ytd["val"] - sum(q["val"] for q in inside)
+        nbs = [r["val"] for k, r in series.items() if 65 <= abs(o(k) - gaps[0][1]) <= 125 and r["val"] > 0]
+        if val <= 0 or g_end in conflicted or g_end in series or any(not 0.5 * nb <= val <= 2 * nb for nb in nbs):
+            continue
+        ops = [ytd, *inside]
+        row = {**ytd, "start": g_start, "end": g_end, "val": val, "unit": unit, "derived": "ytd_minus_quarters", "filed": max(op["filed"] for op in ops), "operands": [fact_operand(op, unit) for op in ops]}
+        if valid_filed_fact(row):
+            out[g_end] = row
+    return out
+
+
+def ltm_from_ytd(pit, tag_name, series):
+    if not series or not tag_name or ":" not in tag_name:
+        return None
+    latest, o = max(series), _day_ord
+    tax, tag = tag_name.split(":", 1)
+    unit = series[latest].get("unit")
+    rows = pit.get("facts", {}).get(tax, {}).get(tag, {}).get("units", {}).get(unit)
+    if not rows:
+        return None
+    _, six_m, nine_m, annual, _ = scan_unit_quarter_buckets(rows, unit)
+    ytds = sorted([*six_m.values(), *nine_m.values()], key=lambda r: (r["end"], r["filed"]), reverse=True)
+    for fy in reversed(_sort_by_rev(annual)):
+        if not valid_filed_fact(fy):
+            continue
+        if fy["end"] == latest:
+            return fy["val"] if fy["val"] > 0 else None
+        for cur in ytds:
+            for prior in ytds:
+                if cur["end"] == latest and valid_filed_fact(cur) and valid_filed_fact(prior) and abs(o(cur["start"]) - o(fy["end"]) - 1) <= 5 and abs(o(prior["start"]) - o(fy["start"])) <= 5 and abs(o(prior["end"]) - o(prior["start"]) - o(cur["end"]) + o(cur["start"])) <= 10:
+                    v = fy["val"] + cur["val"] - prior["val"]
+                    return v if v > 0 else None
+    return None

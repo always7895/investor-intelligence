@@ -16,8 +16,8 @@ Facts only. Procedures: [RUNBOOK](../RUNBOOK.md). History: [CHANGELOG](../CHANGE
 | Source verification | `pytest` `638 passed, 82 subtests passed`; `security_check.py` PASS; `documentation_structure_gate.py` PASS (`21` files); `cloud` `tsc` `0` errors + `vitest` (`5` files, `93 passed`); `CE-70` (`73` files / `7,075` lines `<= 7,117`, headroom `42`); `0` `__pycache__`/`.pyc` |
 | Flags & rollback | Private Worker config `V342_GLOBAL_LIVE_ENABLED="true"` (template `"false"`), `V213_LINE_ACCESS_MODE="all_friends"`, `V21_SCHEDULED_PUSH_ENABLED="false"`, `V342_SEC_ONLY_MODE="true"`, `PUBLIC_CACHE` `96142af40b5d4213862d5483fe3a66da`; slots UTC 01/09/17, off-slot `:20`, crons `0 2`, `0 10`, `0 18`, `40 * * * *`; rollback Worker r2 `ca50c45c-9005-4750-a7fe-84f1cae46850` (r1 `02f8bc99-01ce-4c3f-bd90-75b7ac5e8f95`), KV `v610-cutover-live-r3\kv-pre-deploy`, runtime `v610-cutover-live-r3\bk` |
 
-- **源碼候選 / Source candidate v8.0.0**（未部署）：分支 `v8.0.0-serenity-apex`；2026-12-11 唯讀重放 Top20 移出 MTE.DE 等 8 檔，0 個新 KV 鍵 / 0 new KV keys. v7.0.1：接線修正 / wiring fixes.
-- **源碼候選 / Source candidate v7.0.0**（未部署 / not deployed）：分支 `v7.0.0-apex`；市場登錄檔、非美分片收集、Serenity 證據層、Wikidata／美債／台股注意處置；熱快取 2.25 s 對未快取 28.19 s（12.5x，逐位元一致）；程式碼 74 檔 3,094,566 B（`CE-70 <= 3,100,000`，仍高於 v6.4.0 的 3,046,237 B）。Warm 2.25 s vs 28.19 s uncached, bit-exact.
+- **源碼候選 / Source candidate v9.0.0**（未部署）：分支 `v9.0.0-discovery-apex`；全球小型股 Discovery Radar（LINE `小型潛力`／`radar`，Serenity v5＋完整鑑識閘鏈，0 產業黑名單 / zero industry blacklists）；美股 TTM `F1`／`F1b` PIT 缺季推導（2026-12-11 重放補回 99 檔、SMTC 救回）；`rdr` 併入 `vm:top20`，0 個新 KV 鍵 / 0 new KV keys；`PUTS_PER_CYCLE == 102`；`rotation.model_version == "8.0.0"`（不重建 / no re-baseline）。
+- 前版 / Earlier：v8.0.0 評估與觀察池校正 / pool alignment；v7.0.x 市場登錄檔 / market registry。
 
 ## Owner decisions (D1-D5) & release gates / 擁有者決議與發布閘門
 

@@ -170,6 +170,13 @@ Original schema-2 interpretation, unmodified in schema 3:
 - Zero goodwill no longer hides acquired intangibles, >= 8 % dilution, negative CFO or negative FCF behind an asset jump. Unfunded burn (FCF margin <= -50 % without 4 quarters of cash, or <= -35 % with less) is SEVERE_FCF_BURN_UNFUNDED; any FCF margin under -15 % damps fragility continuously. A USD-reporting Xetra quote without a Euro par-value share is UNSPONSORED_SECONDARY_LISTING. A split-adjusted one-day fall of 35 % or more in the last 252 bars that never regained 85 % of the prior close multiplies an eligible score by 0.60 (ACUTE_DRAWDOWN_THESIS_BREAK).
 - One seat per issuer: an SEC Tier-1 1:1 ordinary share trading at least 2x its other listings outranks its home quote; issuer roots skip generic leading words; only listings linked directly to the primary are removed (no transitive chain).
 
+## v9.0.0 system operationalization (not a verbatim Serenity rule)
+
+- The Discovery Radar scores every industry with the same Serenity v5 model and the full forensic gate chain as the Top 20; there is no industry or ticker blacklist, so a pre-revenue clinical name is excluded only by the gates it fails (revenue floor, funding runway, dilution), never by its sector.
+- A radar row passes every Serenity v5 gate (`V5_CONTINUOUS`, ready) but sits below the main-pool revenue or liquidity floor, scores at least `min_score` (50) and is tagged SMALL_CAP_DISCOVERY / LIQUIDITY_TIER_B by which floor it misses; the radar is display-only, never a seat and never a score input.
+- A US quarter missing from XBRL is derived from a filed YTD total minus its filed quarters (`F1`) only when exactly one 80-119 day gap remains and neighbours stay within 0.5x-2x; amended filings (later `filed`) supersede originals, and a derived row is dated by its latest operand.
+- When quarters still cannot sum to a TTM, LTM = FY + current YTD - prior YTD (`F1b`) from filed facts only; a reported TTM of zero stays zero and is never replaced by a fallback.
+
 ## v8.0.0 system operationalization (not a verbatim Serenity rule)
 
 - Organic growth is cut only with acquisition evidence (M&A tokens or a positive goodwill + intangibles change, sized against prior assets); without it organic growth equals revenue YoY, so balance-sheet growth alone no longer discounts a fast grower.

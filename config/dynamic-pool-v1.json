@@ -117,7 +117,8 @@
   "top_n": 20,
   "min_revenue_ttm_usd": 15000000.0,
   "min_adv_usd": 300000.0,
-  "_comment": "display only: active_pool.json discovery_radar lists emerging names below the main-pool revenue / liquidity floors, scored by scripts/serenity_adaptive.py; never a seat, never a score input"
+  "min_score": 50.0,
+  "_comment": "display only: active_pool.json discovery_radar lists V5_CONTINUOUS names that pass every Serenity gate but sit below the main-pool revenue / liquidity floors, ranked by score_v5 (min_score, no sector filter); never a seat, never a score input"
  },
  "cold_start": {
   "min_bars": 60,

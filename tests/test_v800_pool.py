@@ -2,7 +2,7 @@
 import copy
 import importlib
 import json
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 dp = importlib.import_module("dynamic_pool")
@@ -162,3 +162,109 @@ def test_global_top20_skips_disqualified_and_refresh_syncs_numbers(tmp_path, mon
     assert rows["B"]["gate_reason"] == "LATE_FILING_NOTICE" and [r["symbol"] for r in out["global_top20"]] == ["A", "C"]
     assert rows["B"]["eligible"] is False and rows["A"]["eligible"] is True and [r["rank"] for r in out["global_top20"]] == [1, 2] and rows["C"]["rank"] == 3
     assert json.loads((tmp_path / "data" / "cache" / dp.POOL_FILE).read_text(encoding="utf-8"))["numbers_asof"] == "2026-12-02"
+
+
+# v9.0.0 T2: revenue floor is the last quality gate; radar = sub-floor names passing every v5 gate
+RTBM = "REVENUE_TTM_BELOW_MIN"
+DAY = date(2026, 12, 1)
+ENDS = ["2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30"]
+REV = [100e6, 110e6, 120e6, 130e6, 150e6, 175e6, 210e6, 260e6]
+
+
+def _q8(vals):
+    rows = []
+    for end, val in zip(ENDS, vals):
+        e = date.fromisoformat(end)
+        rows.append({"start": (e - timedelta(days=90)).isoformat(), "end": end, "val": val, "filed": (e + timedelta(days=30)).isoformat(), "form": "10-Q"})
+    return {"units": {"USD": rows}}
+
+
+def _check(scale, ttm_none=False, **tags):
+    rev = [v * scale for v in REV]
+    doc = {"cik": 7, "facts": {"us-gaap": {"Revenues": _q8(rev), "GrossProfit": _q8([v * 0.5 for v in rev]), **tags}}}
+    metrics = importlib.import_module("global_universe").facts_metrics(doc, 7, DAY)
+    if ttm_none:
+        metrics["revenue_ttm"] = None
+    return dp.check(doc, metrics, None, DAY, dp.load_config())[0]
+
+
+def test_check_runs_every_gate_before_revenue_floor():
+    burn = {
+        "OperatingIncomeLoss": _q8([-5e6] * 8),
+        "NetCashProvidedByUsedInOperatingActivities": _q8([-5e6] * 8),
+        "CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": [{"end": "2026-09-30", "val": 1e6, "filed": "2026-10-30", "form": "10-Q"}]}},
+    }
+    assert _check(0.1, **burn) == "FUNDING_RUNWAY_CRITICAL"
+    assert _check(0.1) == RTBM
+    assert _check(1.0, ttm_none=True) == RTBM
+    assert _check(1.0) is None
+    assert _check(1.0, **burn) == "FUNDING_RUNWAY_CRITICAL"
+
+
+def test_gate_reason_ranks_revenue_floor_after_price_before_liquidity():
+    cfg = dp.load_config()
+    gates = cfg["gates"]
+    limits = {gates["dilution_pct_policy_key"]: 20.0, gates["atm_pct_policy_key"]: 50.0}
+
+    def reason(shares_yoy=0.0, price_ok=True, dv_ok=True):
+        metrics = {"stale": False, "shares_yoy": shares_yoy}
+        liq = {"price_ok": price_ok, "dv_ok": dv_ok}
+        return dp.gate_reason(metrics, False, None, liq, None, limits, cfg, RTBM)
+
+    assert reason(shares_yoy=0.30) == "DILUTION_BLOCK"
+    assert reason(dv_ok=False) == RTBM
+    assert reason(price_ok=False, dv_ok=False) == "PRICE_BELOW_MIN"
+    assert reason() == RTBM
+    assert dp.gate_reason({"stale": False, "shares_yoy": 0.0}, False, None, {"price_ok": True, "dv_ok": False}, None, limits, cfg, None) == "ILLIQUID"
+
+
+def test_waiting_global_skips_sub_floor_yoy_failures():
+    cfg = _cfg(top_n=2, buffer=1)
+    day = "2026-12-01"
+    cand = _pool(A=90, B=80, C=70)
+    for sym, rev in (("SMALL.T", 5e7), ("BIG.T", 3e8), ("NOREV.T", None)):
+        cand[sym] = _c(sym, 40, market="JP", eligible=False, exit_reason="YOY_NOT_CONFIRMED_2Q", revenue_ttm_usd=rev)
+    entry = dp.advance(None, day, cand, 0, cfg)
+    entry.update(names={}, last_scores={}, last_ranks={})
+    doc = dp.pool_doc(entry, cand, {"days": {day: entry}}, cfg, day)
+    assert {"BIG.T", "NOREV.T"} <= set(doc["waiting_global"])
+    assert "SMALL.T" not in doc["waiting_global"]
+
+
+def _radar_cand():
+    base = {"market": "KR", "currency": "KRW", "exit_reason": RTBM, "revenue_ttm_usd": 5e7, "liquidity": {"dv": 1e6}, "eligible": False}
+    rows = {
+        "A": dict(score=80, industry="Biotechnology", equity_capture="NONE", gross_margin=0.6, shares_yoy=0.05, flags=["Z_FLAG", "A_FLAG"]),
+        "B": dict(score=80, exit_reason="ILLIQUID", revenue_ttm_usd=3e8, industry="Banks"),
+        "C": dict(score=70, liquidity={"dv": 6e6}, industry="Semiconductors"),
+        "D": dict(score=50, ready=None, exit_reason=None, revenue_ttm_usd=3e8, liquidity={"dv": 4e6}),
+        "LIVE": dict(score=99),
+        "DILU": dict(score=99, exit_reason="DILUTION_BLOCK"),
+        "BASIS": dict(score=99, basis="NO_REVENUE_BASIS"),
+        "NOTREADY": dict(score=99, ready=False),
+        "TINY": dict(score=99, revenue_ttm_usd=1e7),
+        "NOREV": dict(score=99, revenue_ttm_usd=None),
+        "THIN": dict(score=99, liquidity={"dv": 1e5}),
+        "MAIN": dict(score=99, exit_reason=None, revenue_ttm_usd=3e8, liquidity={"dv": 6e6}),
+        "LOW": dict(score=49.9),
+    }
+    return {sym: _c(sym, kw.pop("score"), **{**base, **kw}) for sym, kw in rows.items()}
+
+
+def test_discovery_radar_admission_order_and_tags():
+    cfg = _cfg()
+    cfg["discovery_radar"].update(enabled=True, top_n=20, min_score=50.0)
+    rows = dp.discovery_radar(_radar_cand(), {"LIVE"}, cfg)
+    assert [(r["rank"], r["symbol"]) for r in rows] == [(1, "A"), (2, "B"), (3, "C"), (4, "D")]
+    tags = {r["symbol"]: r["risk_tags"] for r in rows}
+    assert tags == {"A": ["SMALL_CAP_DISCOVERY", "LIQUIDITY_TIER_B"], "B": ["LIQUIDITY_TIER_B"], "C": ["SMALL_CAP_DISCOVERY"], "D": ["LIQUIDITY_TIER_B"]}
+    a = rows[0]
+    assert a["industry"] == "Biotechnology" and a["flags"] == ["A_FLAG", "Z_FLAG"] and a["pool_exit_reason"] == RTBM
+    assert (a["yoy"], a["gross_margin"], a["shares_yoy"], a["equity_capture"], a["currency"]) == (0.5, 0.6, 0.05, "NONE", "KRW")
+    assert (a["revenue_ttm_usd"], a["adv_usd"], a["score"]) == (5e7, 1e6, 80.0)
+    assert set(dp.RADAR_KEYS) | {"rank", "revenue_ttm_usd", "adv_usd", "flags", "pool_exit_reason", "risk_tags"} == set(a)
+    cfg["discovery_radar"]["top_n"] = 2
+    assert [r["symbol"] for r in dp.discovery_radar(_radar_cand(), {"LIVE"}, cfg)] == ["A", "B"]
+    cfg["discovery_radar"]["enabled"] = False
+    assert dp.discovery_radar(_radar_cand(), set(), cfg) == []
+    assert dp.RADAR_EXITS == (None, RTBM, "ILLIQUID") and dp.load_config()["rotation"]["model_version"] == "8.0.0"
