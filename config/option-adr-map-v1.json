@@ -1019,6 +1019,89 @@
         "evidence": "ADSs, each representing one share",
         "parity_err_pct": 0.53
       }
+    },
+    "ASML.AS": {
+      "adr": "ASML",
+      "ratio": 1,
+      "name_zh": "艾司摩爾",
+      "aliases": [
+        "艾司摩爾",
+        "阿斯麥"
+      ],
+      "source": {
+        "form": "20-F",
+        "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000937966&type=20-F",
+        "evidence": "New York Registry Shares, each representing one ordinary share"
+      }
+    },
+    "AZN.L": {
+      "adr": "AZN",
+      "ratio": 1,
+      "name_zh": "阿斯特捷利康",
+      "aliases": [
+        "阿斯特捷利康"
+      ],
+      "source": {
+        "form": "20-F",
+        "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000901832&type=20-F",
+        "evidence": "Direct NYSE ordinary share harmonization (1:1 parity with LSE AZN.L ordinary share, effective Feb 2026)"
+      }
+    },
+    "SAN.PA": {
+      "adr": "SNY",
+      "ratio": 0.5,
+      "name_zh": "賽諾菲",
+      "aliases": [
+        "SANOFI",
+        "賽諾菲"
+      ],
+      "source": {
+        "form": "20-F",
+        "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001121404&type=20-F",
+        "evidence": "American Depositary Shares, each representing one-half of one ordinary share"
+      }
+    },
+    "ARGX.BR": {
+      "adr": "ARGX",
+      "ratio": 1,
+      "name_zh": "argenx",
+      "aliases": [
+        "ARGENX"
+      ],
+      "source": {
+        "form": "20-F",
+        "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001697862&type=20-F",
+        "evidence": "American Depositary Shares, each representing one ordinary share"
+      }
+    },
+    "VALE3.SA": {
+      "adr": "VALE",
+      "ratio": 1,
+      "name_zh": "淡水河谷",
+      "aliases": [
+        "VALE3",
+        "淡水河谷"
+      ],
+      "source": {
+        "form": "20-F",
+        "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000917851&type=20-F",
+        "evidence": "American Depositary Shares, each representing one common share"
+      }
+    },
+    "PETR3.SA": {
+      "adr": "PBR",
+      "ratio": 2,
+      "name_zh": "巴西國家石油",
+      "aliases": [
+        "PETR3",
+        "PETROBRAS",
+        "巴西國家石油"
+      ],
+      "source": {
+        "form": "20-F",
+        "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001119639&type=20-F",
+        "evidence": "American Depositary Shares, each representing two common shares"
+      }
     }
   },
   "workbench_rule": "v4.0 Workbench only (scripts/global_universe.py): liquid US-listed ADRs / interlisted ordinary shares of non-US listings. Kept OUT of `listings` on purpose so the public seal, the options universe and the LINE answers (which read `listings` only) do not change. Ratios are null until read from the issuer's latest 20-F / 40-F; every chain must still pass bid > 0 and open interest >= 100 at runtime before the route is used.",
@@ -1051,24 +1134,12 @@
       "ratio": null,
       "verified": false
     },
-    "ASML.AS": {
-      "adr": "ASML",
-      "market": "EU",
-      "kind": "NY_REGISTRY_SHARE",
-      "ratio": null
-    },
     "TTE.PA": {
       "adr": "TTE",
       "market": "EU",
       "name_zh": "道達爾能源",
       "ratio": null,
       "verified": false
-    },
-    "SAN.PA": {
-      "adr": "SNY",
-      "market": "EU",
-      "kind": "ADR",
-      "ratio": null
     },
     "INGA.AS": {
       "adr": "ING",
@@ -1081,13 +1152,6 @@
       "market": "EU",
       "kind": "INTERLISTED",
       "ratio": 1
-    },
-    "AZN.L": {
-      "adr": "AZN",
-      "market": "UK",
-      "name_zh": "阿斯特捷利康",
-      "ratio": null,
-      "verified": false
     },
     "DGE.L": {
       "adr": "DEO",

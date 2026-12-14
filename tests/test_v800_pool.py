@@ -50,7 +50,7 @@ def test_model_version_rebaseline_one_shot_in_place_and_noop(tmp_path, monkeypat
     cfg = _cfg()
     inp = SimpleNamespace(cfg=cfg)
     mv = cfg["rotation"]["model_version"]
-    assert mv == "11.0.0"
+    assert mv == "12.0.0"
     d1, d2 = "2026-12-01", "2026-12-02"
     day2 = _pool(A=90, B=80, N=85, C=70, D=40)
     _stub_eval(monkeypatch, {d1: _pool(A=90, B=80, C=70, D=60), d2: day2})
@@ -264,7 +264,7 @@ def test_discovery_radar_admission_order_and_tags():
     assert [r["symbol"] for r in dp.discovery_radar(_radar_cand(), {"LIVE"}, cfg)] == ["A", "B"]
     cfg["discovery_radar"]["enabled"] = False
     assert dp.discovery_radar(_radar_cand(), set(), cfg) == []
-    assert dp.RADAR_EXITS == (None, RTBM, "ILLIQUID") and dp.load_config()["rotation"]["model_version"] == "11.0.0"
+    assert dp.RADAR_EXITS == (None, RTBM, "ILLIQUID") and dp.load_config()["rotation"]["model_version"] == "12.0.0"
 
 
 def _ytd_doc(quarters, fy, y25, y26, filed="2026-10-30"):

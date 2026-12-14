@@ -191,11 +191,10 @@
       "note": ""
     },
     "607828100": {
-      "ticker": null,
+      "ticker": "MOD",
       "issuer": "MODINE MFG CO",
-      "reason": "MODINE MFG CO is absent from the SEC company ticker list on 2026-11-28; the name fallback is not used for this CUSIP.",
-      "verification": "No operating-company match in the SEC company ticker list, 2026-11-28",
-      "note": "Unresolved on purpose; the name fallback is not used for this CUSIP."
+      "verification": "CUSIP 607828100 is Modine Manufacturing Co (NYSE: MOD); mapped 2026-12-14.",
+      "note": ""
     },
     "67066G104": {
       "ticker": "NVDA",
