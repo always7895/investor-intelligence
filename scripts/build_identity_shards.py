@@ -19,10 +19,10 @@ _LSE_DOCS, _LSE_BOOK = "https://docs.londonstockexchange.com/reports/instruments
 def http_get(url: str) -> bytes:
     if url.startswith(LSE_API): return lse_post(url)
     if url.startswith(_LSE_DOCS):
-        if not _LSE_BOOK:  # one workbook serves lse-main-market and lse-aim
+        if (k := date.today()) not in _LSE_BOOK:
             link = _try(lambda: json.loads(_fetch(_LSE_DOCS + "latest.json"))["Data"][0]["downloadLink"], "")
-            _LSE_BOOK["raw"] = _fetch(link if str(link).startswith(_LSE_DOCS) else url.split("#", 1)[0])
-        return _LSE_BOOK["raw"]
+            _LSE_BOOK.clear(); _LSE_BOOK[k] = _fetch(link if str(link).startswith(_LSE_DOCS) else url.split("#", 1)[0])
+        return _LSE_BOOK[k]
     try: return _fetch(url)
     except (http.client.HTTPException, urllib.error.URLError, TimeoutError, ConnectionError): time.sleep(1.5); return _fetch(url)
 

@@ -797,7 +797,7 @@ def fpi_overlay(sym, sec_metrics, day, inp):
         fx = spot_fx_usd(conn, row["currency"], sec_q, fallback=_dattr(inp, "fx_rates", {"USD": 1.0}))[0]
         if a and fx and abs(a * fx / sec_rev - 1.0) > (0.05 if row["currency"] == "USD" else 0.10):
             return {"mismatch": True, "flags": ["FPI_CROSS_SOURCE_MISMATCH"]}
-    money = lambda k, v: isinstance(v, float) and not re.search("yoy|margin|_change|accel|score|_days|_to_|coverage|roic|_usd", k)
+    money = lambda k, v: type(v) in (int, float) and not re.search("yoy|margin|_change|accel|score|_days|_to_|coverage|roic|_usd", k)
     met = {k: v * row["fx_usd_per_unit" if re.search("assets|cash|debt|invested", k) else "flow_fx_usd_per_unit"] if money(k, v) else v for k, v in m.items()}
     met["owner_fcf_ttm"] = None if met.get("fcf_ttm") is None or met.get("sbc_ttm") is None else met["fcf_ttm"] - abs(met["sbc_ttm"])
     met["quarter_end"] = row["quarter"]
