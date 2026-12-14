@@ -132,25 +132,26 @@ def global_top20(root: Path, now: datetime, path: Path | None = None) -> tuple[d
     try: return (None, "POOL_MISSING") if (not (src := path or root / "data/cache/active_pool.json").is_file()) else ((doc := _rj(src)), (asof := str(doc.get("asof") or "")), ((None, "POOL_ASOF_INVALID") if (len(asof) != 10) else ((None, "POOL_STALE") if (not 0 <= (now.date() - datetime.strptime(asof, "%Y-%m-%d").date()).days <= 14) else ((None, "NO_GLOBAL_TOP20") if (not isinstance(raw_rows := doc.get("global_top20"), list) or not raw_rows) else (((cov := (doc.get("global_coverage") if isinstance(doc.get("global_coverage"), dict) else {})), (mkts := {}), (rows := [])), [(((((sym := str(m["symbol"]).upper()[:15]), (mkt := str(m.get("market") or "US").upper()[:8])), mkts.__setitem__(mkt, (mkts.get(mkt, 0) + 1)), ((audit := (m.get("serenity_audit") if isinstance(m.get("serenity_audit"), dict) else {})), (yoy_v := m.get("yoy"))), (yoy := (round(float(yoy_v), 4) if isinstance(yoy_v, (int, float)) and not isinstance(yoy_v, bool) else None)), rows.append([int(m.get("rank") or idx), sym, mkt, yoy, str(audit.get("thesis_type") or "EXPANSION_THESIS")[:24], str(m.get("equity_capture") or audit.get("equity_capture") or "NONE")[:24], str(m["phase"])[:32] if m.get("phase") else None, str(m.get("industry") or "")[:24]])) if (isinstance(m, dict) and m.get("symbol")) else None), None)[-1] for idx, m in enumerate(raw_rows[:20], 1)], ((None, "EMPTY_GLOBAL_ROWS") if not rows else ({"v": 1, "asof": asof, "cov": [int(cov.get(k) or 0) for k in ("global_identity_total", "evaluated_us", "evaluated_nonus", "eligible_us", "eligible_nonus")], "mkts": dict(sorted(mkts.items())), "rows": rows}, "OK")))[-1]))))[-1]
     except Exception as err: return None, f"POOL_INVALID:{type(err).__name__}"
 def discovery_radar_block(root, now, path=None):
-    try:
+    try:  # any malformed payload degrades to no rdr, never a seal failure
         doc = _rj(path or root / "data/cache/active_pool.json")
         asof = str(doc.get("asof") or "")
-        if not 0 <= (now.date() - date.fromisoformat(asof)).days <= 14:
+        if len(asof) != 10 or not 0 <= (now.date() - date.fromisoformat(asof)).days <= 14 or not isinstance(raw_rows := doc.get("discovery_radar"), list):
             return None
+        deny, rows = re.compile("|".join(_rj(SCRATCH / "config/denylist-v1.json")["words"])), []
+        for m in raw_rows:
+            m = m if isinstance(m, dict) else {}
+            rev, score, adv, yoy = pos_float(m.get("revenue_ttm_usd")), finite_float(m.get("score")), finite_float(m.get("adv_usd")), finite_float(m.get("yoy"))
+            sym, mkt = str(m.get("symbol") or "").strip().upper(), str(m.get("market") or "").strip().upper() or "US"
+            if len(rows) == 15 or rev is None or score is None or not re.fullmatch(r"[A-Z0-9][A-Z0-9.-]{0,14}", sym) or not re.fullmatch(r"[A-Z]{2,8}", mkt) or not 0.0 < (rev_m := round(rev / 1e6, 1)) <= 1e7 or not 0.0 <= (sc_v := round(score, 1)) <= 100.0:
+                continue
+            risk = {x for x in (m.get("risk_tags") if isinstance(m.get("risk_tags"), list) else ()) if isinstance(x, str)}
+            flags = {x for x in (m.get("flags") if isinstance(m.get("flags"), list) else ()) if isinstance(x, str)}
+            hits = ("SMALL_CAP_DISCOVERY" in risk or rev < 2e8, "LIQUIDITY_TIER_B" in risk or (adv is not None and adv < 5e6), m.get("equity_capture") not in (None, "", "NONE") or "EQUITY_CAPTURE_OVERHANG" in flags, "REVENUE_STEP_CHANGE" in flags, "FCF_POSITIVE_CONFIRMED" in flags)
+            ind = "".join(ch for ch in deny.sub("", re.sub(r"[\x00-\x1f\x7f]+", " ", str(m.get("industry") or ""))) if ord(ch) <= 0xFFFF).strip()[:24]  # BMP only: Python len == JS UTF-16 length
+            rows.append([len(rows) + 1, sym, mkt, rev_m, None if yoy is None or abs(yoy) >= 10_000 else round(yoy, 4), sc_v, "".join(t for t, hit in zip("SLEJF", hits) if hit), ind])
+        return {"v": 1, "asof": asof, "rows": rows} if rows else None
     except Exception:
         return None
-    rows = []
-    for m in doc.get("discovery_radar") or ():
-        m = m if isinstance(m, dict) else {}
-        rev, score, adv, yoy = pos_float(m.get("revenue_ttm_usd")), finite_float(m.get("score")), finite_float(m.get("adv_usd")), finite_float(m.get("yoy"))
-        sym = str(m.get("symbol") or "").strip().upper()[:15]
-        if not sym or rev is None or score is None or len(rows) == 15:
-            continue
-        risk = {x for x in (m.get("risk_tags") if isinstance(m.get("risk_tags"), list) else ()) if isinstance(x, str)}
-        flags = {x for x in (m.get("flags") if isinstance(m.get("flags"), list) else ()) if isinstance(x, str)}
-        hits = ("SMALL_CAP_DISCOVERY" in risk or rev < 2e8, "LIQUIDITY_TIER_B" in risk or (adv is not None and adv < 5e6), m.get("equity_capture") not in (None, "", "NONE") or "EQUITY_CAPTURE_OVERHANG" in flags, "REVENUE_STEP_CHANGE" in flags, "FCF_POSITIVE_CONFIRMED" in flags)
-        rows.append([len(rows) + 1, sym, str(m.get("market") or "US").upper()[:8], round(rev / 1e6, 1), None if yoy is None else round(yoy, 4), round(score, 1), "".join(t for t, hit in zip("SLEJF", hits) if hit), re.sub(r"[\x00-\x1f\x7f]+", " ", str(m.get("industry") or "")).strip()[:24]])
-    return {"v": 1, "asof": asof, "rows": rows} if rows else None
 l13f_block, extras = (lambda root, now, path=None: l13f(root, now, path)[0]), (lambda root, now: {"l13f": block} if (block := l13f_block(root, now)) is not None else {}); EVENTS_MAX_AGE, EVENTS_PER_NAME, RECORD_MAX_AGE_DAYS, HEAT_MAX_AGE = timedelta(days=7), 2, 4, timedelta(days=7); _EDGAR, NO_ROW_REASON = re.compile(r"^https://www\.sec\.gov/Archives/edgar/data/0*(\d{1,10})/(\d{18})/([A-Za-z0-9_.-]+)$"), "本輪封存資料未收錄此股期權"; SUFFIX_JURISDICTION = {s: markets_registry()["." + s]["code"] for s in ("T", "KS", "KQ", "TW", "TWO", "ST", "PA", "DE", "TO", "L", "HK", "AS", "BR", "MI", "LS", "IR", "AX", "SW", "NS", "SI", "HE", "CO", "OL", "IC")}; edgar_path, _load = (lambda url: f"{m[1]}/{m[2]}/{m[3]}" if isinstance(url, str) and (m := _EDGAR.match(url)) else None), _rj
 def layers(root: Path, now: datetime | None = None) -> dict[str, list[str]]: import core_primitives as active_pool; return {str(c["symbol"]).upper(): [str(lay["id"]), str(lay["name_zh"])[:24]] for lay in active_pool.layers_doc(root)["layers"] for c in lay["capturers"]}
 def f13(root: Path, now: datetime, path: Path | None = None) -> dict[str, list[Any]]:

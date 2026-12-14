@@ -268,3 +268,65 @@ def test_discovery_radar_admission_order_and_tags():
     cfg["discovery_radar"]["enabled"] = False
     assert dp.discovery_radar(_radar_cand(), set(), cfg) == []
     assert dp.RADAR_EXITS == (None, RTBM, "ILLIQUID") and dp.load_config()["rotation"]["model_version"] == "8.0.0"
+
+
+def _ytd_doc(quarters, fy, y25, y26, filed="2026-10-30"):
+    rows = [r for r in _q8(quarters)["units"]["USD"] if r["end"] not in ("2026-03-31", "2026-06-30")]
+    for s, e, v in (("2025-01-01", "2025-12-31", fy), ("2025-01-01", "2025-09-30", y25), ("2026-01-01", "2026-09-30", y26)):
+        rows.append({"start": s, "end": e, "val": v, "filed": filed, "form": "10-Q"})
+    return {"units": {"USD": rows}}
+
+
+def _f1b(gm=None, **tags):
+    """F1b-bridged issuer: the revenue quarter series has a hole, so revenue_ttm came from FY + YTD."""
+    rev = {"units": {"USD": [r for r in _q8(REV)["units"]["USD"] if r["end"] != "2026-03-31"]}}
+    doc = {"cik": 7, "facts": {"us-gaap": {"Revenues": rev, **tags}}}
+    m = importlib.import_module("global_universe").facts_metrics(doc, 7, DAY)
+    m.update(revenue_ttm=sum(REV[-4:]), revenue_yoy=0.5, revenue_yoy_prev=0.5, quarter_end="2026-09-30", gross_margin=gm)
+    return dp.check(doc, m, None, DAY, dp.load_config())[0]
+
+
+def test_f1b_bridged_issuer_gets_symmetric_ttm_gates():
+    gp = lambda k: _ytd_doc([v * k for v in REV], 520e6 * k, 360e6 * k, 645e6 * k)
+    assert _f1b() == "REVENUE_CONCEPT_PARTIAL"  # no constructible profit / cash TTM
+    assert _f1b(gm=-0.05) == "GROSS_PROFIT_NONPOSITIVE"
+    assert _f1b(GrossProfit=gp(-0.2)) == "GROSS_PROFIT_NONPOSITIVE"  # GP TTM only exists as FY + YTD - prior YTD
+    assert _f1b(GrossProfit=gp(0.5)) is None
+    burn = {"GrossProfit": gp(0.5), "OperatingIncomeLoss": gp(-0.1), "NetCashProvidedByUsedInOperatingActivities": gp(-0.1),
+            "CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": [{"end": "2026-09-30", "val": 1e6, "filed": "2026-10-30", "form": "10-Q"}]}}}
+    assert _f1b(**burn) == "FUNDING_RUNWAY_CRITICAL"
+    acq = lambda v: {"BusinessCombinationRevenueOfAcquireeSinceAcquisitionDateActual": {"units": {"USD": [{"start": "2026-01-01", "end": "2026-09-30", "val": v, "filed": "2026-10-30", "form": "10-Q"}]}}}
+    assert _f1b(GrossProfit=gp(0.5), **acq(1e8)) == "ACQUISITION_DRIVEN"  # no prior FY revenue to measure against: fail closed
+    fy_rev = {"start": "2025-01-01", "end": "2025-12-31", "val": 500e6, "filed": "2026-02-15", "form": "10-K"}
+    rev_fy = lambda v: _f1b(GrossProfit=gp(0.5), **acq(v), Revenues={"units": {"USD": [r for r in _q8(REV)["units"]["USD"] if r["end"] != "2026-03-31"] + [fy_rev]}})
+    assert rev_fy(2e8) == "ACQUISITION_DRIVEN" and rev_fy(1e7) is None  # TTM 795M vs FY 500M: 200M of 295M growth acquired
+
+
+def test_waiting_global_drops_every_sub_floor_name():
+    cfg = _cfg(top_n=2, buffer=1)
+    day = "2026-12-01"
+    cand = _pool(A=90, B=80, C=70)
+    cand["IPO.T"] = _c("IPO.T", 60, market="JP", eligible=False, exit_reason=RTBM, ready=False, wait_reason="COLD_START_NO_BARS", revenue_ttm_usd=5e7)
+    cand["BIGIPO.T"] = _c("BIGIPO.T", 60, market="JP", eligible=False, ready=False, wait_reason="COLD_START_NO_BARS", revenue_ttm_usd=3e8)
+    entry = dp.advance(None, day, cand, 0, cfg)
+    entry.update(names={}, last_scores={}, last_ranks={})
+    wg = dp.pool_doc(entry, cand, {"days": {day: entry}}, cfg, day)["waiting_global"]
+    assert "BIGIPO.T" in wg and "IPO.T" not in wg
+
+
+def test_us_sub_floor_ipo_waits_for_bars(tmp_path):
+    import os
+    from unittest.mock import patch
+    import global_universe as gu
+    from tests.test_security_and_invariants import AS_OF, _v51_min_rt
+    rt, pit = _v51_min_rt(tmp_path / "V213Runtime"), tmp_path / "Cache" / "sec_pit"
+    pit.mkdir(parents=True)
+    rows = [{"start": f"{y}-{m:02d}-01", "end": f"{y}-{m + 2:02d}-{30 if m + 2 in (6, 9) else 31}", "val": 0.2 * 1.3 ** (y - 2024) * 1e8, "filed": (date(y, m + 2, 28) + timedelta(days=20)).isoformat(), "form": "10-Q"} for y in (2024, 2025, 2026) for m in (1, 4, 7, 10)]
+    gu.write(pit, {"v": 2, "cik": 1, "facts": {"us-gaap": {"Revenues": {"units": {"USD": rows}}}}})
+    (rt / "data/cache/sec_universe/latest.json").write_text(json.dumps({"records": {"0000000001": {"t": "T1", "n": "Name 1", "s": "3674", "c": 1}}}), encoding="utf-8")
+    bars = rt / "data/cache/universe_prices/bars" / "T1.json"
+    for n, ready in ((35, False), (300, True)):
+        bars.write_text(json.dumps([[int((AS_OF - timedelta(days=n - j)).strftime("%Y%m%d")), 20.0, 20.0, 1e6] for j in range(n)]), encoding="utf-8")
+        with patch.dict(os.environ, {"II_FAST_CACHE_DISABLE": "1"}):
+            row = dp.evaluate_us(dp.Inputs(rt), ["0000000001"], [AS_OF])[AS_OF]["T1"]
+        assert row["exit_reason"] == RTBM and row["ready"] is ready and row["wait_reason"] == (None if ready else "COLD_START_NO_BARS")

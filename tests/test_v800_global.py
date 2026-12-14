@@ -123,3 +123,67 @@ def test_v900_ttm_stage0_gate_order(tmp_path):
     run = lambda n=7, **kw: gu.evaluate_global_symbol("9905.TW", _ser(n, quarterlyTotalRevenue=1e9, **kw), AS_OF, inp)
     assert run(quarterlyOperatingIncome=-2e8, quarterlyOperatingCashFlow=-2e8, quarterlyCashAndCashEquivalents=1e8)["exit_reason"] == "FUNDING_RUNWAY_CRITICAL" and run()["exit_reason"] == "REVENUE_TTM_BELOW_MIN"
     assert run(5)["ready"] is True
+
+
+def test_r1a_ytd_gap_and_ltm_guards():
+    q1, q3, y9 = _f("2026-01-01", "2026-03-31", 100), _f("2026-07-01", "2026-09-30", 120), _f("2026-01-01", "2026-09-30", 330, "2026-11-01")
+    gap = lambda qs, ytds, c=(): cp.derive_ytd_gap_candidates({q["end"]: q for q in qs}, {}, {}, ytds, c, "USD")
+    assert gap([q1, q3], [y9])["2026-06-30"]["val"] == 110
+    # a 10-Q/A filed after the 10-K wins even though the 10-K covers a later end
+    fq = [_f("2025-01-01", "2025-03-31", 100), _f("2025-07-01", "2025-09-30", 100), _f("2025-10-01", "2025-12-31", 100)]
+    fy, amend = _f("2025-01-01", "2025-12-31", 410, "2027-03-01"), _f("2025-01-01", "2025-09-30", 320, "2027-04-01")
+    assert gap(fq, [fy, amend])["2025-06-30"]["val"] == 120 and gap(fq, [fy])["2025-06-30"]["val"] == 110
+    assert gap([q1, _f("2026-03-15", "2026-06-14", 100)], [y9]) == {}  # overlapping inside quarters
+    assert gap([q1, q3], [y9], ["2026-03-31"]) == {} == gap([q1, q3], [y9], ["2026-09-30"])  # conflicted operand / YTD
+    ltm = lambda rs, end="2026-06-30", **kw: cp.ltm_from_ytd({"facts": {"x": {"R": {"units": {"EUR": rs}}}}}, "x:R", {end: {"unit": "EUR"}}, **kw)
+    fy, h1 = _f("2025-01-01", "2025-12-31", 1000), _f("2025-01-01", "2025-06-30", 500)
+    assert ltm([fy, h1, _f("2026-01-01", "2026-06-30", 600)]) == 1100
+    assert ltm([fy, _f("2025-01-01", "2025-06-30", 1000), _f("2026-01-01", "2026-06-30", 600)]) is None  # restated prior >= FY: stub <= 0
+    assert ltm([fy, _f("2025-01-01", "2025-06-30", 100), _f("2026-01-01", "2026-06-30", 100)]) is None  # discontinued ops: stub 9x the YTD run-rate
+    assert ltm([fy, h1, _f("2026-01-01", "2026-06-30", 600), _f("2026-04-01", "2026-06-30", 300), _f("2026-04-01", "2026-06-30", 310)]) is None  # conflicted end
+    assert ltm([_f("2025-01-01", "2025-12-31", -100), _f("2025-01-01", "2025-06-30", -40), _f("2026-01-01", "2026-06-30", -90)], signed=True) == -150
+    assert ltm([fy, h1, _f("2026-01-01", "2026-06-30", 600)], signed=True) == 1100
+
+
+def test_r1a_sec_core_derives_missing_q2_and_basis_validates():
+    import sec_core_b33 as b33
+    q = lambda s, e, v, filed: {"start": s, "end": e, "val": v, "filed": filed, "form": "10-Q", "accn": "0000000001-26-000001", "fy": int(e[:4]), "fp": "Q", "frame": None}
+    rows = [q("2025-01-01", "2025-03-31", 100e6, "2025-05-01"), q("2025-04-01", "2025-06-30", 110e6, "2025-08-01"), q("2025-07-01", "2025-09-30", 120e6, "2025-11-01"),
+            q("2025-10-01", "2025-12-31", 130e6, "2026-02-15"), q("2026-01-01", "2026-03-31", 150e6, "2026-05-01"), q("2026-07-01", "2026-09-30", 190e6, "2026-11-01"),
+            q("2026-01-01", "2026-09-30", 510e6, "2026-11-01")]
+    facts = {"facts": {"us-gaap": {"Revenues": {"units": {"USD": rows}}}}}
+    _, _, series, _ = b33._extract_quarter_series_guarded(facts)
+    assert series["2026-06-30"]["derived"] == "ytd_minus_quarters" and series["2026-06-30"]["val"] == 170e6 and len(series["2026-06-30"]["operands"]) == 3
+    out = b33.derive_quarterly_revenue(facts, "a" * 64, report_day=date(2026, 12, 11))
+    assert out["status"] == "OK" and len(out["revenue_trend_basis"]["operands"][2]) == 3
+    assert cp.validate_basis(out["revenue_trend_basis"], date(2026, 12, 11)) == out["revenue_trend_basis"]
+    bad = {**out["revenue_trend_basis"], "operands": [*out["revenue_trend_basis"]["operands"][:2], [{**op, "val": op["val"] + (5e6 if i == 0 else 0)} for i, op in enumerate(out["revenue_trend_basis"]["operands"][2])], out["revenue_trend_basis"]["operands"][3]]}
+    assert cp.validate_basis(bad, date(2026, 12, 11)) is None
+
+
+def test_r1a_radar_tier1_acute_and_stage0_floor(tmp_path):
+    inp, seen, real = _inp(tmp_path, name="S"), [], gu.score_v5
+    inp.bars = lambda _s: [[int(f"{AS_OF - timedelta(days=99 - i):%Y%m%d}"), 100.0, 100.0, 1e6] for i in range(100)]  # $3M ADV: Tier-B
+
+    def spy(metrics, **kw):
+        seen.append(kw["tier1_eligible"])
+        return real(metrics, **kw)
+
+    with patch.object(gu, "score_v5", spy):
+        small, mid = (gu.evaluate_global_symbol("9905.TW", _ser(quarterlyTotalRevenue=r), AS_OF, inp) for r in (1e9, 1.5e9))
+    assert (small["exit_reason"], mid["exit_reason"]) == ("REVENUE_TTM_BELOW_MIN", "ILLIQUID") and seen == [True, True]
+    drop = [[int(f"{AS_OF - timedelta(days=99 - i):%Y%m%d}"), p, p, 1e6] for i, p in enumerate([100.0] * 50 + [40.0] * 50)]
+    inp.bars = lambda _s: drop
+    hit = gu.evaluate_global_symbol("9905.TW", _ser(quarterlyTotalRevenue=1e9), AS_OF, inp)
+    assert "ACUTE_DRAWDOWN_THESIS_BREAK" in hit["flags"] and hit["exit_reason"] == "REVENUE_TTM_BELOW_MIN"
+    for ex, want in (("REVENUE_TTM_BELOW_MIN", 30.0), ("ILLIQUID", 30.0), (None, 30.0), ("DILUTION_BLOCK", 50.0)):
+        assert gu.finish_row({"exit_reason": ex, "score": 50.0}, None, [], dp.load_config(), lambda: True, None)["score"] == want
+    db = gu.sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE prices_daily (symbol, trade_date, close, adj_close, volume, ccy)")
+    db.executemany("INSERT INTO prices_daily VALUES (?,?,?,?,?,?)", [("B.KS", f"{AS_OF - timedelta(days=i):%Y-%m-%d}", 10.0, 10.0, 1e5, "USD") for i in range(25)])
+    cfg = dp.load_config()
+    with patch.object(gu, "terminals_asof", lambda *a: []):
+        for on in (True, False):
+            cfg["discovery_radar"]["enabled"] = on
+            assert ("B.KS" in gu.liquidity_screen(db, AS_OF.isoformat(), cfg, {"USD": 1.0})[0]) is on
+    assert gu.radar_dv_floor(cfg) == cfg["gates"]["min_median_dollar_volume_usd"]

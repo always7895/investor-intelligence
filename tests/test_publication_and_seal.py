@@ -411,6 +411,9 @@ def test_v900_rdr_block():
     assert all(re.fullmatch("S?L?E?J?F?", r[6]) for r in rdr["rows"])
     assert block("2026-11-29") is block("2026-12-15") is block("2026-12-11", []) is None
     assert block("2026-11-30", [{**a, "symbol": "  "}, {**a, "risk_tags": 123, "flags": None}])["rows"] == [[1, "A.KS", "US", 150.0, 0.1235, 61.3, "SL", "x y"]]
+    bad = [{**a, "symbol": "BAD_SYM"}, {**a, "market": "U"}, {**a, "score": 105.0}, {**a, "revenue_ttm_usd": 1e15}, {**a, "yoy": 15000.0, "industry": "\U0001F680" * 30 + "AI 分數 Chips"}, {**a, "symbol": "C"}]
+    assert [r[:2] + [r[4], r[7]] for r in block("2026-11-30", bad)["rows"]] == [[1, "A.KS", None, "AI  Chips"], [2, "C", 0.1235, "x y"]]
+    assert block("2026-11-30", 123) is block("2026-11-30", True) is block("20261211") is None
     K, lazy = vm.VM_TOP20_KEY, lambda ex=None: vm.build_view_model_lazy(REPORT_v348_lookup, report_body="{}", option_lazy={}, extras=ex)
     rich, over, keys = lazy({"gt20": {"v": 1}, "rdr": rdr}), lazy({"gt20": {"v": 1}, "rdr": {"pad": "x" * vm.VM_BLOB_MAX_BYTES}}), set(lazy())
     assert json.loads(rich[K])["rdr"] == rdr and len(rich[K].encode()) <= vm.VM_BLOB_MAX_BYTES and set(rich) == set(over) == keys

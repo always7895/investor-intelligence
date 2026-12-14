@@ -89,12 +89,14 @@ def validate_basis(basis: Any, report_day: date | None = None) -> dict[str, Any]
     if not isinstance(basis, Mapping) or set(basis.keys()) != BASIS_KEYS or (anchor := _day(anchor_text := basis.get("quarter_end"))) is None or not isinstance(sha256 := basis.get("source_sha256"), str) or not SHA256_RE.fullmatch(sha256): return None
     if (((yoy_raw := basis.get("yoy")), (prev_raw := basis.get("yoy_prev"))), ((yoy := (None if yoy_raw is None else _num(yoy_raw))), (yoy_prev := (None if prev_raw is None else _num(prev_raw)))), ((yoy_raw is not None and yoy is None) or (prev_raw is not None and yoy_prev is None) or (quarters := _parse_quarters(basis.get("revenue_quarters"), anchor, exact_keys=True)) is None or not isinstance(raw_ops := basis.get("operands"), list) or len(raw_ops) != QUARTERS))[-1]: return None
     for idx, (q, op_rows) in (((currency := None), (operands := [])), enumerate(zip(quarters, raw_ops)))[-1]:
-        if not isinstance(op_rows, list) or not 1 <= len(op_rows) <= 2: return None
+        if not isinstance(op_rows, list) or not 1 <= len(op_rows) <= 4: return None
         for f in ((clean := []), op_rows)[-1]:
             if not isinstance(f, Mapping) or set(f.keys()) != FACT_KEYS: return None
             if (((fs := _day(f.get("start"))), (fe := _day(f.get("end"))), (ff := _day(f.get("filed"))), (fv := _num(f.get("val"))), (fu := f.get("unit"))), (None in (fs, fe, ff, fv) or fs > fe or ff < fe or (report_day is not None and ff > report_day) or not isinstance(fu, str) or not CURRENCY.fullmatch(fu) or (currency is not None and fu != currency)))[-1] or ((currency := fu), clean.append({"start": f["start"], "end": f["end"], "filed": f["filed"], "val": fv, "unit": fu}), False)[-1]: return None
         if len(clean) == 1:
             if clean[0]["end"] != q["end"] or not 80 <= (_day(clean[0]["end"]) - _day(clean[0]["start"])).days <= 105 or not math.isclose(clean[0]["val"], q["revenue"], rel_tol=1e-9, abs_tol=1e-6): return None
+        elif len(clean) > 2:  # ytd_minus_quarters: YTD/FY first, then the 2-3 reported quarters inside it; re-derive the one gap
+            if (gap := derive_ytd_gap_candidates({op["end"]: op for op in clean[1:]}, {}, {}, [clean[0]], (), currency).get(q["end"])) is None or not math.isclose(gap["val"], q["revenue"], rel_tol=1e-9, abs_tol=1e-6): return None
         else:
             if ([((op0 := _u0), (op1 := _u1)) for (_u0, _u1) in [clean]], ((s0 := (_day(op0["end"]) - _day(op0["start"])).days), (s1 := (_day(op1["end"]) - _day(op1["start"])).days)), (ytd := (op0["start"] == op1["start"] and op0["end"] == q["end"] and 81 <= (_day(op0["end"]) - _day(op1["end"])).days <= 105)), ((is_q4 := (ytd and 350 <= s0 <= 385 and 260 <= s1 <= 285)), (is_q23 := (ytd and ((170 <= s0 <= 195 and 80 <= s1 <= 105) or (260 <= s0 <= 285 and 170 <= s1 <= 195))))), (q1_end := ((_day(op1["start"]) - timedelta(days=1)).isoformat() if op1["start"] > op0["start"] else None)), (is_q1 := (q1_end == q["end"] and op0["end"] == op1["end"] and 170 <= s0 <= 195 and 80 <= s1 <= 105 and 80 <= (_day(q1_end) - _day(op0["start"])).days <= 105)), (computed := (op0["val"] - op1["val"])), (not (is_q4 or is_q1 or is_q23) or not math.isfinite(computed) or computed <= 0 or not math.isclose(computed, q["revenue"], rel_tol=1e-9, abs_tol=1e-6) or ((idx > 0 or is_q1 or is_q23) and (nbs := ([quarters[idx - 1]["revenue"]] if idx > 0 else []) + ([quarters[idx + 1]["revenue"]] if idx + 1 < QUARTERS else [])) and all(not Q4_NEIGHBOUR_BOUNDS[0] * nb <= computed <= Q4_NEIGHBOUR_BOUNDS[1] * nb for nb in nbs))))[-1]: return None
         operands.append(clean)
@@ -135,11 +137,12 @@ def market_record(symbol: Any) -> dict[str, Any] | None:
 
 def derive_ytd_gap_candidates(series, six_m, nine_m, annual, conflicted, unit):
     out, o = {}, _day_ord
-    for ytd in sorted([*six_m.values(), *nine_m.values(), *annual], key=lambda r: (r["end"], r["filed"])):  # amendments (later filed) supersede originals
+    for ytd in sorted([*six_m.values(), *nine_m.values(), *annual], key=lambda r: (r["filed"], r["end"])):  # a later-filed fact (10-Q/A after the 10-K) supersedes
         lo, hi = o(ytd["start"]), o(ytd["end"])
         inside = sorted((q for q in series.values() if not q.get("derived") and o(q["start"]) >= lo - 5 and o(q["end"]) <= hi + 5), key=lambda q: q["start"])
-        gaps = [(a, b - 1) for a, b in zip([lo] + [o(q["end"]) + 1 for q in inside], [o(q["start"]) for q in inside] + [hi + 1]) if b - a > 5]
-        if len(inside) != round((hi - lo) / 91.3) - 1 or len(gaps) != 1 or not 80 <= gaps[0][1] - gaps[0][0] <= 119:
+        pairs = list(zip([lo] + [o(q["end"]) + 1 for q in inside], [o(q["start"]) for q in inside] + [hi + 1]))
+        gaps = [(a, b - 1) for a, b in pairs if b - a > 5]
+        if ytd["end"] in conflicted or any(q["end"] in conflicted for q in inside) or any(b - a < -5 for a, b in pairs) or len(inside) != round((hi - lo) / 91.3) - 1 or len(gaps) != 1 or not 80 <= gaps[0][1] - gaps[0][0] <= 119:
             continue
         g_start, g_end = (date.fromordinal(d).isoformat() for d in gaps[0])
         val = ytd["val"] - sum(q["val"] for q in inside)
@@ -153,7 +156,8 @@ def derive_ytd_gap_candidates(series, six_m, nine_m, annual, conflicted, unit):
     return out
 
 
-def ltm_from_ytd(pit, tag_name, series):
+def ltm_from_ytd(pit, tag_name, series, *, signed=False):
+    """LTM = FY + current YTD - prior-year YTD. signed=True (GP/OI/NI/CFO/CapEx) returns any sign; revenue mode also demands a positive, scale-consistent stub."""
     if not series or not tag_name or ":" not in tag_name:
         return None
     latest, o = max(series), _day_ord
@@ -162,16 +166,21 @@ def ltm_from_ytd(pit, tag_name, series):
     rows = pit.get("facts", {}).get(tax, {}).get(tag, {}).get("units", {}).get(unit)
     if not rows:
         return None
-    _, six_m, nine_m, annual, _ = scan_unit_quarter_buckets(rows, unit)
-    ytds = sorted([*six_m.values(), *nine_m.values()], key=lambda r: (r["end"], r["filed"]), reverse=True)
+    _, six_m, nine_m, annual, conflicted = scan_unit_quarter_buckets(rows, unit)
+    ytds = sorted((r for r in [*six_m.values(), *nine_m.values()] if r["end"] not in conflicted), key=lambda r: (r["filed"], r["end"]), reverse=True)
+    last_q = series[latest].get("val") or 0
     for fy in reversed(_sort_by_rev(annual)):
-        if not valid_filed_fact(fy):
+        if not valid_filed_fact(fy) or fy["end"] in conflicted:
             continue
         if fy["end"] == latest:
-            return fy["val"] if fy["val"] > 0 else None
+            return fy["val"] if signed or fy["val"] > 0 else None
         for cur in ytds:
             for prior in ytds:
                 if cur["end"] == latest and valid_filed_fact(cur) and valid_filed_fact(prior) and abs(o(cur["start"]) - o(fy["end"]) - 1) <= 5 and abs(o(prior["start"]) - o(fy["start"])) <= 5 and abs(o(prior["end"]) - o(prior["start"]) - o(cur["end"]) + o(cur["start"])) <= 10:
                     v = fy["val"] + cur["val"] - prior["val"]
-                    return v if v > 0 else None
+                    if signed:
+                        return v
+                    stub, k_cur = fy["val"] - prior["val"], round((o(cur["end"]) - o(cur["start"])) / 91.3)
+                    ok = cur["val"] > 0 and prior["val"] > 0 and cur["val"] >= max(last_q, 0) and stub > 0 and 1 <= k_cur <= 3 and 0.25 <= (stub / (4 - k_cur)) / (cur["val"] / k_cur) <= 4.0
+                    return v if ok and v > 0 else None
     return None
