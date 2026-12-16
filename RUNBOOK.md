@@ -1,10 +1,10 @@
-# RUNBOOK / 安裝與維運手冊（v14.0.1）
+# RUNBOOK / 安裝與維運手冊（v14.0.2）
 
-## 繁體中文快速摘要（v14.0.1）
+## 繁體中文快速摘要（v14.0.2）
 
 - **發行包與前提**：自 [GitHub Latest Release](https://github.com/always7895/investor-intelligence/releases/latest) 下載 `.zip`、`.manifest.json` 與 `SHA256SUMS`（或 `build_v342_package.py --twice`）；需 PowerShell 5.1（`powershell.exe`）、Python 3.12、Node 20+、`SEC_CONTACT_EMAIL` 且停用睡眠。
 - **切換與回滾**：於 `$Base` 外依序執行 `kv_snapshot.py capture` -> `Quiesce` -> `Install -DryRun` -> `Install` -> `wrangler deploy` -> `/health` -> `Verify`；回滾必先還原 KV（`7.2`）再回滾 Worker（`7.3`）。
-- **v14.0.1 重點**：修復 `sec_core_b33.py` 動態 `patch.object` 關鍵字簽章（`CE-V14-11`）；`.NET` 平行 `SHA256` 快 `115x`；`rotation.model_version = "14.0.0"` 單次 `POOL_CUTOVER`（`0` 新 KV 鍵、`PUTS_PER_CYCLE == 102`），`v213:vm:top20:v1` 內含 `bnk` 搜尋瓶頸股（13 主題）；`Cache\pit_eval_cache.sqlite` 加速暖評估 `159x-581x`。詳見 [CHANGELOG](CHANGELOG.md) 與 [STATUS](state/STATUS.md)。
+- **v14.0.2 重點**：全球每週／每月期權 24/7 Yahoo + `api.nasdaq.com`（美股與瑞典 `.ST`）雙源備援、封存窗對齊 `8h30m` 與無週選自動回退月選（`CE-V14-12..15`）；`sec_core_b33.py` 簽章修復（`CE-V14-11`）；`.NET` `SHA256` 快 `115x`；`rotation.model_version = "14.0.0"`（`0` 新 KV 鍵、`PUTS_PER_CYCLE == 102`、`bnk` 13 主題搜尋瓶頸股）；暖評估快 `159x-581x`。詳見 [CHANGELOG](CHANGELOG.md) 與 [STATUS](state/STATUS.md)。
 
 ```powershell
 $Base = Join-Path $env:LOCALAPPDATA 'InvestorIntelligence'
@@ -59,7 +59,7 @@ try { node node_modules\wrangler\bin\wrangler.js deploy -c wrangler.v342.product
 Check: `$Bk\quiesce\QUIESCE-COMPLETE.json` exists; Install exits 0; deploy `>= 3m` before UTC `01/09/17` slot (never `:00-:09`).
 
 ### A6 LINE secrets & A7 Verify
-Set `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `TENANT_HASH_SECRET`, `V21_OWNER_PAIRING_CODE_HASH` via `wrangler secret put`, disable LINE auto-reply, verify `/health` (`ok: True`, `ai_required: False`, `product_version: "14.0.1"`), pair via `pair <code>`, then run:
+Set `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `TENANT_HASH_SECRET`, `V21_OWNER_PAIRING_CODE_HASH` via `wrangler secret put`, disable LINE auto-reply, verify `/health` (`ok: True`, `ai_required: False`, `product_version: "14.0.2"`), pair via `pair <code>`, then run:
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Verify -LogonType Interactive -InstallRoot $Base -PackageZip $Pkg -ExpectedSha256 $Sha -WorkerConfig $Cfg
 python -B <clone>\tools\golive\kv_snapshot.py livecheck --wrangler-cloud $Base\V213Runtime\cloud
@@ -94,7 +94,7 @@ try { node node_modules\wrangler\bin\wrangler.js rollback <prior version id> -y 
 # 7.4 Runtime and tasks from backup
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Rollback -LogonType Interactive -InstallRoot $Base -BackupDir $Bk
 ```
-Rules: never roll the Worker back alone and never run 7.3 before 7.2 passed. A seal adding keys an older Worker does not know (such as `v213:vm:company-deep:v1`, `v213:options:v2:s1`/`:s2`, `v213:vm:*`, or price shards) rejects the whole seal on that Worker; seals only adding fields inside existing blobs (`gt20`, `rdr`, `bnk`) are safe, otherwise run `7.1 -> 7.1b -> 7.2 -> 7.3 -> 7.4`.
+Rules: never roll the Worker back alone and never run 7.3 before 7.2 passed. A seal adding unknown KV keys (`v213:vm:company-deep:v1`, `v213:options:v2:s1`/`:s2`, `v213:vm:*`, price shards) rejects the whole seal on an older Worker; fields inside existing blobs (`gt20`, `rdr`, `bnk`) are safe, else run `7.1 -> 7.1b -> 7.2 -> 7.3 -> 7.4`.
 
 ### B4 Uninstall, B5 Off-slot collector & B6 Troubleshooting
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Uninstall -LogonType Interactive -InstallRoot $Base` removes tasks and `V213Runtime` while keeping `UserData`/`V342State` (never Rollback then Uninstall). `InvestorIntelligenceOffslotCollect` runs hourly outside `[slot-5m, slot+55m]`. Codes: `V342W_PACKAGE_SHA_MISMATCH`, `V342W_BACKUP_DIR_EXISTS`, `V342W_CWD_INSIDE_INSTALL_ROOT`, `V342W_RUNTIME_IN_USE`, `V342W_VERIFY_FAILED`; clock skew `<= 5s`.

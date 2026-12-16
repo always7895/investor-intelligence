@@ -1,4 +1,4 @@
-"""v14.0.1 SymPy formal proofs (Theorems 49..60), counterexample regressions (CE-V14-01..11), and universal property families (PF-1..PF-12)."""
+"""v14.0.2 SymPy formal proofs (Theorems 49..60), counterexample regressions (CE-V14-01..15), and universal property families (PF-1..PF-12)."""
 from __future__ import annotations
 import json,math,random,sys
 from datetime import date,datetime,timedelta,timezone
@@ -15,7 +15,7 @@ RNG=random.Random(20261216)
 ENDS8=["2024-12-31","2025-03-31","2025-06-30","2025-09-30","2025-12-31","2026-03-31","2026-06-30","2026-09-30"]
 AS_OF=date(2026,12,11)
 NOW=datetime(2026,12,11,9,5,tzinfo=timezone.utc)
-PROPERTY_FAMILIES={"PF-1":(("v14","test_t57_8"),("si","test_ce1_2"),("si","test_ce133_83"),("si","test_ce136_87"),("si","test_ce142_93"),("si","test_ce144_94")),"PF-2":(("v14","test_ce_v14_07_6"),("v14","test_ce_v14_09_7"),("si","test_p_1"),("si","test_ce18_9"),("si","test_ce116_74"),("ts","PF-2")),"PF-3":(("v14","test_ce_v14_06_0"),("v14","test_ce_v14_01_1"),("v14","test_ce_v14_02_2"),("v14","test_ce_v14_03_3"),("si","test_t29_69"),("si","test_t30_70"),("si","test_t35_85"),("si","test_ce128_78"),("si","test_ce129_79"),("si","test_ce140_91"),("ts","PF-3")),"PF-4":(("v14","test_ce_v14_05_5"),("si","test_p_0"),("si","test_ce132_82"),("si","test_ce138_89")),"PF-5":(("v14","test_ce_v14_04_4"),("si","test_ce121_75"),("si","test_ce126_77")),"PF-6":(("v14","test_ce_v14_08_11"),("si","test_ce12_5"),("si","test_ce125_76"),("si","test_ce126_77")),"PF-7":(("v14","test_ce_v14_08_11"),("si","test_t5_7"),("si","test_t15_23"),("si","test_ce135_86"),("si","test_ce148_97"),("ts","PF-7")),"PF-8":(("v14","test_ce_v14_08_11"),("si","test_ce26_14"),("si","test_t32_72"),("si","test_t1_60"),("si","test_t22_64")),"PF-9":(("v14","test_ce_v14_08_10"),("v14","test_ce_v14_08_11"),("v14","test_ce_v14_11_13"),("si","test_ce58_22"),("si","test_ce115_73"),("si","test_ce139_90"),("ts","PF-9")),"PF-10":(("v14","test_t58_9"),("v14","test_p_12"),("si","test_ce134_84"),("si","test_ce141_92"),("si","test_p_98")),"PF-11":(("v14","test_ce_v14_09_7"),("v14","test_ce_v14_08_11"),("v14","test_ce_v14_11_13"),("si","test_ce39_16"),("si","test_ce45_17"),("si","test_ce146_96"),("ts","PF-11")),"PF-12":(("v14","test_p_12"),("si","test_ce15_8"),("si","test_ce24_13"),("si","test_ce32_15"),("ts","PF-12"))}
+PROPERTY_FAMILIES={"PF-1":(("v14","test_t57_8"),("si","test_ce1_2"),("si","test_ce133_83"),("si","test_ce136_87"),("si","test_ce142_93"),("si","test_ce144_94")),"PF-2":(("v14","test_ce_v14_07_6"),("v14","test_ce_v14_09_7"),("si","test_p_1"),("si","test_ce18_9"),("si","test_ce116_74"),("ts","PF-2")),"PF-3":(("v14","test_ce_v14_06_0"),("v14","test_ce_v14_01_1"),("v14","test_ce_v14_02_2"),("v14","test_ce_v14_03_3"),("si","test_t29_69"),("si","test_t30_70"),("si","test_t35_85"),("si","test_ce128_78"),("si","test_ce129_79"),("si","test_ce140_91"),("ts","PF-3")),"PF-4":(("v14","test_ce_v14_05_5"),("si","test_p_0"),("si","test_ce132_82"),("si","test_ce138_89")),"PF-5":(("v14","test_ce_v14_04_4"),("si","test_ce121_75"),("si","test_ce126_77")),"PF-6":(("v14","test_ce_v14_08_11"),("si","test_ce12_5"),("si","test_ce125_76"),("si","test_ce126_77")),"PF-7":(("v14","test_ce_v14_08_11"),("si","test_t5_7"),("si","test_t15_23"),("si","test_ce135_86"),("si","test_ce148_97"),("ts","PF-7")),"PF-8":(("v14","test_ce_v14_08_11"),("v14","test_ce_v14_11_13"),("si","test_ce26_14"),("si","test_t32_72"),("si","test_t1_60"),("si","test_t22_64"),("ts","PF-8")),"PF-9":(("v14","test_ce_v14_08_10"),("v14","test_ce_v14_08_11"),("v14","test_ce_v14_11_13"),("si","test_ce58_22"),("si","test_ce115_73"),("si","test_ce139_90"),("ts","PF-9")),"PF-10":(("v14","test_t58_9"),("v14","test_p_12"),("si","test_ce134_84"),("si","test_ce141_92"),("si","test_p_98")),"PF-11":(("v14","test_ce_v14_09_7"),("v14","test_ce_v14_08_11"),("v14","test_ce_v14_11_13"),("si","test_ce39_16"),("si","test_ce45_17"),("si","test_ce146_96"),("ts","PF-11")),"PF-12":(("v14","test_p_12"),("si","test_ce15_8"),("si","test_ce24_13"),("si","test_ce32_15"),("ts","PF-12"))}
 def _q8(vals,unit="USD",lag=30):
  a=[]
  for e,v in zip(ENDS8,vals):
@@ -134,48 +134,58 @@ def test_ce_v14_08_11(tmp_path):
  for ac in(af.get("cycles")or{}).values():
   assert ac["BUY_CALL"]["status"]!="CANDIDATE"and ac["BUY_PUT"]["status"]!="CANDIDATE"
 def test_p_12(tmp_path):
- import ast,builtins,re,symtable,urllib.error;import security_check as sc;builtin_names=set(dir(builtins))|{"__annotations__","__file__","__name__","__package__","__spec__","__doc__","__loader__"};py_files=[*(ROOT/"scripts").rglob("*.py"),*(ROOT/"tools").rglob("*.py"),*(ROOT/"tests").rglob("*.py")]
- for p in py_files:
-  src=p.read_text(encoding="utf-8");tree=ast.parse(src,str(p));has_star_import=any(isinstance(n,ast.ImportFrom)and any(a.name=="*" for a in n.names)for n in ast.walk(tree))
-  for node in ast.walk(tree):
+ import ast,builtins,re,symtable,urllib.error;import security_check as sc;builtin_names=set(dir(builtins))|{"__annotations__","__file__","__name__","__package__","__spec__","__doc__","__loader__"};ap=[*(ROOT/"scripts").rglob("*.py"),*(ROOT/"tools").rglob("*.py"),*(ROOT/"tests").rglob("*.py")]
+ for p in ap:
+  src=p.read_text(encoding="utf-8");a4=ast.parse(src,str(p));ai=any(isinstance(n,ast.ImportFrom)and any(a.name=="*" for a in n.names)for n in ast.walk(a4))
+  for node in ast.walk(a4):
    if isinstance(node,ast.ExceptHandler)and node.name and not node.name.startswith("_"):
     used={n.id for b in node.body for n in ast.walk(b)if isinstance(n,ast.Name)and isinstance(n.ctx,ast.Load)};assert node.name in used,f"Unused except binding {node.name!r} in {p}:{node.lineno}"
-  if has_star_import:
+  if ai:
    continue
-  st_top=symtable.symtable(src,str(p),"exec");top_defs={s.get_name()for s in st_top.get_symbols()if s.is_assigned()or s.is_imported()or s.is_namespace()}
+  aq=symtable.symtable(src,str(p),"exec");top_defs={s.get_name()for s in aq.get_symbols()if s.is_assigned()or s.is_imported()or s.is_namespace()}
   def walk_st(tbl,encl):
    cur=encl|{s.get_name()for s in tbl.get_symbols()if s.is_local()or s.is_parameter()or s.is_imported()}
    if tbl.get_type()=="function":
     for s in tbl.get_symbols():
      if s.is_global()and not s.is_assigned()and not s.is_imported():
       nm=s.get_name();assert nm in top_defs or nm in cur or nm in builtin_names,f"Undefined global {nm!r} in {p}:{tbl.get_lineno()} ({tbl.get_name()})"
-   for child in tbl.get_children():
-    walk_st(child,cur if tbl.get_type()!="class"else encl)
-  walk_st(st_top,top_defs)
- assert set(PROPERTY_FAMILIES)=={f"PF-{k}"for k in range(1,13)};pf_defs={"v14":{n.name for n in ast.parse(Path(__file__).read_text("utf-8")).body if isinstance(n,ast.FunctionDef)},"si":{n.name for n in ast.parse((ROOT/"tests/test_security_and_invariants.py").read_text("utf-8")).body if isinstance(n,ast.FunctionDef)}};pf_ts=(ROOT/"cloud/test/v1400-properties-and-bottleneck.test.ts").read_text("utf-8")
- for pf_id,pf_items in PROPERTY_FAMILIES.items():
-  assert pf_items,pf_id
-  for mod_k,fn_k in pf_items:
-   assert(fn_k in pf_ts if mod_k=="ts"else fn_k in pf_defs[mod_k]),(pf_id,mod_k,fn_k)
+   for a5 in tbl.get_children():
+    walk_st(a5,cur if tbl.get_type()!="class"else encl)
+  walk_st(aq,top_defs)
+ assert set(PROPERTY_FAMILIES)=={f"PF-{k}"for k in range(1,13)};a1={"v14":{n.name for n in ast.parse(Path(__file__).read_text("utf-8")).body if isinstance(n,ast.FunctionDef)},"si":{n.name for n in ast.parse((ROOT/"tests/test_security_and_invariants.py").read_text("utf-8")).body if isinstance(n,ast.FunctionDef)}};a6=(ROOT/"cloud/test/v1400-properties-and-bottleneck.test.ts").read_text("utf-8")
+ for a2,am in PROPERTY_FAMILIES.items():
+  assert am,a2
+  for au,a3 in am:
+   assert(a3 in a6 if au=="ts"else a3 in a1[au]),(a2,au,a3)
  calls=[]
- def flaky(u):
+ def a7(u):
   calls.append(u)
   if len(calls)==1:
    raise urllib.error.HTTPError(u,503,"Service Unavailable",None,None)
   return b"ok"
- assert cp.https_fetch_retry(flaky,"https://example.org/x",pauses=(0.0,),sleep_fn=lambda _:None)==b"ok";assert len(calls)==2;assert ledger.main(["status","--runtime-root",str(tmp_path)])==1;rx_ascii=re.compile(r"[a-zA-Z]",re.I);folds=[cp0 for cp0 in range(0x80,0x110000)if rx_ascii.fullmatch(chr(cp0))];assert folds==[0x0130,0x0131,0x017F,0x212A];samples=['to\u212aen = "abcdefghijklmnopqrst"','\u017fecret = "abcdefghijklmnopqrst"','pa\u017f\u017fword: "abcdefghijklmnopqrst"','ap\u0131_key = "abcdefghijklmnopqrst"','path = "'+"C:\\\\U\u017fers\\\\alice\\\\secret"+'"','url = "https://my-app.realacct99.'+'wor\u212aers.dev/x"',];from unittest.mock import patch as _mp;probe_dir=tmp_path/"_sc_unicode_probe";probe_dir.mkdir(parents=True,exist_ok=True);samples=[*samples,"pass"+"word =      hunter2pw","tok"+"en=\t\t\t\t\t\tabcdef012345","api_"+"key =   0123456789ab",'"sec'+'ret" = "0123456789abcdef"']
+ assert cp.https_fetch_retry(a7,"https://example.org/x",pauses=(0.0,),sleep_fn=lambda _:None)==b"ok";assert len(calls)==2;assert ledger.main(["status","--runtime-root",str(tmp_path)])==1;av=re.compile(r"[a-zA-Z]",re.I);a8=[cp0 for cp0 in range(0x80,0x110000)if av.fullmatch(chr(cp0))];assert a8==[0x0130,0x0131,0x017F,0x212A];ak=['to\u212aen = "abcdefghijklmnopqrst"','\u017fecret = "abcdefghijklmnopqrst"','pa\u017f\u017fword: "abcdefghijklmnopqrst"','ap\u0131_key = "abcdefghijklmnopqrst"','path = "'+"C:\\\\U\u017fers\\\\alice\\\\secret"+'"','url = "https://my-app.realacct99.'+'wor\u212aers.dev/x"',];from unittest.mock import patch as _mp;ah=tmp_path/"_sc_unicode_probe";ah.mkdir(parents=True,exist_ok=True);ak=[*ak,"pass"+"word =      hunter2pw","tok"+"en=\t\t\t\t\t\tabcdef012345","api_"+"key =   0123456789ab",'"sec'+'ret" = "0123456789abcdef"']
  with _mp.object(sc,"ROOT",tmp_path):
-  for idx,s in enumerate(samples):
-   fp=probe_dir/f"u{idx}.txt";fp.write_text(s+"\n",encoding="utf-8");rel=fp.relative_to(tmp_path);t_hits=sc.scan_text(rel,s+"\n");r_hits=sc.scan_repository([fp]);assert len(t_hits)>=1 and r_hits==t_hits,(idx,s,t_hits,r_hits)
-  kws=("to"+"ken","sec"+"ret","pass"+"word","api_"+"key","api-"+"key","api"+"key","client_"+"secret","access_"+"token","Bea"+"rer","AK"+"IA","gh"+"p_","C:\\"+"Users\\alice\\x","a.b.work"+"ers.dev");seps=("="," = "," =      ",": '",': "',"=\t\t\t\t\t","' = '",'" : "');vals=("hunter2pw012","0123456789ab","abcdef012345","ABCDEFGHIJKLMNOPQRSTUVWX1234567890");fuzz_txt="\n".join(f"{RNG.choice(kws)}{RNG.choice(seps)}{RNG.choice(vals)}" for _ in range(400))+"\n";fpz=probe_dir/"fuzz.ini";fpz.write_text(fuzz_txt,encoding="utf-8");assert list(sc.scan_repository([fpz]))==sc.scan_text(fpz.relative_to(tmp_path),fuzz_txt)
- import subprocess as _sp;wb_out=tmp_path/"wb_demo";wb_rc=_sp.run([sys.executable,"-B",str(ROOT/"scripts/workbench_cli.py"),"--offline-demo","--out-dir",str(wb_out)],capture_output=True,text=True);assert wb_rc.returncode==0 and len(list(wb_out.rglob("*")))>=13
+  for idx,s in enumerate(ak):
+   fp=ah/f"u{idx}.txt";fp.write_text(s+"\n",encoding="utf-8");rel=fp.relative_to(tmp_path);ao=sc.scan_text(rel,s+"\n");aw=sc.scan_repository([fp]);assert len(ao)>=1 and aw==ao,(idx,s,ao,aw)
+  kws=("to"+"ken","sec"+"ret","pass"+"word","api_"+"key","api-"+"key","api"+"key","client_"+"secret","access_"+"token","Bea"+"rer","AK"+"IA","gh"+"p_","C:\\"+"Users\\alice\\x","a.b.work"+"ers.dev");seps=("="," = "," =      ",": '",': "',"=\t\t\t\t\t","' = '",'" : "');vals=("hunter2pw012","0123456789ab","abcdef012345","ABCDEFGHIJKLMNOPQRSTUVWX1234567890");an="\n".join(f"{RNG.choice(kws)}{RNG.choice(seps)}{RNG.choice(vals)}" for _ in range(400))+"\n";fpz=ah/"fuzz.ini";fpz.write_text(an,encoding="utf-8");assert list(sc.scan_repository([fpz]))==sc.scan_text(fpz.relative_to(tmp_path),an)
+ import subprocess as _sp;ax=tmp_path/"wb_demo";a9=_sp.run([sys.executable,"-B",str(ROOT/"scripts/workbench_cli.py"),"--offline-demo","--out-dir",str(ax)],capture_output=True,text=True);assert a9.returncode==0 and len(list(ax.rglob("*")))>=13
  class _MemoInp:
   def __init__(self,root_p):
    self.root=root_p;self.global_identity={"BRK.B":{"sector":"Insurance"},"2330.TW":{"sector":"Semiconductors"}};self.price_currencies={"BRK.B":"USD"};self._bst_d={"BRK.B.JSON":(100,500),"2330.TW.JSON":(200,600)};self.tw_rows=[{"symbol":"2330.TW","yoy":40.0,"ytd_yoy":35.0,"ytd_twd":1e12,"ym":"2026-10"}];self.fx_rates={"USD":1.0,"TWD":0.031};self.nonsec_symbols,self.nonsec_fetched={},{};self.nonus_bases_full,self.phases,self.rotation_subindustries,self.static_layers,self.limits,self.fallback_names={},{},{},{},{},{};self.global_pit=None
   def bar_stats(self):return dict(self._bst_d)
- mi=_MemoInp(tmp_path);pcx={"e":"eng1","st":{},"cf":{}};val_rows=[(1067983,{"t":"BRK.B","s":"6331","n":"Berkshire"})];s0=dp._us_day_base_sig(mi,pcx,["0001067983"],val_rows,set(),{},mi.fx_rates,{},None);mi._bst_d["BRK.B.JSON"]=(101,510);s1=dp._us_day_base_sig(mi,pcx,["0001067983"],val_rows,set(),{},mi.fx_rates,{},None);mi.global_identity["BRK.B"]={"sector":"Conglomerate"};s2=dp._us_day_base_sig(mi,pcx,["0001067983"],val_rows,set(),{},mi.fx_rates,{},None);mi.price_currencies["BRK.B"]="CAD";s3=dp._us_day_base_sig(mi,pcx,["0001067983"],val_rows,set(),{},mi.fx_rates,{},None);assert len({s0,s1,s2,s3})==4;tw0=dp._tw_sig(mi,{"e":"eng1"},AS_OF);mi.global_identity["2330.TW"]={"sector":"Insurance"};tw1=dp._tw_sig(mi,{"e":"eng1"},AS_OF);db_p=tmp_path/"pit.sqlite";c_pit=gu.connect(db_p);gu.upsert_fx_daily(c_pit,[{"ccy":"TWD","rate_date":"2026-12-10","usd_per_unit":0.032,"source_id":"test"}]);mi.global_pit=c_pit;tw2=dp._tw_sig(mi,{"e":"eng1"},AS_OF);c_pit.close();assert len({tw0,tw1,tw2})==3
+ mi=_MemoInp(tmp_path);pcx={"e":"eng1","st":{},"cf":{}};ag=[(1067983,{"t":"BRK.B","s":"6331","n":"Berkshire"})];s0=dp._us_day_base_sig(mi,pcx,["0001067983"],ag,set(),{},mi.fx_rates,{},None);mi._bst_d["BRK.B.JSON"]=(101,510);s1=dp._us_day_base_sig(mi,pcx,["0001067983"],ag,set(),{},mi.fx_rates,{},None);mi.global_identity["BRK.B"]={"sector":"Conglomerate"};s2=dp._us_day_base_sig(mi,pcx,["0001067983"],ag,set(),{},mi.fx_rates,{},None);mi.price_currencies["BRK.B"]="CAD";s3=dp._us_day_base_sig(mi,pcx,["0001067983"],ag,set(),{},mi.fx_rates,{},None);assert len({s0,s1,s2,s3})==4;tw0=dp._tw_sig(mi,{"e":"eng1"},AS_OF);mi.global_identity["2330.TW"]={"sector":"Insurance"};tw1=dp._tw_sig(mi,{"e":"eng1"},AS_OF);db_p=tmp_path/"pit.sqlite";az=gu.connect(db_p);gu.upsert_fx_daily(az,[{"ccy":"TWD","rate_date":"2026-12-10","usd_per_unit":0.032,"source_id":"test"}]);mi.global_pit=az;tw2=dp._tw_sig(mi,{"e":"eng1"},AS_OF);az.close();assert len({tw0,tw1,tw2})==3
 def test_ce_v14_11_13(tmp_path):
- from unittest.mock import patch as _mp;import sec_core_b33 as b33;sh="a"*64;it=[{"ticker":"NVDA","cik":1045810,"both_revenue_operands_sec_bound":True,"form":"10-K","filed":"2026-02-26","accession":"0001045810-26-000001","revenue_usd":1.3e11,"period_end":"2026-01-25","revenue_yoy":1.14,"revenue_yoy_prev":0.94,"source_sha256":sh}];s0=(top20.SERENITY,top20.LEOPOLD,top20.OUTPUT)
+ from unittest.mock import patch as _mp;import build_market_quotes_options as bmq,publish_sealed_snapshot as pss,sec_core_b33 as b33;sh="a"*64;it=[{"ticker":"NVDA","cik":1045810,"both_revenue_operands_sec_bound":True,"form":"10-K","filed":"2026-02-26","accession":"0001045810-26-000001","revenue_usd":1.3e11,"period_end":"2026-01-25","revenue_yoy":1.14,"revenue_yoy_prev":0.94,"source_sha256":sh}];s0=(top20.SERENITY,top20.LEOPOLD,top20.OUTPUT)
  with _mp.multiple(b33,SERENITY_OUT=tmp_path/"s.json",LEOPOLD_OUT=tmp_path/"l.json",RUN=tmp_path),_mp.object(b33,"from_sec_json",lambda u,**kw:({"cik":1045810,"facts":{}},{"sha256":sh})):
   o,cnt=b33.rank_with_original_build(it)
  assert(top20.SERENITY,top20.LEOPOLD,top20.OUTPUT)==s0 and[r["symbol"]for r in o["top"]]==["NVDA"]and o["top"][0]["score_parts"]["no_quote_method"]=="B34_SEC_ONLY_EXPLICIT_NO_QUOTE_V1"and cnt.get("capture_score",0)==1 and cnt.get("layer_fund_weight",0)==13 and cnt.get("long_term_gate",0)>=72
+ aj={"unavailable":"本到期日三種期權策略均未符合條件；各策略拒絕原因分別列示","strategy_reasons":{"cc":"2026-12-18：所選到期價外買權缺少有效賣出 Bid（須為有限正數）；無有效雙邊報價","csp":"缺少有效賣出 Bid","collar":"缺少有效買入 Ask"}}
+ assert bmq._i3(aj)and not bmq._i3({"unavailable":"本到期日三種期權策略均未符合條件","strategy_reasons":{"cc":"沒有 Delta 不超過 0.20 的履約價"}})
+ yh_res=bmq.CyclesResult({"weekly":dict(aj),"monthly":dict(aj)},health=[bmq._4("US","PLTR","weekly","READ",expiry="2026-12-18",read=True,two_sided=False),bmq._4("US","PLTR","monthly","READ",expiry="2027-01-15",read=True,two_sided=False)])
+ nq_ok=bmq.CyclesResult({"weekly":{"ticker":"PLTR","expiry":"2026-12-18","suggestions":[{"strike":190.0}]},"monthly":{"unavailable":"Nasdaq 期權鏈讀取失敗"}},health=[bmq._4("US","PLTR","weekly","READ",expiry="2026-12-18",read=True,two_sided=True),bmq._4("US","PLTR","monthly","READ_ERROR")])
+ with _mp.object(bmq,"_j4",lambda *a,**k:bmq.CyclesResult({c:dict(v)for c,v in yh_res.items()},health=list(yh_res.health))),_mp.object(bmq,"nasdaq_us_options",lambda *a,**k:nq_ok):
+  al=bmq._j8("PLTR",178.0,date(2026,12,16),"2026-12-16T09:05:00Z")
+ assert al["weekly"].get("ticker")=="PLTR"and al["monthly"]==aj and any(h["cycle"]=="weekly"and h["two_sided"]is True for h in al.health)and any(h["cycle"]=="monthly"and h["status"]=="READ"and h["read"]is True for h in al.health)
+ assert pss._h==timedelta(hours=8,minutes=30);import public_options_provider_gate as popg;iv0=round(popg.implied_vol(1.25,178.0,190.0,2/365),4);dl0=popg.bs_call_delta(178.0,190.0,2/365,popg.implied_vol(1.25,178.0,190.0,2/365));a0=tmp_path/"opt.json";t0=datetime(2026,12,16,1,9,25,tzinfo=timezone.utc);a0.write_text(json.dumps({"schema":"v213-market-observations-v2","generated_at":"2026-12-16T01:09:25Z","quotes":{},"options":{"PLTR":{"weekly":{"ticker":"PLTR","strategy":"COVERED_CALL","expiry":"2026-12-18","dte":2,"spot":178.0,"currency":"USD","multiplier":100,"quote_basis":"delayed","timestamp":"2026-12-16T01:09:25Z","source":"Nasdaq US option chain (public quote page API, delayed; Yahoo fallback)","provenance":"https://www.nasdaq.com/market-activity/stocks/pltr/option-chain","rights_status":"operator_accepted_unlicensed","provider_id":"nasdaq_public_option_chain","jurisdiction":"US","venue":"US_LISTED_OPTIONS","instrument_kind":"equity_option","publication_scope":"public_line_quote","delta_model":"E1|Q,0,-|Q,0,-","suggestions":[{"role":"HIGH_STRIKE","strike":190.0,"bid":1.2,"ask":1.3,"mid":1.25,"limit_price":1.25,"premium_per_contract":125.0,"period_yield":round(1.25/178.0,6),"annualized_yield":round(1.25/178.0*365/2,6),"upside_to_strike":round(190.0/178.0-1,6),"iv":iv0,"delta":dl0,"delta_basis":"QUOTE_IMPLIED"}],"strategies":{"csp":{"unavailable":"無"},"collar":{"unavailable":"無"}}}}}}),encoding="utf-8")
+ lz7=pss.lazy_market_bodies(a0,t0+timedelta(hours=7));ba=pss.lazy_options_coverage_body(lz7.get("v213:options:v2"),t0+timedelta(hours=7));assert "v213:options:v2"in lz7 and pss.COVERAGE_KEY in ba and json.loads(ba[pss.COVERAGE_KEY])["observed"][0]["provider_id"]=="nasdaq_public_option_chain"
+ assert "v213:options:v2"not in pss.lazy_market_bodies(a0,t0+timedelta(hours=8,minutes=35))and json.loads(pss.lazy_options_coverage_body(lz7["v213:options:v2"],t0+timedelta(hours=8,minutes=35))[pss.COVERAGE_KEY])["observed"]==[]

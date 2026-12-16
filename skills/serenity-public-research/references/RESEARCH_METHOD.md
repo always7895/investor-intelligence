@@ -1,4 +1,4 @@
-# Serenity Public Research Lens (`v14.0.1`)
+# Serenity Public Research Lens (`v14.0.2`)
 
 ## Identity and Attribution Boundary
 

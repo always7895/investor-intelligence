@@ -1,8 +1,8 @@
-# v14.0.1 隱含不變量形式化證明與普遍性質測試報告 / Formal Invariants Proof & Property Suite
+# v14.0.2 隱含不變量形式化證明與普遍性質測試報告 / Formal Invariants Proof & Property Suite
 
-結論：SymPy (`1.14.0`) 符號代數證明、窮舉狀態空間檢驗與確定性隨機性質測試涵蓋 **60 個形式化定理（`Theorem 1-60`）**、**160 組反例（`CE-1..149`、`CE-V14-01..11`）** 與 `PROPERTY_FAMILIES` 機械驗證之 **12 大性質測試家族（`PF-1..12`）**。`v14.0.0 .. v14.0.1` 原地保留 `serenity-r4-receipt-v1.json`、3 份 `data/sources/*/receipt.json`、5 份 `delivery/**`、2 份 `public-source-*-proof.json`、`model-profile-development-failure.json` 與 Schema，並經明確授權移除退役模組、`state/r75-qa-live*`（6 檔，`159,859 B`）、v3.4.2 前舊版 `state/*.json`（7 檔，`27,154 B`）、`data/sources/*/*.txt`（3 檔，`128,239 B`）與 18 個退役夾具（留存於 `git show v13.0.0:<path>`），結合共用目錄、識別字縮短與空白精簡，全倉由 `6,552,853 B`（`51,639` 行、`281` 檔）減逾 `50%` 至 `<= 3,276,000 B`（`196` 檔、行數減逾 `72%`、`CE-70 <= 2,700,000 B`、100% 明文、`788` Python + `118` Vitest 測試），`21,928` 家暖評估達 `207-471 ms`（快 `159x-581x` 位元一致）。
+結論：SymPy (`1.14.0`) 符號代數證明、窮舉狀態空間檢驗與確定性隨機性質測試涵蓋 **60 個形式化定理（`Theorem 1-60`）**、**164 組反例（`CE-1..149`、`CE-V14-01..15`）** 與 `PROPERTY_FAMILIES` 機械驗證之 **12 大性質測試家族（`PF-1..12`）**。`v14.0.0 .. v14.0.2` 原地保留 `serenity-r4-receipt-v1.json`、3 份 `data/sources/*/receipt.json`、5 份 `delivery/**`、2 份 `public-source-*-proof.json`、`model-profile-development-failure.json` 與 Schema，並經明確授權移除退役模組、`state/r75-qa-live*`（6 檔，`159,859 B`）、舊版 `state/*.json`（7 檔，`27,154 B`）、`data/sources/*/*.txt`（3 檔，`128,239 B`）與 18 個退役夾具（留存於 `git show v13.0.0:<path>`），全倉由 `6,552,853 B`（`51,639` 行、`281` 檔）減逾 `50%` 至 `<= 3,276,000 B`（`196` 檔、行數減逾 `72%`、`CE-70 <= 2,700,000 B`、100% 明文、`788` Python + `119` Vitest 測試），`21,928` 家暖評估達 `207-471 ms`（快 `159x-581x` 位元一致）。
 
-## 1. v14.0.0 / v14.0.1 修復之 11 組反例（`CE-V14-01` 至 `CE-V14-11`）
+## 1. v14.0.0 .. v14.0.2 修復之 15 組反例（`CE-V14-01` 至 `CE-V14-15`）
 
 | 編號 | 模組 | 反例行為 | 修復與定理 |
 |---|---|---|---|
@@ -11,12 +11,16 @@
 | **CE-V14-03** | [dynamic_pool.py](../scripts/dynamic_pool.py), [bottleneck_top20_v3.py](../scripts/bottleneck_top20_v3.py) | 缺成本且 `GP==Rev` 重建 `100%` 假毛利。 | 共用 `is_synthetic_full_gm` 清空假毛利（**T52**）。 |
 | **CE-V14-04** | [global_universe.py](../scripts/global_universe.py), [dynamic_pool.py](../scripts/dynamic_pool.py) | 未達 `min_delta` 越級；新進 `#1` 鎖死；`NaN` 污染。 | 濾非有限分、新進先定位、禁未達門檻越級（**T53**）。 |
 | **CE-V14-05** | [dynamic_pool.py](../scripts/dynamic_pool.py) | 多地掛牌復活 `ASME.DE`；異 CIK `AMAT`/`AAOI` 誤併。 | 異 CIK 隔離、連通分量主母股去重（**T54**）。 |
-| **CE-V14-06** | [dynamic_pool.py](../scripts/dynamic_pool.py) | `fl_ttm` 跨 `5%` 營收門檻瞬間全扣。 | 超額連續扣除 `max(0, |FL| - 0.05 R)`（**T49**）。 |
+| **CE-V14-06** | [dynamic_pool.py](../scripts/dynamic_pool.py) | `fl_ttm` 跨 `5%` 營收門檻瞬間全扣。 | 超額連續扣除 `max(0, \|FL\| - 0.05 R)`（**T49**）。 |
 | **CE-V14-07** | [global_universe.py](../scripts/global_universe.py), [dynamic_pool.py](../scripts/dynamic_pool.py) | `yoy_prev` 匯率窗錯位且美股非 USD 漏平減。 | 對齊 `prev_end_ord` 並涵蓋美股非 USD（**T55**）。 |
 | **CE-V14-08** | [v342_put_ledger.py](../scripts/v342_put_ledger.py), [v342_sec_seal.py](../scripts/v342_sec_seal.py) | 跨日 `peek!=read`；`_clean_ind` 括號／Surrogate 殘留。 | 跨日統一 `600`（**T59**）；括號與 UTF-8 隔離（**T60**）。 |
 | **CE-V14-09** | [v348-lookup.ts](../cloud/src/v213/v348-lookup.ts) | `RR.`、`XYZ.`、`BBD.B` 轉碼不一致。 | 三端剝尾點、內部轉 `-` 與 `WeakMap` 索引（**T56**）。 |
-| **CE-V14-10** | [global-live.ts](../cloud/src/v213/global-live.ts) | 漏 `ZAC`/`GBx`、正 CapEx 誤加、利息跳崖與 GDR 假市值。 | 次單位補齊、`o - |CapEx|`、平滑利息與幣別隔離（**T56**）。 |
-| **CE-V14-11** | [sec_core_b33.py](../scripts/sec_core_b33.py) | `rank_with_original_build` 動態 `patch.object` 替身遺失 `as_of`／`captured` 關鍵字致步驟 10 中斷。 | 對齊真實關鍵字簽章並以 `ExitStack` 還原全域屬性（**T59**, `PF-9`/`PF-11`）。 |
+| **CE-V14-10** | [global-live.ts](../cloud/src/v213/global-live.ts) | 漏 `ZAC`/`GBx`、正 CapEx 誤加、利息跳崖與 GDR 假市值。 | 次單位補齊、`o - \|CapEx\|`、平滑利息與幣別隔離（**T56**）。 |
+| **CE-V14-11** | [sec_core_b33.py](../scripts/sec_core_b33.py) | `rank_with_original_build` 替身遺失 `as_of`／`captured` 關鍵字致步驟 10 中斷。 | 對齊真實關鍵字簽章並以 `ExitStack` 還原（**T59**, `PF-9`）。 |
+| **CE-V14-12** | [global-live.ts](../cloud/src/v213/global-live.ts) | 美股盤外／週末 Yahoo `bid=0, ask=0` 致即時週選／月選全空，且 `.ST` 無即時鏈。 | 自動切換已准入 `api.nasdaq.com` 美股（`AS OF <= 4d`、月選補查）與 Nordic `.ST` 鏈（`PF-8`）。 |
+| **CE-V14-13** | [build_market_quotes_options.py](../scripts/build_market_quotes_options.py) | `_i3` 漏判 Yahoo 盤外 `無有效雙邊報價`／`缺少有效` 致 `09:00Z` 未觸發 Nasdaq 備援。 | 補齊零買賣價觸發條件、保留 `CarryForward` `READ` 健康度並提升 `_k1=8`（`PF-8`）。 |
+| **CE-V14-14** | [publish_sealed_snapshot.py](../scripts/publish_sealed_snapshot.py), [public_options_provider_gate.py](../scripts/public_options_provider_gate.py) | 封存窗硬編 `5h` 小於 `8h` 排程間隔與 Worker `8h30m`，致 `5h..8.5h` 期權快照被丟棄。 | 統一對齊封存有效上限至 `8h30m`（`30,600s`），逾 `8h30m` 失效封閉（**T59**, `PF-8`/`PF-9`）。 |
+| **CE-V14-15** | [options-products.ts](../cloud/src/v213/options-products.ts), [global-live.ts](../cloud/src/v213/global-live.ts) | `全球期權` 誤將 `全球` 當股號；無週選股點 `每週期權` 報不可用；TAIFEX 未分週／月。 | 擴充彈性語序與黑名單，無週選自動回退月選並揭露，TAIFEX 依週期選 `W`／`YYYYMM`（`PF-8`/`PF-11`）。 |
 
 另於 [industry_rotation.py](../scripts/industry_rotation.py) 實作期末視窗 `corporate-actions-v1.json`（含 `1.5x`）與 ASC 260-10-55-12 重述股數驗證 `load_split_factors`；並於 [security_check.py](../scripts/security_check.py) 證明位元組預篩為全數正則（含 Unicode `re.I` 與空白填補）之數學超集。
 
