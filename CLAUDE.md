@@ -1,10 +1,10 @@
-# Claude Code project instructions
+# Claude Code project instructions (`v14.0.0`)
 
 @AGENTS.md
 
 ## Claude-specific guidance
 
-- Keep the common project safety rules in `AGENTS.md`, not duplicated here.
-- Follow the matching, source-verified skill only for the request at hand; editing a skill is not proof that it ran or was installed.
-- For substantial edits, inspect relevant files and tests before writing, run applicable offline checks and report evidence and blockers. Do not infer Production state from a development artifact.
-- The parent workspace may provide additional machine-specific instructions; repository instructions do not grant access to other worktrees.
+- Keep common safety, two-model acceptance, and `v14.0.0` historical-record governance rules in `AGENTS.md`.
+- Follow the matching source-verified skill only for the request at hand; editing a skill never proves execution or live rollout.
+- Read target files and tests before editing, run offline checks with `python -B` and `-p no:cacheprovider` (`0` `.pyc`/`__pycache__`), and never infer Production state from development artifacts.
+- Repository instructions do not grant access to other worktrees.

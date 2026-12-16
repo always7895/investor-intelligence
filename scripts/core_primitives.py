@@ -1,185 +1,440 @@
-"""Shared zero-dependency primitives for Investor Intelligence scripts."""; from __future__ import annotations; import calendar, email.utils, functools, gc, gzip, hashlib, ipaddress, json, math, os, re, ssl, stat, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, xml.etree.ElementTree as ET, zlib; from contextlib import suppress; from datetime import date, datetime, timedelta, timezone; from pathlib import Path; from typing import Any, Callable, Iterable, Mapping; from urllib.parse import urlsplit; _UTC_Z_RE, _DAY_RE, _DTD_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"), re.compile(r"^\d{4}-\d{2}-\d{2}$"), re.compile(r"<!\s*(?:DOCTYPE|ENTITY)", re.I); _MISSING, _DAY_CACHE, _ORD_CACHE, _MAX_DAY_CACHE, NASDAQ_MAX_BYTES = object(), {}, {}, 16384, 16 * 1024 * 1024; req = _req = lambda cond, msg="INVALID", exc_cls=ValueError: None if cond else (_ for _ in ()).throw(exc_cls(msg)); CONTACT_RE, CONTROL_CHARS_RE, _PRINTABLE_ASCII_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$"), re.compile(r"[\x00-\x1f\x7f-\x9f]"), re.compile(r"^[\x20-\x7e]+$"); DEFAULT_PRODUCT = "Investor Intelligence/2.1"; _MISSING_CONTACT_MESSAGE, _OVERRIDE_MESSAGE = "SEC_CONTACT_EMAIL must be configured locally as a valid contact address", "SEC_USER_AGENT must include SEC_CONTACT_EMAIL"; _CONTROL_MESSAGE, _PRODUCT_MESSAGE, _UNADMITTED_MESSAGE = "SEC contact or User-Agent must not contain control characters", "product label must be a non-empty visible label", "SEC_IDENTITY_HEADERS_UNADMITTED"; SecContactError = type("SecContactError", (RuntimeError,), {}); _contains_control = lambda value: CONTROL_CHARS_RE.search(value) is not None; _transport_admitted = lambda value: 1 <= len(value) <= 512 and _PRINTABLE_ASCII_RE.fullmatch(value) is not None; sec_identity_headers = lambda product=DEFAULT_PRODUCT: ((raw_contact := os.getenv("SEC_CONTACT_EMAIL", "")), (throw(SecContactError(_CONTROL_MESSAGE)) if _contains_control(raw_contact) else None), (throw(SecContactError(_MISSING_CONTACT_MESSAGE)) if (not CONTACT_RE.fullmatch(contact := raw_contact.strip())) else None), (throw(SecContactError(_PRODUCT_MESSAGE)) if (_contains_control(product) or not (label := product.strip())) else None), (raw_override := os.getenv("SEC_USER_AGENT", None)), (throw(SecContactError(_CONTROL_MESSAGE)) if (raw_override is not None and _contains_control(raw_override)) else None), (value := (f"{label} {contact}" if raw_override is None else raw_override.strip())), (throw(SecContactError(_CONTROL_MESSAGE)) if _contains_control(value) else None), (throw(SecContactError(_OVERRIDE_MESSAGE)) if (contact not in value) else None), (throw(SecContactError(_UNADMITTED_MESSAGE)) if (not _transport_admitted(contact) or not _transport_admitted(value)) else None), {"User-Agent": value, "From": contact})[-1]; import operator as _op
-def try_call(fn, default = None, exc = Exception):
-    try: return fn()
-    except exc: return default
-def try_do(fn, default = None, exc = Exception):
-    try: return fn()
-    except exc: return default() if callable(default) else default
-def throw(exc, *cause):
-    if cause: raise exc from cause[0]
-    raise exc
-def within(cm, fn):
-    with cm as v: return fn(v)
-_try, rjson = try_call, (lambda path, enc="utf-8": json.loads(Path(path).read_text(encoding=enc))); compact_json = lambda val, *, allow_nan=False, ensure_ascii=False: json.dumps(val, ensure_ascii=ensure_ascii, separators=(",", ":"), allow_nan=allow_nan); utc_now = lambda *, floor_sec=False: datetime.now(timezone.utc).replace(microsecond=0) if floor_sec else datetime.now(timezone.utc); utc_iso = lambda dt=None: (dt or utc_now()).astimezone(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
-def parse_utc_iso(raw, *, strict_z = False):
-    if not isinstance(raw, str) or not (s := raw if strict_z else raw.strip()) or (strict_z and not _UTC_Z_RE.fullmatch(s)): return None
-    try: dt = datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if strict_z else datetime.fromisoformat(s.replace("Z", "+00:00").replace("z", "+00:00"))
-    except ValueError: return None
-    dt = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc); return dt if (not strict_z or utc_iso(dt) == s) else None
+from __future__ import annotations
+import calendar,email.utils,functools,gc,gzip,hashlib,ipaddress,json,math,os,re,ssl,stat,tempfile,threading,time,urllib.error,urllib.parse,urllib.request,xml.etree.ElementTree as ET,zlib
+from contextlib import suppress
+from datetime import date,datetime,timedelta,timezone
+from pathlib import Path
+from typing import Any,Callable,Iterable,Mapping
+from urllib.parse import urlsplit
+_UTC_Z_RE,_DAY_RE,_DTD_RE=re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"),re.compile(r"^\d{4}-\d{2}-\d{2}$"),re.compile(r"<!\s*(?:DOCTYPE|ENTITY)",re.I)
+_MISSING,_DAY_CACHE,_ORD_CACHE,_MAX_DAY_CACHE,NASDAQ_MAX_BYTES=object(),{},{},65536,16*1024*1024
+CONTACT_RE,CONTROL_CHARS_RE,_PRINTABLE_ASCII_RE=re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$"),re.compile(r"[\x00-\x1f\x7f-\x9f]"),re.compile(r"^[\x20-\x7e]+$")
+DEFAULT_PRODUCT="Investor Intelligence/2.1"
+_MISSING_CONTACT_MESSAGE,_OVERRIDE_MESSAGE="SEC_CONTACT_EMAIL must be configured locally as a valid contact address","SEC_USER_AGENT must include SEC_CONTACT_EMAIL"
+_CONTROL_MESSAGE,_PRODUCT_MESSAGE,_UNADMITTED_MESSAGE="SEC contact or User-Agent must not contain control characters","product label must be a non-empty visible label","SEC_IDENTITY_HEADERS_UNADMITTED"
+class SecContactError(RuntimeError):pass
+def req(cond,msg="INVALID",exc_cls=ValueError):
+ if not cond:raise exc_cls(msg)
+_req=req
+_a=lambda value:CONTROL_CHARS_RE.search(value)is not None
+_c=lambda value:1<=len(value)<=512 and _PRINTABLE_ASCII_RE.fullmatch(value)is not None
+def sec_identity_headers(product=DEFAULT_PRODUCT):
+ c=os.getenv("SEC_CONTACT_EMAIL","")
+ if _a(c):raise SecContactError(_CONTROL_MESSAGE)
+ b=c.strip()
+ if not CONTACT_RE.fullmatch(b):raise SecContactError(_MISSING_CONTACT_MESSAGE)
+ if _a(product)or not(e:=product.strip()):raise SecContactError(_PRODUCT_MESSAGE)
+ a=os.getenv("SEC_USER_AGENT",None)
+ if a is not None and _a(a):raise SecContactError(_CONTROL_MESSAGE)
+ d=f"{e} {b}"if a is None else a.strip()
+ if _a(d):raise SecContactError(_CONTROL_MESSAGE)
+ if b not in d:raise SecContactError(_OVERRIDE_MESSAGE)
+ if not _c(b)or not _c(d):raise SecContactError(_UNADMITTED_MESSAGE)
+ return{"User-Agent":d,"From":b}
+def try_call(fn,default=None,exc=Exception):
+ try:return fn()
+ except exc:return default
+def try_do(fn,default=None,exc=Exception):
+ try:return fn()
+ except exc:return default()if callable(default)else default
+def throw(exc,*cause):
+ if cause:raise exc from cause[0]
+ raise exc
+def within(cm,fn):
+ with cm as v:return fn(v)
+_try=try_call
+rjson=lambda path,enc="utf-8":json.loads(Path(path).read_text(encoding=enc))
+compact_json=lambda val,*,allow_nan=False,ensure_ascii=False:json.dumps(val,ensure_ascii=ensure_ascii,separators=(",",":"),allow_nan=allow_nan)
+utc_now=lambda*,floor_sec=False:datetime.now(timezone.utc).replace(microsecond=0)if floor_sec else datetime.now(timezone.utc)
+utc_iso=lambda dt=None:(dt or utc_now()).astimezone(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+def parse_utc_iso(raw,*,strict_z=False):
+ if not isinstance(raw,str)or not(s:=raw if strict_z else raw.strip())or(strict_z and not _UTC_Z_RE.fullmatch(s)):return None
+ try:dt=datetime.strptime(s,"%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)if strict_z else datetime.fromisoformat(s.replace("Z","+00:00").replace("z","+00:00"))
+ except ValueError:return None
+ dt=dt.replace(tzinfo=timezone.utc)if dt.tzinfo is None else dt.astimezone(timezone.utc);return dt if(not strict_z or utc_iso(dt)==s)else None
 def parse_utc_flex(raw):
-    if (dt := parse_utc_iso(raw)) is not None or not isinstance(raw, str) or not raw.strip(): return dt
-    with suppress(TypeError, ValueError, IndexError): dt = email.utils.parsedate_to_datetime(raw.strip()); return (dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)) if dt else None
-    return None
+ if(dt:=parse_utc_iso(raw))is not None or not isinstance(raw,str)or not raw.strip():return dt
+ with suppress(TypeError,ValueError,IndexError):
+  dt=email.utils.parsedate_to_datetime(raw.strip());return(dt.replace(tzinfo=timezone.utc)if dt.tzinfo is None else dt.astimezone(timezone.utc))if dt else None
+ return None
 def _cache_day(val):
-    if len(val) == 10 and val[4] == "-" and val[7] == "-" and val.isascii() and val[:4].isdigit() and val[5:7].isdigit() and val[8:10].isdigit():
-        with suppress(ValueError): dt = date(int(val[:4]), int(val[5:7]), int(val[8:10])); (len(_DAY_CACHE) >= _MAX_DAY_CACHE and (_DAY_CACHE.clear(), _ORD_CACHE.clear())); _DAY_CACHE[val], _ORD_CACHE[val] = dt, dt.toordinal(); return dt
-    (len(_DAY_CACHE) >= _MAX_DAY_CACHE and (_DAY_CACHE.clear(), _ORD_CACHE.clear())); _DAY_CACHE[val] = None; return None
-parse_iso_day, _day_ord, canonical_day = (lambda val: None if not isinstance(val, str) else (_cache_day(val) if (dt := _DAY_CACHE.get(val, _MISSING)) is _MISSING else dt)), (lambda val: o if (o := _ORD_CACHE.get(val)) is not None else (dt.toordinal() if (dt := parse_iso_day(val)) is not None else date.fromisoformat(val).toordinal())), (lambda val: parse_iso_day(val) is not None); finite_float = lambda val, *, allow_str=False: ((val if math.isfinite(val) else None) if ((tv := type(val)) is float) else (float(val) if (tv is int) else (None if (val is None or isinstance(val, bool) or (not allow_str and not isinstance(val, (int, float)))) else try_call((lambda: ((x := float(val)), (x if math.isfinite(x) else None))[-1]), None, ((TypeError, ValueError, OverflowError)))))); pos_float, canon_bytes, sha256_hex = (lambda val, *, allow_str=False: (val if val > 0.0 and math.isfinite(val) else None) if type(val) is float else (float(val) if val > 0 else None) if type(val) is int else (x if (x := finite_float(val, allow_str=allow_str)) is not None and x > 0 else None)), (lambda val, *, ensure_ascii=False, indent=None, newline=False, allow_nan=False: (json.dumps(val, ensure_ascii=ensure_ascii, sort_keys=True, separators=None if indent is not None else (",", ":"), indent=indent, allow_nan=allow_nan) + ("\n" if newline else "")).encode("utf-8")), (lambda raw: hashlib.sha256(raw if isinstance(raw, (bytes, bytearray)) else str(raw).encode("utf-8")).hexdigest()); _WIN_RESERVED_STEMS = frozenset(("CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10)))); bar_cache_name = lambda sym: f"_{sym}.json" if str(sym).upper().split(".", 1)[0] in _WIN_RESERVED_STEMS else f"{sym}.json"; bar_cache_sym = lambda name: (stem[1:] if stem.startswith("_") and stem[1:].upper().split(".", 1)[0] in _WIN_RESERVED_STEMS else stem) if (stem := name[:-5] if name.endswith(".json") else "") else ""
-def assert_no_reparse(path, *, check_file = True, err = "UNSAFE_PATH"):
-    for item in ((reparse := getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)), reversed((path.absolute(), *path.absolute().parents)))[-1]:
-        with suppress(FileNotFoundError): meta = item.lstat(); req(not (stat.S_ISLNK(meta.st_mode) or (getattr(meta, "st_file_attributes", 0) & reparse)), err)
-    req(not (check_file and path.exists() and not path.is_file()), err)
-assert_inside = lambda root, target, *, err="OFFSLOT_PATH_OUTSIDE_ROOT": (r := Path(root).resolve(), t := Path(target).resolve(), req(t == r or r in t.parents, err), t)[3]; _no_dup_pairs = lambda pairs: (out := {}, [((req(k not in out, f"DUPLICATE_KEY:{k}"), out.__setitem__(k, v))) for k, v in pairs], out)[2]; read_bounded_bytes = lambda path, max_bytes, *, check_reparse=False, err="FILE_TOO_LARGE": (assert_no_reparse(path, err=err) if check_reparse else None, req(path.stat().st_size <= max_bytes and len(raw := path.read_bytes()) <= max_bytes, err), raw)[2]; read_json = lambda path, *, max_bytes=None, strict_dup=False, check_reparse=False, err="FILE_TOO_LARGE": json.loads((read_bounded_bytes(path, max_bytes, check_reparse=check_reparse, err=err) if max_bytes is not None else path.read_bytes()).decode("utf-8"), object_pairs_hook=_no_dup_pairs if strict_dup else None); safe_read_json = lambda path, default=None, *, encoding="utf-8": try_call(lambda: loads_quiet(Path(path).read_text(encoding=encoding)), default, (OSError, ValueError, UnicodeError))
-def stat_memo(path, cache, cap, load, default = None):
-    try: st = path.stat(); key = (str(path), st.st_mtime_ns, st.st_size)
-    except OSError: return default
-    return hit if ((hit := cache.get(key)) is not None) else ((res := load(path)), (len(cache) >= cap and cache.clear()), cache.__setitem__(key, res), res)[-1]
-def atomic_write_bytes(path, raw, *, fsync_dir = True):
-    path.parent.mkdir(parents=True, exist_ok=True); tmp: str | None = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="wb", dir=str(path.parent), prefix=f".{path.name}.{os.getpid()}.{threading.get_ident()}.", suffix=".tmp", delete=False) as fh: tmp = fh.name; fh.write(raw); fh.flush(); os.fsync(fh.fileno())
-        if (os.replace(tmp, path), (tmp := None), (fsync_dir and hasattr(os, "O_RDONLY")))[-1]:
-            with suppress(OSError):
-                dfd = os.open(str(path.parent), os.O_RDONLY)
-                try: os.fsync(dfd)
-                finally: os.close(dfd)
-    finally: (try_call(lambda: Path(tmp).unlink(), None, OSError) if tmp is not None else None)
-atomic_write_json, atomic_write_gzip_json = (lambda path, val, *, ensure_ascii=False, indent=None, newline=False, allow_nan=False, fsync_dir=True: atomic_write_bytes(path, canon_bytes(val, ensure_ascii=ensure_ascii, indent=indent, newline=newline, allow_nan=allow_nan), fsync_dir=fsync_dir)), (lambda path, val, *, compresslevel=6, mtime=0, ensure_ascii=False, allow_nan=False, fsync_dir=False: atomic_write_bytes(path, gzip.compress(json.dumps(val, separators=(",", ":"), ensure_ascii=ensure_ascii, allow_nan=allow_nan).encode("utf-8"), compresslevel, mtime=mtime), fsync_dir=fsync_dir)); safe_read_gzip_json = lambda path, default=None: try_call(lambda: loads_quiet(gzip.decompress(Path(path).read_bytes()).decode("utf-8")), default, (OSError, ValueError, EOFError, UnicodeError, zlib.error)); gc_paused = type("gc_paused", (), {"__enter__": lambda s: (setattr(s, "on", gc.isenabled()), gc.disable(), s)[-1], "__exit__": lambda s, *_: (gc.enable() if s.on else None, False)[-1]}); loads_quiet = lambda raw: within(gc_paused(), lambda _: json.loads(raw)); safe_parse_xml = lambda raw, *, err="XML_DTD_REFUSED", exc_cls=ValueError: (text := raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw), req(not _DTD_RE.search(re.sub(r"<!--.*?-->|<\?.*?\?>|<!\[CDATA\[.*?\]\]>", "", text, flags=re.S)), err, exc_cls), ET.fromstring(text))[2]; check_https_url = lambda url, *, allowed_hosts=None, allow_query=True, err="URL_REFUSED", exc_cls=ValueError: (parts := urlsplit(str(url or "").strip()), host := (parts.hostname or "").lower(), hosts := ({h.lower() for h in allowed_hosts} if allowed_hosts is not None else None), req(not (parts.scheme != "https" or not host or parts.username is not None or parts.password is not None or parts.port is not None or (hosts is not None and host not in hosts) or (not allow_query and parts.query)), err, exc_cls), parts)[4]; NoRedirectHandler = type("NoRedirectHandler", (urllib.request.HTTPRedirectHandler,), {"redirect_request": lambda *a, **k: None}); read_bounded_stream = lambda resp, max_bytes, *, err="PAYLOAD_TOO_LARGE", exc_cls=ValueError: ((raw := try_do((lambda: resp.read(max_bytes + 1)), (lambda: resp.read()), TypeError)), req(len(raw) <= max_bytes, err, exc_cls), raw)[-1]
-def make_https_getter(*, allowed_hosts = None, headers = None, timeout = 30.0, max_bytes = 12_000_000, allow_redirects = False, allow_query = True, no_proxy = True, use_certifi = False, err = "URL_REFUSED", exc_cls = RuntimeError):
-    hosts, cafile = ({h.lower() for h in allowed_hosts} if allowed_hosts is not None else None), None
-    class _Guard(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, r, fp, code, msg, hdrs, newurl): req(allow_redirects, f"{err}:REDIRECT_{code}", exc_cls); check_https_url(newurl, allowed_hosts=hosts, allow_query=allow_query, err=err, exc_cls=exc_cls); return super().redirect_request(r, fp, code, msg, hdrs, newurl)
-    if use_certifi:
-        with suppress(ImportError): import certifi; cafile = certifi.where()
-    opener, base_hdrs = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=cafile)), _Guard(), *([urllib.request.ProxyHandler({})] if no_proxy else [])), dict(headers or {}); _fetch = lambda url, *, extra_headers=None, data=None: (check_https_url(url, allowed_hosts=hosts, allow_query=allow_query, err=err, exc_cls=exc_cls), within(opener.open(urllib.request.Request(url, data=data, headers={**base_hdrs, **(extra_headers or {})}), timeout=timeout), (lambda resp: read_bounded_stream(resp, max_bytes, err="PAYLOAD_TOO_LARGE", exc_cls=exc_cls))))[-1]; return _fetch
-def https_fetch_retry(fetcher, url, *, pauses = (1.0, 2.0, 4.0), retry_codes = (429, 500, 502, 503, 504), retry_exc = (OSError, TimeoutError, urllib.error.URLError), sleep_fn = time.sleep):
-    for att in range(len(pauses) + 1):
-        try: return fetcher(url)
-        except urllib.error.HTTPError as err:
-            if err.code not in retry_codes or att >= len(pauses): raise
-        except retry_exc:
-            if att >= len(pauses): raise
-        sleep_fn(pauses[att])
-class _NasdaqBody: __init__ = lambda self, data: (setattr(self, "_data", data), None)[-1]; __enter__, __exit__ = (lambda self: self), (lambda self, *exc: False); read = lambda self, size=(-1): ([((data := _u0), setattr(self, "_data", _u1)) for (_u0, _u1) in [(self._data, b"")]], data)[-1]
-def open_nasdaq(request, timeout = None, max_bytes = NASDAQ_MAX_BYTES):
-    from curl_cffi import requests as curl_requests; resp = curl_requests.get(request.full_url, impersonate="chrome", timeout=timeout, allow_redirects=False, stream=True, headers=dict(request.header_items()))
-    try: throw(urllib.error.HTTPError(request.full_url, resp.status_code, "HTTP error", None, None)) if (resp.status_code >= 300) else None; body = bytearray(); [((body := _op.iadd(body, chunk)), req(len(body) <= max_bytes, "PUBLIC_RESPONSE_SIZE_LIMIT"), None)[-1] for chunk in resp.iter_content(chunk_size=65536)]; return _NasdaqBody(bytes(body))
-    finally: resp.close()
-_public_host = lambda h: bool(h) and h != "localhost" and not h.endswith(".localhost") and (ip.is_global if (ip := try_call(lambda: ipaddress.ip_address(h), None, ValueError)) is not None else ":" not in h and not re.fullmatch(r"(?:0x[0-9a-f]*|\d+)(?:\.(?:0x[0-9a-f]*|\d+)){0,3}", h)); SafeRedirectHandler = type("SafeRedirectHandler", (urllib.request.HTTPRedirectHandler,), {"__doc__": "Redirects only to https on a public host (no downgrade, localhost or literal private / loopback / link-local IP, incl. numeric shorthands); a cross-host hop drops Origin, Referer, Authorization and Cookie.", "redirect_request": lambda self, r, fp, code, msg, hdrs, newurl: ((p := urlsplit(newurl)), (host := (p.hostname or "").lower().rstrip(".")), req(p.scheme == "https" and _public_host(host), f"REDIRECT_REFUSED_{code}"), (new := urllib.request.HTTPRedirectHandler.redirect_request(self, r, fp, code, msg, hdrs, newurl)), new is not None and host != (urlsplit(r.full_url).hostname or "").lower().rstrip(".") and [new.remove_header(h) for h in ("Origin", "Referer", "Authorization", "Cookie")], new)[-1]}); _SAFE_OPENER = urllib.request.build_opener(SafeRedirectHandler); opener_for, LSE_API, LSE_COMPONENT = (lambda url: open_nasdaq if urllib.parse.urlsplit(url).hostname == "api.nasdaq.com" else _SAFE_OPENER.open), "https://api.londonstockexchange.com/api/v1/components/refresh", "block_content:9524a5dd-7053-4f7a-ac75-71d12db796b4"; lse_post = lambda url, user_agent, *, timeout=120.0: within(_SAFE_OPENER.open(urllib.request.Request(LSE_API, data=json.dumps({"path": "live-markets/market-data-dashboard/price-explorer", "parameters": "", "components": [{"componentId": LSE_COMPONENT, "parameters": f"markets={url.split('#markets=', 1)[1]}&categories=EQUITY&page=0&size=3000"}]}).encode("utf-8"), method="POST", headers={"User-Agent": user_agent, "Content-Type": "application/json", "Accept": "application/json"}), timeout=timeout), (lambda r: r.read())); lse_rows = lambda raw: ((rows := next((list(it["value"]["content"]) for comp in json.loads(raw.decode("utf-8")) for it in comp.get("content") or [] if it.get("name") == "priceexplorersearch"), None)), req(rows is not None, "LSE_PRICE_EXPLORER_MISSING"), rows)[-1]
+ if len(val)==10 and val[4]=="-"and val[7]=="-"and val.isascii()and val[:4].isdigit()and val[5:7].isdigit()and val[8:10].isdigit():
+  with suppress(ValueError):
+   dt=date(int(val[:4]),int(val[5:7]),int(val[8:10]))
+   if len(_DAY_CACHE)>=_MAX_DAY_CACHE:_DAY_CACHE.clear();_ORD_CACHE.clear()
+   _DAY_CACHE[val]=dt;_ORD_CACHE[val]=dt.toordinal();return dt
+ if len(_DAY_CACHE)>=_MAX_DAY_CACHE:_DAY_CACHE.clear();_ORD_CACHE.clear()
+ _DAY_CACHE[val]=None;return None
+def _k(val):
+ o=(date(int(val[:4]),int(val[5:7]),int(val[8:10]))if isinstance(val,str)and len(val)==10 and val[4]=="-"and val[7]=="-"else date.fromisoformat(val)).toordinal()
+ if len(_ORD_CACHE)>=_MAX_DAY_CACHE:_ORD_CACHE.clear()
+ _ORD_CACHE[val]=o;return o
+parse_iso_day=lambda val,_get=_DAY_CACHE.get:None if not isinstance(val,str)else(_cache_day(val)if(dt:=_get(val,_MISSING))is _MISSING else dt)
+_day_ord=lambda val,_get=_ORD_CACHE.get:o if(o:=_get(val))is not None else _k(val)
+canonical_day=lambda val:parse_iso_day(val)is not None
+def finite_float(val,*,allow_str=False):
+ tv=type(val)
+ if tv is float:return val if math.isfinite(val)else None
+ if tv is int:return float(val)
+ if val is None or isinstance(val,bool)or(not allow_str and not isinstance(val,(int,float))):return None
+ try:return x if math.isfinite(x:=float(val))else None
+ except(TypeError,ValueError,OverflowError):return None
+def pos_float(val,*,allow_str=False):
+ tv=type(val)
+ if tv is float:return val if val>0.0 and math.isfinite(val)else None
+ if tv is int:return float(val)if val>0 else None
+ return x if(x:=finite_float(val,allow_str=allow_str))is not None and x>0.0 else None
+def is_synthetic_full_gm(gp_val,rev_val,has_cost):
+ if has_cost:return False
+ r,g=finite_float(rev_val),finite_float(gp_val);return r is not None and r>0.0 and g is not None and(g/r)>=0.985
+canon_bytes=lambda val,*,ensure_ascii=False,indent=None,newline=False,allow_nan=False:(json.dumps(val,ensure_ascii=ensure_ascii,sort_keys=True,separators=None if indent is not None else(",",":"),indent=indent,allow_nan=allow_nan)+("\n"if newline else "")).encode("utf-8")
+sha256_hex=lambda raw:hashlib.sha256(raw if isinstance(raw,(bytes,bytearray))else str(raw).encode("utf-8")).hexdigest()
+_d=frozenset(("CON","PRN","AUX","NUL",*(f"COM{i}" for i in range(1,10)),*(f"LPT{i}" for i in range(1,10))))
+bar_cache_name=lambda sym:f"_{sym}.json"if str(sym).upper().split(".",1)[0]in _d else f"{sym}.json"
+bar_cache_sym=lambda name:(a[1:]if a.startswith("_")and a[1:].upper().split(".",1)[0]in _d else a)if(a:=name[:-5]if name.endswith(".json")else "")else ""
+def assert_no_reparse(path,*,check_file=True,err="UNSAFE_PATH"):
+ a=getattr(stat,"FILE_ATTRIBUTE_REPARSE_POINT",0)
+ for c in reversed((path.absolute(),*path.absolute().parents)):
+  with suppress(FileNotFoundError):
+   b=c.lstat();req(not(stat.S_ISLNK(b.st_mode)or(getattr(b,"st_file_attributes",0)&a)),err)
+ req(not(check_file and path.exists()and not path.is_file()),err)
+def assert_inside(root,target,*,err="OFFSLOT_PATH_OUTSIDE_ROOT"):
+ r,t=Path(root).resolve(),Path(target).resolve();req(t==r or r in t.parents,err);return t
+def _no_dup_pairs(pairs):
+ a={}
+ for k,v in pairs:
+  req(k not in a,f"DUPLICATE_KEY:{k}");a[k]=v
+ return a
+def read_bounded_bytes(path,max_bytes,*,check_reparse=False,err="FILE_TOO_LARGE"):
+ if check_reparse:assert_no_reparse(path,err=err)
+ req(path.stat().st_size<=max_bytes and len(a:=path.read_bytes())<=max_bytes,err);return a
+read_json=lambda path,*,max_bytes=None,strict_dup=False,check_reparse=False,err="FILE_TOO_LARGE":json.loads((read_bounded_bytes(path,max_bytes,check_reparse=check_reparse,err=err)if max_bytes is not None else path.read_bytes()).decode("utf-8"),object_pairs_hook=_no_dup_pairs if strict_dup else None)
+safe_read_json=lambda path,default=None,*,encoding="utf-8":try_call(lambda:loads_quiet(Path(path).read_text(encoding=encoding)),default,(OSError,ValueError,UnicodeError))
+def stat_memo(path,cache,cap,load,default=None):
+ try:
+  st=path.stat();b=(str(path),st.st_mtime_ns,st.st_size)
+ except OSError:
+  return default
+ if(c:=cache.get(b))is not None:return c
+ a=load(path)
+ if len(cache)>=cap:cache.clear()
+ cache[b]=a;return a
+def atomic_write_bytes(path,raw,*,fsync_dir=True):
+ path.parent.mkdir(parents=True,exist_ok=True);a:str|None=None
+ try:
+  with tempfile.NamedTemporaryFile(mode="wb",dir=str(path.parent),prefix=f".{path.name}.{os.getpid()}.{threading.get_ident()}.",suffix=".tmp",delete=False)as fh:
+   a=fh.name;fh.write(raw);fh.flush();os.fsync(fh.fileno())
+  os.replace(a,path);a=None
+  if fsync_dir and hasattr(os,"O_RDONLY"):
+   with suppress(OSError):
+    b=os.open(str(path.parent),os.O_RDONLY)
+    try:os.fsync(b)
+    finally:os.close(b)
+ finally:
+  if a is not None:
+   with suppress(OSError):Path(a).unlink()
+atomic_write_json=lambda path,val,*,ensure_ascii=False,indent=None,newline=False,allow_nan=False,fsync_dir=True:atomic_write_bytes(path,canon_bytes(val,ensure_ascii=ensure_ascii,indent=indent,newline=newline,allow_nan=allow_nan),fsync_dir=fsync_dir)
+atomic_write_gzip_json=lambda path,val,*,compresslevel=6,mtime=0,ensure_ascii=False,allow_nan=False,fsync_dir=False:atomic_write_bytes(path,gzip.compress(json.dumps(val,separators=(",",":"),ensure_ascii=ensure_ascii,allow_nan=allow_nan).encode("utf-8"),compresslevel,mtime=mtime),fsync_dir=fsync_dir)
+safe_read_gzip_json=lambda path,default=None:try_call(lambda:loads_quiet(gzip.decompress(Path(path).read_bytes()).decode("utf-8")),default,(OSError,ValueError,EOFError,UnicodeError,zlib.error))
+class gc_paused:
+ def __enter__(self):self.on=gc.isenabled();gc.disable();return self
+ def __exit__(self,*_):
+  if self.on:gc.enable()
+  return False
+loads_quiet=lambda raw:within(gc_paused(),lambda _:json.loads(raw))
+def safe_parse_xml(raw,*,err="XML_DTD_REFUSED",exc_cls=ValueError):
+ a=raw.decode("utf-8","replace")if isinstance(raw,(bytes,bytearray))else str(raw);req(not _DTD_RE.search(re.sub(r"<!--.*?-->|<\?.*?\?>|<!\[CDATA\[.*?\]\]>","",a,flags=re.S)),err,exc_cls);return ET.fromstring(a)
+def check_https_url(url,*,allowed_hosts=None,allow_query=True,err="URL_REFUSED",exc_cls=ValueError):
+ a=urlsplit(str(url or "").strip());c=(a.hostname or "").lower();b={h.lower()for h in allowed_hosts}if allowed_hosts is not None else None;req(not(a.scheme!="https"or not c or a.username is not None or a.password is not None or a.port is not None or(b is not None and c not in b)or(not allow_query and a.query)),err,exc_cls);return a
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+ def redirect_request(self,*a,**k):return None
+def read_bounded_stream(resp,max_bytes,*,err="PAYLOAD_TOO_LARGE",exc_cls=ValueError):
+ a=try_do(lambda:resp.read(max_bytes+1),lambda:resp.read(),TypeError);req(len(a)<=max_bytes,err,exc_cls);return a
+def make_https_getter(*,allowed_hosts=None,headers=None,timeout=30.0,max_bytes=12_000_000,allow_redirects=False,allow_query=True,no_proxy=True,use_certifi=False,err="URL_REFUSED",exc_cls=RuntimeError):
+ hosts,b=({h.lower()for h in allowed_hosts}if allowed_hosts is not None else None),None
+ class _Guard(urllib.request.HTTPRedirectHandler):
+  def redirect_request(self,r,fp,code,msg,hdrs,newurl):
+   req(allow_redirects,f"{err}:REDIRECT_{code}",exc_cls);check_https_url(newurl,allowed_hosts=hosts,allow_query=allow_query,err=err,exc_cls=exc_cls);return super().redirect_request(r,fp,code,msg,hdrs,newurl)
+ if use_certifi:
+  with suppress(ImportError):
+   import certifi;b=certifi.where()
+ c=urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=b)),_Guard(),*([urllib.request.ProxyHandler({})]if no_proxy else[]));a=dict(headers or{})
+ def _fetch(url,*,extra_headers=None,data=None):
+  check_https_url(url,allowed_hosts=hosts,allow_query=allow_query,err=err,exc_cls=exc_cls)
+  with c.open(urllib.request.Request(url,data=data,headers={**a,**(extra_headers or{})}),timeout=timeout)as d:
+   return read_bounded_stream(d,max_bytes,err="PAYLOAD_TOO_LARGE",exc_cls=exc_cls)
+ return _fetch
+def https_fetch_retry(fetcher,url,*,pauses=(1.0,2.0,4.0),retry_codes=(429,500,502,503,504),retry_exc=(OSError,TimeoutError,urllib.error.URLError),sleep_fn=time.sleep):
+ for a in range(len(pauses)+1):
+  try:return fetcher(url)
+  except urllib.error.HTTPError as err:
+   if err.code not in retry_codes or a>=len(pauses):raise
+  except retry_exc:
+   if a>=len(pauses):raise
+  sleep_fn(pauses[a])
+class _i:
+ def __init__(self,data):self._data=data
+ def __enter__(self):return self
+ def __exit__(self,*exc):return False
+ def read(self,size=-1):
+  a,self._data=self._data,b"";return a
+def open_nasdaq(request,timeout=None,max_bytes=NASDAQ_MAX_BYTES):
+ from curl_cffi import requests as curl_requests;a=curl_requests.get(request.full_url,impersonate="chrome",timeout=timeout,allow_redirects=False,stream=True,headers=dict(request.header_items()))
+ try:
+  if a.status_code>=300:raise urllib.error.HTTPError(request.full_url,a.status_code,"HTTP error",None,None)
+  b=bytearray()
+  for c in a.iter_content(chunk_size=65536):
+   b+=c;req(len(b)<=max_bytes,"PUBLIC_RESPONSE_SIZE_LIMIT")
+  return _i(bytes(b))
+ finally:
+  a.close()
+_h=lambda h:bool(h)and h!="localhost"and not h.endswith(".localhost")and(ip.is_global if(ip:=try_call(lambda:ipaddress.ip_address(h),None,ValueError))is not None else ":"not in h and not re.fullmatch(r"(?:0x[0-9a-f]*|\d+)(?:\.(?:0x[0-9a-f]*|\d+)){0,3}",h))
+class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+ def redirect_request(self,r,fp,code,msg,hdrs,newurl):
+  p=urlsplit(newurl);a=(p.hostname or "").lower().rstrip(".");req(p.scheme=="https"and _h(a),f"REDIRECT_REFUSED_{code}");b=urllib.request.HTTPRedirectHandler.redirect_request(self,r,fp,code,msg,hdrs,newurl)
+  if b is not None and a!=(urlsplit(r.full_url).hostname or "").lower().rstrip("."):
+   for h in("Origin","Referer","Authorization","Cookie"):b.remove_header(h)
+  return b
+_SAFE_OPENER=urllib.request.build_opener(SafeRedirectHandler)
+opener_for=lambda url:open_nasdaq if urllib.parse.urlsplit(url).hostname=="api.nasdaq.com"else _SAFE_OPENER.open
+LSE_API,LSE_COMPONENT="https://api.londonstockexchange.com/api/v1/components/refresh","block_content:9524a5dd-7053-4f7a-ac75-71d12db796b4"
+lse_post=lambda url,user_agent,*,timeout=120.0:within(_SAFE_OPENER.open(urllib.request.Request(LSE_API,data=json.dumps({"path":"live-markets/market-data-dashboard/price-explorer","parameters":"","components":[{"componentId":LSE_COMPONENT,"parameters":f"markets={url.split('#markets=', 1)[1]}&categories=EQUITY&page=0&size=3000"}]}).encode("utf-8"),method="POST",headers={"User-Agent":user_agent,"Content-Type":"application/json","Accept":"application/json"}),timeout=timeout),lambda r:r.read())
+def lse_rows(raw):
+ a=next((list(it["value"]["content"])for b in json.loads(raw.decode("utf-8"))for it in b.get("content")or[]if it.get("name")=="priceexplorersearch"),None);req(a is not None,"LSE_PRICE_EXPLORER_MISSING");return a
 class PaceLimiter:
-    __init__ = lambda self, *, max_rps=None, min_interval=None, clock_fn=time.monotonic, sleep_fn=time.sleep: ([(setattr(self, "min_interval", _u0), setattr(self, "_clock", _u1), setattr(self, "_sleep", _u2), setattr(self, "_lock", _u3), setattr(self, "_next", _u4)) for (_u0, _u1, _u2, _u3, _u4) in [(float(min_interval if min_interval is not None else 1.0 / max(0.1, 4.0 if max_rps is None else float(max_rps))), clock_fn, sleep_fn, threading.Lock(), 0.0)]], None)[-1]
-    def wait(self):
-        with self._lock: now = self._clock(); delay = max(0.0, self._next - now); (self._sleep(delay), (now := self._clock())) if (delay > 0) else None; self._next = max(self._next, now) + self.min_interval; return delay
-    acquire = wait
-iter_sec_tickers = lambda doc: (((idx := {name: i for i, name in enumerate(doc["fields"]) if isinstance(name, str)}), (col := (lambda row, k: row[idx[k]] if k in idx and idx[k] < len(row) else "")), [(int(c), s, str(col(row, "name") or col(row, "title") or "").strip(), str(col(row, "exchange") or "").strip()) for row in doc["data"] if isinstance(row, (list, tuple)) and (s := str(col(row, "ticker") or "").strip().upper()) and str((c := col(row, "cik")) or "").isdigit()])[-1] if (isinstance(doc, dict) and isinstance(doc.get("fields"), list) and isinstance(doc.get("data"), list)) else ([(int(c), s, str(row.get("title") or row.get("name") or "").strip(), str(row.get("exchange") or "").strip()) for row in doc.values() if isinstance(row, dict) and (s := str(row.get("ticker") or "").strip().upper()) and str((c := row.get("cik_str", row.get("cik"))) or "").isdigit()] if isinstance(doc, dict) else [])); fact_revision_key, fact_operand = (lambda row: (str(row.get("filed") or ""), json.dumps(row, sort_keys=True, separators=(",", ":"), ensure_ascii=True))), (lambda row, unit: {k: row[k] for k in ("start", "end", "filed", "val")} | {"unit": unit}); valid_filed_fact = lambda row: isinstance(row, dict) and isinstance(end_s := row.get("end"), str) and isinstance(filed_s := row.get("filed"), str) and filed_s >= end_s and parse_iso_day(end_s) is not None and parse_iso_day(filed_s) is not None and finite_float(row.get("val")) is not None
-def _sort_by_rev(rows):
-    if (len(rows) <= 1) or (rows.sort(key=lambda r: str(r.get("filed") or "")), ((i := 0), (n := len(rows))), False)[-1]: return rows
-    while i < n - 1:
-        if (rows[i + 1].get("filed") or "") == (f_i := rows[i].get("filed") or ""):
-            j = i + 2
-            while j < n and (rows[j].get("filed") or "") == f_i: j += 1
-            rows[i:j], i = sorted(rows[i:j], key=fact_revision_key), j
-        else: i += 1
-    return rows
-def latest_facts(rows, *, duration, conflicted_ends = None, sort_output = True):
-    for group in ((groups := {}), ((dcache := _DAY_CACHE), (cday := _cache_day), (ff := finite_float), (miss := _MISSING)), [((groups.setdefault((start_s, end_s) if duration else (end_s,), []).append(row) if ((not (not isinstance(row, dict) or not (isinstance(end_s := row.get("end"), str) and isinstance(filed_s := row.get("filed"), str) and filed_s >= end_s))) and (not ((cday(end_s) if (de := dcache.get(end_s, miss)) is miss else de) is None or (cday(filed_s) if (df := dcache.get(filed_s, miss)) is miss else df) is None or ff(row.get("val")) is None or (duration and (not isinstance(start_s := row.get("start"), str) or (cday(start_s) if (ds := dcache.get(start_s, miss)) is miss else ds) is None))))) else None), None)[-1] for row in rows], (result := []), groups.values())[-1]: result.append(group[0]) if (len(group) == 1) else ((filed := max(r["filed"] for r in group)), (latest := [r for r in group if r["filed"] == filed]), (v0 := latest[0]["val"]), ((conflicted_ends.add(latest[0]["end"]) if conflicted_ends is not None else None) if any(r["val"] != v0 for r in latest[1:]) else result.append(latest[0] if len(latest) == 1 else max(latest, key=fact_revision_key))))
-    return _sort_by_rev(result) if sort_output else result
-near_period = lambda series, end, days, tol=20: None if not series else (lambda best: series[best[1]] if best else None)(min(((diff, k) for k in series if (diff := abs(_day_ord(k) - (_day_ord(end) - days))) <= tol), default=None, key=lambda x: x[0])); scan_unit_quarter_buckets = lambda rows, unit: (((series := {}), (six_m := {}), (nine_m := {}), (annual := []), (conflicted := set()), (ord_of := _day_ord)), [(((end_s := row["end"]), (start_s := row["start"])), (days := (ord_of(end_s) - ord_of(start_s))), (series.__setitem__(end_s, {**row, "unit": unit}) if (80 <= days <= 105 and ((prev := series.get(end_s)) is None or (row["filed"], fact_revision_key(row)) > (prev["filed"], fact_revision_key(prev)))) else (six_m.__setitem__(((start_s, end_s)), row) if (170 <= days <= 195) else (nine_m.__setitem__(((start_s, end_s)), row) if (260 <= days <= 285) else (annual.append(row) if (350 <= days <= 385) else None)))), None)[-1] for row in latest_facts(rows, duration=True, conflicted_ends=conflicted, sort_output=False)], (series, six_m, nine_m, annual, conflicted))[-1]; derive_q4_candidates = lambda series, annual, nine_month, conflicted_ends, unit: {year["end"]: row for o in (_day_ord,) for year in _sort_by_rev(list(annual)) if (cands := [r for r in nine_month.values() if r["end"] not in conflicted_ends and abs(o(r["start"]) - o(year["start"])) <= 5 and 81 <= o(year["end"]) - o(r["end"]) <= 105]) and year["end"] not in conflicted_ends and (year["end"] not in series or series[year["end"]].get("derived") == "annual_minus_9m") and valid_filed_fact(row := {**year, "val": year["val"] - (ytd := cands[0] if len(cands) == 1 else max(cands, key=lambda r: (r["start"] == year["start"], fact_revision_key(r))))["val"], "unit": unit, "derived": "annual_minus_9m", "start": date.fromordinal(o(ytd["end"]) + 1).isoformat(), "filed": max(year["filed"], ytd["filed"]), "operands": [fact_operand(year, unit), fact_operand(ytd, unit)]})}; derive_q1_candidates = lambda series, six_month, conflicted_ends, unit: {q1_end: row for o in (_day_ord,) for ytd6 in _sort_by_rev(list(six_month.values())) if ytd6["end"] not in conflicted_ends and (q2 := series.get(ytd6["end"])) and not q2.get("derived") and 80 <= o(q2["end"]) - o(q2["start"]) <= 105 and 80 <= (q1_end_ord := o(q2["start"]) - 1) - o(ytd6["start"]) <= 105 and (q1_end := date.fromordinal(q1_end_ord).isoformat()) not in conflicted_ends and (q1_end not in series or series[q1_end].get("derived") == "6m_minus_q2") and valid_filed_fact(row := {**ytd6, "start": ytd6["start"], "end": q1_end, "filed": max(ytd6["filed"], q2["filed"]), "val": ytd6["val"] - q2["val"], "unit": unit, "derived": "6m_minus_q2", "operands": [fact_operand(ytd6, unit), fact_operand(q2, unit)]})}; derive_q2_q3_candidates = lambda series, six_month, nine_month, conflicted_ends, unit: {ytd["end"]: row for o in (_day_ord,) for kind, ytd, shorts in ((k, y, sh) for k, longs, sh in (("6m_minus_q1", six_month, list(series.values())), ("9m_minus_6m", nine_month, list(six_month.values()))) for y in _sort_by_rev(list(longs.values()))) if (e := ytd["end"]) not in conflicted_ends and (e not in series or series[e].get("derived")) and (cands := [r for r in shorts if not r.get("derived") and r["end"] not in conflicted_ends and abs(o(r["start"]) - o(ytd["start"])) <= 5 and 81 <= o(e) - o(r["end"]) <= 105]) and valid_filed_fact(row := {**ytd, "start": date.fromordinal(o((b := max(cands, key=lambda r: (r["start"] == ytd["start"], fact_revision_key(r))))["end"]) + 1).isoformat(), "val": ytd["val"] - b["val"], "unit": unit, "derived": kind, "filed": max(ytd["filed"], b["filed"]), "operands": [fact_operand(ytd, unit), fact_operand(b, unit)]})}; ttm_sum = lambda series, upto=None, max_lag_days=None: sum(float(series[k]["val"]) for k in keys) if len(keys := sorted(e for e in series if upto is None or e <= upto)[-4:]) == 4 and (max_lag_days is None or upto is None or _day_ord(upto) - _day_ord(keys[-1]) <= max_lag_days) and all(65 <= _day_ord(b) - _day_ord(a) <= 125 for a, b in zip(keys, keys[1:])) else None; yoy_ratio = lambda cur, prior: (c / p - 1.0) if (c := finite_float(cur)) is not None and (p := finite_float(prior)) is not None and p > 0 else None; gross_margin_from = lambda rev, gross, cost=None: (gp / r) if (r := finite_float(rev)) is not None and r > 0 and (gp := g if (g := finite_float(gross)) is not None else ((r - c) if (c := finite_float(cost)) is not None else None)) is not None else None; REVENUE_TAGS, GROSS_TAGS, COST_TAGS, RPO_TAGS, SHARES_TAGS, DILUTED_SHARES_TAG = [("us-gaap", "Revenues"), ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"), ("us-gaap", "RevenueFromContractWithCustomerIncludingAssessedTax"), ("us-gaap", "SalesRevenueNet"), ("ifrs-full", "Revenue"), ("ifrs-full", "RevenueFromContractsWithCustomers"), *(("us-gaap", t) for t in ("SalesRevenueGoodsNet", "ElectricUtilityRevenue", "RegulatedAndUnregulatedOperatingRevenue", "RealEstateRevenueNet", "OperatingLeaseLeaseIncome", "RevenuesNetOfInterestExpense")), ("ifrs-full", "RevenueFromSaleOfGoods")], [("us-gaap", "GrossProfit"), ("ifrs-full", "GrossProfit")], [("us-gaap", "CostOfRevenue"), ("us-gaap", "CostOfGoodsAndServicesSold"), ("ifrs-full", "CostOfSales")], [("us-gaap", "RevenueRemainingPerformanceObligation")], [("dei", "EntityCommonStockSharesOutstanding")], ("us-gaap", "WeightedAverageNumberOfDilutedSharesOutstanding"); ACQUIREE_TAG, ACQ_SPEND_TAGS = ("us-gaap", "BusinessCombinationRevenueOfAcquireeSinceAcquisitionDateActual"), (("us-gaap", "PaymentsToAcquireBusinessesNetOfCashAcquired"), ("us-gaap", "BusinessCombinationConsiderationTransferred1")); NI_TAGS, OI_TAGS, CFO_TAGS, CAPEX_TAGS = [("us-gaap", "NetIncomeLoss"), ("ifrs-full", "ProfitLoss")], [("us-gaap", "OperatingIncomeLoss"), ("ifrs-full", "ProfitLossFromOperatingActivities")], [("us-gaap", "NetCashProvidedByUsedInOperatingActivities"), ("ifrs-full", "CashFlowsFromUsedInOperatingActivities")], [("us-gaap", "PaymentsToAcquirePropertyPlantAndEquipment"), ("ifrs-full", "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities")]; CASH_TAGS, AR_TAGS, INV_TAGS = [("us-gaap", "CashAndCashEquivalentsAtCarryingValue"), ("us-gaap", "CashCashEquivalentsAndShortTermInvestments"), ("ifrs-full", "CashAndCashEquivalents")], [("us-gaap", "AccountsReceivableNetCurrent"), ("ifrs-full", "TradeAndOtherCurrentReceivables")], [("us-gaap", "InventoryNet"), ("ifrs-full", "Inventories")]; IE_TAGS, STD_TAGS, LTD_TAGS, LTD_TOTAL_TAGS = [("us-gaap", "InterestExpense"), ("us-gaap", "InterestExpenseNonoperating"), ("us-gaap", "InterestExpenseDebt"), ("ifrs-full", "InterestExpense"), ("ifrs-full", "FinanceCosts")], [("us-gaap", "DebtCurrent"), ("us-gaap", "LongTermDebtCurrent"), ("us-gaap", "ShortTermBorrowings"), ("ifrs-full", "CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings"), ("ifrs-full", "ShorttermBorrowings")], [("us-gaap", "LongTermDebtNoncurrent"), ("ifrs-full", "LongtermBorrowings"), *(("us-gaap", t) for t in ("ConvertibleDebtNoncurrent", "ConvertibleNotesPayable", "ConvertibleDebt", "SeniorNotes", "NotesPayable"))], [("us-gaap", "LongTermDebt")]; ltd_resolve = lambda noncurrent, total, std: noncurrent if noncurrent is not None else None if total is None else max(0.0, total - (std or 0.0)); STI_TAGS, RCF_TAGS, GW_TAGS, TA_TAGS = [("us-gaap", "ShortTermInvestments"), ("us-gaap", "MarketableSecuritiesCurrent"), ("us-gaap", "AvailableForSaleSecuritiesDebtSecuritiesCurrent")], [("us-gaap", "LineOfCreditFacilityRemainingBorrowingCapacity")], [("us-gaap", "Goodwill"), ("ifrs-full", "Goodwill")], [("us-gaap", "Assets"), ("ifrs-full", "Assets")]; SBC_TAGS, AMORT_TAGS = [("us-gaap", "ShareBasedCompensation"), ("us-gaap", "AllocatedShareBasedCompensationExpense"), ("ifrs-full", "AdjustmentsForSharebasedPayments")], [("us-gaap", "AmortizationOfIntangibleAssets"), ("us-gaap", "AdjustmentForAmortization"), ("us-gaap", "AmortizationOfAcquiredIntangibleAssets"), ("ifrs-full", "AmortisationIntangibleAssets")]; DA_TAGS = [("us-gaap", "DepreciationDepletionAndAmortization"), ("us-gaap", "DepreciationAndAmortization"), ("us-gaap", "DepreciationAmortizationAndAccretionNet"), ("ifrs-full", "DepreciationAndAmortisationExpense"), *AMORT_TAGS]; DR_TAGS, EQ_TAGS, INTANG_TAGS = [("us-gaap", "ContractWithCustomerLiability"), ("us-gaap", "ContractWithCustomerLiabilityCurrent"), ("us-gaap", "DeferredRevenue"), ("us-gaap", "DeferredRevenueCurrent"), ("ifrs-full", "ContractLiabilities")], [("us-gaap", "StockholdersEquity"), ("ifrs-full", "EquityAttributableToOwnersOfParent"), ("ifrs-full", "Equity")], [("us-gaap", "IntangibleAssetsNetExcludingGoodwill"), ("us-gaap", "FiniteLivedIntangibleAssetsNet"), ("ifrs-full", "IntangibleAssetsOtherThanGoodwill")]; _ug = lambda *ts: [("us-gaap", t) for t in ts]; DR_SPLIT = [_ug("ContractWithCustomerLiability" + s, "DeferredRevenue" + s) for s in ("Current", "Noncurrent")] + [_ug(t) for t in ("CustomerDepositsCurrent", "CustomerAdvancesCurrent", "CustomerDepositsNoncurrent")]; NI_DISC_TAGS, NI_CONT_TAGS, CFO_DISC_TAGS, FV_GAIN_TAGS, RPO_TAGS, SPLIT_TAGS = _ug("IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity", "IncomeLossFromDiscontinuedOperationsNetOfTax"), _ug("IncomeLossFromContinuingOperations"), _ug("CashProvidedByUsedInOperatingActivitiesDiscontinuedOperations"), _ug("EquitySecuritiesFvNiUnrealizedGainLoss"), _ug("RevenueRemainingPerformanceObligation"), _ug("WeightedAverageNumberOfSharesOutstandingBasic", "CommonStockSharesOutstanding", "StockholdersEquityNoteStockSplitConversionRatio1"); FL_TAGS = [("us-gaap", "FinanceLeasePrincipalPayments"), ("ifrs-full", "PaymentsOfLeaseLiabilitiesClassifiedAsFinancingActivities")]; QUALITY_TAGS = tuple(REVENUE_TAGS + GROSS_TAGS + NI_TAGS + [ACQUIREE_TAG, *ACQ_SPEND_TAGS] + OI_TAGS + CFO_TAGS + CAPEX_TAGS + CASH_TAGS + AR_TAGS + INV_TAGS + IE_TAGS + STD_TAGS + LTD_TAGS + LTD_TOTAL_TAGS + STI_TAGS + RCF_TAGS + GW_TAGS + TA_TAGS + SBC_TAGS + DA_TAGS + DR_TAGS + EQ_TAGS + INTANG_TAGS + sum(DR_SPLIT, []) + NI_DISC_TAGS + NI_CONT_TAGS + CFO_DISC_TAGS + FV_GAIN_TAGS + RPO_TAGS + FL_TAGS); PIT_CONCEPTS = frozenset([("us-gaap", t) for t in "Revenues RevenueFromContractWithCustomerExcludingAssessedTax RevenueFromContractWithCustomerIncludingAssessedTax SalesRevenueNet SalesRevenueGoodsNet GrossProfit CostOfRevenue CostOfGoodsAndServicesSold ResearchAndDevelopmentExpense ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost RevenueRemainingPerformanceObligation WeightedAverageNumberOfDilutedSharesOutstanding BusinessCombinationRevenueOfAcquireeSinceAcquisitionDateActual PaymentsToAcquireBusinessesNetOfCashAcquired BusinessCombinationConsiderationTransferred1 ContractWithCustomerLiability ContractWithCustomerLiabilityCurrent ContractWithCustomerLiabilityNoncurrent DeferredRevenue DeferredRevenueCurrent DeferredRevenueNoncurrent CustomerDepositsCurrent CustomerDepositsNoncurrent InventoryNet AccountsReceivableNetCurrent Liabilities Assets StockholdersEquity StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest NetIncomeLoss ProfitLoss NetCashProvidedByUsedInOperatingActivities PaymentsToAcquirePropertyPlantAndEquipment PaymentsToAcquireProductiveAssets PaymentsForCapitalImprovements PaymentsToAcquireOtherPropertyPlantAndEquipment OperatingIncomeLoss DepreciationDepletionAndAmortization DepreciationAndAmortization DepreciationAmortizationAndAccretionNet IncomeTaxExpenseBenefit IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest CashAndCashEquivalentsAtCarryingValue CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents ShortTermInvestments MarketableSecuritiesCurrent CashCashEquivalentsAndShortTermInvestments Goodwill ShareBasedCompensation AllocatedShareBasedCompensationExpense InterestExpense InterestExpenseNonoperating InterestExpenseDebt LineOfCreditFacilityRemainingBorrowingCapacity LongTermDebt LongTermDebtNoncurrent LongTermDebtCurrent DebtCurrent ShortTermBorrowings ConvertibleNotesPayable ConvertibleDebt ConvertibleDebtNoncurrent SeniorNotes NotesPayable AvailableForSaleSecuritiesDebtSecuritiesCurrent AmortizationOfIntangibleAssets AdjustmentForAmortization AmortizationOfAcquiredIntangibleAssets IntangibleAssetsNetExcludingGoodwill FiniteLivedIntangibleAssetsNet ElectricUtilityRevenue RegulatedAndUnregulatedOperatingRevenue RealEstateRevenueNet OperatingLeaseLeaseIncome RevenuesNetOfInterestExpense PaymentsForRepurchaseOfCommonStock PaymentsOfDividends PaymentsOfDividendsCommonStock".split()] + [("dei", "EntityCommonStockSharesOutstanding"), ("dei", "EntityPublicFloat")] + [("ifrs-full", t) for t in "Revenue RevenueFromContractsWithCustomers GrossProfit CostOfSales Assets Liabilities Equity EquityAttributableToOwnersOfParent ProfitLoss ProfitLossBeforeTax ProfitLossAttributableToOwnersOfParent ProfitLossFromOperatingActivities CashFlowsFromUsedInOperatingActivities CashFlowsFromUsedInOperatingActivitiesContinuingOperations PurchaseOfPropertyPlantAndEquipment PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities IssuedCapital WeightedAverageShares DepreciationAndAmortisationExpense CashAndCashEquivalents Borrowings NoncurrentPortionOfNoncurrentBondsIssued NoncurrentPortionOfNoncurrentLoansReceived NoncurrentPortionOfNoncurrentNotesAndDebenturesIssued IncomeTaxExpenseContinuingOperations ContractLiabilities CurrentTradeReceivables TradeAndOtherCurrentReceivables Inventories CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings ShorttermBorrowings LongtermBorrowings FinanceCosts InterestExpense Goodwill ExpenseFromSharebasedPaymentTransactionsWithEmployees AdjustmentsForSharebasedPayments AmortisationIntangibleAssets IntangibleAssetsOtherThanGoodwill RevenueFromSaleOfGoods PaymentsToAcquireOrRedeemEntitysShares DividendsPaidClassifiedAsFinancingActivities".split()] + list(QUALITY_TAGS) + SPLIT_TAGS); SCHEMA, METHOD, GROWTH_FLOOR, GROWTH_CAP, YOY_FAULT, MAX_ANCHOR_DAYS, QUARTERS, QUARTER_GAP_DAYS, Q4_NEIGHBOUR_BOUNDS = "revenue-trend-v1", "TREND_YOY_V1", -0.5, 1.0, 3.0, 200, 4, (76, 106), (0.5, 2.0); CURRENCY, SHA256_RE, BASIS_KEYS, FACT_KEYS, _num = re.compile(r"^[A-Z]{3}$"), re.compile(r"^[0-9a-f]{64}$"), frozenset(("quarter_end", "yoy", "yoy_prev", "revenue_quarters", "operands", "source_sha256")), frozenset(("start", "end", "filed", "val", "unit")), finite_float; _day = lambda value: d if (d := parse_iso_day(value)) is not None and 1990 <= d.year <= 2100 else None; window_end = lambda anchor, months: (lambda s: (lambda idx: date(s.year + idx // 12, idx % 12 + 1, min(s.day, calendar.monthrange(s.year + idx // 12, idx % 12 + 1)[1])) - timedelta(days=1))(s.month - 1 + months))(anchor + timedelta(days=1)); quarters_of = lambda series, latest_end: ((iso_s := (lambda v: v if isinstance(v, str) else getattr(v, "isoformat", lambda: None)())), (values := {t[:10]: amt for k, v in series.items() if isinstance(t := iso_s(k), str) and _day(t[:10]) is not None and (amt := _num(v)) is not None}), (latest := (t[:10] if isinstance(t := iso_s(latest_end), str) else None)), (None if (_day(latest) is None or latest not in values) else ((ends := sorted(e for e in values if e <= latest)[-QUARTERS:]), (None if len(ends) != QUARTERS or ends[-1] != latest or any((not QUARTER_GAP_DAYS[0] <= (_day(b) - _day(a)).days <= QUARTER_GAP_DAYS[1] for a, b in zip(ends, ends[1:]))) else [{'end': e, 'revenue': values[e]} for e in ends]))[-1]))[-1]; _middle, _parse_quarters = (lambda values: (lambda s, n: s[(n - 1) // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2)(sorted(values), len(values))), (lambda raw, anchor, *, exact_keys: None if not isinstance(raw, list) or len(raw) != QUARTERS or any(not isinstance(row, Mapping) or (exact_keys and set(row.keys()) != {"end", "revenue"}) or _day(row.get("end")) is None or (rev := _num(row.get("revenue"))) is None or rev <= 0 for row in raw) else (quarters := [{"end": row["end"], "revenue": _num(row["revenue"])} for row in raw], ends := [_day(q["end"]) for q in quarters], quarters if ends[-1] == anchor and all(QUARTER_GAP_DAYS[0] <= (b - a).days <= QUARTER_GAP_DAYS[1] for a, b in zip(ends, ends[1:])) else None)[2])
-def validate_basis(basis, report_day = None):
-    if not isinstance(basis, Mapping) or set(basis.keys()) != BASIS_KEYS or (anchor := _day(anchor_text := basis.get("quarter_end"))) is None or not isinstance(sha256 := basis.get("source_sha256"), str) or not SHA256_RE.fullmatch(sha256): return None
-    if (((yoy_raw := basis.get("yoy")), (prev_raw := basis.get("yoy_prev"))), ((yoy := (None if yoy_raw is None else _num(yoy_raw))), (yoy_prev := (None if prev_raw is None else _num(prev_raw)))), ((yoy_raw is not None and yoy is None) or (prev_raw is not None and yoy_prev is None) or (quarters := _parse_quarters(basis.get("revenue_quarters"), anchor, exact_keys=True)) is None or not isinstance(raw_ops := basis.get("operands"), list) or len(raw_ops) != QUARTERS))[-1]: return None
-    for idx, (q, op_rows) in (((currency := None), (operands := [])), enumerate(zip(quarters, raw_ops)))[-1]:
-        if not isinstance(op_rows, list) or not 1 <= len(op_rows) <= 4: return None
-        for f in ((clean := []), op_rows)[-1]:
-            if not isinstance(f, Mapping) or set(f.keys()) != FACT_KEYS: return None
-            if (((fs := _day(f.get("start"))), (fe := _day(f.get("end"))), (ff := _day(f.get("filed"))), (fv := _num(f.get("val"))), (fu := f.get("unit"))), (None in (fs, fe, ff, fv) or fs > fe or ff < fe or (report_day is not None and ff > report_day) or not isinstance(fu, str) or not CURRENCY.fullmatch(fu) or (currency is not None and fu != currency)))[-1] or ((currency := fu), clean.append({"start": f["start"], "end": f["end"], "filed": f["filed"], "val": fv, "unit": fu}), False)[-1]: return None
-        if len(clean) == 1:
-            if clean[0]["end"] != q["end"] or not 80 <= (_day(clean[0]["end"]) - _day(clean[0]["start"])).days <= 105 or not math.isclose(clean[0]["val"], q["revenue"], rel_tol=1e-9, abs_tol=1e-6): return None
-        elif len(clean) > 2:
-            if (gap := derive_ytd_gap_candidates({op["end"]: op for op in clean[1:]}, {}, {}, [clean[0]], (), currency).get(q["end"])) is None or not math.isclose(gap["val"], q["revenue"], rel_tol=1e-9, abs_tol=1e-6): return None
-        else:
-            if ([((op0 := _u0), (op1 := _u1)) for (_u0, _u1) in [clean]], ((s0 := (_day(op0["end"]) - _day(op0["start"])).days), (s1 := (_day(op1["end"]) - _day(op1["start"])).days)), (ytd := (op0["start"] == op1["start"] and op0["end"] == q["end"] and 81 <= (_day(op0["end"]) - _day(op1["end"])).days <= 105)), ((is_q4 := (ytd and 350 <= s0 <= 385 and 260 <= s1 <= 285)), (is_q23 := (ytd and ((170 <= s0 <= 195 and 80 <= s1 <= 105) or (260 <= s0 <= 285 and 170 <= s1 <= 195))))), (q1_end := ((_day(op1["start"]) - timedelta(days=1)).isoformat() if op1["start"] > op0["start"] else None)), (is_q1 := (q1_end == q["end"] and op0["end"] == op1["end"] and 170 <= s0 <= 195 and 80 <= s1 <= 105 and 80 <= (_day(q1_end) - _day(op0["start"])).days <= 105)), (computed := (op0["val"] - op1["val"])), (not (is_q4 or is_q1 or is_q23) or not math.isfinite(computed) or computed <= 0 or not math.isclose(computed, q["revenue"], rel_tol=1e-9, abs_tol=1e-6) or ((idx > 0 or is_q1 or is_q23) and (nbs := ([quarters[idx - 1]["revenue"]] if idx > 0 else []) + ([quarters[idx + 1]["revenue"]] if idx + 1 < QUARTERS else [])) and all(not Q4_NEIGHBOUR_BOUNDS[0] * nb <= computed <= Q4_NEIGHBOUR_BOUNDS[1] * nb for nb in nbs))))[-1]: return None
-        operands.append(clean)
-    return {"quarter_end": anchor_text, "yoy": yoy, "yoy_prev": yoy_prev, "revenue_quarters": quarters, "operands": operands, "source_sha256": sha256} if currency else None
-basis_currency = lambda basis: u if isinstance(ops := (basis.get("operands") if isinstance(basis, Mapping) else None), list) and ops and isinstance(ops[0], list) and ops[0] and isinstance(ops[0][0], Mapping) and isinstance((u := ops[0][0].get("unit")), str) and CURRENCY.fullmatch(u) else None
-def build(fund, report_day, basis = None):
-    if not isinstance(fund, Mapping): return None
-    if ((raw_basis := (basis if basis is not None else fund.get("revenue_trend_basis"))), (raw_basis is not None))[-1]:
-        if ((clean := validate_basis(raw_basis, report_day)) is None) or (((raw := clean["revenue_quarters"]), (currency := basis_currency(clean)), (anchor_text := clean["quarter_end"]), (rate_inputs := ((("latest", clean["yoy"]), ("previous", clean["yoy_prev"]))))), False)[-1]: return None
-    else: raw, currency, anchor_text, rate_inputs = fund.get("revenue_quarters"), fund.get("revenue_unit"), fund.get("quarter_end"), (("latest", fund.get("revenue_yoy")), ("previous", fund.get("revenue_yoy_prev")))
-    if (anchor := _day(anchor_text)) is None or not isinstance(currency, str) or not CURRENCY.fullmatch(currency) or (quarters := _parse_quarters(raw, anchor, exact_keys=False)) is None or not 0 <= (report_day - anchor).days <= MAX_ANCHOR_DAYS: return None
-    if (((source := fund.get("source")), (source_url := fund.get("source_url"))), (not isinstance(source, str) or not source or len(source) > 80 or not isinstance(source_url, str) or not source_url.startswith("https://") or len(source_url) > 400))[-1]: return None
-    if (((rates := [{"label": lbl, "value": r} for lbl, raw_r in rate_inputs if (r := _num(raw_r)) is not None]), (growth_raw := None), (growth := None), (capped := None), (tier_b_reason := None), (tier := "B")), (not rates))[-1]: tier_b_reason = "NO_ALIGNED_YOY"
-    elif abs(growth_raw := _middle([r["value"] for r in rates])) > YOY_FAULT: tier_b_reason = "YOY_OUT_OF_RANGE"
-    else: tier, growth = "A", min(GROWTH_CAP, max(GROWTH_FLOOR, growth_raw)); capped = "UPPER" if growth_raw > GROWTH_CAP else "LOWER" if growth_raw < GROWTH_FLOOR else None
-    revs = [q["revenue"] for q in quarters]; fwd = [r * (1 + growth) if tier == "A" else revs[3] for r in revs]; base, a6, a12 = sum(revs), fwd[0] + fwd[1], sum(fwd); ttm6 = revs[2] + revs[3] + a6; return None if (not all(math.isfinite(v) and v > 0 for v in (*fwd, base, a6, a12, ttm6))) else ((start := (anchor + timedelta(days=1))), {"schema": SCHEMA, "method": METHOD, "currency": currency, "anchor": anchor_text, "tier": tier, "quarters": quarters, "rates": rates, "growth_raw": growth_raw, "growth": growth, "capped": capped, "tier_b_reason": tier_b_reason, "baseline": base, "m6": {"start": start.isoformat(), "end": window_end(anchor, 6).isoformat(), "amount": a6, "change": ttm6 / base - 1}, "m12": {"start": start.isoformat(), "end": window_end(anchor, 12).isoformat(), "amount": a12, "change": a12 / base - 1}, "source": source, "source_url": source_url})[-1]
-POOL_REL, LAYERS_REL = Path("data") / "cache" / "active_pool.json", Path("config") / "bottleneck-layers-v3.json"; _rj = lambda path, default=None: try_do((lambda: json.loads(Path(path).read_text(encoding="utf-8"))), (lambda: default), ((OSError, ValueError))); load = lambda root: doc if isinstance(doc := _rj(Path(root) / POOL_REL), dict) and isinstance(doc.get("members"), list) and doc["members"] else None; _static = lambda root, layers_path=None: _rj(layers_path or Path(root) / LAYERS_REL, {"layers": []}); symbols = lambda root, layers_path=None: list(dict.fromkeys(str(c["symbol"]).strip().upper() for lay in _static(root, layers_path).get("layers", []) for c in lay.get("capturers", []))) if (pool := load(root)) is None else [str(m["symbol"]).upper() for m in sorted(pool["members"], key=lambda m: m["rank"])]; layers_doc = lambda root, layers_path=None: apply_pool(root, _static(root, layers_path)); apply_pool = lambda root, static: (static if ((pool := load(root)) is None) else (((where := {str(c["symbol"]).upper(): (lay, c) for lay in static.get("layers", []) for c in lay.get("capturers", [])}), (layers := {}), (ordered_rows := sorted(pool["members"], key=lambda m: m["rank"]))), (seen_syms := {str(m["symbol"]).upper() for m in ordered_rows}), [(((ordered_rows.append(res), seen_syms.add(sym_r)) if ((sym_r := str(res.get("symbol") or "").upper()) and sym_r not in seen_syms and len(ordered_rows) < 60) else None), None)[-1] for res in (pool.get("sec_core_reserve") or ())], [((sym := str(member["symbol"]).upper()), (([((lay := _u0), (cap := _u1)) for (_u0, _u1) in [where[sym]]], (lid := lay["id"]), layers.setdefault(lid, {**{k: v for k, v in lay.items() if k != "capturers"}, "name_zh": member.get("industry") or lay.get("name_zh") or "其他細分產業", "chain_rank": 1, "capturers": []})["capturers"].append(cap)) if (sym in where) else ((lid := f"sic-{member.get('sic') or 'other'}"), layers.setdefault(lid, {"id": lid, "name_zh": member.get("industry") or "其他細分產業", "chain": "pool", "chain_rank": 1, "leopold_constraint": "", "leopold_constraint_zh": "", "filing_terms": [], "capturers": []})["capturers"].append({"symbol": sym, "role": "dynamic pool member", "role_zh": "動態觀察池成員", "source_url": None, "source_date": None}))), None)[-1] for member in ordered_rows], {**{k: v for k, v in static.items() if k != "layers"}, "layers": list(layers.values())})[-1])
-def evicted(root, today):
-    for row in ((pool := load(root)), ((keep := int((pool or {}).get("evicted_keep_days") or 14)), (out := {})), (pool or {}).get("evicted", []))[-1]: try_call((lambda: ([out.__setitem__(str(row["symbol"]).upper(), _u0) for _u0 in [row]] if (today - date.fromisoformat(row["evicted_on"]) <= timedelta(days=keep)) else None)), None, ((KeyError, ValueError, TypeError)))
-    return out
-tw_symbols = lambda root: [] if (pool := load(root)) is None else list(dict.fromkeys(s for s in [str(m["symbol"]).upper() for m in pool["members"]] + [str(s).upper() for s in pool.get("waiting_tw", [])] if s.endswith((".TW", ".TWO")))); global_symbols = lambda root: [s for s in symbols(root) if "." in s] if (pool := load(root)) is None else list(dict.fromkeys(s for s in [str(m["symbol"]).upper() for m in sorted(pool["members"], key=lambda m: m["rank"])] + [str(r.get("symbol")).upper() for r in pool.get("discovery_radar") or () if isinstance(r, dict)] + [str(s).upper() for s in pool.get("waiting_global", [])] + [str(s).upper() for s in pool.get("waiting_tw", [])] if "." in s))
+ def __init__(self,*,max_rps=None,min_interval=None,clock_fn=time.monotonic,sleep_fn=time.sleep):
+  self.min_interval=float(min_interval if min_interval is not None else 1.0/max(0.1,4.0 if max_rps is None else float(max_rps)));self._clock,self._sleep,self._lock,self._next=clock_fn,sleep_fn,threading.Lock(),0.0
+ def wait(self):
+  with self._lock:
+   b=self._clock();a=max(0.0,self._next-b)
+   if a>0:self._sleep(a);b=self._clock()
+   self._next=max(self._next,b)+self.min_interval;return a
+ acquire=wait
+def iter_sec_tickers(doc):
+ if isinstance(doc,dict)and isinstance(doc.get("fields"),list)and isinstance(doc.get("data"),list):
+  e={d:i for i,d in enumerate(doc["fields"])if isinstance(d,str)};b=lambda row,k:row[e[k]]if k in e and e[k]<len(row)else "";return[(int(c),s,str(b(a,"name")or b(a,"title")or "").strip(),str(b(a,"exchange")or "").strip())for a in doc["data"]if isinstance(a,(list,tuple))and(s:=str(b(a,"ticker")or "").strip().upper())and str((c:=b(a,"cik"))or "").isdigit()]
+ if isinstance(doc,dict):
+  return[(int(c),s,str(a.get("title")or a.get("name")or "").strip(),str(a.get("exchange")or "").strip())for a in doc.values()if isinstance(a,dict)and(s:=str(a.get("ticker")or "").strip().upper())and str((c:=a.get("cik_str",a.get("cik")))or "").isdigit()]
+ return[]
+fact_revision_key=lambda row:(str(row.get("filed")or ""),json.dumps(row,sort_keys=True,separators=(",",":"),ensure_ascii=True))
+fact_operand=lambda row,unit:{k:row[k]for k in("start","end","filed","val")}|{"unit":unit}
+valid_filed_fact=lambda row:isinstance(row,dict)and isinstance(b:=row.get("end"),str)and isinstance(a:=row.get("filed"),str)and a>=b and parse_iso_day(b)is not None and parse_iso_day(a)is not None and finite_float(row.get("val"))is not None
+def _b(rows):
+ n=len(rows)
+ if n<=1:return rows
+ rows.sort(key=lambda r:str(r.get("filed")or ""));i=0
+ while i<n-1:
+  if(rows[i+1].get("filed")or "")==(a:=rows[i].get("filed")or ""):
+   j=i+2
+   while j<n and(rows[j].get("filed")or "")==a:j+=1
+   rows[i:j],i=sorted(rows[i:j],key=fact_revision_key),j
+  else:
+   i+=1
+ return rows
+def latest_facts(rows,*,duration,conflicted_ends=None,sort_output=True):
+ i,h,k,ff,f={},_DAY_CACHE,_cache_day,finite_float,_MISSING
+ for j in rows:
+  if not isinstance(j,dict)or not(isinstance(e:=j.get("end"),str)and isinstance(d:=j.get("filed"),str)and d>=e):
+   continue
+  if(k(e)if(de:=h.get(e,f))is f else de)is None or(k(d)if(df:=h.get(d,f))is f else df)is None or ff(j.get("val"))is None:
+   continue
+  if duration:
+   if not isinstance(c:=j.get("start"),str)or(k(c)if(ds:=h.get(c,f))is f else ds)is None:
+    continue
+   m=(c,e)
+  else:
+   m=(e,)
+  i.setdefault(m,[]).append(j)
+ b=[]
+ for g in i.values():
+  if len(g)==1:
+   b.append(g[0])
+  else:
+   l=max(r["filed"]for r in g);a=[r for r in g if r["filed"]==l];v0=a[0]["val"]
+   if any(r["val"]!=v0 for r in a[1:]):
+    if conflicted_ends is not None:conflicted_ends.add(a[0]["end"])
+   else:
+    b.append(a[0]if len(a)==1 else max(a,key=fact_revision_key))
+ return _b(b)if sort_output else b
+def near_period(series,end,days,tol=20):
+ if not series:return None
+ a=_day_ord(end)-days;b=min(((c,k)for k in series if(c:=abs(_day_ord(k)-a))<=tol),default=None,key=lambda x:x[0]);return series[b[1]]if b else None
+def scan_unit_quarter_buckets(rows,unit):
+ d,j,g,i,a,f={},{},{},[],set(),_day_ord
+ for e in latest_facts(rows,duration=True,conflicted_ends=a,sort_output=False):
+  c,b=e["end"],e["start"];h=f(c)-f(b)
+  if 80<=h<=105:
+   k=d.get(c)
+   if k is None or(e["filed"],fact_revision_key(e))>(k["filed"],fact_revision_key(k)):
+    d[c]={**e,"unit":unit}
+  elif 170<=h<=195:
+   j[(b,c)]=e
+  elif 260<=h<=285:
+   g[(b,c)]=e
+  elif 350<=h<=385:
+   i.append(e)
+ return d,j,g,i,a
+derive_q4_candidates=lambda series,annual,nine_month,conflicted_ends,unit:{a["end"]:d for o in(_day_ord,)for a in _b(list(annual))if(b:=[r for r in nine_month.values()if r["end"]not in conflicted_ends and abs(o(r["start"])-o(a["start"]))<=5 and 81<=o(a["end"])-o(r["end"])<=105])and a["end"]not in conflicted_ends and(a["end"]not in series or series[a["end"]].get("derived")=="annual_minus_9m")and valid_filed_fact(d:={**a,"val":a["val"]-(c:=b[0]if len(b)==1 else max(b,key=lambda r:(r["start"]==a["start"],fact_revision_key(r))))["val"],"unit":unit,"derived":"annual_minus_9m","start":date.fromordinal(o(c["end"])+1).isoformat(),"filed":max(a["filed"],c["filed"]),"operands":[fact_operand(a,unit),fact_operand(c,unit)]})}
+derive_q1_candidates=lambda series,six_month,conflicted_ends,unit:{b:d for o in(_day_ord,)for a in _b(list(six_month.values()))if a["end"]not in conflicted_ends and(q2:=series.get(a["end"]))and not q2.get("derived")and 80<=o(q2["end"])-o(q2["start"])<=105 and 80<=(c:=o(q2["start"])-1)-o(a["start"])<=105 and(b:=date.fromordinal(c).isoformat())not in conflicted_ends and(b not in series or series[b].get("derived")=="6m_minus_q2")and valid_filed_fact(d:={**a,"start":a["start"],"end":b,"filed":max(a["filed"],q2["filed"]),"val":a["val"]-q2["val"],"unit":unit,"derived":"6m_minus_q2","operands":[fact_operand(a,unit),fact_operand(q2,unit)]})}
+derive_q2_q3_candidates=lambda series,six_month,nine_month,conflicted_ends,unit:{a["end"]:g for o in(_day_ord,)for f,a,c in((k,y,sh)for k,h,sh in(("6m_minus_q1",six_month,list(series.values())),("9m_minus_6m",nine_month,list(six_month.values())))for y in _b(list(h.values())))if(e:=a["end"])not in conflicted_ends and(e not in series or series[e].get("derived"))and(d:=[r for r in c if not r.get("derived")and r["end"]not in conflicted_ends and abs(o(r["start"])-o(a["start"]))<=5 and 81<=o(e)-o(r["end"])<=105])and valid_filed_fact(g:={**a,"start":date.fromordinal(o((b:=max(d,key=lambda r:(r["start"]==a["start"],fact_revision_key(r))))["end"])+1).isoformat(),"val":a["val"]-b["val"],"unit":unit,"derived":f,"filed":max(a["filed"],b["filed"]),"operands":[fact_operand(a,unit),fact_operand(b,unit)]})}
+ttm_sum=lambda series,upto=None,max_lag_days=None:sum(float(series[k]["val"])for k in c)if len(c:=sorted(e for e in series if upto is None or e<=upto)[-4:])==4 and(max_lag_days is None or upto is None or _day_ord(upto)-_day_ord(c[-1])<=max_lag_days)and all(65<=_day_ord(b)-_day_ord(a)<=125 for a,b in zip(c,c[1:]))else None
+yoy_ratio=lambda cur,prior:(c/p-1.0)if(c:=finite_float(cur))is not None and(p:=finite_float(prior))is not None and p>0 else None
+gross_margin_from=lambda rev,gross,cost=None:(gp/r)if(r:=finite_float(rev))is not None and r>0 and(gp:=g if(g:=finite_float(gross))is not None else((r-c)if(c:=finite_float(cost))is not None else None))is not None else None
+REVENUE_TAGS=[("us-gaap","Revenues"),("us-gaap","RevenueFromContractWithCustomerExcludingAssessedTax"),("us-gaap","RevenueFromContractWithCustomerIncludingAssessedTax"),("us-gaap","SalesRevenueNet"),("ifrs-full","Revenue"),("ifrs-full","RevenueFromContractsWithCustomers"),*(("us-gaap",t)for t in("SalesRevenueGoodsNet","ElectricUtilityRevenue","RegulatedAndUnregulatedOperatingRevenue","RealEstateRevenueNet","OperatingLeaseLeaseIncome","RevenuesNetOfInterestExpense")),("ifrs-full","RevenueFromSaleOfGoods")]
+GROSS_TAGS,COST_TAGS,RPO_TAGS,SHARES_TAGS,DILUTED_SHARES_TAG=[("us-gaap","GrossProfit"),("ifrs-full","GrossProfit")],[("us-gaap","CostOfRevenue"),("us-gaap","CostOfGoodsAndServicesSold"),("ifrs-full","CostOfSales")],[("us-gaap","RevenueRemainingPerformanceObligation")],[("dei","EntityCommonStockSharesOutstanding")],("us-gaap","WeightedAverageNumberOfDilutedSharesOutstanding")
+ACQUIREE_TAG,ACQ_SPEND_TAGS=("us-gaap","BusinessCombinationRevenueOfAcquireeSinceAcquisitionDateActual"),(("us-gaap","PaymentsToAcquireBusinessesNetOfCashAcquired"),("us-gaap","BusinessCombinationConsiderationTransferred1"))
+NI_TAGS,OI_TAGS,CFO_TAGS,CAPEX_TAGS=[("us-gaap","NetIncomeLoss"),("ifrs-full","ProfitLoss")],[("us-gaap","OperatingIncomeLoss"),("ifrs-full","ProfitLossFromOperatingActivities")],[("us-gaap","NetCashProvidedByUsedInOperatingActivities"),("ifrs-full","CashFlowsFromUsedInOperatingActivities")],[("us-gaap","PaymentsToAcquirePropertyPlantAndEquipment"),("ifrs-full","PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities")]
+CASH_TAGS,AR_TAGS,INV_TAGS=[("us-gaap","CashAndCashEquivalentsAtCarryingValue"),("us-gaap","CashCashEquivalentsAndShortTermInvestments"),("ifrs-full","CashAndCashEquivalents")],[("us-gaap","AccountsReceivableNetCurrent"),("ifrs-full","TradeAndOtherCurrentReceivables")],[("us-gaap","InventoryNet"),("ifrs-full","Inventories")]
+IE_TAGS,STD_TAGS,LTD_TAGS,LTD_TOTAL_TAGS=[("us-gaap","InterestExpense"),("us-gaap","InterestExpenseNonoperating"),("us-gaap","InterestExpenseDebt"),("ifrs-full","InterestExpense"),("ifrs-full","FinanceCosts")],[("us-gaap","DebtCurrent"),("us-gaap","LongTermDebtCurrent"),("us-gaap","ShortTermBorrowings"),("ifrs-full","CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings"),("ifrs-full","ShorttermBorrowings")],[("us-gaap","LongTermDebtNoncurrent"),("ifrs-full","LongtermBorrowings"),*(("us-gaap",t)for t in("ConvertibleDebtNoncurrent","ConvertibleNotesPayable","ConvertibleDebt","SeniorNotes","NotesPayable"))],[("us-gaap","LongTermDebt")]
+ltd_resolve=lambda noncurrent,total,std:noncurrent if noncurrent is not None else None if total is None else max(0.0,total-(std or 0.0))
+STI_TAGS,RCF_TAGS,GW_TAGS,TA_TAGS=[("us-gaap","ShortTermInvestments"),("us-gaap","MarketableSecuritiesCurrent"),("us-gaap","AvailableForSaleSecuritiesDebtSecuritiesCurrent")],[("us-gaap","LineOfCreditFacilityRemainingBorrowingCapacity")],[("us-gaap","Goodwill"),("ifrs-full","Goodwill")],[("us-gaap","Assets"),("ifrs-full","Assets")]
+SBC_TAGS,AMORT_TAGS=[("us-gaap","ShareBasedCompensation"),("us-gaap","AllocatedShareBasedCompensationExpense"),("ifrs-full","AdjustmentsForSharebasedPayments")],[("us-gaap","AmortizationOfIntangibleAssets"),("us-gaap","AdjustmentForAmortization"),("us-gaap","AmortizationOfAcquiredIntangibleAssets"),("ifrs-full","AmortisationIntangibleAssets")]
+DA_TAGS=[("us-gaap","DepreciationDepletionAndAmortization"),("us-gaap","DepreciationAndAmortization"),("us-gaap","DepreciationAmortizationAndAccretionNet"),("ifrs-full","DepreciationAndAmortisationExpense"),*AMORT_TAGS]
+DR_TAGS,EQ_TAGS,INTANG_TAGS=[("us-gaap","ContractWithCustomerLiability"),("us-gaap","ContractWithCustomerLiabilityCurrent"),("us-gaap","DeferredRevenue"),("us-gaap","DeferredRevenueCurrent"),("ifrs-full","ContractLiabilities")],[("us-gaap","StockholdersEquity"),("ifrs-full","EquityAttributableToOwnersOfParent"),("ifrs-full","Equity")],[("us-gaap","IntangibleAssetsNetExcludingGoodwill"),("us-gaap","FiniteLivedIntangibleAssetsNet"),("ifrs-full","IntangibleAssetsOtherThanGoodwill")]
+_ug=lambda*ts:[("us-gaap",t)for t in ts]
+DR_SPLIT=[_ug("ContractWithCustomerLiability"+s,"DeferredRevenue"+s)for s in("Current","Noncurrent")]+[_ug(t)for t in("CustomerDepositsCurrent","CustomerAdvancesCurrent","CustomerDepositsNoncurrent")]
+NI_DISC_TAGS,NI_CONT_TAGS,CFO_DISC_TAGS,FV_GAIN_TAGS,SPLIT_TAGS=_ug("IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity","IncomeLossFromDiscontinuedOperationsNetOfTax"),_ug("IncomeLossFromContinuingOperations"),_ug("CashProvidedByUsedInOperatingActivitiesDiscontinuedOperations"),_ug("EquitySecuritiesFvNiUnrealizedGainLoss"),_ug("WeightedAverageNumberOfSharesOutstandingBasic","CommonStockSharesOutstanding","StockholdersEquityNoteStockSplitConversionRatio1")
+FL_TAGS=[("us-gaap","FinanceLeasePrincipalPayments"),("ifrs-full","PaymentsOfLeaseLiabilitiesClassifiedAsFinancingActivities")]
+QUALITY_TAGS=tuple(REVENUE_TAGS+GROSS_TAGS+NI_TAGS+[ACQUIREE_TAG,*ACQ_SPEND_TAGS]+OI_TAGS+CFO_TAGS+CAPEX_TAGS+CASH_TAGS+AR_TAGS+INV_TAGS+IE_TAGS+STD_TAGS+LTD_TAGS+LTD_TOTAL_TAGS+STI_TAGS+RCF_TAGS+GW_TAGS+TA_TAGS+SBC_TAGS+DA_TAGS+DR_TAGS+EQ_TAGS+INTANG_TAGS+sum(DR_SPLIT,[])+NI_DISC_TAGS+NI_CONT_TAGS+CFO_DISC_TAGS+FV_GAIN_TAGS+RPO_TAGS+FL_TAGS)
+PIT_CONCEPTS=frozenset([("us-gaap",t)for t in "Revenues RevenueFromContractWithCustomerExcludingAssessedTax RevenueFromContractWithCustomerIncludingAssessedTax SalesRevenueNet SalesRevenueGoodsNet GrossProfit CostOfRevenue CostOfGoodsAndServicesSold ResearchAndDevelopmentExpense ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost RevenueRemainingPerformanceObligation WeightedAverageNumberOfDilutedSharesOutstanding BusinessCombinationRevenueOfAcquireeSinceAcquisitionDateActual PaymentsToAcquireBusinessesNetOfCashAcquired BusinessCombinationConsiderationTransferred1 ContractWithCustomerLiability ContractWithCustomerLiabilityCurrent ContractWithCustomerLiabilityNoncurrent DeferredRevenue DeferredRevenueCurrent DeferredRevenueNoncurrent CustomerDepositsCurrent CustomerDepositsNoncurrent InventoryNet AccountsReceivableNetCurrent Liabilities Assets StockholdersEquity StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest NetIncomeLoss ProfitLoss NetCashProvidedByUsedInOperatingActivities PaymentsToAcquirePropertyPlantAndEquipment PaymentsToAcquireProductiveAssets PaymentsForCapitalImprovements PaymentsToAcquireOtherPropertyPlantAndEquipment OperatingIncomeLoss DepreciationDepletionAndAmortization DepreciationAndAmortization DepreciationAmortizationAndAccretionNet IncomeTaxExpenseBenefit IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest CashAndCashEquivalentsAtCarryingValue CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents ShortTermInvestments MarketableSecuritiesCurrent CashCashEquivalentsAndShortTermInvestments Goodwill ShareBasedCompensation AllocatedShareBasedCompensationExpense InterestExpense InterestExpenseNonoperating InterestExpenseDebt LineOfCreditFacilityRemainingBorrowingCapacity LongTermDebt LongTermDebtNoncurrent LongTermDebtCurrent DebtCurrent ShortTermBorrowings ConvertibleNotesPayable ConvertibleDebt ConvertibleDebtNoncurrent SeniorNotes NotesPayable AvailableForSaleSecuritiesDebtSecuritiesCurrent AmortizationOfIntangibleAssets AdjustmentForAmortization AmortizationOfAcquiredIntangibleAssets IntangibleAssetsNetExcludingGoodwill FiniteLivedIntangibleAssetsNet ElectricUtilityRevenue RegulatedAndUnregulatedOperatingRevenue RealEstateRevenueNet OperatingLeaseLeaseIncome RevenuesNetOfInterestExpense PaymentsForRepurchaseOfCommonStock PaymentsOfDividends PaymentsOfDividendsCommonStock".split()]+[("dei","EntityCommonStockSharesOutstanding"),("dei","EntityPublicFloat")]+[("ifrs-full",t)for t in "Revenue RevenueFromContractsWithCustomers GrossProfit CostOfSales Assets Liabilities Equity EquityAttributableToOwnersOfParent ProfitLoss ProfitLossBeforeTax ProfitLossAttributableToOwnersOfParent ProfitLossFromOperatingActivities CashFlowsFromUsedInOperatingActivities CashFlowsFromUsedInOperatingActivitiesContinuingOperations PurchaseOfPropertyPlantAndEquipment PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities IssuedCapital WeightedAverageShares DepreciationAndAmortisationExpense CashAndCashEquivalents Borrowings NoncurrentPortionOfNoncurrentBondsIssued NoncurrentPortionOfNoncurrentLoansReceived NoncurrentPortionOfNoncurrentNotesAndDebenturesIssued IncomeTaxExpenseContinuingOperations ContractLiabilities CurrentTradeReceivables TradeAndOtherCurrentReceivables Inventories CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings ShorttermBorrowings LongtermBorrowings FinanceCosts InterestExpense Goodwill ExpenseFromSharebasedPaymentTransactionsWithEmployees AdjustmentsForSharebasedPayments AmortisationIntangibleAssets IntangibleAssetsOtherThanGoodwill RevenueFromSaleOfGoods PaymentsToAcquireOrRedeemEntitysShares DividendsPaidClassifiedAsFinancingActivities".split()]+list(QUALITY_TAGS)+SPLIT_TAGS)
+SCHEMA,METHOD,GROWTH_FLOOR,GROWTH_CAP,YOY_FAULT,MAX_ANCHOR_DAYS,QUARTERS,QUARTER_GAP_DAYS,Q4_NEIGHBOUR_BOUNDS="revenue-trend-v1","TREND_YOY_V1",-0.5,1.0,3.0,200,4,(76,106),(0.5,2.0)
+CURRENCY,SHA256_RE,BASIS_KEYS,FACT_KEYS,_num=re.compile(r"^[A-Z]{3}$"),re.compile(r"^[0-9a-f]{64}$"),frozenset(("quarter_end","yoy","yoy_prev","revenue_quarters","operands","source_sha256")),frozenset(("start","end","filed","val","unit")),finite_float
+_day=lambda value:d if(d:=parse_iso_day(value))is not None and 1990<=d.year<=2100 else None
+def window_end(anchor,months):
+ s=anchor+timedelta(days=1);a=s.month-1+months;y,m=s.year+a//12,a%12+1;return date(y,m,min(s.day,calendar.monthrange(y,m)[1]))-timedelta(days=1)
+def quarters_of(series,latest_end):
+ g=lambda v:v if isinstance(v,str)else getattr(v,"isoformat",lambda:None)();d={t[:10]:h for k,v in series.items()if isinstance(t:=g(k),str)and _day(t[:10])is not None and(h:=_num(v))is not None};c=t[:10]if isinstance(t:=g(latest_end),str)else None
+ if _day(c)is None or c not in d:return None
+ f=sorted(e for e in d if e<=c)[-QUARTERS:]
+ if len(f)!=QUARTERS or f[-1]!=c or any(not QUARTER_GAP_DAYS[0]<=(_day(b)-_day(a)).days<=QUARTER_GAP_DAYS[1]for a,b in zip(f,f[1:])):
+  return None
+ return[{"end":e,"revenue":d[e]}for e in f]
+_middle=lambda values:(lambda s,n:s[(n-1)//2]if n%2 else(s[n//2-1]+s[n//2])/2)(sorted(values),len(values))
+def _e(raw,anchor,*,exact_keys):
+ if not isinstance(raw,list)or len(raw)!=QUARTERS or any(not isinstance(a,Mapping)or(exact_keys and set(a.keys())!={"end","revenue"})or _day(a.get("end"))is None or(f:=_num(a.get("revenue")))is None or f<=0 for a in raw):
+  return None
+ c=[{"end":e["end"],"revenue":_num(e["revenue"])}for e in raw];d=[_day(q["end"])for q in c];return c if d[-1]==anchor and all(QUARTER_GAP_DAYS[0]<=(b-a).days<=QUARTER_GAP_DAYS[1]for a,b in zip(d,d[1:]))else None
+def validate_basis(basis,report_day=None):
+ if not isinstance(basis,Mapping)or set(basis.keys())!=BASIS_KEYS or(w:=_day(l:=basis.get("quarter_end")))is None or not isinstance(o:=basis.get("source_sha256"),str)or not SHA256_RE.fullmatch(o):
+  return None
+ g,e=basis.get("yoy"),basis.get("yoy_prev");z,i=(None if g is None else _num(g)),(None if e is None else _num(e))
+ if(g is not None and z is None)or(e is not None and i is None)or(c:=_e(basis.get("revenue_quarters"),w,exact_keys=True))is None or not isinstance(m:=basis.get("operands"),list)or len(m)!=QUARTERS:
+  return None
+ b,j=None,[]
+ for v,(q,h)in enumerate(zip(c,m)):
+  if not isinstance(h,list)or not 1<=len(h)<=4:return None
+  a=[]
+  for f in h:
+   if not isinstance(f,Mapping)or set(f.keys())!=FACT_KEYS:return None
+   fs,fe,ff,fv,fu=_day(f.get("start")),_day(f.get("end")),_day(f.get("filed")),_num(f.get("val")),f.get("unit")
+   if None in(fs,fe,ff,fv)or fs>fe or ff<fe or(report_day is not None and ff>report_day)or not isinstance(fu,str)or not CURRENCY.fullmatch(fu)or(b is not None and fu!=b):
+    return None
+   b=fu;a.append({"start":f["start"],"end":f["end"],"filed":f["filed"],"val":fv,"unit":fu})
+  if len(a)==1:
+   if a[0]["end"]!=q["end"]or not 80<=(_day(a[0]["end"])-_day(a[0]["start"])).days<=105 or not math.isclose(a[0]["val"],q["revenue"],rel_tol=1e-9,abs_tol=1e-6):
+    return None
+  elif len(a)>2:
+   if(ab:=derive_ytd_gap_candidates({op["end"]:op for op in a[1:]},{},{},[a[0]],(),b).get(q["end"]))is None or not math.isclose(ab["val"],q["revenue"],rel_tol=1e-9,abs_tol=1e-6):
+    return None
+  else:
+   k,n=a;s0,s1=(_day(k["end"])-_day(k["start"])).days,(_day(n["end"])-_day(n["start"])).days;y=k["start"]==n["start"]and k["end"]==q["end"]and 81<=(_day(k["end"])-_day(n["end"])).days<=105;x=y and 350<=s0<=385 and 260<=s1<=285;r=y and((170<=s0<=195 and 80<=s1<=105)or(260<=s0<=285 and 170<=s1<=195));p=(_day(n["start"])-timedelta(days=1)).isoformat()if n["start"]>k["start"]else None;u=p==q["end"]and k["end"]==n["end"]and 170<=s0<=195 and 80<=s1<=105 and 80<=(_day(p)-_day(k["start"])).days<=105;d=k["val"]-n["val"]
+   if not(x or u or r)or not math.isfinite(d)or d<=0 or not math.isclose(d,q["revenue"],rel_tol=1e-9,abs_tol=1e-6):
+    return None
+   if(v>0 or u or r)and(aa:=([c[v-1]["revenue"]]if v>0 else[])+([c[v+1]["revenue"]]if v+1<QUARTERS else[]))and all(not Q4_NEIGHBOUR_BOUNDS[0]*nb<=d<=Q4_NEIGHBOUR_BOUNDS[1]*nb for nb in aa):
+    return None
+  j.append(a)
+ return{"quarter_end":l,"yoy":z,"yoy_prev":i,"revenue_quarters":c,"operands":j,"source_sha256":o}if b else None
+basis_currency=lambda basis:u if isinstance(a:=(basis.get("operands")if isinstance(basis,Mapping)else None),list)and a and isinstance(a[0],list)and a[0]and isinstance(a[0][0],Mapping)and isinstance((u:=a[0][0].get("unit")),str)and CURRENCY.fullmatch(u)else None
+def build(fund,report_day,basis=None):
+ if not isinstance(fund,Mapping):return None
+ i=basis if basis is not None else fund.get("revenue_trend_basis")
+ if i is not None:
+  if(j:=validate_basis(i,report_day))is None:return None
+  ab,e,d,f=j["revenue_quarters"],basis_currency(j),j["quarter_end"],(("latest",j["yoy"]),("previous",j["yoy_prev"]))
+ else:
+  ab,e,d,f=fund.get("revenue_quarters"),fund.get("revenue_unit"),fund.get("quarter_end"),(("latest",fund.get("revenue_yoy")),("previous",fund.get("revenue_yoy_prev")))
+ if(g:=_day(d))is None or not isinstance(e,str)or not CURRENCY.fullmatch(e)or(k:=_e(ab,g,exact_keys=False))is None or not 0<=(report_day-g).days<=MAX_ANCHOR_DAYS:
+  return None
+ h,c=fund.get("source"),fund.get("source_url")
+ if not isinstance(h,str)or not h or len(h)>80 or not isinstance(c,str)or not c.startswith("https://")or len(c)>400:
+  return None
+ n=[{"label":ac,"value":r}for ac,z in f if(r:=_num(z))is not None]
+ a=l=o=b=None
+ u="B"
+ if not n:
+  b="NO_ALIGNED_YOY"
+ elif abs(a:=_middle([r["value"]for r in n]))>YOY_FAULT:
+  b="YOY_OUT_OF_RANGE"
+ else:
+  u,l="A",min(GROWTH_CAP,max(GROWTH_FLOOR,a));o="UPPER"if a>GROWTH_CAP else "LOWER"if a<GROWTH_FLOOR else None
+ m=[q["revenue"]for q in k];x=[r*(1+l)if u=="A"else m[3]for r in m];p,a6,aa=sum(m),x[0]+x[1],sum(x);y=m[2]+m[3]+a6
+ if not all(math.isfinite(v)and v>0 for v in(*x,p,a6,aa,y)):return None
+ w=g+timedelta(days=1);return{"schema":SCHEMA,"method":METHOD,"currency":e,"anchor":d,"tier":u,"quarters":k,"rates":n,"growth_raw":a,"growth":l,"capped":o,"tier_b_reason":b,"baseline":p,"m6":{"start":w.isoformat(),"end":window_end(g,6).isoformat(),"amount":a6,"change":y/p-1},"m12":{"start":w.isoformat(),"end":window_end(g,12).isoformat(),"amount":aa,"change":aa/p-1},"source":h,"source_url":c}
+POOL_REL,LAYERS_REL=Path("data")/"cache"/"active_pool.json",Path("config")/"bottleneck-layers-v3.json"
+_rj=lambda path,default=None:try_do(lambda:json.loads(Path(path).read_text(encoding="utf-8")),lambda:default,(OSError,ValueError))
+load=lambda root:a if isinstance(a:=_rj(Path(root)/POOL_REL),dict)and isinstance(a.get("members"),list)and a["members"]else None
+_j=lambda root,layers_path=None:_rj(layers_path or Path(root)/LAYERS_REL,{"layers":[]})
+symbols=lambda root,layers_path=None:list(dict.fromkeys(str(c["symbol"]).strip().upper()for b in _j(root,layers_path).get("layers",[])for c in b.get("capturers",[])))if(a:=load(root))is None else[str(m["symbol"]).upper()for m in sorted(a["members"],key=lambda m:m["rank"])]
+layers_doc=lambda root,layers_path=None:apply_pool(root,_j(root,layers_path))
+def apply_pool(root,static):
+ if(j:=load(root))is None:return static
+ h={str(c["symbol"]).upper():(g,c)for g in static.get("layers",[])for c in g.get("capturers",[])};e,a={},sorted(j["members"],key=lambda m:m["rank"]);d={str(m["symbol"]).upper()for m in a}
+ for n in j.get("sec_core_reserve")or():
+  f=str(n.get("symbol")or "").upper()
+  if f and f not in d and len(a)<60:
+   a.append(n);d.add(f)
+ for b in a:
+  l=str(b["symbol"]).upper()
+  if l in h:
+   g,o=h[l];i=g["id"];e.setdefault(i,{**{k:v for k,v in g.items()if k!="capturers"},"name_zh":b.get("industry")or g.get("name_zh")or "其他細分產業","chain_rank":1,"capturers":[]})["capturers"].append(o)
+  else:
+   i=f"sic-{b.get('sic') or 'other'}";e.setdefault(i,{"id":i,"name_zh":b.get("industry")or "其他細分產業","chain":"pool","chain_rank":1,"leopold_constraint":"","leopold_constraint_zh":"","filing_terms":[],"capturers":[]})["capturers"].append({"symbol":l,"role":"dynamic pool member","role_zh":"動態觀察池成員","source_url":None,"source_date":None})
+ return{**{k:v for k,v in static.items()if k!="layers"},"layers":list(e.values())}
+def evicted(root,today):
+ a=load(root);d,c=int((a or{}).get("evicted_keep_days")or 14),{}
+ for b in(a or{}).get("evicted",[]):
+  with suppress(KeyError,ValueError,TypeError):
+   if today-date.fromisoformat(b["evicted_on"])<=timedelta(days=d):
+    c[str(b["symbol"]).upper()]=b
+ return c
+tw_symbols=lambda root:[]if(a:=load(root))is None else list(dict.fromkeys(s for s in[str(m["symbol"]).upper()for m in a["members"]]+[str(s).upper()for s in a.get("waiting_tw",[])]if s.endswith((".TW",".TWO"))))
+global_symbols=lambda root:[s for s in symbols(root)if "."in s]if(pool:=load(root))is None else list(dict.fromkeys(s for s in[str(m["symbol"]).upper()for m in sorted(pool["members"],key=lambda m:m["rank"])]+[str(r.get("symbol")).upper()for r in pool.get("discovery_radar")or()if isinstance(r,dict)]+[str(s).upper()for s in pool.get("waiting_global",[])]+[str(s).upper()for s in pool.get("waiting_tw",[])]if "."in s))
 @functools.cache
 def _markets():
-    reg, seen = {m["suffix"]: m for m in read_json(Path(__file__).resolve().parents[1] / "config" / "markets-v1.json")["markets"]}, {}
-    for m in reg.values():
-        for v in m["venues"]:
-            if seen.setdefault(v, m["canonical_suffix"]) != m["canonical_suffix"]: raise ValueError(f"MARKETS_DUPLICATE_VENUE:{v}")
-    return reg
-_copy_market = lambda m: {**m, "venues": list(m["venues"])}
-def markets_registry(): return {k: _copy_market(m) for k, m in _markets().items()}
-_US_SHARE_CLASSES = frozenset("ABCUWRK")
+ b,a={m["suffix"]:m for m in read_json(Path(__file__).resolve().parents[1]/"config"/"markets-v1.json")["markets"]},{}
+ for m in b.values():
+  for v in m["venues"]:
+   if a.setdefault(v,m["canonical_suffix"])!=m["canonical_suffix"]:raise ValueError(f"MARKETS_DUPLICATE_VENUE:{v}")
+ return b
+_f=lambda m:{**m,"venues":list(m["venues"])}
+def markets_registry():return{k:_f(m)for k,m in _markets().items()}
+_g=frozenset("ABCUWRK")
 def market_record(symbol):
-    reg, up = _markets(), str(symbol).strip().upper()
-    suf = "" if "." not in up else ".SS" if (s := "." + up.rsplit(".", 1)[1]) == ".SH" else s
-    m = reg.get(suf) or (reg[""] if len(suf) == 2 and suf[1] in _US_SHARE_CLASSES else None)
-    return None if m is None else _copy_market(m)
-
-
-def derive_ytd_gap_candidates(series, six_m, nine_m, annual, conflicted, unit):
-    out, o = {}, _day_ord
-    for ytd in sorted([*six_m.values(), *nine_m.values(), *annual], key=lambda r: (r["filed"], r["end"])):
-        lo, hi = o(ytd["start"]), o(ytd["end"])
-        inside = sorted((q for q in series.values() if not q.get("derived") and o(q["start"]) >= lo - 5 and o(q["end"]) <= hi + 5), key=lambda q: q["start"])
-        pairs = list(zip([lo] + [o(q["end"]) + 1 for q in inside], [o(q["start"]) for q in inside] + [hi + 1]))
-        gaps = [(a, b - 1) for a, b in pairs if b - a > 5]
-        if ytd["end"] in conflicted or any(q["end"] in conflicted for q in inside) or any(b - a < -5 for a, b in pairs) or len(inside) != round((hi - lo) / 91.3) - 1 or len(gaps) != 1 or not 80 <= gaps[0][1] - gaps[0][0] <= 119:
-            continue
-        g_start, g_end = (date.fromordinal(d).isoformat() for d in gaps[0])
-        val = ytd["val"] - sum(q["val"] for q in inside)
-        nbs = [r["val"] for k, r in series.items() if 65 <= abs(o(k) - gaps[0][1]) <= 125 and r["val"] > 0]
-        if val <= 0 or g_end in conflicted or g_end in series or any(not 0.5 * nb <= val <= 2 * nb for nb in nbs):
-            continue
-        ops = [ytd, *inside]
-        row = {**ytd, "start": g_start, "end": g_end, "val": val, "unit": unit, "derived": "ytd_minus_quarters", "filed": max(op["filed"] for op in ops), "operands": [fact_operand(op, unit) for op in ops]}
-        if valid_filed_fact(row):
-            out[g_end] = row
-    return out
-
-
-def ltm_from_ytd(pit, tag_name, series, *, signed=False):
-    if not series or not tag_name or ":" not in tag_name:
-        return None
-    latest, o = max(series), _day_ord
-    tax, tag = tag_name.split(":", 1)
-    unit = series[latest].get("unit")
-    rows = pit.get("facts", {}).get(tax, {}).get(tag, {}).get("units", {}).get(unit)
-    if not rows:
-        return None
-    _, six_m, nine_m, annual, conflicted = scan_unit_quarter_buckets(rows, unit)
-    ytds = sorted((r for r in [*six_m.values(), *nine_m.values()] if r["end"] not in conflicted), key=lambda r: (r["filed"], r["end"]), reverse=True)
-    last_q = series[latest].get("val") or 0
-    for fy in reversed(_sort_by_rev(annual)):
-        if not valid_filed_fact(fy) or fy["end"] in conflicted:
-            continue
-        if fy["end"] == latest:
-            return fy["val"] if signed or fy["val"] > 0 else None
-        for cur in ytds:
-            for prior in ytds:
-                if cur["end"] == latest and valid_filed_fact(cur) and valid_filed_fact(prior) and abs(o(cur["start"]) - o(fy["end"]) - 1) <= 5 and abs(o(prior["start"]) - o(fy["start"])) <= 5 and abs(o(prior["end"]) - o(prior["start"]) - o(cur["end"]) + o(cur["start"])) <= 10:
-                    v = fy["val"] + cur["val"] - prior["val"]
-                    if signed:
-                        return v
-                    stub, k_cur = fy["val"] - prior["val"], round((o(cur["end"]) - o(cur["start"])) / 91.3)
-                    ok = cur["val"] > 0 and prior["val"] > 0 and cur["val"] >= max(last_q, 0) and stub > 0 and 1 <= k_cur <= 3 and 0.25 <= (stub / (4 - k_cur)) / (cur["val"] / k_cur) <= 4.0
-                    return v if ok and v > 0 else None
-    return None
+ b,up=_markets(),str(symbol).strip().upper();a=""if "."not in up else ".SS"if(s:="."+up.rsplit(".",1)[1])==".SH"else s;m=b.get(a)or(b[""]if len(a)==2 and a[1]in _g else None);return None if m is None else _f(m)
+def derive_ytd_gap_candidates(series,six_m,nine_m,annual,conflicted,unit):
+ m,o={},_day_ord
+ for g in sorted([*six_m.values(),*nine_m.values(),*annual],key=lambda r:(r["filed"],r["end"])):
+  lo,hi=o(g["start"]),o(g["end"]);c=sorted((q for q in series.values()if not q.get("derived")and o(q["start"])>=lo-5 and o(q["end"])<=hi+5),key=lambda q:q["start"]);h=list(zip([lo]+[o(q["end"])+1 for q in c],[o(q["start"])for q in c]+[hi+1]));f=[(a,b-1)for a,b in h if b-a>5]
+  if g["end"]in conflicted or any(q["end"]in conflicted for q in c)or any(b-a<-5 for a,b in h)or len(c)!=round((hi-lo)/91.3)-1 or len(f)!=1 or not 80<=f[0][1]-f[0][0]<=119:
+   continue
+  i,e=(date.fromordinal(d).isoformat()for d in f[0]);j=g["val"]-sum(q["val"]for q in c);p=[r["val"]for k,r in series.items()if 65<=abs(o(k)-f[0][1])<=125 and r["val"]>0]
+  if j<=0 or e in conflicted or e in series or any(not 0.5*nb<=j<=2*nb for nb in p):
+   continue
+  n=[g,*c];l={**g,"start":i,"end":e,"val":j,"unit":unit,"derived":"ytd_minus_quarters","filed":max(op["filed"]for op in n),"operands":[fact_operand(op,unit)for op in n]}
+  if valid_filed_fact(l):
+   m[e]=l
+ return m
+def ltm_from_ytd(pit,tag_name,series,*,signed=False):
+ if not series or not tag_name or ":"not in tag_name:return None
+ c,o=max(series),_day_ord;n,p=tag_name.split(":",1);j=series[c].get("unit");l=pit.get("facts",{}).get(n,{}).get(p,{}).get("units",{}).get(j)
+ if not l:return None
+ _,m,f,h,b=scan_unit_quarter_buckets(l,j);i=sorted((r for r in[*m.values(),*f.values()]if r["end"]not in b),key=lambda r:(r["filed"],r["end"]),reverse=True);g=series[c].get("val")or 0
+ for fy in reversed(_b(h)):
+  if not valid_filed_fact(fy)or fy["end"]in b:continue
+  if fy["end"]==c:return fy["val"]if signed or fy["val"]>0 else None
+  for d in i:
+   for a in i:
+    if d["end"]==c and valid_filed_fact(d)and valid_filed_fact(a)and abs(o(d["start"])-o(fy["end"])-1)<=5 and abs(o(a["start"])-o(fy["start"]))<=5 and abs(o(a["end"])-o(a["start"])-o(d["end"])+o(d["start"]))<=10:
+     v=fy["val"]+d["val"]-a["val"]
+     if signed:return v
+     k,e=fy["val"]-a["val"],round((o(d["end"])-o(d["start"]))/91.3);ok=d["val"]>0 and a["val"]>0 and d["val"]>=max(g,0)and k>0 and 1<=e<=3 and 0.25<=(k/(4-e))/(d["val"]/e)<=4.0;return v if ok and v>0 else None
+ return None
