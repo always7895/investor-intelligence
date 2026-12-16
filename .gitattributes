@@ -1,6 +1,2 @@
-# Raw publisher XML retains original whitespace; a pinned SHA-256 test protects every byte.
-tests/fixtures/ecb-fxref-usd.xml -text -whitespace
-# Public filing captures for the revenue-guidance auto-update: gzip of exact HTTP entity bytes, named by their SHA-256.
-tests/fixtures/revenue-guidance-autoupdate/raw/** binary
 # The coverage publisher and Worker bind the public provider catalog by exact bytes.
 config/public-options-provider-candidates.json text eol=lf

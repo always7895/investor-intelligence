@@ -1,6 +1,6 @@
-# Deeper Research and Source Cross-Validation (`v14.0.0`)
+# Deeper Research and Source Cross-Validation (`v14.0.1`)
 
-> Only point-in-time, independently admitted evidence promotes a rule. Documentation or a catalog entry never proves live coverage or redistribution rights. In `v14.0.0`, `serenity-r4-receipt-v1.json`, `data/sources/*/receipt.json`, `delivery/**`, `public-source-*-proof.json`, `model-profile-development-failure.json`, and schemas remain byte-identical in the working tree, while operator-authorized pruned `state/r75-qa-live*` receipts, `2026-09-09` state observations, `data/sources/*/*.txt` source excerpts, and retired historical test fixtures resolve byte-exact via `git show v13.0.0:<path>`.
+> Only point-in-time, independently admitted evidence promotes a rule. Documentation or a catalog entry never proves live coverage or redistribution rights. In `v14.0.0+`, `serenity-r4-receipt-v1.json`, `data/sources/*/receipt.json`, `delivery/**`, `public-source-*-proof.json`, `model-profile-development-failure.json`, and schemas remain byte-identical in the working tree, while operator-authorized pruned `state/r75-qa-live*` receipts (6), pre-v3.4.2 legacy `state/*.json` files (7), `data/sources/*/*.txt` source excerpts (3), and retired historical test fixtures (18) resolve byte-exact via `git show v13.0.0:<path>`.
 
 ## Required Depth & Reconciliation
 
