@@ -418,6 +418,10 @@ def bottleneck_search_block(root,now,report=None,path=None):
   for r in((report or{}).get('ranks')or())[:20]:
    if isinstance(r,dict):
     put(r.get('ticker'),'T',r.get('rank'),r.get('score'),r.get('revenue_yoy'),None,'BOTTLENECK_THESIS')
+  if e:
+   for m in doc.get('bottleneck_watchlist')or():
+    if isinstance(m,dict):
+     put(m.get('symbol'),'P',None,m.get('score'),m.get('yoy'),m.get('gross_margin'),m.get('thesis_type'))
   while d and len(jd({'v':1,'asof':h,'items':b}).encode('utf-8'))>4400:
    b.pop(d.pop(),None)
   return{'v':1,'asof':h,'items':b}if b else None

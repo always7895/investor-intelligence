@@ -905,7 +905,7 @@ class Matcher:
  cik_of=lambda self,ticker:(lambda u:self.t2c.get(u,self.t2c.get(u.replace('.','-'))))(ticker.upper().rstrip('.'))
  def _tag(self,raw):
   if(a:=self.cik_of(raw))is not None:return a
-  self.drops[(k:=('AMBIGUOUS'if raw.upper().rstrip('.')in self.t2c else 'UNMAPPED'))]=self.drops[k]+1;return
+  self.drops['AMBIGUOUS'if raw.upper().rstrip('.')in self.t2c else 'UNMAPPED']+=1;return
  def find(self,text,*,names=True):
   if((b:={c for h in(_s7,_v5)for m in h.finditer(text)if(c:=self._tag(m.group(1)))is not None}),not names)[-1]or(((e:=(b|self.trusted)),(a:=[m.group()for m in _v2.finditer(text)])),((f:=[t.lower().removesuffix("'s")for t in a]),(i:=0)),False)[-1]:return b
   while i<len(a):
@@ -918,15 +918,31 @@ class Matcher:
      i+=n-1;break
    i+=1
   return b
-_v7=lambda a:cp.safe_parse_xml(a,err='RADAR_XML_DTD_REFUSED');_ct=lambda a,b:next((c.text.strip()for c in a if c.tag.rsplit('}',1)[-1]==b and c.text),'');_m9=lambda f,c,d,g,a:[h for e in _v7(f).iter(_A+'entry')if((b:=(e.findtext(_A+'title')or '').strip()),(m:=_v1.match(b)))and((m is not None and m['role']in d)and(h:=(c,_v3((e.findtext(_A+'id')or b).split('accession-number=')[-1]),int(m['cik']),_iso(_dt(e.findtext(_A+'updated'))or g)))or(a.__setitem__((k:=('SEC_TITLE'if m is None else 'SEC_ROLE')),a[k]+1)and False))]
+_v7=lambda a:cp.safe_parse_xml(a,err='RADAR_XML_DTD_REFUSED');_ct=lambda a,b:next((c.text.strip()for c in a if c.tag.rsplit('}',1)[-1]==b and c.text),'');_m9=lambda f,c,d,g,a:[h for e in _v7(f).iter(_A+'entry')if((b:=(e.findtext(_A+'title')or '').strip()),(m:=_v1.match(b)))and((m is not None and m['role']in d)and(h:=(c,_v3((e.findtext(_A+'id')or b).split('accession-number=')[-1]),int(m['cik']),_iso(_dt(e.findtext(_A+'updated'))or g)))or(a.update((('SEC_TITLE'if m is None else 'SEC_ROLE'),))and False))]
 def parse_feed(text):return[{'title':_ct(a,'title'),'key':_v3(e or b),'ts':_dt(d)}for a in _v7(text).iter()if(f:=a.tag.rsplit('}',1)[-1])in('item','entry')for e,b,d in((_ct(a,'link'),_ct(a,'guid'),_ct(a,'pubDate')or _ct(a,'date'))if f=='item'else(next((c.get('href','')for c in a if c.tag.rsplit('}',1)[-1]=='link'),''),_ct(a,'id'),_ct(a,'updated')or _ct(a,'published')),)]
 def _o9(i,f,d,g,b,c,a):
  h=[]
  for r in parse_feed(i):
-  if(l:=r['ts'])is None or g-l>timedelta(days=b):c[(k:=('NO_TIME'if r['ts']is None else 'OLD_ITEM'))]=c[k]+1
+  if(l:=r['ts'])is None or g-l>timedelta(days=b):c['NO_TIME'if l is None else 'OLD_ITEM']+=1
   else:e=d.find(r['title'].rsplit(' - ',1)[0]if a else r['title']);c['NO_COMPANY']=c['NO_COMPANY']+(0 if e else 1);h.extend(((f,r['key'],j,_iso(min(l,g)))for j in sorted(e)))
  return h
-_p1=lambda d,g,c,f,i:None if not d.is_file()or d.stat().st_size>f['serenity']['max_bytes']else(lambda e,j:[(f['serenity']['group'],_v3(j.post_key(b)),h,_iso(a))for b in(p for p in(e if isinstance(e,list)else[])if isinstance(p,dict))if(a:=j.parse_time(b.get('createdAtISO')))is not None and a<=g and(g-a<=timedelta(days=f['window_days']))and(j.source_kind(b)!='REPOST')for h in sorted(c.find(str(b.get('text')or ''),names=False))])(_rj(d).get('posts',[]),__import__('bottleneck_top20_v3'))
+_SERENITY_URL='https://raw.githubusercontent.com/yan-labs/serenity-aleabitoreddit/main/data/aleabitoreddit_tweets.json'
+def _refresh_serenity_signals(root,now,cfg,matcher=None,*,getter=None,breaker=None):
+ if breaker is not None and _e0(breaker,now):return False
+ g=Path(root).resolve();ap=g/cfg['serenity']['archive'];sp=g/'data/cache/serenity_signals_latest.json'
+ if ap.is_file()and sp.is_file()and 0<=(now-datetime.fromtimestamp(sp.stat().st_mtime,_eg)).total_seconds()<86400:return True
+ try:
+  bt=__import__('bottleneck_top20_v3');gt=getter or cp.make_https_getter(allowed_hosts=frozenset({'raw.githubusercontent.com'}),headers={'User-Agent':cfg['user_agent']},timeout=20.0,max_bytes=cfg['serenity']['max_bytes'],allow_redirects=True,no_proxy=False,err='RADAR_URL_REFUSED',exc_cls=ValueError);raw=gt(_SERENITY_URL);doc=json.loads(raw.decode('utf-8-sig'));ps0=doc if isinstance(doc,list)else doc.get('posts')if isinstance(doc,dict)else None
+  if not isinstance(ps0,list)or bt.quarantined_identity(doc if isinstance(doc,dict)else{}):return False
+  ps=bt.admitted_posts({'posts':ps0})[0]
+  if not ps:return False
+  ar={'source_url':_SERENITY_URL,'repository':'https://github.com/yan-labs/serenity-aleabitoreddit','retrieved_at':_iso(now),'sha256':_fb(raw),'posts':ps};mp=_rj(p if(p:=g/'config/serenity-ticker-map-v1.json').is_file()else ROOT/'config/serenity-ticker-map-v1.json');us={k for k,v in matcher.t2c.items()if v is not None}if matcher is not None else{str(r['t']).upper()for r in(((load_fresh_cache(g,'sec_universe',now,ignore_age=True)or{}).get('payload')or{}).get('records')or{}).values()if isinstance(r,dict)and r.get('t')};sig=bt.build_signals(ar,mp,us,now);atomic_write_json(ap,ar);atomic_write_json(sp,sig)
+  if breaker is not None:_m5(breaker,True,now,cfg)
+  return True
+ except Exception as P:
+  if breaker is not None:_m5(breaker,False,now,cfg,type(P).__name__)
+  return False
+_p1=lambda d,g,c,f,i:None if not d.is_file()or d.stat().st_size>f['serenity']['max_bytes']else(lambda doc,j:[(f['serenity']['group'],_v3(j.post_key(b)),h,_iso(a))for b in(p for p in j.admitted_posts(doc if isinstance(doc,dict)else{})[0]if isinstance(p,dict))if(a:=j.parse_time(b.get('createdAtISO')))is not None and a<=g and(g-a<=timedelta(days=f['window_days']))and(j.source_kind(b)!='REPOST')for h in sorted(c.find(str(b.get('text')or ''),names=False))])(_rj(d),__import__('bottleneck_top20_v3'))
 def _r4(f,a,b,n):
  f.mkdir(parents=True,exist_ok=True);l=a-timedelta(days=b-1);d={};j={}
  for e in(m for m in sorted(f.iterdir())if _DAY.fullmatch(m.name)and m.is_file()):
@@ -1001,6 +1017,7 @@ def collect(root,now,*,force=False,deadline=None,clock_fn=time.monotonic,sleep_f
    F(p,z,Q,lambda b,k=p,f=e:_o9(b,f['group'],d,now,l['item_max_age_days'],B,k=='google_news'),a0(e['requests_per_run']))
    if len(z)<len(C):a[p]['robots_disallowed']=len(C)-len(z)
  if l['serenity']['enabled']:
+  if d is not None and fetch is None and not A():_refresh_serenity_signals(g,now,l,d,breaker=j.setdefault('serenity_mirror',{}))
   a['serenity']={'status':'OFF','reason':'NO_TICKER_MAP'}if d is None else{'status':'OFF','reason':'ARCHIVE_ABSENT'}if(x:=_p1(g/l['serenity']['archive'],now,d,l,B))is None else{'status':'OK','items':len(x)}
   if d is not None and x:V.extend(x)
  if d is not None:B.update(d.drops)

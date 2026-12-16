@@ -1,4 +1,4 @@
-# Claude Code project instructions (`v14.0.2`)
+# Claude Code project instructions (`v14.1.0`)
 
 @AGENTS.md
 

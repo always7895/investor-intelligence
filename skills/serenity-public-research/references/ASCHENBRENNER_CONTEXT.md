@@ -1,4 +1,4 @@
-# Leopold Aschenbrenner Context Model (`CONTEXT_ONLY`, `v14.0.2`)
+# Leopold Aschenbrenner Context Model (`CONTEXT_ONLY`, `v14.1.0`)
 
 Auxiliary hypothesis layer (`CONTEXT_ONLY`): never company-fact proof, never a second witness for a Serenity view, never counted toward thesis phases or constraint families (`ASCHENBRENNER_CONTEXT` lens in `scripts/industry_rotation.py`), and never restricts discovery to AI. Authorized 2026-09-26 scaling-chain and dated 13F `LEAD` weights operate solely as bounded lead inputs.
 

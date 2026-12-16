@@ -1,6 +1,6 @@
 # Public options provider rights review
 
-_Last reviewed: 2026-12-16 (`v14.0.2`)_
+_Last reviewed: 2026-12-16 (`v14.1.0`)_
 
 Provider-admission decisions for the shared public LINE Bot ([STATUS](../state/STATUS.md)). Public web visibility never grants automated scraping, API redistribution, or republication rights.
 

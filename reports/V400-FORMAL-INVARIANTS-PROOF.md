@@ -1,8 +1,8 @@
-# v14.0.2 隱含不變量形式化證明與普遍性質測試報告 / Formal Invariants Proof & Property Suite
+# v14.1.0 隱含不變量形式化證明與普遍性質測試報告 / Formal Invariants Proof & Property Suite
 
-結論：SymPy (`1.14.0`) 符號代數證明、窮舉狀態空間檢驗與確定性隨機性質測試涵蓋 **60 個形式化定理（`Theorem 1-60`）**、**164 組反例（`CE-1..149`、`CE-V14-01..15`）** 與 `PROPERTY_FAMILIES` 機械驗證之 **12 大性質測試家族（`PF-1..12`）**。`v14.0.0 .. v14.0.2` 原地保留 `serenity-r4-receipt-v1.json`、3 份 `data/sources/*/receipt.json`、5 份 `delivery/**`、2 份 `public-source-*-proof.json`、`model-profile-development-failure.json` 與 Schema，並經明確授權移除退役模組、`state/r75-qa-live*`（6 檔，`159,859 B`）、舊版 `state/*.json`（7 檔，`27,154 B`）、`data/sources/*/*.txt`（3 檔，`128,239 B`）與 18 個退役夾具（留存於 `git show v13.0.0:<path>`），全倉由 `6,552,853 B`（`51,639` 行、`281` 檔）減逾 `50%` 至 `<= 3,276,000 B`（`196` 檔、行數減逾 `72%`、`CE-70 <= 2,700,000 B`、100% 明文、`788` Python + `119` Vitest 測試），`21,928` 家暖評估達 `207-471 ms`（快 `159x-581x` 位元一致）。
+結論：SymPy (`1.14.0`) 符號代數證明、窮舉狀態空間檢驗與確定性隨機性質測試涵蓋 **60 個形式化定理（`Theorem 1-60`）**、**172 組反例（`CE-1..149`、`CE-V14-01..23`）** 與 `PROPERTY_FAMILIES` 機械驗證之 **12 大性質測試家族（`PF-1..12`）**。`v14.0.0 .. v14.1.0` 原地保留不可變收據、5 份 `delivery/**`、證明、失敗日誌與 Schema，並經授權移除退役模組與歷史夾具（留存於 `git show v13.0.0:<path>`），全倉由 `6,552,853 B`（`281` 檔）減逾 `50%` 至 `<= 3,276,000 B`（`196` 檔、行數減逾 `72%`、`CE-70 <= 2,700,000 B`、100% 明文、`789` Python + `119` Vitest 測試），`21,928` 家暖評估達 `207-471 ms`（快 `159x-581x` 位元一致）。
 
-## 1. v14.0.0 .. v14.0.2 修復之 15 組反例（`CE-V14-01` 至 `CE-V14-15`）
+## 1. v14.0.0 .. v14.1.0 修復之 23 組反例（`CE-V14-01` 至 `CE-V14-23`）
 
 | 編號 | 模組 | 反例行為 | 修復與定理 |
 |---|---|---|---|
@@ -21,6 +21,8 @@
 | **CE-V14-13** | [build_market_quotes_options.py](../scripts/build_market_quotes_options.py) | `_i3` 漏判 Yahoo 盤外 `無有效雙邊報價`／`缺少有效` 致 `09:00Z` 未觸發 Nasdaq 備援。 | 補齊零買賣價觸發條件、保留 `CarryForward` `READ` 健康度並提升 `_k1=8`（`PF-8`）。 |
 | **CE-V14-14** | [publish_sealed_snapshot.py](../scripts/publish_sealed_snapshot.py), [public_options_provider_gate.py](../scripts/public_options_provider_gate.py) | 封存窗硬編 `5h` 小於 `8h` 排程間隔與 Worker `8h30m`，致 `5h..8.5h` 期權快照被丟棄。 | 統一對齊封存有效上限至 `8h30m`（`30,600s`），逾 `8h30m` 失效封閉（**T59**, `PF-8`/`PF-9`）。 |
 | **CE-V14-15** | [options-products.ts](../cloud/src/v213/options-products.ts), [global-live.ts](../cloud/src/v213/global-live.ts) | `全球期權` 誤將 `全球` 當股號；無週選股點 `每週期權` 報不可用；TAIFEX 未分週／月。 | 擴充彈性語序與黑名單，無週選自動回退月選並揭露，TAIFEX 依週期選 `W`／`YYYYMM`（`PF-8`/`PF-11`）。 |
+| **CE-V14-16..17** | [build_market_quotes_options.py](../scripts/build_market_quotes_options.py), [build_price_shards.py](../scripts/build_price_shards.py), [v345_collect.py](../scripts/v345_collect.py) | 4 處 LHS 海象先於 RHS 求值拋 `UnboundLocalError`；月選 `NO_TWO_SIDED` 漏觸發 Nasdaq 備援。 | 消除全倉 LHS-before-RHS 海象並加 AST 守衛；`_i3`/`_j8` 涵蓋月選 `NO_TWO_SIDED`（`PF-8`/`PF-12`）。 |
+| **CE-V14-18..23** | [v345_collect.py](../scripts/v345_collect.py), [dynamic_pool.py](../scripts/dynamic_pool.py), [global_universe.py](../scripts/global_universe.py), [v342_sec_seal.py](../scripts/v342_sec_seal.py) | Serenity 歸檔停滯；高複利增資、首季轉折、單次 `NT` 已補交、`SIC 6199` 與未入席瓶頸股漏篩。 | 24h 公開貼文同步、每股營收 `>=35%` 豁免硬否決、美／全球首季 `INFLECTION_BRIDGE_CONFIRMED`、單次 `NT` 解除、`SIC 6199` 分流、雷達與 `bnk` `bottleneck_watchlist`（`PF-7`/`PF-11`）。 |
 
 另於 [industry_rotation.py](../scripts/industry_rotation.py) 實作期末視窗 `corporate-actions-v1.json`（含 `1.5x`）與 ASC 260-10-55-12 重述股數驗證 `load_split_factors`；並於 [security_check.py](../scripts/security_check.py) 證明位元組預篩為全數正則（含 Unicode `re.I` 與空白填補）之數學超集。
 

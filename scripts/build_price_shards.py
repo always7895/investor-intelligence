@@ -304,7 +304,7 @@ def needs_terminal(m,names,today,terms=None):
 def _F(b,d,g=None):
  f=Counter();a=Counter()
  for m in b:
-  for c in([d[t]for t in m['lines']if t in d],):f[(k:=('PENDING'if m['lines']and(not c)or any((s.get('s')=='FETCH_FAILED' for s in c))else 'REUSED_TICKER_REJECTED'if any((is_live(s)for s in c))and(not m.get('own'))else 'PRICED'if any((s.get('s')=='OK' for s in c))else 'PRICE_MISSING'))]=f[k]+1;a[(h:=next((e['term']for e in[(g or{}).get(f"{m['cik']:010d}"),*c]if e and e.get('term')),'PENDING'))]=a[h]+1
+  for c in([d[t]for t in m['lines']if t in d],):f['PENDING'if m['lines']and(not c)or any((s.get('s')=='FETCH_FAILED' for s in c))else 'REUSED_TICKER_REJECTED'if any((is_live(s)for s in c))and(not m.get('own'))else 'PRICED'if any((s.get('s')=='OK' for s in c))else 'PRICE_MISSING']+=1;a[next((e['term']for e in[(g or{}).get(f"{m['cik']:010d}"),*c]if e and e.get('term')),'PENDING')]+=1
  return{'members':len(b),'outcome':dict(sorted(f.items())),'terminal':dict(sorted(a.items()))}
 def settle(members,names,asof,terms=None):
  b=list(members);c=_F([m for m in b if m.get('bt')],names,terms);b=[m for m in b if not m.get('bt')];i=Counter();j=Counter();d=[];a=Counter();g=0;o=(asof-timedelta(days=_D)).isoformat()

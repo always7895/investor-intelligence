@@ -1,4 +1,4 @@
-# Deeper Research and Source Cross-Validation (`v14.0.2`)
+# Deeper Research and Source Cross-Validation (`v14.1.0`)
 
 > Only point-in-time, independently admitted evidence promotes a rule. Documentation or a catalog entry never proves live coverage or redistribution rights. In `v14.0.0+`, `serenity-r4-receipt-v1.json`, `data/sources/*/receipt.json`, `delivery/**`, `public-source-*-proof.json`, `model-profile-development-failure.json`, and schemas remain byte-identical in the working tree, while operator-authorized pruned `state/r75-qa-live*` receipts (6), pre-v3.4.2 legacy `state/*.json` files (7), `data/sources/*/*.txt` source excerpts (3), and retired historical test fixtures (18) resolve byte-exact via `git show v13.0.0:<path>`.
 
@@ -18,4 +18,4 @@
 ## Leopold Aschenbrenner Layer & Historical Retrieval Notes
 
 - **Context boundary**: `CONTEXT_ONLY` for company proof and thesis-phase evidence; authorized 2026-09-26 scaling-chain and dated 13F `LEAD` weights remain bounded lead inputs (`ASCHENBRENNER_CONTEXT.md`).
-- **Historical retrieval record**: direct X URLs (`x.com/aleabitoreddit/status/...`) and paywalled sources returning `HTTP403`, `HTTP 402`, or `HTTP404` remain `UNVERIFIED` without bypass or paid fallback; public oEmbed excerpts verify only the dated passage.
+- **Historical retrieval & mirror rights**: direct X URLs (`x.com/aleabitoreddit/status/...`) and paywalled sources returning `HTTP403`, `HTTP 402`, or `HTTP404` remain `UNVERIFIED` without bypass or paid fallback; public oEmbed excerpts verify only the dated passage. `v345_collect` refreshes the public mirror `raw.githubusercontent.com/yan-labs/serenity-aleabitoreddit` at most once per 24h (`LEAD_ONLY_LOCAL_CACHE_NEVER_REPUBLISHED`, circuit-breaker backed, `@stockgodserenity` stripped before archive write and before radar parse, zero post text in public KV or LINE).

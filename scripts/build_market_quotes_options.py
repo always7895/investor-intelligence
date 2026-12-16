@@ -137,14 +137,14 @@ def nasdaq_us_options(symbol,spot,today,stamp,*,historical_volatility=None):
  for c in u.values():
   if 'unavailable'not in c and c.get('expiry')in e:c['source_quote_date']=e[c['expiry']]
  return _i(u,today,stamp,'US')if b else u
-_i3=lambda a:isinstance(a,dict)and 'unavailable'in a and any((b in str(t)for t in(a.get('unavailable',''),*((a.get('strategy_reasons')or{}).values()if isinstance(a.get('strategy_reasons'),dict)else()))for b in('讀取失敗','Yahoo Finance 期權到期日清單','標準月選鏈無可驗證合約資料','無有效雙邊報價','缺少有效')))
+_i3=lambda a:isinstance(a,dict)and(('unavailable'in a and any((b in str(t)for t in(a.get('unavailable',''),*((a.get('strategy_reasons')or{}).values()if isinstance(a.get('strategy_reasons'),dict)else()))for b in('讀取失敗','Yahoo Finance 期權到期日清單','標準月選鏈無可驗證合約資料','無有效雙邊報價','缺少有效'))))or('unavailable'not in a and not a.get('suggestions')and isinstance(q:=a.get('quote_observation'),dict)and q.get('kind')=='NO_TWO_SIDED'))
 def _j8(b,j,i,g,*,a=None):
  d=_try(lambda:_j4(b,j,i,g,d=a),lambda:CyclesResult({c:{'unavailable':'期權鏈讀取失敗'}for c in _w},health=[_4('US',b,c,'READ_ERROR')for c in _w]));l=list(getattr(d,'health',[])or[])
  if not(e:=[c for c in _w if _i3(d.get(c))]):return d if isinstance(d,CyclesResult)else CyclesResult(d,health=l)
  m=nasdaq_us_options(b,j,i,g,historical_volatility=a);n=list(getattr(m,'health',[])or[]);f=[h for h in l if h.get('cycle')not in e]
  for c in e:
   k=m.get(c)or{'unavailable':''};y_rd=any((h.get('cycle')==c and h.get('status')=='READ'and h.get('read')is True for h in l))
-  if 'unavailable'not in k:d[c]=k;f.extend((h for h in n if h.get('cycle')==c))
+  if 'unavailable'not in k and(not _i3(k)or not y_rd):d[c]=k;f.extend((h for h in n if h.get('cycle')==c))
   elif y_rd:f.extend((h for h in l if h.get('cycle')==c))
   else:f.extend((h for h in n if h.get('cycle')==c));d[c]={'unavailable':'期權鏈讀取失敗（Yahoo 與 Nasdaq 備援）'}if any((h.get('cycle')==c and h.get('status')in('READ_ERROR','EXPIRY_LIST_ERROR')for h in l))and any((h.get('cycle')==c and h.get('status')=='READ_ERROR' for h in n))else{'unavailable':str(k['unavailable'])}
  return CyclesResult(d,health=f)
@@ -308,7 +308,7 @@ def _k2(q,b):
  for g in c:
   if(v:=g.get('venue'))in a:
    if(w:=g.get('status'))in('EXPIRY_LIST_ERROR','EMPTY_RESPONSE','NO_EXPIRY','READ_ERROR','EMPTY'):a[v].__setitem__(w.lower(),a[v][w.lower()]+1)
-   if g.get('read')and g.get('expiry'):f[(k:=(v,g['underlying'],g['expiry']))]=f.get(k,False)or bool(g.get('two_sided'))
+   if g.get('read')and g.get('expiry'):k=(v,g['underlying'],g['expiry']);f[k]=f.get(k,False)or bool(g.get('two_sided'))
  [a[v].__setitem__('read',a[v]['read']+1)or a[v].__setitem__('healthy',a[v]['healthy']+int(m))for(v,_,_),m in f.items()];return{'schema':'v213-market-observations-v2','generated_at':t,'quotes':n,'options':h,'note':'Delayed public observations; not an order, not a recommendation to trade.','collection':{'underlyings':len(d),'unfinished':len(d)-len(j),'deadline_seconds':b,'chain_health':a}}
 _f2='v213-options-carry-v1';_g6='options_carry_forward.json';_j6='V213_OPTIONS_CARRY_STATE';_g5=8000000;PERIODS=('weekly','monthly');_W='所選到期無有效雙邊報價';_V='yahoo_finance_option_chain';_g3=_bg('^[A-Z0-9][A-Z0-9\\-]{0,15}$');_h2=frozenset(set('ticker strategy expiry dte spot currency multiplier quote_basis timestamp source provenance rights_status provider_id jurisdiction venue instrument_kind publication_scope suggestions middle_suggestion asof_date weekly_week monthly_rule strategies source_quote_date historical_volatility delta_model'.split()));_e4=_h2-set('middle_suggestion weekly_week monthly_rule strategies source_quote_date historical_volatility'.split());_g7=frozenset(set('role strike bid ask mid limit_price premium_per_contract period_yield annualized_yield upside_to_strike delta delta_basis iv oi volume spread_pct'.split()));_a9=lambda a=None:Path(b)if(b:=os.environ.get(_j6,'').strip())else(Path(a).parent if a is not None else ROOT/'data'/'cache')/_g6
 def _i2(b):

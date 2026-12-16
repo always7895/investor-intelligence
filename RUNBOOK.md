@@ -1,10 +1,10 @@
-# RUNBOOK / 安裝與維運手冊（v14.0.2）
+# RUNBOOK / 安裝與維運手冊（v14.1.0）
 
-## 繁體中文快速摘要（v14.0.2）
+## 繁體中文快速摘要（v14.1.0）
 
 - **發行包與前提**：自 [GitHub Latest Release](https://github.com/always7895/investor-intelligence/releases/latest) 下載 `.zip`、`.manifest.json` 與 `SHA256SUMS`（或 `build_v342_package.py --twice`）；需 PowerShell 5.1（`powershell.exe`）、Python 3.12、Node 20+、`SEC_CONTACT_EMAIL` 且停用睡眠。
 - **切換與回滾**：於 `$Base` 外依序執行 `kv_snapshot.py capture` -> `Quiesce` -> `Install -DryRun` -> `Install` -> `wrangler deploy` -> `/health` -> `Verify`；回滾必先還原 KV（`7.2`）再回滾 Worker（`7.3`）。
-- **v14.0.2 重點**：全球每週／每月期權 24/7 Yahoo + `api.nasdaq.com`（美股與瑞典 `.ST`）雙源備援、封存窗對齊 `8h30m` 與無週選自動回退月選（`CE-V14-12..15`）；`sec_core_b33.py` 簽章修復（`CE-V14-11`）；`.NET` `SHA256` 快 `115x`；`rotation.model_version = "14.0.0"`（`0` 新 KV 鍵、`PUTS_PER_CYCLE == 102`、`bnk` 13 主題搜尋瓶頸股）；暖評估快 `159x-581x`。詳見 [CHANGELOG](CHANGELOG.md) 與 [STATUS](state/STATUS.md)。
+- **v14.1.0 重點**：修復本機 Python 收集器 4 處 AST 海象運算子 `UnboundLocalError` 與月選 `NO_TWO_SIDED` Nasdaq 備援（`CE-V14-16..17`）；Serenity 小型瓶頸股六大精準升級（24h X 訊號同步、每股營收高複利豁免硬稀釋否決、美／全球首季轉折橋接、單次 `NT` 準時補交解除、`SIC 6199` 分流、雷達與 `bnk` `bottleneck_watchlist`，`CE-V14-18..23`）；`rotation.model_version = "14.1.0"`（`0` 新 KV 鍵、`PUTS_PER_CYCLE == 102`）；暖評估快 `159x-581x`。詳見 [CHANGELOG](CHANGELOG.md) 與 [STATUS](state/STATUS.md)。
 
 ```powershell
 $Base = Join-Path $env:LOCALAPPDATA 'InvestorIntelligence'
@@ -59,7 +59,7 @@ try { node node_modules\wrangler\bin\wrangler.js deploy -c wrangler.v342.product
 Check: `$Bk\quiesce\QUIESCE-COMPLETE.json` exists; Install exits 0; deploy `>= 3m` before UTC `01/09/17` slot (never `:00-:09`).
 
 ### A6 LINE secrets & A7 Verify
-Set `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `TENANT_HASH_SECRET`, `V21_OWNER_PAIRING_CODE_HASH` via `wrangler secret put`, disable LINE auto-reply, verify `/health` (`ok: True`, `ai_required: False`, `product_version: "14.0.2"`), pair via `pair <code>`, then run:
+Set `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `TENANT_HASH_SECRET`, `V21_OWNER_PAIRING_CODE_HASH` via `wrangler secret put`, disable LINE auto-reply, verify `/health` (`ok: True`, `ai_required: False`, `product_version: "14.1.0"`), pair via `pair <code>`, then run:
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Verify -LogonType Interactive -InstallRoot $Base -PackageZip $Pkg -ExpectedSha256 $Sha -WorkerConfig $Cfg
 python -B <clone>\tools\golive\kv_snapshot.py livecheck --wrangler-cloud $Base\V213Runtime\cloud
