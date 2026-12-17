@@ -503,6 +503,11 @@ def refresh_revenue_consensus(root,now,*,runner=_g):
  try:c=runner([sys.executable,'-B',str(Path(root)/'scripts/revenue_consensus_quarterly.py'),'--if-older-than-hours',str(_H),'--cache-path',str(a)],Path(root),_b4,_N())
  except(OSError,subprocess.TimeoutExpired)as d:return 'FAILED:'+type(d).__name__
  return 'OK'if c==0 else f'FAILED:{c}'
+def refresh_dynamic_pool(root,now,*,runner=_g):
+ if cadence.overlaps_slot(now,10):return 'SKIPPED_SLOT_NEAR'
+ try:c=runner([sys.executable,'-B',str(Path(root)/'scripts/dynamic_pool.py'),'seal','--root',str(root)],Path(root),_Z,_N())
+ except(OSError,subprocess.TimeoutExpired)as d:return 'FAILED:'+type(d).__name__
+ return 'OK'if c==0 else f'FAILED:{c}'
 def run_all(root,*,collectors=COLLECTOR_ORDER,now=None,sec_batch_size=_s,sec_max_rps=DEFAULT_SEC_RPS,force=False,deadline_seconds=_b0,clock_fn=time.monotonic):
  e=clock_fn();i=[e];a=now or _W();d=[];b=e+min(deadline_seconds,COLLECTOR_SAFE_STOP_SECONDS);f=lambda m,n,h,o:_g(m,n,max(1,min(h,int(b-clock_fn()))),o)
  def g(m,n,h,o):
@@ -526,7 +531,8 @@ def main(argv=None):
  try:u=time.monotonic();a=run_all(c,collectors=b,sec_batch_size=d.sec_batch_size,sec_max_rps=d.sec_max_rps,force=d.force)
  except Exception as e:cadence.append_run_log(c,'offslot','CRASHED',type(e).__name__);raise
  g=lambda:u+TASK_STOP_SECONDS-time.monotonic();f=lambda o,q,h,r:_try(lambda:_g(o,q,max(1,min(h,int(g()))),r),124,subprocess.TimeoutExpired)
- if not a.get('skipped'):a['self_heal']=heal_stale_caches(c,_W(),runner=f)if g()>POST_STEP_MIN_SECONDS else 'SKIPPED_DEADLINE';a['consensus']=refresh_revenue_consensus(c,_W(),runner=f)if g()>POST_STEP_MIN_SECONDS else 'SKIPPED_DEADLINE';import revenue_consensus_quarterly as estimate_scorecard;a['scorecard']=estimate_scorecard.run(c,_W())if g()>POST_STEP_MIN_SECONDS else 'SKIPPED_DEADLINE'
+ if not a.get('skipped'):
+  a['pool']=ps=(refresh_dynamic_pool(c,_W(),runner=f)if g()>120.0 else 'SKIPPED_DEADLINE');cadence.append_run_log(c,'pool','OK'if ps=='OK'else 'SKIPPED'if ps.startswith('SKIPPED')else 'FAILED',ps.split(':',1)[1]if ':'in ps else ps);a['self_heal']=heal_stale_caches(c,_W(),runner=f)if g()>POST_STEP_MIN_SECONDS else 'SKIPPED_DEADLINE';a['consensus']=refresh_revenue_consensus(c,_W(),runner=f)if g()>POST_STEP_MIN_SECONDS else 'SKIPPED_DEADLINE';import revenue_consensus_quarterly as estimate_scorecard;a['scorecard']=estimate_scorecard.run(c,_W())if g()>POST_STEP_MIN_SECONDS else 'SKIPPED_DEADLINE'
  a['stale']=stale_lines(c,_W());print(json.dumps(a,sort_keys=True,separators=(',',':')));cadence.append_run_log(c,'offslot','OK'if a['failed']==0 else 'FAILED',f"failed={a['failed']}");return 0 if a['failed']==0 else 1
 _v4=ROOT/'config'/'leopold-13f-panel-v1.json';_r7='situational awareness lp';_f5=0.01;_c2=45;_g8=0.1;_p6=('NEW','ADD','TRIM','EXIT','UNCHANGED');_m0=lambda a,d,b:c.get('ticker')if(c:=b.get(a['cusip']or ''))else _j9(a['subject'],d)if a['subject']else None;sec_fetcher=lambda extra_ciks=(),pace=0.15:(lambda a:_c5(lambda p:_req(p.scheme=='https'and(p.hostname=='data.sec.gov'and p.path.startswith('/submissions/')or(p.hostname=='www.sec.gov'and p.path.startswith(a)))and(not p.username)and(not p.password)and(p.port in(None,443))and(not p.query)and(not p.fragment),'LEOPOLD_SEC_URL_REFUSED'),b='LEOPOLD_SEC_REDIRECT_REFUSED',d='LEOPOLD_SEC_PAYLOAD_LIMIT',c=_n2,f=60.0,h=pace))(tuple((f'/Archives/edgar/data/{int(b)}/' for b in(CIK,*extra_ciks))))
 def _G(accession,cik=CIK):_req(isinstance(accession,str)and _af('\\d{10}-\\d{2}-\\d{6}',accession),'LEOPOLD_ACCESSION_INVALID');return f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-','')}/"
@@ -936,7 +942,7 @@ def _refresh_serenity_signals(root,now,cfg,matcher=None,*,getter=None,breaker=No
   if not isinstance(ps0,list)or bt.quarantined_identity(doc if isinstance(doc,dict)else{}):return False
   ps=bt.admitted_posts({'posts':ps0})[0]
   if not ps:return False
-  ar={'source_url':_SERENITY_URL,'repository':'https://github.com/yan-labs/serenity-aleabitoreddit','retrieved_at':_iso(now),'sha256':_fb(raw),'posts':ps};mp=_rj(p if(p:=g/'config/serenity-ticker-map-v1.json').is_file()else ROOT/'config/serenity-ticker-map-v1.json');us={k for k,v in matcher.t2c.items()if v is not None}if matcher is not None else{str(r['t']).upper()for r in(((load_fresh_cache(g,'sec_universe',now,ignore_age=True)or{}).get('payload')or{}).get('records')or{}).values()if isinstance(r,dict)and r.get('t')};sig=bt.build_signals(ar,mp,us,now);atomic_write_json(ap,ar);atomic_write_json(sp,sig)
+  ar={'source_url':_SERENITY_URL,'repository':'https://github.com/yan-labs/serenity-aleabitoreddit','retrieved_at':_iso(now),'sha256':_fb(raw),'posts':ps};mp=_rj(p if(p:=g/'config/serenity-ticker-map-v1.json').is_file()else ROOT/'config/serenity-ticker-map-v1.json');us={k for k,v in matcher.t2c.items()if v is not None}if matcher is not None else{str(r['t']).upper()for r in(((load_fresh_cache(g,'sec_universe',now,ignore_age=True)or{}).get('payload')or{}).get('records')or{}).values()if isinstance(r,dict)and r.get('t')};gl_r=cp.try_call(lambda:__import__('global_universe').load_global_identity_roster_file(g/'data/cache/identity_shards_latest.json')[0],{})or{};mp={**mp,'global':{s:{'symbol':s,'exchange':str(v.get('venue')or v.get('market')or'GLOBAL'),'currency':str(v.get('currency')or'USD')}for s,v in gl_r.items()if isinstance(v,dict)and'.'in s}};sig=bt.build_signals(ar,mp,us,now);atomic_write_json(ap,ar);atomic_write_json(sp,sig)
   if breaker is not None:_m5(breaker,True,now,cfg)
   return True
  except Exception as P:
@@ -962,7 +968,10 @@ def _p0(d,a):
   try:return b(f)
   except ValueError as e:raise ValueError('RADAR_PAYLOAD_TOO_LARGE'if str(e)=='PAYLOAD_TOO_LARGE'else str(e))from None
  return c
-_i3=lambda:(lambda a,b:lambda c:a(c)if not(p:=urlparse(c)).query and p.hostname=='www.sec.gov'else b(c))(_r(),_c5(lambda p:_req(p.scheme=='https'and p.hostname=='www.sec.gov'and(p.port in(None,443))and(not(p.username or p.password or p.fragment))and(p.path=='/cgi-bin/browse-edgar')and(urllib.parse.parse_qs(p.query).get('action')==['getcurrent']),'SEC_URL_REFUSED'),b='SEC_REDIRECT_REFUSED',d='SEC_PAYLOAD_TOO_LARGE',c=_f3,f=30.0));_j8=lambda a:sorted({s for s in __import__('core_primitives').symbols(Path(a))if '.'not in s})
+_i3=lambda:(lambda a,b:lambda c:a(c)if not(p:=urlparse(c)).query and p.hostname=='www.sec.gov'else b(c))(_r(),_c5(lambda p:_req(p.scheme=='https'and p.hostname=='www.sec.gov'and(p.port in(None,443))and(not(p.username or p.password or p.fragment))and(p.path=='/cgi-bin/browse-edgar')and(urllib.parse.parse_qs(p.query).get('action')==['getcurrent']),'SEC_URL_REFUSED'),b='SEC_REDIRECT_REFUSED',d='SEC_PAYLOAD_TOO_LARGE',c=_f3,f=30.0))
+def _j8(a):
+ p=Path(a);ap=cp.safe_read_json(p/'data/cache/active_pool.json')or{};sg=cp.safe_read_json(p/'data/cache/serenity_signals_latest.json')or{}
+ return list(dict.fromkeys(str(x).strip().upper()for x in[*(r.get('symbol')for k in('global_top20','discovery_radar')for r in(ap.get(k)or())if isinstance(r,dict)),*(r.get('symbol')for r in(sg.get('signals')or())if isinstance(r,dict)),*__import__('core_primitives').symbols(p),*(r.get('symbol')for r in(ap.get('sec_core_reserve')or())if isinstance(r,dict))]if x))
 def collect(root,now,*,force=False,deadline=None,clock_fn=time.monotonic,sleep_fn=time.sleep,fetch=None,sec_fetch=None,max_rps=DEFAULT_SEC_RPS,limit=None,tickers_file=None,candidates=None,config=None):
  if(((g:=Path(root).resolve()),(l:=(config or load_config(Path(root).resolve())))),not force and load_fresh_cache(g,'news_radar',now,max_age_hours=l['refresh_hours'])is not None)[-1]or((W:=_b(g,g/'data'/'cache'/'news_radar')),(m:=(W/'http')),(S:=load_fresh_cache(g,'news_radar',now,ignore_age=True)),(j:=dict(S['payload'].get('breakers')or{}if S and isinstance(S.get('payload'),dict)else{})),((U:=clock_fn()),(B:=Counter()),(a:={}),(V:=[]),(a5:=SecRateLimiter(max_rps=max_rps)),(sec:=sec_fetch)),((a0:=(lambda n:n if limit is None else min(n,limit))),(A:=(lambda:deadline is not None and clock_fn()>=deadline or clock_fn()-U>l['max_seconds']))),False)[-1]:return{'collector':'news_radar','status':'SKIPPED_FRESH'}
  def M(I):
@@ -1006,7 +1015,7 @@ def collect(root,now,*,force=False,deadline=None,clock_fn=time.monotonic,sleep_f
     if 400<=P.code<500:return b'User-agent: *\nDisallow: /\n'if P.code in(401,403)else b''
     raise
   return _n9(K.setdefault(O,_n6(m,f'https://{O}/robots.txt',l['rss']['robots_ttl_hours'],now,a6)if O not in K else K[O]),ua,I)
- H=candidates if candidates is not None else _j8(g)
+ H=candidates if candidates is not None else([s for s in _j8(g)if d.cik_of(s)is not None]if d is not None else[s for s in _j8(g)if'.'not in s])
  if d is not None:d.trusted={c for c in map(d.cik_of,H)if c is not None}
  for p,e in l['rss']['feeds'].items():
   if(not e['enabled']or d is None or _e0(j.get(p,{}),now)or A())or((C:=([(e['url'].format(q=urllib.parse.quote_plus(q+' when:2d')),e['ttl_hours'])for q in e['queries'].values()]+[(e['url'].format(q=urllib.parse.quote_plus(f'"{s}" stock when:2d')),e['candidate_ttl_hours'])for s in H]if e['kind']=='google_query'else[(e['url'].format(s=urllib.parse.quote(s)),e['ttl_hours'])for s in H]if e['kind']=='symbol'else[(u,e['ttl_hours'])for u in e['urls']])),False)[-1]:a[p]={'status':'BREAKER_OPEN','until':j[p]['open_until']}if e['enabled']and d is not None and _e0(j.get(p,{}),now)else{'status':'OFF','reason':'DISABLED'if not e['enabled']else 'NO_TICKER_MAP'if d is None else 'DEADLINE'};continue

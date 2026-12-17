@@ -399,29 +399,32 @@ def bottleneck_search_block(root,now,report=None,path=None):
    h=str((report or{}).get('generated_at')or '')[:10]
    if not _ymd(h):
     return None
-  b,d=({},[])
-  def put(sym,st,rk,sc,yoy,gm,th):
+  b,d,dn=({},[],_deny());dok=lambda m:m.get('archetype')=='HARDWARE_SUPPLY_BOTTLENECK'and str(m.get('sic')or '').strip()!='3861'
+  def put(sym,st,rk,sc,yoy,gm,th,ind=''):
    u=str(sym or '').strip().upper()
-   if u not in _BNK_SYMS or u in b:
+   if u in b or len(b)>=200 or not re.fullmatch('[A-Z0-9][A-Z0-9.-]{0,14}',u)or'_'in u:
     return
-   rv=round(float(f),1)if(f:=finite_float(sc))is not None and 0.0<=f<=100.0 else None;yv=round(float(j),4)if(j:=finite_float(yoy))is not None and abs(j)<10000 else None;gv=round(float(n),4)if(n:=finite_float(gm))is not None and-5.0<n<5.0 else None;g=int(rk)if isinstance(rk,int)and(not isinstance(rk,bool))and(1<=rk<=500)else None;b[u]=[st,g,rv,yv,gv,_TH_SHORT.get(str(th or ''),'供給瓶頸')];d.append(u)
-  if e:
-   for i,m in enumerate((doc.get('global_top20')or())[:20],1):
-    if isinstance(m,dict):
-     au=m.get('serenity_audit')if isinstance(m.get('serenity_audit'),dict)else{};put(m.get('symbol'),'T',i,m.get('score'),m.get('yoy'),m.get('gross_margin'),au.get('thesis_type'))
-   for i,m in enumerate((doc.get('discovery_radar')or())[:15],1):
-    if isinstance(m,dict):
-     put(m.get('symbol'),'R',i,m.get('score'),m.get('yoy'),m.get('gross_margin'),'BOTTLENECK_THESIS')
-   for i,m in enumerate((doc.get('members')or())[:150],1):
-    if isinstance(m,dict):
-     au=m.get('serenity_audit')if isinstance(m.get('serenity_audit'),dict)else{};put(m.get('symbol'),'P',i,m.get('score'),m.get('yoy'),m.get('gross_margin'),au.get('thesis_type'))
-  for r in((report or{}).get('ranks')or())[:20]:
-   if isinstance(r,dict):
-    put(r.get('ticker'),'T',r.get('rank'),r.get('score'),r.get('revenue_yoy'),None,'BOTTLENECK_THESIS')
-  if e:
-   for m in doc.get('bottleneck_watchlist')or():
-    if isinstance(m,dict):
-     put(m.get('symbol'),'P',None,m.get('score'),m.get('yoy'),m.get('gross_margin'),m.get('thesis_type'))
+   ci=_clean_ind(str(ind or '').rpartition('・')[2][:16],dn);lb='C'if u in _BNK_SYMS else((ci if ci and re.search('[\u4e00-\u9fff]',ci)and not re.search('[A-Z0-9]+_[A-Z0-9]',ci)else _TH_SHORT.get(str(th or ''),'供給瓶頸'))[:16]or'供給瓶頸');rv=round(float(f),1)if(f:=finite_float(sc))is not None and 0.0<=f<=100.0 else None;yv=round(float(j),4)if(j:=finite_float(yoy))is not None and abs(j)<10000 else None;gv=round(float(n),4)if(n:=finite_float(gm))is not None and-5.0<n<5.0 else None;g=int(rk)if isinstance(rk,int)and(not isinstance(rk,bool))and(1<=rk<=500)else None;b[u]=[st,g,rv,yv,gv,lb];d.append(u)
+  for cat_pass in(True,False):
+   chk=lambda u,m:(u in _BNK_SYMS)if cat_pass else(u not in _BNK_SYMS and dok(m))
+   if e:
+    for i,m in enumerate((doc.get('global_top20')or())[:20],1):
+     if isinstance(m,dict)and chk(str(m.get('symbol')or '').strip().upper(),m):
+      au=m.get('serenity_audit')if isinstance(m.get('serenity_audit'),dict)else{};put(m.get('symbol'),'T',i,m.get('score'),m.get('yoy'),m.get('gross_margin'),au.get('thesis_type'),m.get('industry'))
+    for i,m in enumerate((doc.get('discovery_radar')or())[:15],1):
+     if isinstance(m,dict)and chk(str(m.get('symbol')or '').strip().upper(),m):
+      put(m.get('symbol'),'R',i,m.get('score'),m.get('yoy'),m.get('gross_margin'),'BOTTLENECK_THESIS',m.get('industry'))
+    for i,m in enumerate((doc.get('members')or())[:150],1):
+     if isinstance(m,dict)and chk(str(m.get('symbol')or '').strip().upper(),m):
+      au=m.get('serenity_audit')if isinstance(m.get('serenity_audit'),dict)else{};put(m.get('symbol'),'P',i,m.get('score'),m.get('yoy'),m.get('gross_margin'),au.get('thesis_type'),m.get('industry'))
+   if e:
+    for m in doc.get('bottleneck_watchlist')or():
+     if isinstance(m,dict)and chk(str(m.get('symbol')or '').strip().upper(),m):
+      put(m.get('symbol'),'P',None,m.get('score'),m.get('yoy'),m.get('gross_margin'),m.get('thesis_type'),m.get('industry'))
+   if cat_pass:
+    for r in((report or{}).get('ranks')or())[:20]:
+     if isinstance(r,dict)and str(r.get('ticker')or '').strip().upper()in _BNK_SYMS:
+      put(r.get('ticker'),'P',None,r.get('score'),r.get('revenue_yoy'),None,'BOTTLENECK_THESIS')
   while d and len(jd({'v':1,'asof':h,'items':b}).encode('utf-8'))>4400:
    b.pop(d.pop(),None)
   return{'v':1,'asof':h,'items':b}if b else None

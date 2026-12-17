@@ -3,7 +3,7 @@ name: serenity-public-research
 description: Evidence-gated public research of listed-company supply bottlenecks through attributed Serenity source views and Leopold's macro scaling context. Use for ticker or sector thesis assessment, Top20 evidence audits, 13-theme Bottleneck Stock Search audits, options quote interpretation and dated falsifier review; never for deployment, broker execution, private portfolio or cleanup.
 ---
 
-# Serenity public research (on demand, `v14.1.0`)
+# Serenity public research (on demand, `v14.2.0`)
 
 Serenity is the primary public-method lens; **Leopold Aschenbrenner** is **CONTEXT_ONLY** for company evidence. Neither person's official formula, portfolio, trade nor private process is asserted here.
 
