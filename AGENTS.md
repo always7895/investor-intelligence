@@ -2,7 +2,7 @@
 
 ## Project and authority
 
-Public research (`v14.2.0`): Python collectors and gates (`scripts/`, `tests/`), LINE Worker (`cloud/`), Windows runtime (`tools/golive/`, root `*.ps1`). [README](README.md) serves users; [STATUS](state/STATUS.md) is current acceptance; the README index links every Markdown file; [RUNBOOK](RUNBOOK.md) is the go-live procedure.
+Public research (`v14.3.0`): Python collectors and gates (`scripts/`, `tests/`), LINE Worker (`cloud/`), Windows runtime (`tools/golive/`, root `*.ps1`). [README](README.md) serves users; [STATUS](state/STATUS.md) is current acceptance; the README index links every Markdown file; [RUNBOOK](RUNBOOK.md) is the go-live procedure.
 
 - Respond to the operator in **Traditional Chinese (zh-TW)**. Code, commits and agent task files may use English; preserve bilingual documents.
 - **Done = the master (Opus 5.5) and an independent reviewer (Carbon, else a separate-session Opus 5.5) accept the SAME fixed snapshot**; otherwise IMPLEMENTED_UNVERIFIED. Known P0 must be zero before shipping; BLOCKED never means PASS.

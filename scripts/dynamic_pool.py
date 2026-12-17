@@ -359,6 +359,10 @@ def discovery_radar(cand,live,cfg):
   c=cand[g];h={k:c.get(k)for k in RADAR_KEYS};h.update(symbol=g,rank=l,score=a,revenue_ttm_usd=d,adv_usd=f);h["flags"]=sorted(c.get("flags")or());h["pool_exit_reason"]=c.get("exit_reason");h["risk_tags"]=["SMALL_CAP_DISCOVERY"]*(d<i)+["LIQUIDITY_TIER_B"]*(f<b);j.append(h)
  return j
 _bnk_cat=lambda:frozenset(str(it[0]).upper()for t in(cp.safe_read_json(ROOT/"config"/"bottleneck-search-catalog-v1.json")or{}).get("topics")or()for it in t.get("leaders")or()if isinstance(it,list)and it)
+def _bw_rows(cand):
+ if not isinstance(cand,dict):return[]
+ bc=_bnk_cat();r=lambda s,c:{"symbol":s,"score":round(float(c["score"]),2),"yoy":round(float(c["yoy"]),4),"gross_margin":c.get("gross_margin"),"archetype":c.get("archetype"),"sic":c.get("sic"),"industry":c.get("industry"),"thesis_type":(c.get("serenity_audit")or{}).get("thesis_type")};ok=lambda c:isinstance(c,dict)and(c.get("eligible")or c.get("exit_reason")in RADAR_EXITS)and cp.finite_float(c.get("yoy"))is not None and cp.finite_float(c.get("score"))is not None
+ return[r(s,cand[s])for s in sorted(bc)if ok(cand.get(s))]+[r(s,c)for s,c in sorted(cand.items(),key=lambda kv:(-(cp.finite_float(kv[1].get("score"))or 0.0),kv[0]))if s not in bc and ok(c)and c.get("archetype")=="HARDWARE_SUPPLY_BOTTLENECK"and str(c.get("sic")or"")!="3861"][:30]
 def pool_doc(entry,cand,ledger,cfg,day,*,inp=None):
  m,h,g=timedelta(days=cfg["rotation"]["evicted_keep_days"]),set(entry["order"]),{}
  for d in sorted(ledger["days"]):
@@ -375,7 +379,7 @@ def pool_doc(entry,cand,ledger,cfg,day,*,inp=None):
      if(fv:=cp.finite_float(b.get(fk)))is not None:a[fk]=round(fv,4)
     if(n:=((b.get("serenity_audit")or{}).get("falsifiers")or[]))and isinstance(n[0],str):a["falsifier"]=n[0][:80]
    g[i]={"symbol":i,"name":e["names"].get(i,""),"evicted_on":d,"reason":k,"last_score":e["last_scores"].get(i),"last_rank":e["last_ranks"].get(i),**a}
- l=[r for s,r in g.items()if s not in h and date.fromisoformat(day)-date.fromisoformat(r["evicted_on"])<=m];f,j=member_rows(entry,cand,_dattr(inp,"signal_lifecycles")),int(cfg["size"]["top_n"]);gt=[r for r in f if(cand.get(r["symbol"])or{}).get("eligible")][:j];bc=_bnk_cat();bwr=lambda s,c:{"symbol":s,"score":round(float(c["score"]),2),"yoy":round(float(c["yoy"]),4),"gross_margin":c.get("gross_margin"),"archetype":c.get("archetype"),"sic":c.get("sic"),"industry":c.get("industry"),"thesis_type":(c.get("serenity_audit")or{}).get("thesis_type")};bwo=lambda c:isinstance(c,dict)and(c.get("eligible")or c.get("exit_reason")in RADAR_EXITS)and cp.finite_float(c.get("yoy"))is not None and cp.finite_float(c.get("score"))is not None;bw=[bwr(s,cand[s])for s in sorted(bc)if isinstance(cand,dict)and bwo(cand.get(s))]+[bwr(s,c)for s,c in sorted((cand.items()if isinstance(cand,dict)else()),key=lambda kv:(-(cp.finite_float(kv[1].get("score"))or 0.0),kv[0]))if s not in bc and bwo(c)and c.get("archetype")=="HARDWARE_SUPPLY_BOTTLENECK"and str(c.get("sic")or"")!="3861"][:30];wg=[c["symbol"]for c in sorted((c for s,c in cand.items()if c.get("market")!="US"and s not in h and(not c.get("ready")or c.get("exit_reason")in _WG_EXITS)and not(c.get("revenue_ttm_usd")is not None and c["revenue_ttm_usd"]<cfg["quality"]["revenue_ttm_min_usd"])),key=lambda c:(-c.get("score",0.0),-(c.get("yoy")or 0.0),c["symbol"]))[:40]];return{"schema":SCHEMA,"asof":day,"top_n":j,"buffer":cfg["size"]["buffer"],"evicted_keep_days":cfg["rotation"]["evicted_keep_days"],"config_sha256":hashlib.sha256(CONFIG.read_bytes()).hexdigest(),"members":f,"global_top20":gt,"global_coverage":_i(cand,f,inp),**({"lead_telemetry":o}if callable(lt:=getattr(inp,"lead_telemetry",None))and(o:=cp.try_do(lambda:lt(day),{}))else{}),**({"bottleneck_watchlist":bw}if bw else{}),"sec_core_reserve":_p(entry,cand,cfg),"waiting_tw":sorted(s for s,c in cand.items()if c["market"]=="TW"and not c["ready"]and s not in h),"waiting_global":wg,"waiting":[c["symbol"]for c in sorted((c for c in cand.values()if c.get("wait_reason")=="COLD_START_FILINGS_UNSCREENED"),key=lambda c:(-c["score"],c["symbol"]))][:40],"evicted":sorted(l,key=lambda r:(r["evicted_on"],r["symbol"])),"discovery_radar":cp.try_call(lambda:discovery_radar(cand,h,cfg),[])}
+ l=[r for s,r in g.items()if s not in h and date.fromisoformat(day)-date.fromisoformat(r["evicted_on"])<=m];f,j=member_rows(entry,cand,_dattr(inp,"signal_lifecycles")),int(cfg["size"]["top_n"]);gt=[r for r in f if(cand.get(r["symbol"])or{}).get("eligible")][:j];bw=_bw_rows(cand);wg=[c["symbol"]for c in sorted((c for s,c in cand.items()if c.get("market")!="US"and s not in h and(not c.get("ready")or c.get("exit_reason")in _WG_EXITS)and not(c.get("revenue_ttm_usd")is not None and c["revenue_ttm_usd"]<cfg["quality"]["revenue_ttm_min_usd"])),key=lambda c:(-c.get("score",0.0),-(c.get("yoy")or 0.0),c["symbol"]))[:40]];return{"schema":SCHEMA,"asof":day,"top_n":j,"buffer":cfg["size"]["buffer"],"evicted_keep_days":cfg["rotation"]["evicted_keep_days"],"config_sha256":hashlib.sha256(CONFIG.read_bytes()).hexdigest(),"members":f,"global_top20":gt,"global_coverage":_i(cand,f,inp),**({"lead_telemetry":o}if callable(lt:=getattr(inp,"lead_telemetry",None))and(o:=cp.try_do(lambda:lt(day),{}))else{}),**({"bottleneck_watchlist":bw}if bw else{}),"sec_core_reserve":_p(entry,cand,cfg),"waiting_tw":sorted(s for s,c in cand.items()if c["market"]=="TW"and not c["ready"]and s not in h),"waiting_global":wg,"waiting":[c["symbol"]for c in sorted((c for c in cand.values()if c.get("wait_reason")=="COLD_START_FILINGS_UNSCREENED"),key=lambda c:(-c["score"],c["symbol"]))][:40],"evicted":sorted(l,key=lambda r:(r["evicted_on"],r["symbol"])),"discovery_radar":cp.try_call(lambda:discovery_radar(cand,h,cfg),[])}
 _q=lambda out:a if isinstance(a:=cp.safe_read_json(out/"data"/"cache"/LEDGER_FILE),dict)and isinstance(a.get("days"),dict)else{"schema":SCHEMA+"-ledger","days":{}}
 def _l(inp):
  if not isinstance(getattr(inp,"root",None),Path):return{}
@@ -476,7 +480,7 @@ def run_days(inp,days,out,*,write=True):
  if write:atomic_write(out/"data"/"cache"/LEDGER_FILE,canon(a));atomic_write(out/"data"/"cache"/POOL_FILE,canon(ai))
  ai["_candidates"],ai["_ledger"]=j[m],a;return[ai]
 def refresh_numbers(inp,day,out):
- import global_universe as gu;e,dt=out/"data"/"cache"/POOL_FILE,date.fromisoformat(day);b=cp.rjson(e);g=_eval_1d(gu,inp,[f"{r['cik']:010d}" for r in b["members"]if r.get("cik")],dt,[str(r["symbol"]).upper()for r in b["members"]if r.get("symbol")]);d=[]
+ import global_universe as gu;e,dt=out/"data"/"cache"/POOL_FILE,date.fromisoformat(day);b=cp.rjson(e);ps=[str(r["symbol"]).upper()for r in b["members"]if r.get("symbol")];fr=isinstance(getattr(inp,"records",None),dict);ids=_cand_ids(inp,ps,dt)if fr else[f"{r['cik']:010d}"for r in b["members"]if r.get("cik")];g=_eval_1d(gu,inp,ids,dt,ps);d=[]
  for a in b["members"]:
   c=g.get(a["symbol"])
   if not(c and c["eligible"]):
@@ -487,7 +491,13 @@ def refresh_numbers(inp,day,out):
    if v is None:a.pop(k,None)
    else:a[k]=v
   d.append(a)
- by={r["symbol"]:r for r in d};d=[by[s]for s in _diversify(list(by),g,inp.cfg)];b["global_top20"],b["numbers_asof"]=[{**r,"rank":i}if "rank"in r else r for i,r in enumerate(d[:int(b.get("top_n")or inp.cfg["size"]["top_n"])],1)],day;atomic_write(e,canon(b));return b
+ by={r["symbol"]:r for r in d};d=[by[s]for s in _diversify(list(by),g,inp.cfg)];b["global_top20"]=[{**r,"rank":i}if "rank"in r else r for i,r in enumerate(d[:int(b.get("top_n")or inp.cfg["size"]["top_n"])],1)]
+ dr,bw=cp.try_call(lambda:discovery_radar(g,set(ps),inp.cfg)),_bw_rows(g)
+ if dr is not None and(fr or dr):b["discovery_radar"]=dr
+ if bw:b["bottleneck_watchlist"]=bw
+ if fr:b["global_coverage"]=_i(g,b["members"],inp)
+ if not fr or dr is not None:b["numbers_asof"]=day
+ atomic_write(e,canon(b));return b
 def global_top20_snapshot(inp,day):
  import global_universe as gu;dt=date.fromisoformat(day);a=_eval_1d(gu,inp,_cand_ids(inp,[],dt),dt,[]);d=[a[s]for s in _diversify([c["symbol"]for c in sorted((c for c in a.values()if c["eligible"]and c["ready"]),key=lambda c:rank_key(c,inp.cfg))],a,inp.cfg)];e=[{"rank":i,"symbol":c["symbol"],"name":c["name"],"market":c["market"],"currency":c.get("currency","USD"),"score":round(c["score"],6),"basis":c["basis"],"yoy":None if c.get("yoy")is None else round(float(c["yoy"]),4),"layer":c.get("layer"),"industry":c.get("industry"),"phase":c.get("phase"),"equity_capture":c.get("equity_capture","NONE"),"flags":c.get("flags",[]),"archetype":c.get("archetype"),"serenity_audit":c.get("serenity_audit"),"why_zh":c.get("why_zh","")}for i,c in enumerate(d[:int(inp.cfg["size"]["top_n"])],1)];f={}
  for c in a.values():

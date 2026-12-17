@@ -1,8 +1,8 @@
-# v14.2.0 隱含不變量形式化證明與普遍性質測試報告 / Formal Invariants Proof & Property Suite
+# v14.3.0 隱含不變量形式化證明與普遍性質測試報告 / Formal Invariants Proof & Property Suite
 
-結論：SymPy (`1.14.0`) 符號代數證明、窮舉狀態空間檢驗與確定性隨機性質測試涵蓋 **60 個形式化定理（`Theorem 1-60`）**、**176 組反例（`CE-1..149`、`CE-V14-01..27`）** 與 `PROPERTY_FAMILIES` 機械驗證之 **12 大性質測試家族（`PF-1..12`）**。`v14.0.0 .. v14.2.0` 原地保留不可變收據、5 份 `delivery/**`、證明、失敗日誌與 Schema，並經授權移除退役模組與歷史夾具（留存於 `git show v13.0.0:<path>`），全倉由 `6,552,853 B`（`281` 檔）減逾 `50%` 至 `<= 3,276,000 B`（`196` 檔、行數減逾 `72%`、`CE-70 <= 2,700,000 B`、100% 明文、`790` Python + `119` Vitest 測試），`21,928` 家暖評估達 `207-471 ms`（快 `159x-581x` 位元一致）。
+結論：SymPy (`1.14.0`) 符號代數證明、窮舉狀態空間檢驗與確定性隨機性質測試涵蓋 **60 個形式化定理（`Theorem 1-60`）**、**177 組反例（`CE-1..149`、`CE-V14-01..28`）** 與 `PROPERTY_FAMILIES` 機械驗證之 **12 大性質測試家族（`PF-1..12`）**。`v14.0.0 .. v14.3.0` 原地保留不可變收據、5 份 `delivery/**`、證明、失敗日誌與 Schema，並經授權移除退役模組與歷史夾具（留存於 `git show v13.0.0:<path>`），全倉由 `6,552,853 B`（`281` 檔）減逾 `50%` 至 `<= 3,276,000 B`（`196` 檔、行數減逾 `72%`、`CE-70 <= 2,700,000 B`、100% 明文、`790` Python + `119` Vitest 測試），`21,928` 家暖評估達 `207-471 ms`（快 `159x-581x` 位元一致）。
 
-## 1. v14.0.0 .. v14.2.0 修復之 27 組反例（`CE-V14-01` 至 `CE-V14-27`）
+## 1. v14.0.0 .. v14.3.0 修復之 28 組反例（`CE-V14-01` 至 `CE-V14-28`）
 
 | 編號 | 模組 | 反例行為 | 修復與定理 |
 |---|---|---|---|
@@ -24,6 +24,7 @@
 | **CE-V14-16..17** | [build_market_quotes_options.py](../scripts/build_market_quotes_options.py), [build_price_shards.py](../scripts/build_price_shards.py), [v345_collect.py](../scripts/v345_collect.py) | 4 處 LHS 海象先於 RHS 求值拋 `UnboundLocalError`；月選 `NO_TWO_SIDED` 漏觸發 Nasdaq 備援。 | 消除全倉 LHS-before-RHS 海象並加 AST 守衛；`_i3`/`_j8` 涵蓋月選 `NO_TWO_SIDED`（`PF-8`/`PF-12`）。 |
 | **CE-V14-18..23** | [v345_collect.py](../scripts/v345_collect.py), [dynamic_pool.py](../scripts/dynamic_pool.py), [global_universe.py](../scripts/global_universe.py), [v342_sec_seal.py](../scripts/v342_sec_seal.py) | Serenity 歸檔停滯；高複利增資、首季轉折、單次 `NT` 已補交、`SIC 6199` 與未入席瓶頸股漏篩。 | 24h 公開貼文同步、每股營收 `>=35%` 豁免硬否決、美／全球首季 `INFLECTION_BRIDGE_CONFIRMED`、單次 `NT` 解除、`SIC 6199` 分流、雷達與 `bnk` `bottleneck_watchlist`（`PF-7`/`PF-11`）。 |
 | **CE-V14-24..27** | [v345_collect.py](../scripts/v345_collect.py), [dynamic_pool.py](../scripts/dynamic_pool.py), [v342_cycle.py](../scripts/v342_cycle.py), [v342_sec_seal.py](../scripts/v342_sec_seal.py), [industry_rotation.py](../scripts/industry_rotation.py), [bottleneck_top20_v3.py](../scripts/bottleneck_top20_v3.py), [v352-ux.ts](../cloud/src/v213/v352-ux.ts) | 多日追趕撞 `300s`/`45s` 逾時；`bnk` 漏收非名錄硬體瓶頸或擠壓名錄席次；雷達缺 `sic` 且非美股 X 代號漏判。 | 離峰首步 `refresh_dynamic_pool` 預熱與逐日原子追趕（`600s`/`180s`）；`bnk` 兩階段優先保名錄並嚴篩 `HARDWARE_SUPPLY_BOTTLENECK` + `瓶頸 <代號>` 置頂直達；`RADAR_KEYS` 帶 `sic` 入巨觀新興探索與全球 45k 後綴代號解析（`PF-9`..`PF-12`）。 |
+| **CE-V14-28** | [dynamic_pool.py](../scripts/dynamic_pool.py), [v345_collect.py](../scripts/v345_collect.py), [v342_sec_seal.py](../scripts/v342_sec_seal.py), [v352-ux.ts](../cloud/src/v213/v352-ux.ts), [v342-sec-growth.ts](../cloud/src/v213/v342-sec-growth.ts) | `refresh_numbers` 同日跳過重算 `discovery_radar`/`bottleneck_watchlist` 且 `news_radar` 排末飢餓；Top20 小型股與動態瓶頸股分列重複、`ASML` 歸入失聯與英文片語誤判。 | `refresh_numbers` 同日增量更新雷達與瓶頸清單、`news_radar` 前移（維持 `600s` `pool`）、全區塊統一讀 `numbers_asof` 並將 `ASML` 歸入 `ASML.AS`；Top20 合併單一 **小型股與瓶頸股雷達** 並採零誤判英文片語比對（`PF-9`..`PF-12`）。 |
 
 另於 [industry_rotation.py](../scripts/industry_rotation.py) 實作期末視窗 `corporate-actions-v1.json`（含 `1.5x`）與 ASC 260-10-55-12 重述股數驗證 `load_split_factors`；並於 [security_check.py](../scripts/security_check.py) 證明位元組預篩為全數正則（含 Unicode `re.I` 與空白填補）之數學超集。
 

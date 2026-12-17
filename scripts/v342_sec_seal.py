@@ -355,12 +355,13 @@ def _enrich(m,sym,deny,ex):
    ex.setdefault(k,{})[sym]=v
  return az if az and(not zh or zh.endswith('市場標的'))else zh
 _ymd=lambda s:bool(re.fullmatch('[0-9]{4}-[0-9]{2}-[0-9]{2}',s))
+_pool_asof=lambda doc:max(x for x in(str(doc.get('asof')or ''),str(doc.get('numbers_asof')or ''))if _ymd(x))if any(_ymd(str(doc.get(k)or ''))for k in('asof','numbers_asof'))else ''
 def global_top20(root,now,path=None):
  try:
   n=path or root/'data/cache/active_pool.json'
   if not n.is_file():
    return(None,'POOL_MISSING')
-  doc=_rj(n);i=str(doc.get('asof')or '')
+  doc=_rj(n);i=_pool_asof(doc)
   if not _ymd(i):
    return(None,'POOL_ASOF_INVALID')
   if not 0<=(now.date()-date.fromisoformat(i)).days<=14:
@@ -379,7 +380,7 @@ def global_top20(root,now,path=None):
   return(None,f'POOL_INVALID:{type(err).__name__}')
 def discovery_radar_block(root,now,path=None):
  try:
-  doc=_rj(path or root/'data/cache/active_pool.json');j=str(doc.get('asof')or '')
+  doc=_rj(path or root/'data/cache/active_pool.json');j=_pool_asof(doc)
   if not _ymd(j)or not 0<=(now.date()-date.fromisoformat(j)).days<=14 or(not isinstance((b:=doc.get('discovery_radar')),list)):
    return None
   i,n,ex=(_deny(),[],{})
@@ -391,22 +392,22 @@ def discovery_radar_block(root,now,path=None):
   return{'v':1,'asof':j,'rows':n,**ex}if n else None
  except Exception:
   return None
-_BNK_SYMS=frozenset((str(it[0]).upper()for t in _CAT.get('topics')or()for it in t.get('leaders')or()if isinstance(it,list)and it));_TH_SHORT=_SU['th_short']
+_BNK_SYMS=frozenset((str(it[0]).upper()for t in _CAT.get('topics')or()for it in t.get('leaders')or()if isinstance(it,list)and it));_TH_SHORT=_SU['th_short'];_bnk_key=lambda s:(f'{u}.AS'if'.'not in(u:=str(s or '').strip().upper())and u not in _BNK_SYMS and f'{u}.AS'in _BNK_SYMS else u)
 def bottleneck_search_block(root,now,report=None,path=None):
  try:
-  o=Path(path)if path is not None else Path(root)/'data/cache/active_pool.json';doc=_rj(o)if o.is_file()else{};h=str(doc.get('asof')or '');e=_ymd(h)and 0<=(now.date()-date.fromisoformat(h)).days<=14
+  o=Path(path)if path is not None else Path(root)/'data/cache/active_pool.json';doc=_rj(o)if o.is_file()else{};h=_pool_asof(doc);e=_ymd(h)and 0<=(now.date()-date.fromisoformat(h)).days<=14
   if not e:
    h=str((report or{}).get('generated_at')or '')[:10]
    if not _ymd(h):
     return None
   b,d,dn=({},[],_deny());dok=lambda m:m.get('archetype')=='HARDWARE_SUPPLY_BOTTLENECK'and str(m.get('sic')or '').strip()!='3861'
   def put(sym,st,rk,sc,yoy,gm,th,ind=''):
-   u=str(sym or '').strip().upper()
+   u=_bnk_key(sym)
    if u in b or len(b)>=200 or not re.fullmatch('[A-Z0-9][A-Z0-9.-]{0,14}',u)or'_'in u:
     return
    ci=_clean_ind(str(ind or '').rpartition('・')[2][:16],dn);lb='C'if u in _BNK_SYMS else((ci if ci and re.search('[\u4e00-\u9fff]',ci)and not re.search('[A-Z0-9]+_[A-Z0-9]',ci)else _TH_SHORT.get(str(th or ''),'供給瓶頸'))[:16]or'供給瓶頸');rv=round(float(f),1)if(f:=finite_float(sc))is not None and 0.0<=f<=100.0 else None;yv=round(float(j),4)if(j:=finite_float(yoy))is not None and abs(j)<10000 else None;gv=round(float(n),4)if(n:=finite_float(gm))is not None and-5.0<n<5.0 else None;g=int(rk)if isinstance(rk,int)and(not isinstance(rk,bool))and(1<=rk<=500)else None;b[u]=[st,g,rv,yv,gv,lb];d.append(u)
   for cat_pass in(True,False):
-   chk=lambda u,m:(u in _BNK_SYMS)if cat_pass else(u not in _BNK_SYMS and dok(m))
+   chk=lambda u,m:(lambda cu:(cu in _BNK_SYMS)if cat_pass else(cu not in _BNK_SYMS and dok(m)))(_bnk_key(u))
    if e:
     for i,m in enumerate((doc.get('global_top20')or())[:20],1):
      if isinstance(m,dict)and chk(str(m.get('symbol')or '').strip().upper(),m):
