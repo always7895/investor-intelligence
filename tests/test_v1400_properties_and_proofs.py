@@ -260,10 +260,11 @@ def test_ce_v14_24_27_15(tmp_path):
   rn=dp.refresh_numbers(SimpleNamespace(cfg=cfg,records={}),_Z3,tmp_path)
  assert _Q18 in{r[_Z1]for r in rn[_Z56]}and _Q18 in{r[_Z1]for r in rn[_W14]}
 def test_ce_v14_29_33_16(tmp_path,monkeypatch):
- import os,build_market_quotes_options as bmq,v345_collect as vc;sk,c,r,cm=[],[],[],[];t=datetime(2026,12,11,4,20,tzinfo=timezone.utc);iso=lambda h:(NOW-timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+ import os,build_market_quotes_options as bmq,v345_collect as vc;sk,cm=[],[];t=datetime(2026,12,11,4,20,tzinfo=timezone.utc);iso=lambda h:(NOW-timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
  assert gu._ck_eval(range(2500),lambda s:-s,sk.append)=={s:-s for s in range(2500)}and[len(p)for p in sk]==[1000,1000,500]
  [monkeypatch.setattr(vc,k,v)for k,v in(("run_all",lambda*a,**k:{"results":[],"failed":0}),("refresh_dynamic_pool",lambda*a,**k:"OK"),("heal_stale_caches",lambda*a,**k:{}),("refresh_revenue_consensus",lambda*a,**k:"OK"),("stale_lines",lambda*a:[]))];monkeypatch.setattr(vc.cadence,"append_run_log",lambda*a:None);monkeypatch.setattr(rcq,"run",lambda*a:"OK")
- assert vc.main(["--runtime-root",str(ROOT)])==0 and r==[];monkeypatch.undo()
+ with __import__("contextlib").redirect_stdout(so:=__import__("io").StringIO()):rc=vc.main(["--runtime-root",str(ROOT)])
+ assert rc==0 and{"pool","failed"}<=set(oj:=json.loads(so.getvalue().splitlines()[-1]))and "serenity"not in oj;monkeypatch.undo()
  assert[vc._a[k]["refresh_hours"]for k in("sec_filings","prices_fx","nonus_revenue",_W20,"identity_shards","zh_names")]==[4.0,6.0,8.0,8.0,24.0,48.0]and(vc._a["sec_filings"]["max_age_hours"],vc._a[_W21]["max_age_hours"],vc._D,vc._H,bmq._e1)==(72.0,72.0,8.0,12.0,12)
  [vc.write_stamped_cache(tmp_path,k,{},now=t-timedelta(hours=17 if k==_W20 else vc._a[k]["refresh_hours"]),max_age_hours=99.0)for k in vc.COLLECTOR_ORDER if k!=_W21];monkeypatch.setattr(vc,"rights_gate",lambda*a:["x"]);od=lambda**k:[x["collector"]for x in vc.run_all(tmp_path,now=t,**k)["results"]];pr=(_W20,"prices_fx","leopold_13f",_W21)
  assert od()==[*pr,*(k for k in vc.COLLECTOR_ORDER if k not in pr)]and od(collectors=vc.COLLECTOR_ORDER[::-1])==list(vc.COLLECTOR_ORDER[::-1])
@@ -308,4 +309,7 @@ def test_a15_v1450(tmp_path,monkeypatch):
  assert cp.deep_reports({"generated_at":"2026-11-26T02:32:29Z","reports":{"A":1}})=={}
  M(mq,"ROOT",tmp_path);pytest.raises(OSError,mq.pending_deals);monkeypatch.undo();M(top20,"pending_targets",lambda d:{});u=mq.universe();M(top20,"pending_targets",lambda d:{u[0]:1});assert mq.universe()==u[1:]
  (tmp_path/"lc/data/cache").mkdir(parents=True);(tmp_path/"lc/data/cache"/dp.POOL_FILE).write_text(json.dumps({"members":[{"symbol":"X","lifecycle":"ACTIVE"}]}),encoding="utf-8");M(dp,"_eval_1d",lambda*a:{});assert "lifecycle"not in dp.refresh_numbers(SimpleNamespace(cfg=dp.load_config(),records={}),"2026-12-17",tmp_path/"lc")["members"][0];monkeypatch.undo()
+ nr=tmp_path/"nr";nc=vc.load_config(ROOT);nc={**nc,**{k:{**nc[k],"feeds":{f:{**v,"enabled":False}for f,v in nc[k]["feeds"].items()}}for k in("rss","sec")}};vc.write_stamped_cache(nr,"news_radar",{"heat":[{"cik":c,"gate_ok":True,"first_seen":"2026-12-17","sources":s}for c,s in((1,["google_news","serenity"]),(2,["sec_8k","serenity"]),(3,["a","b"]))],"sources":{"serenity":{}}},now=n,max_age_hours=12.0);(nr/"data/cache/active_pool.json").write_text(json.dumps({"members":[{"cik":1,"symbol":"A","rank":1},{"cik":2,"symbol":"B","rank":2}]}),encoding="utf-8")
+ import workbench_cli as wbc;wr=wbc._R(nr,"2026-12-18")["by_symbol"];assert dp.Inputs(nr).news_radar_ciks=={2,3}and(wr["A"]["news_radar"]["sources"],wr["A"]["news_radar"]["gate_ok"],wr["B"]["news_radar"]["gate_ok"])==(["google_news"],False,True)
+ assert vc.collect(nr,n,config=nc)["status"]!="SKIPPED_FRESH"and vc.collect(nr,n,config=nc)["status"]=="SKIPPED_FRESH"
  assert not hasattr(vc,"_serenity_post")and not hasattr(vc,"_refresh_serenity_signals")and "serenity"not in vc.load_config(ROOT)and[r["cik"]for r in vc.heat_rows({"serenity|a|1":"2026-12-17","sec_8k|b|2":"2026-12-17"},9)[0]]==[2]

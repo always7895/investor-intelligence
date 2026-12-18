@@ -203,7 +203,7 @@ def serenity_blocks(report):
  rd=lambda rel:(d['payload']if isinstance(d.get('payload'),dict)else d)if isinstance((d:=cp.safe_read_json(SCRATCH/'data/cache'/rel)),dict)else{};b=cp.deep_reports(rd('company_deep_reports_latest.json'));H=(p['notices']if isinstance(p.get('notices'),dict)else p)if isinstance((I:=offslot.load_fresh_cache(SCRATCH,'tw_regulatory',datetime.now(timezone.utc))),dict)and isinstance((p:=I.get('payload')),dict)else{};f=str(ad.get('asof')or report.get('generated_at')or '')[:10];G=cp.parse_iso_day(f);J=gu.cache_doc(SCRATCH,'cache/nonsec_fundamentals/latest.json')if any(('.'in s for s in an))else{};u={str(k).upper():v for k,v in((J.get('symbols')or{}).items()if isinstance(J.get('symbols'),dict)else())if isinstance(v,dict)};e={str(k).upper():str(v)[:10]for k,v in((J.get('fetched_at')or{}).items()if isinstance(J.get('fetched_at'),dict)else())};i=gu.open_runtime_store(SCRATCH)if any(('.'in s for s in an))else None
  try:
   for sym,blk in an.items():
-   K=dict(z.get(sym,{}))
+   K=dict(z.get(sym,{}));K.pop('lifecycle',None);K.pop('source_view',None) # stale pre-v14.5.1 pool rows carry post-derived state
    if f:
     K.setdefault('as_of',f)
    if isinstance((ax:=b.get(sym)),dict):
