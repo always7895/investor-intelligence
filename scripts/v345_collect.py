@@ -139,7 +139,7 @@ def _q3(j,i,k,b,f):
  if not(h:=cache_path(j,i)).is_file()or not isinstance((d:=_rj(h)),dict)or d.get('schema')!=_i8 or(d.get('collector')!=i)or('payload'not in d)or((g:=_n(d.get('collected_at')))is None)or(not isinstance((a:=d.get('max_age_hours')),(int,float)))or isinstance(a,bool)or(a<=0):return
  c=float(a)if b is None else min(float(a),float(b));e=((k or _W()).astimezone(_eg)-g).total_seconds();return None if c<=0 or e<-300 or(not f and e>max(0.0,c*3600.0-120.0))else d if isinstance(d.get('payload_sha256'),str)and d['payload_sha256']==_F(_canon_bytes(d['payload']))else None
 load_fresh_cache=lambda root,name,now=None,*,max_age_hours=None,ignore_age=False,merge_shards=True:_j5(root,name,_try(lambda:_q3(root,name,now,max_age_hours,ignore_age),None,(OSError,ValueError,TypeError,KeyError,UnicodeError)),merge_shards);_e2=lambda root,a:cache_path(root,'prices')if a=='prices_fx'else _b(root,Path(root)/'data/cache/leopold_13f_t10_latest.json');_l3=lambda c,a=0.0,b=15.0:(lambda f,e:any((0.0<(e+timedelta(days=d,hours=h)-f).total_seconds()<b*60.0 for d in(0,1)for h in cadence.UTC_SLOTS)))(cadence.utc(c)+timedelta(seconds=max(0.0,a)),(cadence.utc(c)+timedelta(seconds=max(0.0,a))).replace(hour=0,minute=0,second=0,microsecond=0));_w=lambda a,f,d,b=None,*,g=None:(lambda c:(a.__setitem__(0,c)if isinstance(a,list)and a[0]is None else None,(e:=(c-(a[0]if isinstance(a,list)else a)))>=COLLECTOR_SAFE_STOP_SECONDS or(b is not None and c>=b)or _l3(f,e))[1])(d()if g is None else g);_O=lambda err:isinstance(err,urllib.error.HTTPError)and err.code==429 or getattr(err,'code',None)==429 or(isinstance(err,RuntimeError)and '429'in str(err));stall_next=lambda prev,now,failed,records,busy:(lambda p:(lambda a:{'failed_streak':a+1 if failed>0 else a if busy else 0,'records':records,'records_since':p.get('records_since')if p.get('records')==records and _n(p.get('records_since'))else _iso(now)})(int(p.get('failed_streak')or 0)))(prev if isinstance(prev,dict)else{});fail_reason=lambda err:(f'HTTP_{err.code}',not(400<=err.code<500 and err.code not in(403,429)))if isinstance(err,urllib.error.HTTPError)else(_q7(err),isinstance(err,OSError));fail_record=lambda fails,key,reason,retryable,now:(lambda a,b:(fails.__setitem__(key,{'reason':reason,'first':b.get('first',a),'last':a,'count':int(b.get('count')or 0)+1,'retry':retryable}if isinstance(b,dict)and str(b.get('reason')).split(':',1)[0]==reason.split(':',1)[0]else{'reason':reason,'first':a,'last':a,'count':1,'retry':retryable}),[fails.pop(k,None)for k in sorted(fails,key=lambda k:(not fails[k].get('retry',True),str(fails[k].get('last'))))[:max(0,len(fails)-_o1)]]))(now.date().isoformat(),fails.get(key))and None;_T=lambda a:isinstance(a,dict)and int(a.get('count')or 0)>=_h0 and(not a.get('retry',True))
-def stale_lines(root,now):import bottleneck_top20_v3 as bt;s=_try(lambda:cp.safe_read_json(Path(root)/'data/cache/serenity_signals_latest.json')['source'],None);p=Path(root)/'data/cache/active_pool.json';return[*_sl0(root,now),*([f"STALE serenity_mirror: newest post {str(s.get('latest_post_at'))[:10]} ({m})"]if isinstance(s,dict)and(m:=bt.source_state(s,now))!='FRESH'else[]),*([f'STALE active_pool: generated {g}']if p.is_file()and(g:=cp.pool_stale(cp.safe_read_json(p),now))else[])]
+def stale_lines(root,now):p=Path(root)/'data/cache/active_pool.json';return[*_sl0(root,now),*([f'STALE active_pool: generated {g}']if p.is_file()and(g:=cp.pool_stale(cp.safe_read_json(p),now))else[])]
 def _sl0(root,now):return[]if not isinstance((b:=(a:=((load_fresh_cache(root,'sec_companyfacts',now,ignore_age=True)or{}).get('payload')or{})).get('stall')),dict)else[*([f"STALE sec_companyfacts: failed > 0 for {b['failed_streak']} consecutive runs"]if int(b.get('failed_streak')or 0)>=_j4 else[]),*([f"STALE sec_companyfacts: PIT records unchanged at {b.get('records')} of {a.get('universe_count')} for {_a5:g} h or more"]if(c:=_n(b.get('records_since')))and(now-c).total_seconds()>=_a5*3600.0 and(int(b.get('records')or 0)+int(a.get('quarantined_uncovered')or 0)<int(a.get('universe_count')or 0))else[])]
 _B,_n8,_e=(lambda target,now,hours,allow_future=False:(a:=_try(lambda:_n(_rj(target).get('generated_at')),None,(OSError,ValueError)))is not None and(-300.0 if allow_future else 0.0)<=(now-a).total_seconds()<hours*3600.0,lambda root,name,now:load_fresh_cache(root,name,now,merge_shards=False)is not None if name not in('prices_fx','leopold_13f')else _B(_e2(root,name),now,_a[name]['max_age_hours'],allow_future=True),lambda root,name,now,refresh_hours:refresh_hours>0 and load_fresh_cache(root,name,now,max_age_hours=refresh_hours,merge_shards=False)is not None)
 class SecRateLimiter:
@@ -539,9 +539,8 @@ def main(argv=None):
  except Exception as e:cadence.append_run_log(c,'offslot','CRASHED',type(e).__name__);raise
  g=lambda:u+TASK_STOP_SECONDS-time.monotonic();f=lambda o,q,h,r:_try(lambda:_g(o,q,max(1,min(h,int(g()))),r),124,subprocess.TimeoutExpired)
  if not a.get('skipped'):
-  a['serenity']='SKIPPED_DEADLINE'if g()<=POST_STEP_MIN_SECONDS else 'OFF'if not(sl:=_try(lambda:load_config(c),{})).get('serenity',{}).get('enabled')else 'OK'if _try(lambda:_serenity_post(c,sl),False,Exception)else 'FAILED'
   a['pool']=ps=(refresh_dynamic_pool(c,_W(),runner=f)if g()>120.0 else 'SKIPPED_DEADLINE');cadence.append_run_log(c,'pool','OK'if ps=='OK'else 'SKIPPED'if ps.startswith('SKIPPED')else 'FAILED',ps.split(':',1)[1]if ':'in ps else ps);a['self_heal']=heal_stale_caches(c,_W(),runner=f)if g()>POST_STEP_MIN_SECONDS else 'SKIPPED_DEADLINE';a['consensus']=refresh_revenue_consensus(c,_W(),runner=f)if g()>POST_STEP_MIN_SECONDS else 'SKIPPED_DEADLINE';import revenue_consensus_quarterly as estimate_scorecard;a['scorecard']=estimate_scorecard.run(c,_W())if g()>POST_STEP_MIN_SECONDS else 'SKIPPED_DEADLINE'
- a['failed']+=str(a.get('pool')).startswith('FAILED')+(a.get('serenity')=='FAILED') # A15-02
+ a['failed']+=str(a.get('pool')).startswith('FAILED') # A15-02
  a['stale']=stale_lines(c,_W());[cadence.append_run_log(c,'stale',re.sub('[^A-Za-z0-9_=.:~-]+','_',x)[:80])for x in a['stale']];print(json.dumps(a,sort_keys=True,separators=(',',':')));cadence.append_run_log(c,'offslot','OK'if a['failed']==0 else 'FAILED',f"failed={a['failed']}");return 0 if a['failed']==0 else 1
 _v4=ROOT/'config'/'leopold-13f-panel-v1.json';_r7='situational awareness lp';_f5=0.01;_c2=45;_g8=0.1;_p6=('NEW','ADD','TRIM','EXIT','UNCHANGED');_m0=lambda a,d,b:c.get('ticker')if(c:=b.get(a['cusip']or ''))else _j9(a['subject'],d)if a['subject']else None;sec_fetcher=lambda extra_ciks=(),pace=0.15:(lambda a:_c5(lambda p:_req(p.scheme=='https'and(p.hostname=='data.sec.gov'and p.path.startswith('/submissions/')or(p.hostname=='www.sec.gov'and p.path.startswith(a)))and(not p.username)and(not p.password)and(p.port in(None,443))and(not p.query)and(not p.fragment),'LEOPOLD_SEC_URL_REFUSED'),b='LEOPOLD_SEC_REDIRECT_REFUSED',d='LEOPOLD_SEC_PAYLOAD_LIMIT',c=_n2,f=60.0,h=pace))(tuple((f'/Archives/edgar/data/{int(b)}/' for b in(CIK,*extra_ciks))))
 def _G(accession,cik=CIK):_req(isinstance(accession,str)and _af('\\d{10}-\\d{2}-\\d{6}',accession),'LEOPOLD_ACCESSION_INVALID');return f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-','')}/"
@@ -941,28 +940,6 @@ def _o9(i,f,d,g,b,c,a):
   if(l:=r['ts'])is None or g-l>timedelta(days=b):c['NO_TIME'if l is None else 'OLD_ITEM']+=1
   else:e=d.find(r['title'].rsplit(' - ',1)[0]if a else r['title']);c['NO_COMPANY']=c['NO_COMPANY']+(0 if e else 1);h.extend(((f,r['key'],j,_iso(min(l,g)))for j in sorted(e)))
  return h
-_SERENITY_URL='https://raw.githubusercontent.com/yan-labs/serenity-aleabitoreddit/main/data/aleabitoreddit_tweets.json'
-def _refresh_serenity_signals(root,now,cfg,matcher=None,*,getter=None,breaker=None):
- if breaker is not None and _e0(breaker,now):return False
- g=Path(root).resolve();ap=g/cfg['serenity']['archive'];sp=g/'data/cache/serenity_signals_latest.json'
- if ap.is_file()and sp.is_file()and 0<=(now-datetime.fromtimestamp(sp.stat().st_mtime,_eg)).total_seconds()<21600:return True
- try:
-  bt=__import__('bottleneck_top20_v3');gt=getter or cp.make_https_getter(allowed_hosts=frozenset({'raw.githubusercontent.com'}),headers={'User-Agent':cfg['user_agent']},timeout=20.0,max_bytes=cfg['serenity']['max_bytes'],allow_redirects=True,no_proxy=False,err='RADAR_URL_REFUSED',exc_cls=ValueError);raw=gt(_SERENITY_URL);doc=json.loads(raw.decode('utf-8-sig'));ps0=doc if isinstance(doc,list)else doc.get('posts')if isinstance(doc,dict)else None
-  if not isinstance(ps0,list)or bt.quarantined_identity(doc if isinstance(doc,dict)else{}):return False
-  ps=bt.admitted_posts({'posts':ps0})[0]
-  if not ps:return False
-  ar={'source_url':_SERENITY_URL,'repository':'https://github.com/yan-labs/serenity-aleabitoreddit','retrieved_at':_iso(now),'sha256':_fb(raw),'posts':ps};mp=_rj(p if(p:=g/'config/serenity-ticker-map-v1.json').is_file()else ROOT/'config/serenity-ticker-map-v1.json');us={k for k,v in matcher.t2c.items()if v is not None}if matcher is not None else{str(r['t']).upper()for r in(((load_fresh_cache(g,'sec_universe',now,ignore_age=True)or{}).get('payload')or{}).get('records')or{}).values()if isinstance(r,dict)and r.get('t')};gl_r=cp.try_call(lambda:__import__('global_universe').load_global_identity_roster_file(g/'data/cache/identity_shards_latest.json')[0],{})or{};mp={**mp,'global':{s:{'symbol':s,'exchange':str(v.get('venue')or v.get('market')or'GLOBAL'),'currency':str(v.get('currency')or'USD')}for s,v in gl_r.items()if isinstance(v,dict)and'.'in s}};sig=bt.build_signals(ar,mp,us,now);atomic_write_json(ap,ar);atomic_write_json(sp,sig)
-  if breaker is not None:_m5(breaker,True,now,cfg)
-  return True
- except Exception as P:
-  if breaker is not None:_m5(breaker,False,now,cfg,type(P).__name__)
-  return False
-def _serenity_post(root,cfg):
- # A15-09: persist the real breaker, keep the collector's stamp
- d=load_fresh_cache(root,'news_radar',_W(),ignore_age=True);p=d['payload']if d else None;br=p.setdefault('breakers',{}).setdefault('serenity_mirror',{})if p else{};o=json.dumps(br,sort_keys=True);ok=_refresh_serenity_signals(root,_W(),cfg,breaker=br)
- if p and json.dumps(br,sort_keys=True)!=o:write_stamped_cache(root,'news_radar',p,now=_n(d['collected_at']),max_age_hours=d['max_age_hours'],source_meta=d.get('meta'))
- return ok
-_p1=lambda d,g,c,f,i:None if not d.is_file()or d.stat().st_size>f['serenity']['max_bytes']else(lambda doc,j:[(f['serenity']['group'],_v3(j.post_key(b)),h,_iso(a))for b in(p for p in j.admitted_posts(doc if isinstance(doc,dict)else{})[0]if isinstance(p,dict))if(a:=j.parse_time(b.get('createdAtISO')))is not None and a<=g and(g-a<=timedelta(days=f['window_days']))and(j.source_kind(b)!='REPOST')for h in sorted(c.find(str(b.get('text')or ''),names=False))])(_rj(d),__import__('bottleneck_top20_v3'))
 def _r4(f,a,b,n):
  f.mkdir(parents=True,exist_ok=True);l=a-timedelta(days=b-1);d={};j={}
  for e in(m for m in sorted(f.iterdir())if _DAY.fullmatch(m.name)and m.is_file()):
@@ -974,7 +951,8 @@ def _r4(f,a,b,n):
  atomic_write_json(f/f'{a.isoformat()}.json',{'schema':_b7,'day':a.isoformat(),'items':j});return d
 def heat_rows(d,e):
  a={}
- for h,f in d.items():g,_,c=h.split('|');r=a.setdefault(int(c),{'cik':int(c),'mentions':0,'sources':set(),'first_seen':f,'last_seen':f});r['mentions']+=1;r['sources'].add(g);r['first_seen'],r['last_seen']=(min(r['first_seen'],f),max(r['last_seen'],f))
+ # shortcut: skips Serenity heat stored before v14.5.1, delete once the 7-day window passes 2026-12-26
+ for h,f in((h,f)for h,f in d.items()if not h.startswith('serenity|')):g,_,c=h.split('|');r=a.setdefault(int(c),{'cik':int(c),'mentions':0,'sources':set(),'first_seen':f,'last_seen':f});r['mentions']+=1;r['sources'].add(g);r['first_seen'],r['last_seen']=(min(r['first_seen'],f),max(r['last_seen'],f))
  b=sorted([{**r,'eight_k':'sec_8k'in r['sources'],'sources':sorted(r['sources']),'n_sources':len(r['sources']),'gate_ok':'sec_8k'in r['sources']or len(r['sources'])>=2}for r in a.values()],key=lambda r:(not r['gate_ok'],-r['n_sources'],-r['mentions'],r['cik']));return(b[:e],max(0,len(b)-e))
 def _p0(d,a):
  b=cp.make_https_getter(allowed_hosts=d,headers={'User-Agent':a,'Accept':'application/rss+xml, application/atom+xml, application/xml, text/xml, text/plain;q=0.5'},timeout=20.0,max_bytes=_f3,allow_redirects=True,no_proxy=False,err='RADAR_URL_REFUSED',exc_cls=ValueError)
@@ -984,8 +962,8 @@ def _p0(d,a):
  return c
 _i3=lambda:(lambda a,b:lambda c:a(c)if not(p:=urlparse(c)).query and p.hostname=='www.sec.gov'else b(c))(_r(),_c5(lambda p:_req(p.scheme=='https'and p.hostname=='www.sec.gov'and(p.port in(None,443))and(not(p.username or p.password or p.fragment))and(p.path=='/cgi-bin/browse-edgar')and(urllib.parse.parse_qs(p.query).get('action')==['getcurrent']),'SEC_URL_REFUSED'),b='SEC_REDIRECT_REFUSED',d='SEC_PAYLOAD_TOO_LARGE',c=_f3,f=30.0))
 def _j8(a):
- p=Path(a);ap=cp.safe_read_json(p/'data/cache/active_pool.json')or{};sg=cp.safe_read_json(p/'data/cache/serenity_signals_latest.json')or{}
- return list(dict.fromkeys(str(x).strip().upper()for x in[*(r.get('symbol')for k in('global_top20','discovery_radar')for r in(ap.get(k)or())if isinstance(r,dict)),*(r.get('symbol')for r in(sg.get('signals')or())if isinstance(r,dict)),*__import__('core_primitives').symbols(p),*(r.get('symbol')for r in(ap.get('sec_core_reserve')or())if isinstance(r,dict))]if x))
+ p=Path(a);ap=cp.safe_read_json(p/'data/cache/active_pool.json')or{}
+ return list(dict.fromkeys(str(x).strip().upper()for x in[*(r.get('symbol')for k in('global_top20','discovery_radar')for r in(ap.get(k)or())if isinstance(r,dict)),*__import__('core_primitives').symbols(p),*(r.get('symbol')for r in(ap.get('sec_core_reserve')or())if isinstance(r,dict))]if x))
 def collect(root,now,*,force=False,deadline=None,clock_fn=time.monotonic,sleep_fn=time.sleep,fetch=None,sec_fetch=None,max_rps=DEFAULT_SEC_RPS,limit=None,tickers_file=None,candidates=None,config=None):
  if(((g:=Path(root).resolve()),(l:=(config or load_config(Path(root).resolve())))),not force and load_fresh_cache(g,'news_radar',now,max_age_hours=l['refresh_hours'])is not None)[-1]or((W:=_b(g,g/'data'/'cache'/'news_radar')),(m:=(W/'http')),(S:=load_fresh_cache(g,'news_radar',now,ignore_age=True)),(j:=dict(S['payload'].get('breakers')or{}if S and isinstance(S.get('payload'),dict)else{})),((U:=clock_fn()),(B:=Counter()),(a:={}),(V:=[]),(a5:=SecRateLimiter(max_rps=max_rps)),(sec:=sec_fetch)),((a0:=(lambda n:n if limit is None else min(n,limit))),(A:=(lambda:deadline is not None and clock_fn()>=deadline or clock_fn()-U>l['max_seconds']))),False)[-1]:return{'collector':'news_radar','status':'SKIPPED_FRESH'}
  def M(I):
@@ -1039,10 +1017,6 @@ def collect(root,now,*,force=False,deadline=None,clock_fn=time.monotonic,sleep_f
   else:
    F(p,z,Q,lambda b,k=p,f=e:_o9(b,f['group'],d,now,l['item_max_age_days'],B,k=='google_news'),a0(e['requests_per_run']))
    if len(z)<len(C):a[p]['robots_disallowed']=len(C)-len(z)
- if l['serenity']['enabled']:
-  if d is not None and fetch is None and not A():_refresh_serenity_signals(g,now,l,d,breaker=j.setdefault('serenity_mirror',{}))
-  a['serenity']={'status':'OFF','reason':'NO_TICKER_MAP'}if d is None else{'status':'OFF','reason':'ARCHIVE_ABSENT'}if(x:=_p1(g/l['serenity']['archive'],now,d,l,B))is None else{'status':'OK','items':len(x)}
-  if d is not None and x:V.extend(x)
  if d is not None:B.update(d.drops)
  for a4 in m.glob('*.json')if m.is_dir()else():
   if now.timestamp()-a4.stat().st_mtime>2*86400:a4.unlink()

@@ -4,14 +4,14 @@ Facts only. Procedures: [RUNBOOK](../RUNBOOK.md). History: [CHANGELOG](../CHANGE
 
 ## 繁體中文現況摘要
 
-- **正式線與候選**：正式線為 **v14.3.0**；候選 **v14.5.0**（含 v14.4.0 與 A15），未推送、未部署。
+- **正式線與候選**：正式線為 **v14.5.0**；候選 **v14.5.1**（停抓 Serenity 貼文，只留邏輯），未推送、未部署。
 
 | Field | Value |
 |---|---|
-| Live baseline | **v14.3.0**, commit `127cfd1a` (master-reported) |
-| v14.5.0 candidate | `pytest` `792 passed, 82 subtests`; security/doc gates PASS; `tsc` `0`, `vitest` `123 passed`; L3 `13/13`; `<= 3,276,000 B`; `0` new KV keys, `PUTS_PER_CYCLE == 102`, `ACCOUNT_WORST == 870` |
+| Live baseline | **v14.5.0**, commit `c7eacc6b` (master-reported) |
+| v14.5.1 candidate | `pytest` `792 passed, 82 subtests`; security/doc gates PASS; `tsc` `0`, `vitest` `123 passed`; L3 `13/13`; `<= 3,276,000 B`; `0` new KV keys, `PUTS_PER_CYCLE == 102`, `ACCOUNT_WORST == 870` |
 | Slot | refresh + seal only (pool off-slot, stale flagged `pst`); one retry via `RECOVERY_MAX` |
-| Alerts | pool/Serenity failures counted; stale lines in `run.log`; owner-only alert: pointer `> 9h` or pool `> 8h` |
+| Alerts | pool failures counted; no Serenity post fetch; stale lines in `run.log`; owner-only alert: pointer `> 9h` or pool `> 8h` |
 | Flags & slots | push `"false"`, SEC-only `"true"`; slots UTC `01/09/17`, off-slot `:20`; `rotation.model_version = "14.3.0"` |
 
 ## Owner decisions (D1-D5) & release gates / 擁有者決議與發布閘門

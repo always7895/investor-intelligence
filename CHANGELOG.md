@@ -2,6 +2,10 @@
 
 Changes here describe source history, not installed or Production equivalence. [STATUS](state/STATUS.md) is the acceptance ledger.
 
+## v14.5.1 (2026-12-18: Serenity Logic Only / 只留 Serenity 邏輯)
+- **繁中**：停抓 Serenity 公開貼文（移除離峰後置步驟、`6h` 補抓、鏡像停更 stale 行與「Serenity 來源停更」卡片字樣）；貼文不再准入候選、不再寫入 `lead`／`lifecycle`／`source_view` 欄位；`serenity_lead_admission` 與 news radar `serenity` 設定刪除。r4 SEC 評分、階段引擎、稀釋 `>=20%`／ATM `>=50%` `BROKEN`、併購待完成排除、供應鏈領先圖皆不變；`model_version` 仍為 `"14.3.0"`，名單變動走每日上限。
+- **English**: stop fetching Serenity public posts (off-slot post-step, `6h` refresh, mirror stale line and "source stalled" card text removed); posts no longer admit candidates or emit `lead`/`lifecycle`/`source_view`; `serenity_lead_admission` and news-radar `serenity` config deleted. Method rules unchanged; `model_version` stays `"14.3.0"`, membership changes roll in through daily caps.
+
 ## v14.5.0 (2026-12-18: A15 Zero-Blind-Spot Fixes / A15 零死角修補)
 - **繁中**：時段只封存、失敗重試一次；離峰失敗計數；觀察池逾 `8h` 標示與 owner 告警；雷達無 Serenity 加分或繞過；死鏡像不標 `FRESH`；輪動稀釋／ATM 判 `BROKEN`；暴跌只標示（`A15-01..19`）。
 - **English**: seal-only slot, one retry; off-slot failure counting; stale-pool flag and owner alert; no Serenity bonus; dead-mirror state; dilution/ATM `BROKEN`; drawdown flag only.
