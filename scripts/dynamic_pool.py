@@ -485,7 +485,7 @@ def run_days(inp,days,out,*,write=True):
 def refresh_numbers(inp,day,out):
  import global_universe as gu;e,dt=out/"data"/"cache"/POOL_FILE,date.fromisoformat(day);b=cp.rjson(e);ps=[str(r["symbol"]).upper()for r in b["members"]if r.get("symbol")];fr=isinstance(getattr(inp,"records",None),dict);ids=_cand_ids(inp,ps,dt)if fr else[f"{r['cik']:010d}"for r in b["members"]if r.get("cik")];g=_eval_1d(gu,inp,ids,dt,ps);d=[]
  for a in b["members"]:
-  c=g.get(a["symbol"])
+  a.pop("lifecycle",None);c=g.get(a["symbol"]) # shortcut: strips pre-v14.5.1 Serenity lifecycle from carried rows, removable after one run_days rebuild
   if not(c and c["eligible"]):
    if c:a.update(gate_reason=c.get("exit_reason"),eligible=False)
    continue

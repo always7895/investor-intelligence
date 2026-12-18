@@ -307,4 +307,5 @@ def test_a15_v1450(tmp_path,monkeypatch):
  g=[];vc.collect_macro_industry(rt,n,runner=lambda m,*a:g.append(m)or 1);assert g[0][g[0].index("--if-older-than-hours")+1]=="0"
  assert cp.deep_reports({"generated_at":"2026-11-26T02:32:29Z","reports":{"A":1}})=={}
  M(mq,"ROOT",tmp_path);pytest.raises(OSError,mq.pending_deals);monkeypatch.undo();M(top20,"pending_targets",lambda d:{});u=mq.universe();M(top20,"pending_targets",lambda d:{u[0]:1});assert mq.universe()==u[1:]
+ (tmp_path/"lc/data/cache").mkdir(parents=True);(tmp_path/"lc/data/cache"/dp.POOL_FILE).write_text(json.dumps({"members":[{"symbol":"X","lifecycle":"ACTIVE"}]}),encoding="utf-8");M(dp,"_eval_1d",lambda*a:{});assert "lifecycle"not in dp.refresh_numbers(SimpleNamespace(cfg=dp.load_config(),records={}),"2026-12-17",tmp_path/"lc")["members"][0];monkeypatch.undo()
  assert not hasattr(vc,"_serenity_post")and not hasattr(vc,"_refresh_serenity_signals")and "serenity"not in vc.load_config(ROOT)and[r["cik"]for r in vc.heat_rows({"serenity|a|1":"2026-12-17","sec_8k|b|2":"2026-12-17"},9)[0]]==[2]
