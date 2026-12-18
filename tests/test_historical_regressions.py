@@ -140,8 +140,7 @@ def test_p_16(tmp_path):
  with patch.object(gu,"score_v5",spy):
   e,l=(gu.evaluate_global_symbol(_Q41,_i(quarterlyTotalRevenue=r),AS_OF,b)for r in(1e9,1.5e9))
  assert(e[_Z19],l[_Z19])==(_Z14,_Z73)and d==[True,True];k=[[int(f"{AS_OF - timedelta(days=99 - i):%Y%m%d}"),p,p,1e6]for i,p in enumerate([100.0]*50+[40.0]*50)];b.bars=lambda _s:k;j=gu.evaluate_global_symbol(_Q41,_i(quarterlyTotalRevenue=1e9),AS_OF,b);assert "ACUTE_DRAWDOWN_THESIS_BREAK"in j[_Z51]and j[_Z19]==_Z14
- for ex,f in((_Z14,30.0),(_Z73,30.0),(None,30.0),(_Z47,50.0)):
-  assert gu.finish_row({_Z19:ex,_Z54:50.0},None,[],dp.load_config(),lambda:True,None)[_Z54]==f
+ for ex in(_Z14,_Z73,None,_Z47):assert gu.finish_row({_Z19:ex,_Z54:50.0},None,[],dp.load_config(),lambda:True,None)[_Z54]==50.0 # drawdown is a flag, never a score cut
  db=gu.sqlite3.connect(":memory:");db.execute("CREATE TABLE prices_daily (symbol, trade_date, close, adj_close, volume, ccy)");db.executemany("INSERT INTO prices_daily VALUES (?,?,?,?,?,?)",[("B.KS",f"{AS_OF - timedelta(days=i):%Y-%m-%d}",10.0,10.0,1e5,_W1)for i in range(25)]);c=dp.load_config()
  with patch.object(gu,"terminals_asof",lambda*a:[]):
   for on in(True,False):

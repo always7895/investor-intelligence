@@ -4,7 +4,7 @@
 
 - **發行包與前提**：自 [GitHub Latest Release](https://github.com/always7895/investor-intelligence/releases/latest) 下載 `.zip`、`.manifest.json` 與 `SHA256SUMS`（或 `build_v342_package.py --twice`）；需 PowerShell 5.1（`powershell.exe`）、Python 3.12、Node 20+、`SEC_CONTACT_EMAIL` 且停用睡眠。
 - **切換與回滾**：於 `$Base` 外依序執行 `kv_snapshot.py capture` -> `Quiesce` -> `Install -DryRun` -> `Install` -> `wrangler deploy` -> `/health` -> `Verify`；回滾必先還原 KV（`7.2`）再回滾 Worker（`7.3`）。
-- **v14.5.0 重點（A15）**：時段只封存，`run.log` 逐步記秒；時段失敗於下一整點 `:00-:14` 自動重試一次（用既有 `RECOVERY_MAX`，預算不變）；離峰 `pool`／Serenity 失敗計入 `failed`；Worker `V21_HEARTBEAT_ALERT_ENABLED = "true"`（僅 owner，指標逾 `9h`）；`rotation.model_version` 維持 `"14.3.0"`。維運：TAIFEX 任務以 `scripts/set_taifex_eod_task_time.ps1` 開 `StartWhenAvailable`，主機重開後須自動登入（`-LogonType Interactive`）；Serenity 鏡像補抓實為 `6h`（受保護的 `CROSS_VALIDATION.md` 仍寫 24h，以此為準）；`pool` 補跑最多回補 2 個交易日，連缺 3 日以上須人工 `dynamic_pool.py replay`。
+- **v14.5.0 重點（A15）**：時段只封存，`run.log` 逐步記秒；時段失敗於下一整點 `:00-:14` 自動重試一次；離峰 `pool`／Serenity 失敗計入 `failed`；Worker `V21_HEARTBEAT_ALERT_ENABLED = "true"`（僅 owner；封存指標逾 `9h` 或觀察池逾 `8h` 各發一則；需當月 `LINE_FREE_PUSH_POLICY` （secret 或私有 vars，render 保留；缺少時回 `alert_error:*`、不鎖去重鍵））；`rotation.model_version` 維持 `"14.3.0"`。維運：TAIFEX 任務以 `scripts/set_taifex_eod_task_time.ps1` 開 `StartWhenAvailable`，主機重開後須自動登入（`-LogonType Interactive`）；Serenity 鏡像補抓實為 `6h`（`CROSS_VALIDATION.md` 的 24h 以此為準）；`pool` 補跑最多回補 2 個交易日，連缺 3 日以上須人工 `dynamic_pool.py replay`。
 
 ```powershell
 $Base = Join-Path $env:LOCALAPPDATA 'InvestorIntelligence'

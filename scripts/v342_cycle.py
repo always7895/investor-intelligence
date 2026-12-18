@@ -5,7 +5,7 @@ def _req(cond,msg='',cls=CycleDenied):
  raise cls(msg)
 _deny=lambda fn,exc,msg:core.try_do(lambda:fn(),lambda:(core.throw(CycleDenied(msg),None),None)[-1],exc);_x=lambda c,a=False,b=(OSError,ValueError):core.try_do(lambda:c(),lambda:a,b)
 def runtime_root(root=None):root=(root or ROOT).resolve();_req(root==ROOT.resolve()and(root/'scripts/v342_cadence.py').is_file()and(root/'config/v342-publication-cadence.json').is_file(),'V342_ROOT_INVALID');_deny(lambda:core.assert_no_reparse(root,check_file=False),ValueError,'V342_ROOT_REPARSE_REFUSED');return root
-def config(root):x=_deny(lambda:json.loads((root/'config/v342-publication-cadence.json').read_text(encoding='utf-8')),(OSError,ValueError),'V342_CADENCE_CONFIG_UNAVAILABLE');a={'schema':'V342_PUBLICATION_CADENCE_V1','publication_utc_hours':list(cadence.UTC_SLOTS),'max_scheduled_publish_slots_per_utc_day':3,'max_signed_recovery_slots_per_utc_day':2,'retry_inclusive_puts_per_cycle':cadence.PUTS_PER_CYCLE,'conservative_partition_total_upper_bound':cadence.ACCOUNT_WORST,'minimum_margin':cadence.MARGIN,'utc_day_put_ledger_cap':cadence.PUT_LEDGER_CAP,'named_other_partitions_daily_worst':dict(cadence.NAMED_PARTITIONS_WORST),'other_products_partition_limit':cadence.OTHER_PARTITIONS_WORST,'other_products_partition_limit_owner_approval':cadence.OTHER_PARTITIONS_OWNER_APPROVAL};_req(not any((x.get(k)!=v for k,v in a.items()))and cadence.proof()['deterministic_partition_worst_case_daily']==cadence.ACCOUNT_WORST,'V342_CADENCE_CONFIG_DRIFT');return x
+def config(root):x=_deny(lambda:json.loads((root/'config/v342-publication-cadence.json').read_text(encoding='utf-8')),(OSError,ValueError),'V342_CADENCE_CONFIG_UNAVAILABLE');a={'schema':'V342_PUBLICATION_CADENCE_V1','auto_retry_failed_slot_once':True,'publication_utc_hours':list(cadence.UTC_SLOTS),'max_scheduled_publish_slots_per_utc_day':3,'max_signed_recovery_slots_per_utc_day':2,'retry_inclusive_puts_per_cycle':cadence.PUTS_PER_CYCLE,'conservative_partition_total_upper_bound':cadence.ACCOUNT_WORST,'minimum_margin':cadence.MARGIN,'utc_day_put_ledger_cap':cadence.PUT_LEDGER_CAP,'named_other_partitions_daily_worst':dict(cadence.NAMED_PARTITIONS_WORST),'other_products_partition_limit':cadence.OTHER_PARTITIONS_WORST,'other_products_partition_limit_owner_approval':cadence.OTHER_PARTITIONS_OWNER_APPROVAL};_req(not any((x.get(k)!=v for k,v in a.items()))and cadence.proof()['deterministic_partition_worst_case_daily']==cadence.ACCOUNT_WORST,'V342_CADENCE_CONFIG_DRIFT');return x
 def verify_worker_binding(root):
  _req((c:=(root/'cloud/wrangler.v342.production.toml')).is_file(),'V342_DEPLOYED_WORKER_CONFIG_REQUIRED')
  try:
@@ -82,7 +82,7 @@ def actual_sync(root,run):
  _req(b==0 and a.get('status')=='SUCCEEDED'and(a.get('phase')=='COMPLETE')and(a.get('pointer_state')=='READBACK_CONFIRMED'),'V342_SYNC_READBACK_NOT_CONFIRMED');return{'status':'PUBLISHED_READBACK_CONFIRMED','objects_verified':a.get('objects_verified',0),'pointer_state':'READBACK_CONFIRMED','real_sync':True}
 def cycle(root=None,*,mode='scheduled',now=None):
  root=runtime_root(root);config(root);now=cadence.utc(now or clock.now());_req(mode!='recovery','V342_RECOVERY_DISABLED');_req(mode=='scheduled','V342_MODE_INVALID');g=root/'data/v342-publication/cadence-state.json';b,_=_deny(lambda:cadence.evaluate(cadence.read_state(g,now),now,'scheduled'),(cadence.CadenceDenied,OSError,ValueError),'V342_CADENCE_PREFLIGHT_REJECTED')
- rt=b not in cadence.ADMITTED and _retry_due(root,now)
+ rt=b not in cadence.ADMITTED and _retry_due(root,now,g)
  if b not in cadence.ADMITTED and not rt:return{'status':b,'publication_attempted':False,'kv_puts':0}
  if b=='ADMITTED_CATCHUP'and(not _x(lambda:(put_ledger.enabled(root),put_ledger.read(put_ledger.ledger_path(root),now))[0],False,(put_ledger.LedgerDenied,OSError,ValueError))):return{'status':'CATCHUP_SKIPPED_PUBLICATION_UNAVAILABLE','publication_attempted':False,'kv_puts':0}
  _req(put_ledger.enabled(root),'V342_PUBLICATION_NOT_ENABLED');_deny(lambda:put_ledger.read(put_ledger.ledger_path(root),now),(put_ledger.LedgerDenied,OSError,ValueError),'V342_PUT_LEDGER_UNAVAILABLE')
@@ -92,11 +92,12 @@ def cycle(root=None,*,mode='scheduled',now=None):
  try:r=_publish(root,now)
  except BaseException:
   # A15-01: unconfirmed slot -> one retry next hour
-  rt or _x(lambda:core.atomic_write_bytes(_rt(root),json.dumps({'utc_day':now.strftime('%Y-%m-%d')}).encode(),fsync_dir=False),None,(OSError,ValueError))
+  rt or _x(lambda:core.atomic_write_bytes(_rt(root),json.dumps({'utc_day':now.strftime('%Y-%m-%d'),'hour':now.hour}).encode(),fsync_dir=False),None,(OSError,ValueError))
   raise
  _x(lambda:_rt(root).unlink(),None,OSError);return r
 _rt=lambda root:root/'data/v342-publication/slot-retry.json'
-_retry_due=lambda root,now:now.minute<15 and _x(lambda:_j(_rt(root)).get('utc_day')==now.strftime('%Y-%m-%d'),False,(OSError,ValueError,AttributeError))
+# retry a later hour only while RECOVERY_MAX admits
+_retry_due=lambda root,now,g:now.minute<15 and _x(lambda:(m:=_j(_rt(root)))['utc_day']==now.strftime('%Y-%m-%d')and int(m['hour'])<now.hour and cadence.evaluate(cadence.read_state(g,now),now,'recovery',signed_allowance=True)[0]in cadence.ADMITTED,False,(OSError,ValueError,AttributeError,KeyError,TypeError))
 def _step(root,name,fn):
  t,ok=time.monotonic(),'FAILED'
  try:v=fn();ok='OK';return v

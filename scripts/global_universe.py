@@ -451,7 +451,7 @@ def _j(bars,asof_int,max_bad_days):
 def acute_drawdown_break(bars,cut,window=252):a=bars[:_fast_bisect_bars(bars,cut)]if getattr(bars,"_sorted_ok",False)else[b for b in bars if b[0]<=cut];px=[p for b in a[-window-1:]if(p:=cp.pos_float(b[2]if len(b)>2 else b[1])or cp.pos_float(b[1]))is not None];return any(px[i]<=0.65*px[i-1]and max(px[i:])<0.85*px[i-1]for i in range(1,len(px)))
 def finish_row(c,metrics,flags,cfg,acute,rev_usd,why=None):
  if c.get("exit_reason")in(None,"REVENUE_TTM_BELOW_MIN","ILLIQUID")and acute and acute():
-  c["score"]=round(c["score"]*0.60,6);flags.append("ACUTE_DRAWDOWN_THESIS_BREAK")
+  flags.append("ACUTE_DRAWDOWN_THESIS_BREAK") # flag only
  c["flags"],c["revenue_ttm_usd"]=flags,rev_usd
  if isinstance(metrics,dict):
   metrics["revenue_ttm_usd"]=rev_usd

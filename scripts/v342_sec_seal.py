@@ -285,7 +285,7 @@ def main():
   import revenue_consensus_quarterly as estimate_scorecard;sc,o=(estimate_scorecard.summary(SCRATCH,W),'OK')
  except Exception as error:
   sc,o=(None,'SC_'+type(error).__name__)
- r5=display(SCRATCH)if K else None;V,_=blocks347.global_top20(SCRATCH,W)if K else(None,'FLAG_OFF');Y=bottleneck_search_block(SCRATCH,W,report)if K else None;w={k:v for k,v in(('l13f',F),('rot',N),('sc',sc),('r5',r5),('gt20',V),('rdr',discovery_radar_block(SCRATCH,W)if K else None),('bnk',Y))if v is not None};E=vm_builder.quote_map(I,[str(r['ticker'])for r in report['universe']],W)if Q else None;L,q,j=(nonus_lookup(report)if K else None,{},{});h=lambda p:q.setdefault(str(p),_rj(p));import revenue_consensus_quarterly as _li;n=_li.facts_index(SCRATCH,W);u,G=_nonsec_payload(W)
+ r5=display(SCRATCH)if K else None;V,_=blocks347.global_top20(SCRATCH,W)if K else(None,'FLAG_OFF');Y=bottleneck_search_block(SCRATCH,W,report)if K else None;w={k:v for k,v in(('l13f',F),('rot',N),('sc',sc),('r5',r5),('gt20',V),('rdr',discovery_radar_block(SCRATCH,W)if K else None),('bnk',Y),('pst',cp.pool_stale(cp.safe_read_json(SCRATCH/'data/cache/active_pool.json'),W)))if v is not None};E=vm_builder.quote_map(I,[str(r['ticker'])for r in report['universe']],W)if Q else None;L,q,j=(nonus_lookup(report)if K else None,{},{});h=lambda p:q.setdefault(str(p),_rj(p));import revenue_consensus_quarterly as _li;n=_li.facts_index(SCRATCH,W);u,G=_nonsec_payload(W)
  try:
   E=pub.add_yahoo_caps(E,I,u)
  except Exception:
@@ -389,8 +389,8 @@ def discovery_radar_block(root,now,path=None):
    if len(n)==15 or z is None or d is None or(not re.fullmatch('[A-Z0-9][A-Z0-9.-]{0,14}',sym))or(not re.fullmatch('[A-Z]{2,8}',y))or(not 0.0<(g:=round(z/1000000.0,1))<=10000000.0)or(not 0.0<=(h:=round(d,1))<=100.0):
     continue
    q={x for x in(m.get('risk_tags')if isinstance(m.get('risk_tags'),list)else())if isinstance(x,str)};f={x for x in(m.get('flags')if isinstance(m.get('flags'),list)else())if isinstance(x,str)};o=('SMALL_CAP_DISCOVERY'in q or z<200000000.0,'LIQUIDITY_TIER_B'in q or(u is not None and u<5000000.0),m.get('equity_capture')not in(None,'','NONE')or 'EQUITY_CAPTURE_OVERHANG'in f,'REVENUE_STEP_CHANGE'in f,'FCF_POSITIVE_CONFIRMED'in f);w=None if w is None or abs((e:=round(w,4)))>=10000 else e;n.append([len(n)+1,sym,y,g,w,h,''.join((t for t,hit in zip('SLEJF',o)if hit)),_enrich(m,sym,i,ex)])
-  sv=(root and cp.safe_read_json(Path(root)/'data/cache/serenity_signals_latest.json')or{}).get('source')or{};sd=str(sv.get('latest_post_at')or'')[:10]
-  return{'v':1,'asof':j,'rows':n,**ex,**({'sd':sd}if sv.get('retrieval_status')in('STALE','DEAD')and _ymd(sd)else{})}if n else None
+  sv=(root and cp.safe_read_json(Path(root)/'data/cache/serenity_signals_latest.json')or{}).get('source');sd=str((sv or{}).get('latest_post_at')or'')[:10]
+  return{'v':1,'asof':j,'rows':n,**ex,**({'sd':sd}if sv is not None and __import__('bottleneck_top20_v3').source_state(sv,now)!='FRESH'and _ymd(sd)else{})}if n else None
  except Exception:
   return None
 _BNK_SYMS=frozenset((str(it[0]).upper()for t in _CAT.get('topics')or()for it in t.get('leaders')or()if isinstance(it,list)and it));_TH_SHORT=_SU['th_short'];_bnk_key=lambda s:(f'{u}.AS'if'.'not in(u:=str(s or '').strip().upper())and u not in _BNK_SYMS and f'{u}.AS'in _BNK_SYMS else u)

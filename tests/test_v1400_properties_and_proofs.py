@@ -275,7 +275,7 @@ def test_ce_v14_29_33_16(tmp_path,monkeypatch):
  [monkeypatch.setattr(vc,k,v)for k,v in(("run_all",lambda*a,**k:{"results":[],"failed":0}),("refresh_dynamic_pool",lambda*a,**k:"OK"),("heal_stale_caches",lambda*a,**k:{}),("refresh_revenue_consensus",lambda*a,**k:"OK"),("stale_lines",lambda*a:[]),("_refresh_serenity_signals",lambda*a,**k:r.append(k)or True))];monkeypatch.setattr(vc.cadence,"append_run_log",lambda*a:None);monkeypatch.setattr(rcq,"run",lambda*a:"OK")
  assert vc.main(["--runtime-root",str(ROOT)])==0 and r==[{"breaker":{}}];monkeypatch.undo()
  assert[vc._a[k]["refresh_hours"]for k in("sec_filings","prices_fx","nonus_revenue",_W20,"identity_shards","zh_names")]==[4.0,6.0,8.0,8.0,24.0,48.0]and(vc._a["sec_filings"]["max_age_hours"],vc._a[_W21]["max_age_hours"],vc._D,vc._H,bmq._e1)==(72.0,72.0,8.0,12.0,12)
- [vc.write_stamped_cache(tmp_path,k,{},now=t-timedelta(hours=17 if k==_W20 else vc._a[k]["refresh_hours"]),max_age_hours=99.0)for k in vc.COLLECTOR_ORDER if k!=_W21];monkeypatch.setattr(vc,"rights_gate",lambda*a:["x"]);od=lambda**k:[x["collector"]for x in vc.run_all(tmp_path,now=t,**k)["results"]];pr=(_W20,"prices_fx","tw_regulatory","leopold_13f",_W21) # A15-08: tw_regulatory at max_age is overdue
+ [vc.write_stamped_cache(tmp_path,k,{},now=t-timedelta(hours=17 if k==_W20 else vc._a[k]["refresh_hours"]),max_age_hours=99.0)for k in vc.COLLECTOR_ORDER if k!=_W21];monkeypatch.setattr(vc,"rights_gate",lambda*a:["x"]);od=lambda**k:[x["collector"]for x in vc.run_all(tmp_path,now=t,**k)["results"]];pr=(_W20,"prices_fx","leopold_13f",_W21)
  assert od()==[*pr,*(k for k in vc.COLLECTOR_ORDER if k not in pr)]and od(collectors=vc.COLLECTOR_ORDER[::-1])==list(vc.COLLECTOR_ORDER[::-1])
  vc.write_stamped_cache(tmp_path,_W21,{},now=t-timedelta(hours=5),max_age_hours=72.0);assert not vc.overdue(tmp_path,_W21,t)and od()[0]==_W20
  ps,rc=tmp_path/"data/cache/price_shards_latest.json",tmp_path/"data/cache/revenue_consensus_quarterly.json";monkeypatch.setattr(vc,"rights_gate",lambda*a:[]);run=lambda cmd,*a:cm.append(cmd)or 0
@@ -289,29 +289,32 @@ def test_a15_v1450(tmp_path,monkeypatch):
  def bm(_):raise sb.TimeoutExpired("x",600)
  run=lambda h,f:(M(cy,"real_refresh",f),M(cy.clock,"now",lambda:t.replace(hour=h)),cy.cycle(root=rt,now=t.replace(hour=h,minute=h%8)))[-1]
  with pytest.raises(sb.TimeoutExpired):run(1,bm)
- assert json.loads(mk.read_text())=={"utc_day":"2026-12-17"}and "\tstep\trefresh\tFAILED:s=0"in lg()and run(2,lambda _:k.append("r"))["status"]=="PUBLISHED_READBACK_CONFIRMED"and k==["r","sync"]and not mk.exists()
+ assert json.loads(mk.read_text())=={"utc_day":"2026-12-17","hour":1}and run(1,bm)["status"]=="DUPLICATE_SCHEDULED_SLOT"and "\tstep\trefresh\tFAILED:s=0"in lg()and run(2,lambda _:k.append("r"))["status"]=="PUBLISHED_READBACK_CONFIRMED"and k==["r","sync"]and not mk.exists()
  st=cadence.read_state(cs,t);assert(st["scheduled_slots"],st["recovery_count"],run(3,bm)["status"])==([1],1,"OUTSIDE_PUBLICATION_WINDOW")
  for h in(9,10):
   with pytest.raises(sb.TimeoutExpired):run(h,bm)
  assert not mk.exists()and run(11,bm)["status"]=="OUTSIDE_PUBLICATION_WINDOW"and cadence.read_state(cs,t)["recovery_count"]==2
+ with pytest.raises(sb.TimeoutExpired):run(17,bm)
+ assert mk.exists()and run(18,bm)["status"]=="OUTSIDE_PUBLICATION_WINDOW"
  cy.refresh_step_log(rt,"STEP zh_names exit=0 seconds=3\r\nSTEP bottleneck_v3 exit=1 seconds=601\n");assert "\trefresh\tbottleneck_v3\texit=1:s=601"in lg()
- sys.path.insert(0,str(ROOT/"tools/golive"));import render_worker_config as rw;assert tomllib.loads((ROOT/"cloud/wrangler.v342.production.template.toml").read_text("utf-8"))["vars"]["V21_HEARTBEAT_ALERT_ENABLED"]=="true"and "V21_HEARTBEAT_ALERT_ENABLED"not in(*rw.LIVE_WINS,*rw.CARRY)
- c=lambda s,ld,ly:{"score":70.0-10*ld,"basis":"V5_CONTINUOUS","revenue_ttm_usd":1e8,"liquidity":{"dv":1e7},"lead":ld,"layer":ly,"flags":["FCF_POSITIVE_CONFIRMED"]};assert[r["symbol"]for r in dp.discovery_radar({"A":c("A",1,"L"),"B":c("B",0,None)},set(),dp.load_config())]==["B","A"]
+ sys.path.insert(0,str(ROOT/"tools/golive"));import render_worker_config as rw;assert tomllib.loads((ROOT/"cloud/wrangler.v342.production.template.toml").read_text("utf-8"))["vars"]["V21_HEARTBEAT_ALERT_ENABLED"]=="true"and "V21_HEARTBEAT_ALERT_ENABLED"not in(*rw.LIVE_WINS,*rw.CARRY)and "LINE_FREE_PUSH_POLICY"in rw.CARRY
+ c=lambda s,ld,ly:{"score":70.0-10*ld,"basis":"V5_CONTINUOUS","revenue_ttm_usd":1e8,"liquidity":{"dv":1e7},"lead":ld,"layer":ly,"flags":["FCF_POSITIVE_CONFIRMED"]};assert[r["symbol"]for r in dp.discovery_radar({"A":c("A",1,"L"),"B":c("B",0,None),"D":{**c("D",1,None),"score":40.0}},set(),dp.load_config())]==["B","A"]
  p={"id":"1","text":"$MU","createdAtISO":"2026-11-30T23:17:42Z"};ar={"source_url":"u","repository":"r","retrieved_at":"2026-12-18T02:00:00Z","sha256":"0"*64,"posts":[p]};mp=json.loads((ROOT/"config/serenity-ticker-map-v1.json").read_text("utf-8"));n=datetime(2026,12,18,3,tzinfo=timezone.utc);bs=lambda a:top20.build_signals(a,mp,{"MU"},n)
  assert bs(ar)["source"]["retrieval_status"]=="DEAD"and bs({**ar,"posts":[{**p,"createdAtISO":"2026-12-17T23:00:00Z"}]})["source"]["retrieval_status"]=="FRESH"
- w=lambda f,d:cp.atomic_write_json(rt/"data/cache"/f,d,fsync_dir=False);(rt/"data/cache").mkdir();w("serenity_signals_latest.json",bs(ar));assert vc.stale_lines(rt,n)==["STALE serenity_mirror: newest post 2026-11-30 (DEAD)"]
+ w=lambda f,d:cp.atomic_write_json(rt/"data/cache"/f,d,fsync_dir=False);(rt/"data/cache").mkdir();w("serenity_signals_latest.json",{"source":{"retrieval_status":"FRESH"}});assert vc.stale_lines(rt,n)==["STALE serenity_mirror: newest post None (DEAD)"]
+ w("serenity_signals_latest.json",bs(ar));w("active_pool.json",{"generated_at":"2026-12-17T18:00:00Z"});assert vc.stale_lines(rt,n)==["STALE serenity_mirror: newest post 2026-11-30 (DEAD)","STALE active_pool: generated 2026-12-17T18:00"]and cp.pool_stale({"generated_at":"2026-12-17T20:00:00Z"},n)is None
  z={"score":50.0,"yoy":0.6,"archetype":"HARDWARE_SUPPLY_BOTTLENECK"};w("active_pool.json",{"asof":"2026-12-17","discovery_radar":[{"symbol":"MU","revenue_ttm_usd":9e8,"score":60.0}],"bottleneck_watchlist":[{**z,"symbol":"ZZ","wait_reason":"COLD_START_FILINGS_UNSCREENED"}]})
  assert seal.discovery_radar_block(rt,n)["sd"]=="2026-11-30"and seal.bottleneck_search_block(rt,n)["items"]["ZZ"][5]==seal.UNSCREENED_ZH and dp._bw_rows({"ZZ":{**z,"eligible":True,"filings_unscreened":True}})[0]["wait_reason"]=="COLD_START_FILINGS_UNSCREENED"
  v=lambda a,b,c=1e8:{1:{_W2:a},2:{_W2:b},3:{_W2:c}};fr={"revenue_now":{i:{_W2:2e8,_Y2:"N"}for i in(1,2,3)},"revenue_prior":v(1e8,1e8),"gross_profit_now":v(1.2e8,1.2e8,1.2e8),"gross_profit_prior":v(5e7,5e7,5e7),"operating_income_now":v(2e7,2e7,2e7),"operating_income_prior":v(1e7,1e7,1e7),"diluted_shares_now":v(1.3611e8,1.2337e8,1.01e8),"diluted_shares_prior":v(1e8,1e8),"split_factors":{}}
  sg=lambda i,kd,x:{"signal_id":i,"kind":kd,"as_of":"2026-09-30","value":x,"evidence_family":"sec_issuer","source_url":"https://www.sec.gov/x"};rows=[{"industry_id":"q","name_zh":"Q","phase":{"phase":_W36},"strength":80,"quarter":"2026 Q3","signals":[{**sg("P","PRICE",12.0),"direction":"UP","evidence_family":"bls_ppi"}],"member_ciks":[1,2,3]}]
- assert[r["ticker"]for r in ir.rank_companies(rows,fr,ir.load_config(),date(2026,11,10),{1:"IONQ",2:"RKLB",3:"OK"},"2026-09-30",{})]==["OK"]and ir.assess_phase([sg("A","ATM_CAPACITY",55.0)],date(2026,11,10),scope="company")["phase"]=="BROKEN"
- assert vc.overdue(tmp_path,"tw_regulatory",n)and vc.us_close_boundary(n)==datetime(2026,12,17,21,tzinfo=timezone.utc)and vc.us_close_boundary(n.replace(hour=22))==n.replace(hour=21)
+ rk=lambda f:[r["ticker"]for r in ir.rank_companies(rows,f,ir.load_config(),date(2026,11,10),{1:"IONQ",2:"RKLB",3:"OK"},"2026-09-30",{})];assert rk(fr)==["OK"]and rk({**fr,"atm_caps":{"OK":55.0}})==[]and rk({**fr,"atm_caps":{"OK":10.0}})==["OK"]
+ assert vc._a["tw_regulatory"]["max_age_hours"]>=8 and vc.overdue(tmp_path,"tw_regulatory",n)and vc.us_close_boundary(n)==datetime(2026,12,17,21,tzinfo=timezone.utc)and vc.us_close_boundary(n.replace(hour=22))==n.replace(hour=21)
  def bm(**_):raise RuntimeError
  for h,ok in((20,0),(21,1)):
   w("prices/latest.json",{"generated_at":f"2026-12-17T{h}:30:00Z","symbols":{}})
   with(pytest.raises(RuntimeError)if not ok else __import__("contextlib").nullcontext()):assert vc.collect_prices_fx_job(rt,n.replace(hour=0),collect=bm)["status"]=="SKIPPED_FRESH"
  g=[];vc.collect_macro_industry(rt,n,runner=lambda m,*a:g.append(m)or 1);assert g[0][g[0].index("--if-older-than-hours")+1]=="0"
  assert cp.deep_reports({"generated_at":"2026-11-26T02:32:29Z","reports":{"A":1}})=={}and cp.deep_reports({"generated_at":f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}","reports":{"A":1}})=={"A":1}
- M(top20,"pending_targets",lambda d:{});u=mq.universe();M(top20,"pending_targets",lambda d:{u[0]:1});assert mq.universe()==u[1:]
+ M(mq,"ROOT",tmp_path);pytest.raises(OSError,mq.pending_deals);monkeypatch.undo();M(top20,"pending_targets",lambda d:{});u=mq.universe();M(top20,"pending_targets",lambda d:{u[0]:1});assert mq.universe()==u[1:]
  vc.write_stamped_cache(rt,"news_radar",{"breakers":{}},now=n,max_age_hours=12.0);M(vc,"_refresh_serenity_signals",lambda r,now,cfg,breaker=None:breaker.update(f=1)or False);d=vc._serenity_post(rt,{})is False and vc.load_fresh_cache(rt,"news_radar",n,ignore_age=True)
  assert d["payload"]["breakers"]["serenity_mirror"]=={"f":1}and d["collected_at"]=="2026-12-18T03:00:00Z";monkeypatch.undo();assert vc._try(lambda:vc._serenity_post(rt,{}),False,Exception)is False
