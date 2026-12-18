@@ -4,15 +4,15 @@ Facts only. Procedures: [RUNBOOK](../RUNBOOK.md). History: [CHANGELOG](../CHANGE
 
 ## 繁體中文現況摘要
 
-- **正式線與候選**：正式線為 **v14.3.0**（commit `127cfd1a`，master 回報）；候選 **v14.5.0**（分支 `v14.5.0`，含未部署的 v14.4.0 與 A15 修補），尚未推送、部署或安裝。
+- **正式線與候選**：正式線為 **v14.3.0**；候選 **v14.5.0**（含 v14.4.0 與 A15），未推送、未部署。
 
 | Field | Value |
 |---|---|
-| Live baseline | **v14.3.0**, commit `127cfd1a` (master-reported; receipts in the master release record) |
-| v14.5.0 candidate | `pytest` `792 passed, 82 subtests`; `security_check.py`, `documentation_structure_gate.py` PASS; `cloud` `tsc` `0` errors, `vitest` `123 passed`; L3 `13/13`; `<= 3,276,000 B`; `0` new KV keys, `PUTS_PER_CYCLE == 102`, `ACCOUNT_WORST == 870` |
-| Slot contract | SEC refresh + seal only (pool off-slot, stale pool flagged `pst`); step seconds in `run.log`; one retry next hour via `RECOVERY_MAX` |
-| Alerts | off-slot `failed` counts pool/Serenity; stale lines in `run.log`; owner-only heartbeat: pointer `> 9h` or pool `> 8h`, one per stale run/pool stamp; needs `LINE_FREE_PUSH_POLICY` |
-| Flags & slots | `V21_SCHEDULED_PUSH_ENABLED="false"`, `V342_SEC_ONLY_MODE="true"`; slots UTC `01/09/17`, off-slot `:20`, crons `0 2`, `0 10`, `0 18`, `40 * * * *`; `rotation.model_version = "14.3.0"` |
+| Live baseline | **v14.3.0**, commit `127cfd1a` (master-reported) |
+| v14.5.0 candidate | `pytest` `792 passed, 82 subtests`; security/doc gates PASS; `tsc` `0`, `vitest` `123 passed`; L3 `13/13`; `<= 3,276,000 B`; `0` new KV keys, `PUTS_PER_CYCLE == 102`, `ACCOUNT_WORST == 870` |
+| Slot | refresh + seal only (pool off-slot, stale flagged `pst`); one retry via `RECOVERY_MAX` |
+| Alerts | pool/Serenity failures counted; stale lines in `run.log`; owner-only alert: pointer `> 9h` or pool `> 8h` |
+| Flags & slots | push `"false"`, SEC-only `"true"`; slots UTC `01/09/17`, off-slot `:20`; `rotation.model_version = "14.3.0"` |
 
 ## Owner decisions (D1-D5) & release gates / 擁有者決議與發布閘門
 

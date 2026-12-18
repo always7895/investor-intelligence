@@ -14,7 +14,7 @@ V213_COMPACT_QA_ENABLED = "false"
 # V213_LINE_ACCESS_MODE intentionally not set here; preserve the private
 # existing value (including absence); missing defaults to owner_only in Worker.
 V21_SCHEDULED_PUSH_ENABLED = "false" # Preserve prior production switch; Master may set true only if previously enabled
-V21_HEARTBEAT_ALERT_ENABLED = "true" # A15-02 owner-only; needs LINE_FREE_PUSH_POLICY
+V21_HEARTBEAT_ALERT_ENABLED = "true" # A15-02 owner-only
 V213_ACTIVATION_COMMIT_ENABLED = "false"
 FREE_RELAY_ENABLED = "false"
 V213_FIELD_LOCALE = "bilingual"

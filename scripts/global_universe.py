@@ -881,7 +881,7 @@ def _a1(inp,days,pinned_symbols=()):
  return{d:z[d]for d in days}
 _CK=1000
 def _ck_eval(keys,fn,sink=None):
- # Commit every _CK rows so a timed-out cold run keeps finished work (CE-V14-29).
+ # CE-V14-29 checkpoint
  o,p={},{}
  for s in keys:
   o[s]=p[s]=fn(s)

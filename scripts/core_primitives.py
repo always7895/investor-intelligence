@@ -443,4 +443,4 @@ def ltm_from_ytd(pit,tag_name,series,*,signed=False):
 deep_reports=lambda d,days=7:r if isinstance(d,dict)and isinstance(r:=d.get('reports'),dict)and(p:=parse_utc_iso(str(d.get('generated_at')or'')))is not None and timedelta(0)<=datetime.now(timezone.utc)-p<=timedelta(days=days)else{}
 utc_stamp=lambda:datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 # A15: pool older than 8 h is flagged stale
-pool_stale=lambda doc,now,h=8:None if isinstance(doc,dict)and(p:=parse_utc_iso(str(doc.get('generated_at')or'')))is not None and timedelta(0)<=now-p<=timedelta(hours=h)else str((doc or{}).get('generated_at')or'UNKNOWN')[:16]
+pool_stale=lambda doc,now,h=8:None if isinstance(doc,dict)and(p:=parse_utc_iso(str(doc.get('generated_at')or'')))is not None and timedelta(0)<=now-p<=timedelta(hours=h)else str((d:=doc if isinstance(doc,dict)else{}).get('generated_at')or d.get('asof')or f'{now:%Y-%m-%d}')[:16] # stamp keys the owner alert

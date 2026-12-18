@@ -512,7 +512,7 @@ def refresh_dynamic_pool(root,now,*,runner=_g):
  try:c=runner([sys.executable,'-B',str(Path(root)/'scripts/dynamic_pool.py'),'seal','--root',str(root)],Path(root),_Z,_N())
  except(OSError,subprocess.TimeoutExpired)as d:return 'FAILED:'+type(d).__name__
  return 'OK'if c==0 else f'FAILED:{c}'
-# CE-V14-31 stalest-first: overdue lightweight first, then overdue heavy (>=0.5*max_age), else COLLECTOR_ORDER.
+# CE-V14-31 stalest-first
 _HV=frozenset(('sec_universe','sec_companyfacts','nonsec_fundamentals','universe_prices'))
 def overdue(root,name,now):h=0.5*_a[name]['max_age_hours']if name in _HV else min(2*_a[name]['refresh_hours'],_a[name]['max_age_hours']);return _try(lambda:not(_B(_e2(root,name),now,h,allow_future=True)if name in('prices_fx','leopold_13f')else _e(root,name,now,h)),True)
 def run_all(root,*,collectors=COLLECTOR_ORDER,now=None,sec_batch_size=_s,sec_max_rps=DEFAULT_SEC_RPS,force=False,deadline_seconds=_b0,clock_fn=time.monotonic):
