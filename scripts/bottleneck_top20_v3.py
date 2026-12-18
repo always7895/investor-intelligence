@@ -314,6 +314,7 @@ def build_signals(archive,mapping,us,now,*,exclude_ids=()):
  for a in u:
   k=a["symbol"];am,al=mirror_state(now,parse_time(a["latest_at"]));a.update(first_thesis_at=l.get(k),latest_post_type=p.get(k),victory_laps_60d=i.get(k,0),source_age_hours=am,source_freshness=al)
  q,f=mirror_state(now,parse_time(archive.get("retrieved_at")))
+ if ab is not None and ab>168:f=j
  if f=="UNKNOWN":j="UNKNOWN"
  for a in u:a["lifecycle"]=source_view_lifecycle(a,now,j)
  return{"schema_version":SCHEMA_VERSION,"generated_at":SS_iso(now),"window_days":WINDOW_DAYS,"half_life_days":HALF_LIFE_DAYS,"source":{"url":archive["source_url"],"repository":archive["repository"],"retrieved_at":archive["retrieved_at"],"sha256":archive["sha256"],"latest_post_at":SS_iso(b)if b else None,"mirror_lag_hours":ab,"mirror_status":j,"source_freshness":mirror_state(now,b)[1],"retrieval_age_hours":q,"retrieval_status":f,"evidence_family":"SERENITY_AUTHOR","independent_source_count":1 if aa else 0,"oembed":{"enabled":False,"checked":0,"ok":0,"not_found":0,"unavailable":0},"authority":"LEAD_ONLY_NOT_COMPANY_FACT"},"relay":{"posts":n,"mentions":sum(d.values())},"provenance":{"post_types":["ORIGINAL","REPLY","QUOTE","REPOST"],"unique_posts_seen":len(aa),**v,"source_verification":"ARCHIVE_ONLY","direct_content_verified":False},"signals":u,"post_types":ah}

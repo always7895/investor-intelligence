@@ -12,14 +12,15 @@ def verify_worker_binding(root):
   with c.open('rb')as s:b=tomllib.load(s)
   v=b['vars'];a=[i for i in b['kv_namespaces']if i.get('binding')=='PUBLIC_CACHE'];_req(b.get('main')=='src/v213/v342-production-worker.ts'and len(a)==1 and(a[0].get('id')==sync.NS)and(b.get('triggers',{}).get('crons')==['0 2 * * *','0 10 * * *','0 18 * * *','40 * * * *'])and(v.get('V342_SEC_ONLY_MODE')=='true')and(v.get('GENERAL_QA_ENABLED')=='false')and(v.get('FREE_RELAY_ENABLED')=='false')and('V213_LINE_ACCESS_MODE'not in v or v['V213_LINE_ACCESS_MODE']in('owner_only','all_friends'))and('V21_SCHEDULED_PUSH_ENABLED'not in v or v['V21_SCHEDULED_PUSH_ENABLED']in('true','false')),'V342_DEPLOYED_WORKER_BINDING_MISMATCH');_req(v.get('V213_LINE_ACCESS_MODE')!='all_friends'or any((isinstance(x,dict)and x.get('name')=='V213_FRIEND_QA_GATE'and(x.get('class_name')=='V213FriendQaGate')for x in b.get('durable_objects',{}).get('bindings')or[])),'V342_DEPLOYED_WORKER_BINDING_MISMATCH')
  except(OSError,ValueError,KeyError,TypeError):raise CycleDenied('V342_DEPLOYED_WORKER_CONFIG_INVALID')from None
-invoke_step=lambda cmd,cwd,*,seconds,env=None:_req(subprocess.run(cmd,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,encoding='utf-8',errors='replace',timeout=seconds,**{}if env is None else{'env':env}).returncode==0,'V342_CHILD_STEP_FAILED')
-def real_pool(root,now):
- try:invoke_step([sys.executable,'-B',str(root/'scripts/dynamic_pool.py'),'seal','--root',str(root)],root,seconds=_r)
- except(CycleDenied,subprocess.TimeoutExpired,OSError,ValueError)as e:cadence.append_run_log(root,'pool','FAILED',type(e).__name__)
+_run=lambda cmd,cwd,*,seconds,env=None:subprocess.run(cmd,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,encoding='utf-8',errors='replace',timeout=seconds,**{}if env is None else{'env':env});invoke_step=lambda cmd,cwd,*,seconds,env=None:_req(_run(cmd,cwd,seconds=seconds,env=env).returncode==0,'V342_CHILD_STEP_FAILED')
 def real_refresh(root):
+ o=''
  try:
-  with _v.sec_fair_access(root):invoke_step(['powershell.exe','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(root/'scripts/run_v342_sec_refresh.ps1')],root,seconds=600,env=write_policy.ps_env())
+  with _v.sec_fair_access(root):r=_run(['powershell.exe','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(root/'scripts/run_v342_sec_refresh.ps1')],root,seconds=600,env=write_policy.ps_env());o=r.stdout;_req(r.returncode==0,'V342_CHILD_STEP_FAILED')
  except _v.SecLockBusy:raise CycleDenied('V342_SEC_LOCK_BUSY')from None
+ except subprocess.TimeoutExpired as x:o=x.stdout;raise
+ finally:refresh_step_log(root,o)
+refresh_step_log=lambda root,o:[cadence.append_run_log(root,'refresh',m[1],f'exit={m[2]}:s={m[3]}')for m in re.finditer(r'(?m)^STEP ([a-z0-9_]{1,40}) exit=(-?\d{1,4}) seconds=(\d{1,6})',o.decode('utf-8','replace')if isinstance(o,bytes)else o or'')]
 def _y():
  b={**os.environ,'PYTHONUTF8':'1'}
  for a in('SEC_CONTACT_EMAIL','SEC_CORE_USER_AGENT'):
@@ -81,12 +82,31 @@ def actual_sync(root,run):
  _req(b==0 and a.get('status')=='SUCCEEDED'and(a.get('phase')=='COMPLETE')and(a.get('pointer_state')=='READBACK_CONFIRMED'),'V342_SYNC_READBACK_NOT_CONFIRMED');return{'status':'PUBLISHED_READBACK_CONFIRMED','objects_verified':a.get('objects_verified',0),'pointer_state':'READBACK_CONFIRMED','real_sync':True}
 def cycle(root=None,*,mode='scheduled',now=None):
  root=runtime_root(root);config(root);now=cadence.utc(now or clock.now());_req(mode!='recovery','V342_RECOVERY_DISABLED');_req(mode=='scheduled','V342_MODE_INVALID');g=root/'data/v342-publication/cadence-state.json';b,_=_deny(lambda:cadence.evaluate(cadence.read_state(g,now),now,'scheduled'),(cadence.CadenceDenied,OSError,ValueError),'V342_CADENCE_PREFLIGHT_REJECTED')
- if b not in cadence.ADMITTED:return{'status':b,'publication_attempted':False,'kv_puts':0}
+ rt=b not in cadence.ADMITTED and _retry_due(root,now)
+ if b not in cadence.ADMITTED and not rt:return{'status':b,'publication_attempted':False,'kv_puts':0}
  if b=='ADMITTED_CATCHUP'and(not _x(lambda:(put_ledger.enabled(root),put_ledger.read(put_ledger.ledger_path(root),now))[0],False,(put_ledger.LedgerDenied,OSError,ValueError))):return{'status':'CATCHUP_SKIPPED_PUBLICATION_UNAVAILABLE','publication_attempted':False,'kv_puts':0}
- _req(put_ledger.enabled(root),'V342_PUBLICATION_NOT_ENABLED');_deny(lambda:put_ledger.read(put_ledger.ledger_path(root),now),(put_ledger.LedgerDenied,OSError,ValueError),'V342_PUT_LEDGER_UNAVAILABLE');h,_=_deny(lambda:cadence.admit(g,now,'scheduled',commit=True),(cadence.CadenceDenied,OSError,ValueError),'V342_CADENCE_ADMISSION_REFUSED');_req(h in cadence.ADMITTED,'V342_CADENCE_ALREADY_SPENT');e=time.monotonic();real_pool(root,now);real_refresh(root)
- if offslot.load_fresh_cache(root,'macro_industry',now)is None and(i:=(_a-_h-(time.monotonic()-e)))>=_q:_x(lambda:real_macro(root,seconds=min(_b,int(i))),False,Exception)
- if(i:=(_a-_h-(time.monotonic()-e)))>=_n:real_options(root,seconds=int(i))
- run=real_assemble(root);_req(run.is_dir()and root in run.resolve().parents,'V342_STAGED_RUN_OUT_OF_ROOT');d=False
+ _req(put_ledger.enabled(root),'V342_PUBLICATION_NOT_ENABLED');_deny(lambda:put_ledger.read(put_ledger.ledger_path(root),now),(put_ledger.LedgerDenied,OSError,ValueError),'V342_PUT_LEDGER_UNAVAILABLE')
+ if rt:_x(lambda:_rt(root).unlink(),None,OSError)
+ h,_=_deny(lambda:cadence.admit(g,now,'recovery'if rt else'scheduled',signed_allowance=rt,commit=True),(cadence.CadenceDenied,OSError,ValueError),'V342_CADENCE_ADMISSION_REFUSED');_req(h in cadence.ADMITTED,'V342_CADENCE_ALREADY_SPENT')
+ if rt:cadence.append_run_log(root,'retry','ADMITTED','recovery')
+ try:r=_publish(root,now)
+ except BaseException:
+  # A15-01: unconfirmed slot -> one retry next hour
+  rt or _x(lambda:core.atomic_write_bytes(_rt(root),json.dumps({'utc_day':now.strftime('%Y-%m-%d')}).encode(),fsync_dir=False),None,(OSError,ValueError))
+  raise
+ _x(lambda:_rt(root).unlink(),None,OSError);return r
+_rt=lambda root:root/'data/v342-publication/slot-retry.json'
+_retry_due=lambda root,now:now.minute<15 and _x(lambda:_j(_rt(root)).get('utc_day')==now.strftime('%Y-%m-%d'),False,(OSError,ValueError,AttributeError))
+def _step(root,name,fn):
+ t,ok=time.monotonic(),'FAILED'
+ try:v=fn();ok='OK';return v
+ finally:cadence.append_run_log(root,'step',name,f'{ok}:s={int(time.monotonic()-t)}')
+def _publish(root,now):
+ # A15-01: no dynamic_pool here (cold run hit 600 s); off-slot owns it
+ e=time.monotonic();_step(root,'refresh',lambda:real_refresh(root))
+ if offslot.load_fresh_cache(root,'macro_industry',now)is None and(i:=(_a-_h-(time.monotonic()-e)))>=_q:_step(root,'macro',lambda:_x(lambda:real_macro(root,seconds=min(_b,int(i))),False,Exception))
+ if(i:=(_a-_h-(time.monotonic()-e)))>=_n:_step(root,'options',lambda:real_options(root,seconds=int(i)))
+ run=_step(root,'assemble',lambda:real_assemble(root));_req(run.is_dir()and root in run.resolve().parents,'V342_STAGED_RUN_OUT_OF_ROOT');d=False
  try:c=_l(run)
  except CycleDenied:
   if(f:=(_s(root,run)if _i(run)>15 else None))is None:raise
@@ -97,7 +117,7 @@ def cycle(root=None,*,mode='scheduled',now=None):
    pass
   elif time.monotonic()-e<=_e and upload_option_blobs(root,run):a=True
   else:_req((f:=_s(root,run))is not None,'V342_OPTION_FALLBACK_UNAVAILABLE');run=f;c=_l(run)
- resp=actual_sync(root,run);_req(resp.get("status") in ("PUBLISHED_READBACK_CONFIRMED", "RETAINED_LAST_GOOD")and resp.get('pointer_state')=='READBACK_CONFIRMED','V342_POINTER_UNCONFIRMED');return{'status':resp['status'],'publication_attempted':True,'kv_plan_max':c,'pointer_state':'READBACK_CONFIRMED','source':'SEC_ACC_BOUND','options_published':a,'real_sync':bool(resp.get('real_sync',False))}
+ resp=_step(root,'sync',lambda:actual_sync(root,run));_req(resp.get("status") in ("PUBLISHED_READBACK_CONFIRMED", "RETAINED_LAST_GOOD")and resp.get('pointer_state')=='READBACK_CONFIRMED','V342_POINTER_UNCONFIRMED');return{'status':resp['status'],'publication_attempted':True,'kv_plan_max':c,'pointer_state':'READBACK_CONFIRMED','source':'SEC_ACC_BOUND','options_published':a,'real_sync':bool(resp.get('real_sync',False))}
 def main(argv=None):
  p=argparse.ArgumentParser()
  for a,d in((('--runtime-root',),{'type':Path,'default':ROOT}),(('--mode',),{'choices':['scheduled','recovery'],'default':'scheduled'}),(('--preflight-only',),{'action':'store_true'})):p.add_argument(*a,**d)

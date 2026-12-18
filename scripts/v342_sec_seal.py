@@ -200,7 +200,7 @@ def serenity_blocks(report):
  for m in[*R,*(ad.get('global_top20')or())]:
   if isinstance(m,dict)and m.get('symbol'):
    z.setdefault(str(m['symbol']).upper(),m)
- rd=lambda rel:(d['payload']if isinstance(d.get('payload'),dict)else d)if isinstance((d:=cp.safe_read_json(SCRATCH/'data/cache'/rel)),dict)else{};b=r if isinstance((r:=rd('company_deep_reports_latest.json').get('reports')),dict)else{};H=(p['notices']if isinstance(p.get('notices'),dict)else p)if isinstance((I:=offslot.load_fresh_cache(SCRATCH,'tw_regulatory',datetime.now(timezone.utc))),dict)and isinstance((p:=I.get('payload')),dict)else{};f=str(ad.get('asof')or report.get('generated_at')or '')[:10];G=cp.parse_iso_day(f);y=rd('serenity_signals_latest.json');g={str(s['symbol']).upper():s for s in y.get('signals')or()if isinstance(s,dict)and s.get('symbol')};o,N=(parse_utc_iso(str(y.get('generated_at')or ''))or datetime.now(timezone.utc),str((y.get('source')or{}).get('mirror_status')or 'FRESH'));J=gu.cache_doc(SCRATCH,'cache/nonsec_fundamentals/latest.json')if any(('.'in s for s in an))else{};u={str(k).upper():v for k,v in((J.get('symbols')or{}).items()if isinstance(J.get('symbols'),dict)else())if isinstance(v,dict)};e={str(k).upper():str(v)[:10]for k,v in((J.get('fetched_at')or{}).items()if isinstance(J.get('fetched_at'),dict)else())};i=gu.open_runtime_store(SCRATCH)if any(('.'in s for s in an))else None
+ rd=lambda rel:(d['payload']if isinstance(d.get('payload'),dict)else d)if isinstance((d:=cp.safe_read_json(SCRATCH/'data/cache'/rel)),dict)else{};b=cp.deep_reports(rd('company_deep_reports_latest.json'));H=(p['notices']if isinstance(p.get('notices'),dict)else p)if isinstance((I:=offslot.load_fresh_cache(SCRATCH,'tw_regulatory',datetime.now(timezone.utc))),dict)and isinstance((p:=I.get('payload')),dict)else{};f=str(ad.get('asof')or report.get('generated_at')or '')[:10];G=cp.parse_iso_day(f);y=rd('serenity_signals_latest.json');g={str(s['symbol']).upper():s for s in y.get('signals')or()if isinstance(s,dict)and s.get('symbol')};o,N=(parse_utc_iso(str(y.get('generated_at')or ''))or datetime.now(timezone.utc),str((y.get('source')or{}).get('mirror_status')or 'FRESH'));J=gu.cache_doc(SCRATCH,'cache/nonsec_fundamentals/latest.json')if any(('.'in s for s in an))else{};u={str(k).upper():v for k,v in((J.get('symbols')or{}).items()if isinstance(J.get('symbols'),dict)else())if isinstance(v,dict)};e={str(k).upper():str(v)[:10]for k,v in((J.get('fetched_at')or{}).items()if isinstance(J.get('fetched_at'),dict)else())};i=gu.open_runtime_store(SCRATCH)if any(('.'in s for s in an))else None
  try:
   for sym,blk in an.items():
    K=dict(z.get(sym,{}))
@@ -389,10 +389,12 @@ def discovery_radar_block(root,now,path=None):
    if len(n)==15 or z is None or d is None or(not re.fullmatch('[A-Z0-9][A-Z0-9.-]{0,14}',sym))or(not re.fullmatch('[A-Z]{2,8}',y))or(not 0.0<(g:=round(z/1000000.0,1))<=10000000.0)or(not 0.0<=(h:=round(d,1))<=100.0):
     continue
    q={x for x in(m.get('risk_tags')if isinstance(m.get('risk_tags'),list)else())if isinstance(x,str)};f={x for x in(m.get('flags')if isinstance(m.get('flags'),list)else())if isinstance(x,str)};o=('SMALL_CAP_DISCOVERY'in q or z<200000000.0,'LIQUIDITY_TIER_B'in q or(u is not None and u<5000000.0),m.get('equity_capture')not in(None,'','NONE')or 'EQUITY_CAPTURE_OVERHANG'in f,'REVENUE_STEP_CHANGE'in f,'FCF_POSITIVE_CONFIRMED'in f);w=None if w is None or abs((e:=round(w,4)))>=10000 else e;n.append([len(n)+1,sym,y,g,w,h,''.join((t for t,hit in zip('SLEJF',o)if hit)),_enrich(m,sym,i,ex)])
-  return{'v':1,'asof':j,'rows':n,**ex}if n else None
+  sv=(root and cp.safe_read_json(Path(root)/'data/cache/serenity_signals_latest.json')or{}).get('source')or{};sd=str(sv.get('latest_post_at')or'')[:10]
+  return{'v':1,'asof':j,'rows':n,**ex,**({'sd':sd}if sv.get('retrieval_status')in('STALE','DEAD')and _ymd(sd)else{})}if n else None
  except Exception:
   return None
 _BNK_SYMS=frozenset((str(it[0]).upper()for t in _CAT.get('topics')or()for it in t.get('leaders')or()if isinstance(it,list)and it));_TH_SHORT=_SU['th_short'];_bnk_key=lambda s:(f'{u}.AS'if'.'not in(u:=str(s or '').strip().upper())and u not in _BNK_SYMS and f'{u}.AS'in _BNK_SYMS else u)
+UNSCREENED_ZH='增資狀態未篩'
 def bottleneck_search_block(root,now,report=None,path=None):
  try:
   o=Path(path)if path is not None else Path(root)/'data/cache/active_pool.json';doc=_rj(o)if o.is_file()else{};h=_pool_asof(doc);e=_ymd(h)and 0<=(now.date()-date.fromisoformat(h)).days<=14
@@ -401,11 +403,11 @@ def bottleneck_search_block(root,now,report=None,path=None):
    if not _ymd(h):
     return None
   b,d,dn=({},[],_deny());dok=lambda m:m.get('archetype')=='HARDWARE_SUPPLY_BOTTLENECK'and str(m.get('sic')or '').strip()!='3861'
-  def put(sym,st,rk,sc,yoy,gm,th,ind=''):
+  def put(sym,st,rk,sc,yoy,gm,th,ind='',un=False):
    u=_bnk_key(sym)
    if u in b or len(b)>=200 or not re.fullmatch('[A-Z0-9][A-Z0-9.-]{0,14}',u)or'_'in u:
     return
-   ci=_clean_ind(str(ind or '').rpartition('・')[2][:16],dn);lb='C'if u in _BNK_SYMS else((ci if ci and re.search('[\u4e00-\u9fff]',ci)and not re.search('[A-Z0-9]+_[A-Z0-9]',ci)else _TH_SHORT.get(str(th or ''),'供給瓶頸'))[:16]or'供給瓶頸');rv=round(float(f),1)if(f:=finite_float(sc))is not None and 0.0<=f<=100.0 else None;yv=round(float(j),4)if(j:=finite_float(yoy))is not None and abs(j)<10000 else None;gv=round(float(n),4)if(n:=finite_float(gm))is not None and-5.0<n<5.0 else None;g=int(rk)if isinstance(rk,int)and(not isinstance(rk,bool))and(1<=rk<=500)else None;b[u]=[st,g,rv,yv,gv,lb];d.append(u)
+   ci=_clean_ind(str(ind or '').rpartition('・')[2][:16],dn);lb='C'if u in _BNK_SYMS else((ci if ci and re.search('[\u4e00-\u9fff]',ci)and not re.search('[A-Z0-9]+_[A-Z0-9]',ci)else _TH_SHORT.get(str(th or ''),'供給瓶頸'))[:16]or'供給瓶頸');lb=UNSCREENED_ZH if un else lb;rv=round(float(f),1)if(f:=finite_float(sc))is not None and 0.0<=f<=100.0 else None;yv=round(float(j),4)if(j:=finite_float(yoy))is not None and abs(j)<10000 else None;gv=round(float(n),4)if(n:=finite_float(gm))is not None and-5.0<n<5.0 else None;g=int(rk)if isinstance(rk,int)and(not isinstance(rk,bool))and(1<=rk<=500)else None;b[u]=[st,g,rv,yv,gv,lb];d.append(u)
   for cat_pass in(True,False):
    chk=lambda u,m:(lambda cu:(cu in _BNK_SYMS)if cat_pass else(cu not in _BNK_SYMS and dok(m)))(_bnk_key(u))
    if e:
@@ -421,7 +423,7 @@ def bottleneck_search_block(root,now,report=None,path=None):
    if e:
     for m in doc.get('bottleneck_watchlist')or():
      if isinstance(m,dict)and chk(str(m.get('symbol')or '').strip().upper(),m):
-      put(m.get('symbol'),'P',None,m.get('score'),m.get('yoy'),m.get('gross_margin'),m.get('thesis_type'),m.get('industry'))
+      put(m.get('symbol'),'P',None,m.get('score'),m.get('yoy'),m.get('gross_margin'),m.get('thesis_type'),m.get('industry'),m.get('wait_reason')=='COLD_START_FILINGS_UNSCREENED')
    if cat_pass:
     for r in((report or{}).get('ranks')or())[:20]:
      if isinstance(r,dict)and str(r.get('ticker')or '').strip().upper()in _BNK_SYMS:

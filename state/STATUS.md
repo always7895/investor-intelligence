@@ -4,15 +4,16 @@ Facts only. Procedures: [RUNBOOK](../RUNBOOK.md). History: [CHANGELOG](../CHANGE
 
 ## 繁體中文現況摘要
 
-- **正式線基線與候選**：當期正式線為 **v14.3.0**（commit `127cfd1a`，Worker `29ae0718-b933-48e7-80ca-db5531c86001`，前版 `ea3a51d0-2237-4651-bb18-a3d467a08216`；封存快照 `20261218T010303Z-daec9720a90d`，皆由 master 回報），修補候選為 **v14.4.0**（`pit_eval_cache` 分批提交續算、`@aleabitoreddit` `6h` 補抓、離峰 TTL 收緊與最舊優先、退池橫幅標示歷史紀錄、自癒與 `options_universe.json` `12h`，`CE-V14-29..33`，`rotation.model_version = "14.4.0"`）。
-- **候選動機（master 回報之正式線觀測）**：`pool` `17:10:42Z TimeoutExpired`、`18:58:17Z` rc `124`（`engine_sig` 變更後冷算未分批寫入）；X 訊號 `27.4h -> 36h`；`zh_names` `128.3h`、`sec_universe` `76.4h`、`price_shards` `21.9h`、`revenue_consensus` `21.0h`、`options_universe.json` `25.5h`。
+- **正式線與候選**：正式線為 **v14.3.0**（commit `127cfd1a`，master 回報）；候選 **v14.5.0**（分支 `v14.5.0`，含未部署的 v14.4.0 與 A15 修補），尚未推送、部署或安裝。
+- **A15 動機（唯讀稽核）**：12-13..12-17 共 15 個時段有 7 個 `TimeoutExpired`；無告警；雷達受死鏡像 Serenity 加分；IONQ／RKLB 稀釋 `>=20%` 未判 `BROKEN`；14 檔瓶頸清單申報狀態未知。
 
 | Field | Value |
 |---|---|
-| Live baseline | **v14.3.0**, commit `127cfd1a`, Worker `29ae0718-b933-48e7-80ca-db5531c86001` (prior v14.2.0 `ea3a51d0-2237-4651-bb18-a3d467a08216`), live snapshot `20261218T010303Z-daec9720a90d` (master-reported; package and go-live receipts live in the master release record) |
-| v14.4.0 candidate | `pytest` `791 passed, 82 subtests passed` (`CE-V14-29..33`); `security_check.py` & `documentation_structure_gate.py` PASS; `cloud` `tsc` `0` errors + `vitest` (`8` files, `119 passed`); L3 `13/13 PASS`; `196` files `<= 3,276,000 B`; `CE-70 <= 2,700,000 B` (`76 <= 80` files, `100%` cleartext); `0` `__pycache__`/`.pyc`; `0` new KV keys, `PUTS_PER_CYCLE == 102` |
-| Freshness contract | `pit_eval_cache` commits every `1,000` symbols; X cooldown `6h` + off-slot post-step; TTLs `sec_filings` `4h`/`72h`, `prices_fx` `6h`, `nonus_revenue`/`macro_industry` `8h`, `identity_shards` `24h`, `zh_names` `48h`, `sec_universe` max `72h`; stalest-first (lightweight `>= 2x refresh_hours` ahead of heavy `>= 0.5x max_age_hours`); self-heal `price_shards` `8h`, `revenue_consensus` `12h`; `options_universe.json` `12h` |
-| Flags & slots | `V342_GLOBAL_LIVE_ENABLED="true"` (template `"false"`), `V213_LINE_ACCESS_MODE="all_friends"`, `V21_SCHEDULED_PUSH_ENABLED="false"`, `V342_SEC_ONLY_MODE="true"`, `PUBLIC_CACHE` `96142af40b5d4213862d5483fe3a66da`; slots UTC `01/09/17` (`PUTS_PER_CYCLE == 102`, `VIEW_MODEL_BLOBS == 3`), off-slot `:20`, crons `0 2`, `0 10`, `0 18`, `40 * * * *` |
+| Live baseline | **v14.3.0**, commit `127cfd1a` (master-reported; receipts in the master release record) |
+| v14.5.0 candidate | gates: see the S50 handback (`pytest`, `security_check.py`, `documentation_structure_gate.py`, `cloud` `tsc` + `vitest`, L3); `<= 3,276,000 B`; `0` new KV keys, `PUTS_PER_CYCLE == 102`, `ACCOUNT_WORST == 870` |
+| Slot contract | slot = SEC refresh + seal only (pool off-slot); per-step seconds in `run.log`; unconfirmed slot retried once at next hour `:00-:14` via `RECOVERY_MAX` |
+| Alerts | off-slot `failed` counts pool/Serenity failures; Worker `V21_HEARTBEAT_ALERT_ENABLED="true"` (owner-only, pointer `> 9h`, one per stale run) |
+| Flags & slots | `V21_SCHEDULED_PUSH_ENABLED="false"`, `V342_SEC_ONLY_MODE="true"`; slots UTC `01/09/17`, off-slot `:20`, crons `0 2`, `0 10`, `0 18`, `40 * * * *`; `rotation.model_version = "14.3.0"` |
 
 ## Owner decisions (D1-D5) & release gates / 擁有者決議與發布閘門
 

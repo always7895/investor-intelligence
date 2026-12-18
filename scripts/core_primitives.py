@@ -438,3 +438,6 @@ def ltm_from_ytd(pit,tag_name,series,*,signed=False):
      if signed:return v
      k,e=fy["val"]-a["val"],round((o(d["end"])-o(d["start"]))/91.3);ok=d["val"]>0 and a["val"]>0 and d["val"]>=max(g,0)and k>0 and 1<=e<=3 and 0.25<=(k/(4-e))/(d["val"]/e)<=4.0;return v if ok and v>0 else None
  return None
+
+# A15-13: no writer since v14; hide if > 7 d
+deep_reports=lambda d,days=7:r if isinstance(d,dict)and isinstance(r:=d.get('reports'),dict)and(p:=parse_utc_iso(str(d.get('generated_at')or'')))is not None and timedelta(0)<=datetime.now(timezone.utc)-p<=timedelta(days=days)else{}
