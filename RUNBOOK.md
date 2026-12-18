@@ -1,10 +1,10 @@
-# RUNBOOK / 安裝與維運手冊（v14.3.0）
+# RUNBOOK / 安裝與維運手冊（v14.4.0）
 
-## 繁體中文快速摘要（v14.3.0）
+## 繁體中文快速摘要（v14.4.0）
 
 - **發行包與前提**：自 [GitHub Latest Release](https://github.com/always7895/investor-intelligence/releases/latest) 下載 `.zip`、`.manifest.json` 與 `SHA256SUMS`（或 `build_v342_package.py --twice`）；需 PowerShell 5.1（`powershell.exe`）、Python 3.12、Node 20+、`SEC_CONTACT_EMAIL` 且停用睡眠。
 - **切換與回滾**：於 `$Base` 外依序執行 `kv_snapshot.py capture` -> `Quiesce` -> `Install -DryRun` -> `Install` -> `wrangler deploy` -> `/health` -> `Verify`；回滾必先還原 KV（`7.2`）再回滾 Worker（`7.3`）。
-- **v14.3.0 重點**：`dynamic_pool.refresh_numbers` 同日增量重算 `discovery_radar` 與 `bottleneck_watchlist`、`v345_collect` 將 `news_radar` 前移（保留 `600s` 離峰 `pool` 上限）、Top20 合併單一 **小型股與瓶頸股雷達**（`CE-V14-28`）；`rotation.model_version = "14.3.0"`（`0` 新 KV 鍵、`PUTS_PER_CYCLE == 102`）。詳見 [CHANGELOG](CHANGELOG.md) 與 [STATUS](state/STATUS.md)。
+- **v14.4.0 重點**：`pit_eval_cache.sqlite` 每 `1,000` 檔分批提交（`600s` `pool` 逾時可續算）、`@aleabitoreddit` `6h` 後置補抓、離峰 TTL 收緊並最舊優先、退池橫幅標示歷史紀錄與即時報價、`price_shards` `8h`／`revenue_consensus` `12h`／`options_universe.json` `12h`（`CE-V14-29..33`）；`rotation.model_version = "14.4.0"`（`0` 新 KV 鍵、`PUTS_PER_CYCLE == 102`）。詳見 [CHANGELOG](CHANGELOG.md) 與 [STATUS](state/STATUS.md)。
 
 ```powershell
 $Base = Join-Path $env:LOCALAPPDATA 'InvestorIntelligence'
@@ -59,7 +59,7 @@ try { node node_modules\wrangler\bin\wrangler.js deploy -c wrangler.v342.product
 Check: `$Bk\quiesce\QUIESCE-COMPLETE.json` exists; Install exits 0; deploy `>= 3m` before UTC `01/09/17` slot (never `:00-:09`).
 
 ### A6 LINE secrets & A7 Verify
-Set `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `TENANT_HASH_SECRET`, `V21_OWNER_PAIRING_CODE_HASH` via `wrangler secret put`, disable LINE auto-reply, verify `/health` (`ok: True`, `ai_required: False`, `product_version: "14.3.0"`), pair via `pair <code>`, then run:
+Set `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `TENANT_HASH_SECRET`, `V21_OWNER_PAIRING_CODE_HASH` via `wrangler secret put`, disable LINE auto-reply, verify `/health` (`ok: True`, `ai_required: False`, `product_version: "14.4.0"`), pair via `pair <code>`, then run:
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Verify -LogonType Interactive -InstallRoot $Base -PackageZip $Pkg -ExpectedSha256 $Sha -WorkerConfig $Cfg
 python -B <clone>\tools\golive\kv_snapshot.py livecheck --wrangler-cloud $Base\V213Runtime\cloud

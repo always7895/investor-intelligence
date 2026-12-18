@@ -251,7 +251,8 @@ def evaluate_us(inp,ids,days,pinned=()):
    [_pre(it)for it in ak]if aa else list(ex.map(_pre,ak));cu=[it for it in ak if len(cv:=(az.get(str(it[1]["t"]).upper())or{}))<len(ap)and not(aa and _an(aa,int(it[0]),[x[2]for x in h if x[0]not in cv]))];list(ex.map(lambda it:inp.facts(int(it[0])),cu))
  else:
   [_pre(it)for it in ak]
- for ch,ag in ak:
+ for nq,(ch,ag)in enumerate(ak,1):
+  if aa and nq%gu._CK==0:inp.us_flush()
   e,t=int(ch),str(ag["t"]).upper();bc,an,co=_am(inp,t,ag.get("s"));s61=bool(bc and str(ag.get("s")or "").strip()=="6199");esic,atxt=(None,f"{an} data center")if s61 else(ag.get("s"),an);b1,lq=gu.archetype_of(t,atxt,None,esic),az.get(t)or{};c0={"symbol":t,"cik":e,"name":ag.get("n")or "","market":"US","sic":ag.get("s"),"sic_group":co,"layer":bc,"layer_evidence":_r(bool(bc or(ag.get("s")and str(ag.get("s")).strip()in(aj.get("sic_specific_zh")or{})))),"industry":an,"score":0.0,"basis":"NO_REVENUE_BASIS","eligible":False,"exit_reason":None,"flags":[],"equity_capture":"NONE","phase":inp.phases.get(t),"yoy":None,"quarter":None,"ready":True,"wait_reason":None,"why_zh":"","lead":t in inp.leads,"archetype":b1}
   if len(lq)==len(ap):
    for d in ap:bv[d][t]={**c0,"flags":[],"exit_reason":"ILLIQUID","liquidity":lq[d]}
