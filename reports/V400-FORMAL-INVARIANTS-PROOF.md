@@ -1,4 +1,4 @@
-# v14.5.2 隱含不變量形式化證明與普遍性質測試報告 / Formal Invariants Proof & Property Suite
+# v14.5.3 隱含不變量形式化證明與普遍性質測試報告 / Formal Invariants Proof & Property Suite
 
 結論：SymPy 符號證明、窮舉檢驗與隨機性質測試涵蓋 `Theorem 1-60`、`CE-1..149`、`CE-V14-01..33` 與 `PF-1..12`；不可變收據、`delivery/**` 與 Schema 原地保留，退役檔見 `git show v13.0.0:<path>`。
 

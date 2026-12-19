@@ -2,6 +2,10 @@
 
 Changes here describe source history, not installed or Production equivalence. [STATUS](state/STATUS.md) is the acceptance ledger.
 
+## v14.5.3 (2026-12-19: Stale Pool First / 過期觀察池優先)
+- **繁中**：觀察池逾 `8h` 時，離峰先封存觀察池再跑收集；長時間關機後收集會用光任務時間，v14.5.2 首次實跑即因此逾時。
+- **English**: an off-slot run seals a stale (`>8h`) pool before the collectors, which used the whole task budget after a long power-off (first v14.5.2 run timed out).
+
 ## v14.5.2 (2026-12-19: Boot Catch-Up / 開機補跑)
 - **繁中**：Install 對台指 EOD 排程自動開 `StartWhenAvailable`；離峰收集只在時段真的執行中才讓開（看 `run.log` 的 `cycle` 結束行），補發後的 `:20` 即重算觀察池；觀察池封存一次補最多 5 個漏掉的交易日。
 - **English**: Install sets `StartWhenAvailable` on the TAIFEX EOD task; off-slot only yields while a cycle is really running (finished `cycle` line in `run.log`), so the first `:20` after a catch-up refreshes the pool; pool seal replays up to 5 missed trading days.

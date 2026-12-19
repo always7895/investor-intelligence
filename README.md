@@ -2,13 +2,13 @@
 
 [Latest Release / 最新壓縮包下載][latest] · [RUNBOOK](RUNBOOK.md) (install / 安裝維運) · [STATUS](state/STATUS.md) (live receipt / 正式線現況) · [SECURITY](SECURITY.md) (boundaries / 安全邊界)
 
-## 繁體中文說明（v14.5.2）
+## 繁體中文說明（v14.5.3）
 
 - **系統定位**：隱私優先、零推論費用的公開市場研究。依 Serenity 準則篩選 30+ 市場官方財報與 24/7 公開期權（美股／ADR、Nordic `.ST`、ASX、TAIFEX），UTC `01/09/17` 封存輪替，Worker 唯讀回覆雙語 LINE；全倉 `<= 3.27 MB`（`Theorem 1-60`、`CE-1..149`、`CE-V14-01..33`、`PF-1..12`）。
 - **加速與合併雷達**：`21,928` 家暖評估 `207-471 ms`；離峰 `dynamic_pool` 與同日增量重算；Top20 末卡為 **小型股與瓶頸股雷達**（`rdr`+`bnk`，13 主題名錄，零新 KV 鍵）。
 - **硬紅線**：不自動下單、不暴露持倉、不預測股價（非目標價）、不付費回退；LINE 僅公開研究，IBKR 僅本機唯讀且與 Worker／KV 隔離；缺漏不填零；正式變更須當次授權。[Latest Release][latest] 提供 `.zip`、`.manifest.json` 與 `SHA256SUMS`。
 
-## English Overview (v14.5.2)
+## English Overview (v14.5.3)
 
 - **What it is**: Privacy-first, zero-AI public-market research in LINE: Serenity screening of 30+ markets and 24/7 public options, sealed rotation at `01/09/17 UTC`, bilingual replies from sealed KV; repo `<= 3.27 MB` (`Theorems 1-60`, `CE-1..149`, `CE-V14-01..33`, `PF-1..12`).
 - **Speed & unified radar**: `207-471 ms` warm `21,928`-company eval; off-slot `dynamic_pool` with intraday refresh; Top20 ends with one **Small-Cap & Bottleneck Radar** card (`rdr` + `bnk`, 13 themes, 0 new KV keys).
