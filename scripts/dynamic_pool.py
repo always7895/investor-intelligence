@@ -515,8 +515,8 @@ def seal_job(root,now,out=None):
   with __import__("ranking_write_policy")._locked(out/"data"/"cache"/"active_pool.lock"):
    lg=_q(out)["days"];a=max((x for x in lg if x<=b[-1]),default=None);e=a is not None and lg[a].get("model_version")==c.cfg["rotation"].get("model_version")
    if e and b[-1]<=a and(out/"data"/"cache"/POOL_FILE).is_file():return refresh_numbers(c,b[-1],out)
-   r=None
-   for d in([x for x in b[-2:]if x>a]if e and b[-1]>a else[b[-1]]):r=run_days(c,[d],out)[0]
+   r=None # v14.5.2: replay up to 5 missed trading days (about 1 min each) so a long power-off needs no manual replay
+   for d in([x for x in b[-5:]if x>a]if e and b[-1]>a else[b[-1]]):r=run_days(c,[d],out)[0]
    return r
 analyze=lambda ledger,days:((a:={d:ledger["days"][d]["changes"]for d in days}),(b:=[s for s in sorted(set().union(*(set(ledger["days"][d]["order"])for d in days)))if(c:=[i for i,d in enumerate(days)if s in ledger["days"][d]["order"]])and any(s not in ledger["days"][days[i]]["order"]for i in range(c[0],c[-1]+1))]),{"changes_per_day":a,"max_day":max(a.values()),"total":sum(a.values()),"aba_flips":b})[-1]
 def main(argv=None):

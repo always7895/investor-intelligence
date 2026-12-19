@@ -1,11 +1,12 @@
-# RUNBOOK / 安裝與維運手冊（v14.5.1）
+# RUNBOOK / 安裝與維運手冊（v14.5.2）
 
-## 繁體中文快速摘要（v14.5.1）
+## 繁體中文快速摘要（v14.5.2）
 
 - **發行包與前提**：自 [GitHub Latest Release](https://github.com/always7895/investor-intelligence/releases/latest) 下載 `.zip`、`.manifest.json` 與 `SHA256SUMS`（或 `build_v342_package.py --twice`）；需 PowerShell 5.1（`powershell.exe`）、Python 3.12、Node 20+、`SEC_CONTACT_EMAIL` 且停用睡眠。
 - **切換與回滾**：於 `$Base` 外依序執行 `kv_snapshot.py capture` -> `Quiesce` -> `Install -DryRun` -> `Install` -> `wrangler deploy` -> `/health` -> `Verify`；回滾必先還原 KV（`7.2`）再回滾 Worker（`7.3`）。
+- **v14.5.2 重點 / notes**：Install 自動對台指 EOD 排程開 `StartWhenAvailable`（開機補跑）；時段已寫完 `cycle` 行即不再擋離峰（補發後下一個 `:20` 就重算觀察池）；觀察池封存一次最多補 5 個漏掉的交易日，不再需人工 `replay`。
 - **v14.5.1 重點 / notes**：不再抓 Serenity 貼文，只用其規則；`data/cache/serenity_*` 舊檔可留可刪，排程流程不讀。No Serenity post fetch; logic only. Old `data/cache/serenity_*` files are not read by scheduled runs and may be deleted.
-- **v14.5.0 重點（A15）**：時段只封存並逐步記秒，失敗時段下一整點 `:00-:14` 重試一次；離峰失敗計數；`V21_HEARTBEAT_ALERT_ENABLED = "true"`：僅 owner，封存指標逾 `9h` 或觀察池逾 `8h` 各一則，需設定一次 `LINE_FREE_PUSH_POLICY`（帳單月份自動換月，送前查 LINE 額度，render 保留）；`model_version` 維持 `"14.3.0"`。維運：TAIFEX 以 `scripts/set_taifex_eod_task_time.ps1` 開 `StartWhenAvailable`，重開機須自動登入；`pool` 連缺 3 日以上須人工 `dynamic_pool.py replay`。
+- **v14.5.0 重點（A15）**：時段只封存並逐步記秒，失敗時段下一整點 `:00-:14` 重試一次；離峰失敗計數；`V21_HEARTBEAT_ALERT_ENABLED = "true"`：僅 owner，封存指標逾 `9h` 或觀察池逾 `8h` 各一則，需設定一次 `LINE_FREE_PUSH_POLICY`（帳單月份自動換月，送前查 LINE 額度，render 保留）；`model_version` 維持 `"14.3.0"`。維運：重開機須自動登入（TAIFEX、觀察池、離峰皆自動補跑）。
 
 ```powershell
 $Base = Join-Path $env:LOCALAPPDATA 'InvestorIntelligence'
@@ -60,7 +61,7 @@ try { node node_modules\wrangler\bin\wrangler.js deploy -c wrangler.v342.product
 Check: `$Bk\quiesce\QUIESCE-COMPLETE.json` exists; Install exits 0; deploy `>= 3m` before UTC `01/09/17` slot (never `:00-:09`).
 
 ### A6 LINE secrets & A7 Verify
-Set `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `TENANT_HASH_SECRET`, `V21_OWNER_PAIRING_CODE_HASH` via `wrangler secret put`, disable LINE auto-reply, verify `/health` (`ok: True`, `ai_required: False`, `product_version: "14.5.1"`), pair via `pair <code>`, then run:
+Set `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `TENANT_HASH_SECRET`, `V21_OWNER_PAIRING_CODE_HASH` via `wrangler secret put`, disable LINE auto-reply, verify `/health` (`ok: True`, `ai_required: False`, `product_version: "14.5.2"`), pair via `pair <code>`, then run:
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File $W -Mode Verify -LogonType Interactive -InstallRoot $Base -PackageZip $Pkg -ExpectedSha256 $Sha -WorkerConfig $Cfg
 python -B <clone>\tools\golive\kv_snapshot.py livecheck --wrangler-cloud $Base\V213Runtime\cloud

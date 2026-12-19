@@ -515,11 +515,17 @@ def refresh_dynamic_pool(root,now,*,runner=_g):
 # CE-V14-31 stalest-first
 _HV=frozenset(('sec_universe','sec_companyfacts','nonsec_fundamentals','universe_prices'))
 def overdue(root,name,now):h=0.5*_a[name]['max_age_hours']if name in _HV else min(2*_a[name]['refresh_hours'],_a[name]['max_age_hours']);return _try(lambda:not(_B(_e2(root,name),now,h,allow_future=True)if name in('prices_fx','leopold_13f')else _e(root,name,now,h)),True)
+def _cycle_done_since(root,mtime):
+ # a finished cycle appends a 'cycle' run.log line after its last state write (v14.5.2: catch-up must not block the next off-slot pool refresh)
+ p=Path(root)/'data/v342-publication/run.log'
+ if not p.is_file():return False
+ with p.open('rb')as f:f.seek(max(0,p.stat().st_size-8192));t=f.read().decode('utf-8','replace')
+ return any(x[1]=='cycle'and _try(lambda:datetime.strptime(x[0],'%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc).timestamp()>=int(mtime),False)for x in(l.split('\t')for l in t.splitlines())if len(x)>=2)
 def run_all(root,*,collectors=COLLECTOR_ORDER,now=None,sec_batch_size=_s,sec_max_rps=DEFAULT_SEC_RPS,force=False,deadline_seconds=_b0,clock_fn=time.monotonic):
  e=clock_fn();i=[e];a=now or _W();d=[];b=e+min(deadline_seconds,COLLECTOR_SAFE_STOP_SECONDS);collectors=sorted(collectors,key=lambda c:2 if not overdue(root,c,a)else int(c in _HV))if collectors==COLLECTOR_ORDER else collectors;f=lambda m,n,h,o:_g(m,n,max(1,min(h,int(b-clock_fn()))),o)
  def g(m,n,h,o):
   with sec_lock.sec_fair_access(root,wait_seconds=SEC_LOCK_WAIT_SECONDS):return f(m,n,h,o)
- if _try(lambda:-300<=a.timestamp()-(Path(root)/'data/v342-publication/cadence-state.json').stat().st_mtime<cadence.SLOT_TASK_LIMIT_MINUTES*60,False):return{'schema':'V345_OFFSLOT_RUN_V1','ran_at':_iso(a),'results':[],'failed':0,'skipped':'PUBLICATION_IN_FLIGHT','real_kv_puts':0}
+ if _try(lambda:-300<=a.timestamp()-(m:=(Path(root)/'data/v342-publication/cadence-state.json').stat().st_mtime)<cadence.SLOT_TASK_LIMIT_MINUTES*60 and not _cycle_done_since(root,m),False):return{'schema':'V345_OFFSLOT_RUN_V1','ran_at':_iso(a),'results':[],'failed':0,'skipped':'PUBLICATION_IN_FLIGHT','real_kv_puts':0}
  if cadence.overlaps_slot(a,cadence.COLLECTOR_TASK_LIMIT_MINUTES):return{'schema':'V345_OFFSLOT_RUN_V1','ran_at':_iso(a),'results':[],'failed':0,'skipped':'SLOT_WINDOW_OVERLAP','real_kv_puts':0}
  j={'macro_industry':collect_macro_industry,'public_events':_f1,'zh_names':_k2,'identity_shards':collect_identity_shards};l={'sec_companyfacts':lambda:collect_sec_companyfacts(root,a,batch_size=sec_batch_size,max_rps=sec_max_rps,deadline=b,clock_fn=clock_fn,force=force),'nonus_revenue':lambda:_f0(root,a,T=force,D=b,C=clock_fn),'prices_fx':lambda:collect_prices_fx_job(root,a,force=force,deadline=b,clock_fn=clock_fn),'nonsec_fundamentals':lambda:collect_nonsec_fundamentals(root,a,force=force,deadline=b,clock_fn=clock_fn),'tw_regulatory':lambda:collect_tw_regulatory(root,a,force=force),'leopold_13f':lambda:collect_leopold_13f(root,a,force=force,deadline=b,clock_fn=clock_fn),'sec_filings':lambda:collect_sec_filings(root,a,force=force,deadline=b,clock_fn=clock_fn,max_rps=sec_max_rps),'news_radar':lambda:_i5(root,a,force=force,deadline=b,clock_fn=clock_fn,max_rps=sec_max_rps),'universe_prices':lambda:collect_universe_prices(root,a,deadline=b,clock_fn=clock_fn,max_rps=sec_max_rps),'sec_universe':lambda:_g2(root,a,W=False,H=b,G=clock_fn,N=sec_max_rps)}
  for c in(c for c in collectors if(_req(c in _a,f'UNKNOWN_COLLECTOR:{c}'),not(_w(i,a,clock_fn,b)and(d.append({'collector':c,'status':'SKIPPED_DEADLINE'}),True)[-1]))[-1]if not((k:=rights_gate(root,c,a))and(d.append({'collector':c,'status':'SKIPPED_RIGHTS_GATE','providers':k}),True)[-1])):

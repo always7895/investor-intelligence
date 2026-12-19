@@ -2,6 +2,10 @@
 
 Changes here describe source history, not installed or Production equivalence. [STATUS](state/STATUS.md) is the acceptance ledger.
 
+## v14.5.2 (2026-12-19: Boot Catch-Up / 開機補跑)
+- **繁中**：Install 對台指 EOD 排程自動開 `StartWhenAvailable`；離峰收集只在時段真的執行中才讓開（看 `run.log` 的 `cycle` 結束行），補發後的 `:20` 即重算觀察池；觀察池封存一次補最多 5 個漏掉的交易日。
+- **English**: Install sets `StartWhenAvailable` on the TAIFEX EOD task; off-slot only yields while a cycle is really running (finished `cycle` line in `run.log`), so the first `:20` after a catch-up refreshes the pool; pool seal replays up to 5 missed trading days.
+
 ## v14.5.1 (2026-12-18: Serenity Logic Only / 只留 Serenity 邏輯)
 - **繁中**：停抓 Serenity 公開貼文（移除離峰後置步驟、`6h` 補抓、鏡像停更 stale 行與「Serenity 來源停更」卡片字樣）；貼文不再准入候選、不再寫入 `lead`／`lifecycle`／`source_view` 欄位；`serenity_lead_admission` 與 news radar `serenity` 設定刪除。r4 SEC 評分、階段引擎、稀釋 `>=20%`／ATM `>=50%` `BROKEN`、併購待完成排除、供應鏈領先圖皆不變；`model_version` 仍為 `"14.3.0"`，名單變動走每日上限。
 - **English**: stop fetching Serenity public posts (off-slot post-step, `6h` refresh, mirror stale line and "source stalled" card text removed); posts no longer admit candidates or emit `lead`/`lifecycle`/`source_view`; `serenity_lead_admission` and news-radar `serenity` config deleted. Method rules unchanged; `model_version` stays `"14.3.0"`, membership changes roll in through daily caps.
